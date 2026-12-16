@@ -197,6 +197,8 @@ const JAVA_RESERVED: &[&str] = &[
     "protected", "public", "return", "short", "static", "strictfp",
     "super", "switch", "synchronized", "this", "throw", "throws",
     "transient", "try", "var", "void", "volatile", "while", "yield",
+    // Boolean and null literals are not keywords, but cannot be identifiers (JLS §3.8).
+    "false", "null", "true",
 ];
 
 /// Classify an import module into a group for ordering.

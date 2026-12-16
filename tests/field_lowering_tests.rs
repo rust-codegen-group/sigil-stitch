@@ -167,6 +167,11 @@ fn escaped_and_normalized_field_name_collisions_are_rejected() {
             "type'",
         ),
         (
+            Box::new(sigil_stitch::lang::java::Java::new()),
+            "null",
+            "null_",
+        ),
+        (
             Box::new(sigil_stitch::lang::ocaml::OCaml::new()) as Box<dyn CodeLang>,
             "type",
             "type_",
