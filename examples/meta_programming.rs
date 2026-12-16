@@ -73,10 +73,10 @@ fn meta_if_else() {
 fn meta_for_loop() {
     println!("--- $for ---\n");
 
-    let fields = vec!["name", "email", "age"];
+    let fields = ["name", "class", "class_"];
     let block = sigil_quote!(TypeScript {
         $for(field in &fields) {
-            this.$N(*field) = data.$N(*field);
+            this[$S(*field)] = data[$S(*field)];
         }
     })
     .unwrap();
@@ -121,7 +121,7 @@ fn splice_each() {
         .iter()
         .map(|f| {
             sigil_quote!(TypeScript {
-                this.$N(*f) = config.$N(*f);
+                this[$S(*f)] = config[$S(*f)];
             })
             .unwrap()
         })
@@ -149,9 +149,9 @@ fn nested_meta() {
     let block = sigil_quote!(TypeScript {
         $for((name, ty, required) in &fields) {
             $if(*required) {
-                $N(*name): $L(*ty);
+                $S(*name): $L(*ty);
             } $else {
-                $L(format!("{}?: {}", name, ty));
+                $S(*name)?: $L(*ty);
             }
         }
     })
@@ -165,88 +165,46 @@ fn nested_meta() {
 fn schema_driven_codegen() {
     println!("--- Schema-Driven Codegen ---\n");
 
-    struct Field {
-        name: &'static str,
-        ty: &'static str,
-        optional: bool,
-    }
-
-    let schema = vec![
-        Field {
-            name: "id",
-            ty: "number",
-            optional: false,
-        },
-        Field {
-            name: "name",
-            ty: "string",
-            optional: false,
-        },
-        Field {
-            name: "email",
-            ty: "string",
-            optional: true,
-        },
-        Field {
-            name: "avatar",
-            ty: "string",
-            optional: true,
-        },
+    // These keys are plain public names, not pre-quoted declaration syntax.
+    let schema = [
+        ("id", "number", false),
+        ("name", "string", false),
+        ("class", "number", false),
+        ("class_", "number", false),
+        ("email", "string", true),
+        ("avatar", "string", true),
     ];
 
-    let body = sigil_quote!(TypeScript {
-        $for(field in &schema) {
-            $let(line = if field.optional {
-                format!("{}?: {};", field.name, field.ty)
-            } else {
-                format!("{}: {};", field.name, field.ty)
-            });
-            $L(line)
-        }
-    })
-    .unwrap();
-
-    let iface = TypeSpec::builder("User", TypeKind::Interface)
+    let mut iface = TypeSpec::builder("User", TypeKind::Interface)
         .visibility(Visibility::Public)
-        .doc("Auto-generated from schema.")
-        .extra_member(body)
-        .build()
-        .unwrap();
-
-    let mut getters_body = CodeBlock::builder();
-    for field in &schema {
-        if !field.optional {
-            let body = sigil_quote!(TypeScript {
-                return this.$N(field.name);
+        .doc("Auto-generated from schema.");
+    let mut view = TypeSpec::builder("UserView", TypeKind::Class)
+        .visibility(Visibility::Public)
+        .extra_member(
+            sigil_quote!(TypeScript {
+                constructor(private readonly data: $T(TypeName::primitive("User"))) {}
             })
-            .unwrap();
-            let getter = FunSpec::builder(&format!("get{}", capitalize(field.name)))
-                .returns(vec![TypeName::primitive(field.ty)])
-                .body(body)
-                .build()
-                .unwrap();
-            getters_body.add_code(
-                getter
-                    .emit(
-                        &sigil_stitch::lang::typescript::TypeScript::new(),
-                        DeclarationContext::Member,
-                    )
-                    .unwrap(),
-            );
-            getters_body.add_line();
+            .unwrap(),
+        );
+
+    for (key, ty, optional) in schema {
+        let field = FieldSpec::builder(key, TypeName::primitive(ty));
+        if optional {
+            iface = iface.add_field(field.is_optional().build().unwrap());
+            continue;
         }
+        iface = iface.add_field(field.build().unwrap());
+        let getter = FunSpec::builder(&format!("get{}", capitalize(key)))
+            .returns(vec![TypeName::primitive(ty)])
+            .body(sigil_quote!(TypeScript { return this.data[$S(key)]; }).unwrap())
+            .build()
+            .unwrap();
+        view = view.add_method(getter);
     }
 
-    let cls = TypeSpec::builder("UserImpl", TypeKind::Class)
-        .visibility(Visibility::Public)
-        .implements(TypeName::primitive("User"))
-        .extra_member(getters_body.build().unwrap())
-        .build()
-        .unwrap();
-
     let file = FileSpec::builder("user.ts")
-        .add_type(iface)
-        .add_type(cls)
+        .add_type(iface.build().unwrap())
+        .add_type(view.build().unwrap())
         .build()
         .unwrap();
     println!("{}", file.render(80).unwrap());

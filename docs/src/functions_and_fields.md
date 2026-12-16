@@ -104,6 +104,11 @@ and separators. Every built-in declares explicit field capability profiles; an
 unsupported context, modifier, annotation form, tag, or type requirement
 returns an error before lowering.
 
+`FieldSpec` declares a field; it does not rewrite references in method bodies.
+For JavaScript, TypeScript, and PHP, see
+[Reading a property by key](format_specifiers.md#reading-a-property-by-key)
+to keep keyword keys such as `class` distinct from `class_`.
+
 ```rust
 # extern crate sigil_stitch;
 # use sigil_stitch::prelude::*;
