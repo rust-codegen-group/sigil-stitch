@@ -535,6 +535,14 @@ impl CodeLang for Swift {
         crate::lang::swift_function_lowering::lower(self, function)
     }
 
+    fn escape_field_name(&self, name: &str) -> String {
+        // Swift reserves metatype suffixes in member declarations, not in labels.
+        match name {
+            "Type" | "Protocol" => format!("`{name}`"),
+            _ => self.escape_reserved(name),
+        }
+    }
+
     fn validate_fields(
         &self,
         fields: crate::lang::FieldSequenceIntent<'_>,

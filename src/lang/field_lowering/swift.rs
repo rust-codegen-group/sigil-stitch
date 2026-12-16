@@ -11,7 +11,8 @@ use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
 use super::{
-    collect_escaped_name_collisions, collect_invalid_identifiers, emit_annotations, emit_doc,
+    collect_escaped_name_collisions, collect_invalid_identifiers, collect_name_collisions_by,
+    emit_annotations, emit_doc,
 };
 
 const CAPABILITIES: &[FieldCapability] = &[
@@ -107,9 +108,14 @@ pub(crate) fn collect_validation_errors(
     errors: &mut Vec<SigilStitchError>,
 ) {
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
-    collect_escaped_name_collisions(lang, fields, errors);
+    let case_labels = fields.context() == FieldContext::ClosedSumRecordPayload;
+    if case_labels {
+        collect_name_collisions_by(lang, fields, |name| lang.escape_reserved(name), errors);
+    } else {
+        collect_escaped_name_collisions(lang, fields, errors);
+    }
     for field in fields.fields() {
-        if fields.context() == FieldContext::ClosedSumRecordPayload
+        if case_labels
             && (!field.doc().is_empty() || field.modifiers().visibility != Visibility::Inherited)
         {
             errors.push(SigilStitchError::InvalidField {
@@ -189,7 +195,7 @@ pub(crate) fn lower(
             block.add(
                 "%L: %T",
                 (
-                    lang.escape_field_name(field.name()),
+                    lang.escape_reserved(field.name()),
                     field.field_type().clone(),
                 ),
             );

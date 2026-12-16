@@ -24,6 +24,35 @@ struct Point: Codable {
 }
 ```
 
+## Properties named `Type` or `Protocol`
+
+Pass the original name to `FieldSpec` or `PropertySpec`. The Swift adapter
+adds backticks to property declarations, but not to these names when they
+label enum associated values.
+
+```swift
+struct Row {
+    var `Type`: Int
+    static let `Protocol`: Int = 2
+}
+```
+
+Use `row.Type` for the instance property and `Row.self.Protocol` for the
+static property. The `.self` matters: Swift interprets `Row.Type` and
+`Row.Protocol` as metatype syntax even if the last name is backticked.
+Neither `%N` nor `$N` changes the receiver.
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::swift::Swift;
+# fn main() {
+let read = sigil_quote!(Swift { row.$N("Type") + Row.self.$N("Protocol") }).unwrap();
+assert_eq!(read.render_standalone(&Swift::new(), 80).unwrap().trim(),
+           "row.Type + Row.self.Protocol");
+# }
+```
+
 ## Enum
 
 ```rust
