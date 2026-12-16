@@ -82,3 +82,44 @@ fn test_name_keyword_escape_in_macro() {
     let output = render(&block);
     assert!(output.contains("class_ = 1;"), "got: {output}");
 }
+
+#[test]
+fn literal_names_match_field_and_record_references() -> Result<(), SigilStitchError> {
+    for (name, escaped) in [("true", "true_"), ("false", "false_"), ("null", "null_")] {
+        let field = FieldSpec::of(name, TypeName::primitive("Boolean"));
+        let copy = sigil_quote!(Java {
+            void copy(Outcome.Value from) {
+                this.$N(name) = from.$N(name)();
+            }
+        })?;
+        let flags = TypeSpec::builder("Flags", TypeKind::Class)
+            .add_field(field.clone())
+            .extra_member(copy)
+            .build()?;
+        let outcome = ClosedSumSpec::builder("Outcome")
+            .add_case(ClosedSumCaseSpec::record("Value", vec![field])?)
+            .build()?;
+        let output = FileSpec::builder_with("Flags.java", Java::new())
+            .add_type(flags)
+            .add_closed_sum(outcome)
+            .build()?
+            .render(80)?;
+        assert!(output.contains(&format!("Boolean {escaped};")), "{output}");
+        assert!(
+            output.contains(&format!("record Value(Boolean {escaped})")),
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!("this.{escaped} = from.{escaped}();")),
+            "{output}"
+        );
+
+        // The same spelling is still a literal in value position.
+        let binding = CodeBlock::of("Boolean %N = %L;", (NameArg(name.into()), name))?;
+        assert_eq!(
+            render(&binding).trim(),
+            format!("Boolean {escaped} = {name};")
+        );
+    }
+    Ok(())
+}
