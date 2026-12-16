@@ -93,3 +93,33 @@ fn test_name_keyword_escape_in_macro() {
     let output = render(&block);
     assert!(output.contains("val `class` = 1"), "got: {output}");
 }
+
+#[test]
+fn repeated_underscores_use_backticks_in_declarations_and_reads() -> Result<(), SigilStitchError> {
+    let row = TypeSpec::builder("Row", TypeKind::Class)
+        .add_field(
+            FieldSpec::builder("__", TypeName::primitive("Int"))
+                .initializer(CodeBlock::of("1", ())?)
+                .build()?,
+        )
+        .build()?;
+    let outcome = ClosedSumSpec::builder("Outcome")
+        .add_case(ClosedSumCaseSpec::record(
+            "Ok",
+            vec![FieldSpec::of("___", TypeName::primitive("Int"))],
+        )?)
+        .build()?;
+    let read = sigil_quote!(Kotlin {
+        internal fun read(row: Row, result: Outcome.Ok) = row.$N("__") + result.$N("___")
+    })?;
+    let output = FileSpec::builder_with("Row.kt", Kotlin::new())
+        .add_type(row)
+        .add_closed_sum(outcome)
+        .add_code(read)
+        .build()?
+        .render(80)?;
+    assert!(output.contains("var `__`: Int = 1"), "{output}");
+    assert!(output.contains("data class Ok(val `___`: Int)"), "{output}");
+    assert!(output.contains("row.`__` + result.`___`"), "{output}");
+    Ok(())
+}
