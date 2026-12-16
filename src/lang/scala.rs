@@ -1,6 +1,6 @@
 //! Scala language implementation.
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
 use crate::error::SigilStitchError;
 use crate::import::ImportGroup;
 use crate::lang::capability::{
@@ -108,6 +108,20 @@ impl Scala {
     pub fn with_extension(mut self, s: &str) -> Self {
         self.extension = s.to_string();
         self
+    }
+}
+
+pub(super) fn emit_name_and_type(block: &mut CodeBlockBuilder, name: String, ty: &TypeName) {
+    if ty.is_empty() {
+        block.add("%L", name);
+    } else {
+        // Scala lexes `name_:` as one identifier, including the colon.
+        let format = if name.ends_with('_') {
+            "%L : %T"
+        } else {
+            "%L: %T"
+        };
+        block.add(format, (name, ty.clone()));
     }
 }
 

@@ -8,7 +8,7 @@ use crate::lang::function_lowering::{
     SignatureBuilder, inline_default_value, tupled_parameter_list,
     type_params_with_inline_constraints,
 };
-use crate::lang::scala::Scala;
+use crate::lang::scala::{Scala, emit_name_and_type};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
@@ -136,10 +136,11 @@ fn scala_kind(kind: &crate::spec::where_spec::TypeParamKind) -> String {
 }
 
 fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Scala, parameter: &ParameterSpec) {
-    block.add("%L", lang.escape_reserved(parameter.name()));
-    if !parameter.param_type().is_empty() {
-        block.add(": %T", parameter.param_type().clone());
-    }
+    emit_name_and_type(
+        block,
+        lang.escape_reserved(parameter.name()),
+        parameter.param_type(),
+    );
     if let Some(default) = parameter.default_value() {
         block.add(" = %L", inline_default_value(default));
     }

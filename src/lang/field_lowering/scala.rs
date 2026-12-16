@@ -5,7 +5,7 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
-use crate::lang::scala::Scala;
+use crate::lang::scala::{Scala, emit_name_and_type};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -120,12 +120,10 @@ pub(crate) fn lower(
             if index > 0 {
                 block.add(", ", ());
             }
-            block.add(
-                "%L: %T",
-                (
-                    lang.escape_field_name(field.name()),
-                    field.field_type().clone(),
-                ),
+            emit_name_and_type(
+                &mut block,
+                lang.escape_field_name(field.name()),
+                field.field_type(),
             );
         }
         return block.build();
@@ -145,10 +143,11 @@ pub(crate) fn lower(
             },
             (),
         );
-        block.add("%L", lang.escape_field_name(field.name()));
-        if !field.field_type().is_empty() {
-            block.add(": %T", field.field_type().clone());
-        }
+        emit_name_and_type(
+            &mut block,
+            lang.escape_field_name(field.name()),
+            field.field_type(),
+        );
         if let Some(initializer) = field.initializer() {
             block.add(" = %L", initializer.clone());
         }
