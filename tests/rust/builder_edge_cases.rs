@@ -1,11 +1,15 @@
 use super::golden;
 
 use sigil_stitch::code_block::{CodeBlock, NameArg};
+use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::lang::rust::FieldNameDisposition::{RequiresEscape, RequiresRename, Unchanged};
 use sigil_stitch::lang::rust::Rust;
+use sigil_stitch::prelude::sigil_quote;
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
+use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
 use sigil_stitch::spec::field_spec::FieldSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
-use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
+use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use sigil_stitch::spec::type_spec::TypeSpec;
 use sigil_stitch::type_name::TypeName;
 
@@ -64,6 +68,90 @@ fn test_derive_annotation() {
         .unwrap();
 
     golden::assert_golden("rust/derive_annotation.rs", &output);
+}
+
+#[test]
+fn field_name_classification_agrees_with_field_emission() {
+    let lang = Rust::new();
+    for (name, disposition, spelling) in [
+        ("value", Unchanged, "value"),
+        ("self_", Unchanged, "self_"),
+        ("e\u{301}", Unchanged, "e\u{301}"),
+        ("box", RequiresEscape, "r#box"),
+        ("try", RequiresEscape, "r#try"),
+        ("gen", RequiresEscape, "r#gen"),
+    ] {
+        assert_eq!(lang.classify_field_name(name), disposition, "{name:?}");
+        let output = FieldSpec::new(name, TypeName::primitive("u8"))
+            .unwrap()
+            .emit(&lang, DeclarationContext::Member)
+            .unwrap()
+            .render_standalone(&lang, 80)
+            .unwrap();
+        assert_eq!(output.trim(), format!("{spelling}: u8,"));
+    }
+
+    for name in ["self", "Self", "super", "crate", "_", "a-b", "r#box"] {
+        assert_eq!(lang.classify_field_name(name), RequiresRename, "{name:?}");
+        let field = FieldSpec::new(name, TypeName::primitive("u8")).unwrap();
+        assert!(matches!(
+            field.emit(&lang, DeclarationContext::Member),
+            Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name
+        ));
+    }
+
+    assert_eq!(lang.classify_field_name(""), RequiresRename);
+    assert!(matches!(
+        FieldSpec::new("", TypeName::primitive("u8")),
+        Err(SigilStitchError::EmptyName { .. })
+    ));
+}
+
+#[test]
+fn planned_field_names_match_in_structs_variants_and_references() -> Result<(), SigilStitchError> {
+    let lang = Rust::new();
+    let declarations = |name: &str| -> Result<_, SigilStitchError> {
+        let field = FieldSpec::new(name, TypeName::primitive("u8"))?;
+        let record = TypeSpec::builder("Data", TypeKind::Struct)
+            .add_field(field.clone())
+            .build()?;
+        let variant = EnumVariantSpec::builder("Item")
+            .record_payload_field(field)
+            .build()?;
+        let choice = TypeSpec::builder("Choice", TypeKind::Enum)
+            .add_variant(variant)
+            .build()?;
+        Ok([record, choice])
+    };
+
+    for declaration in declarations("self")? {
+        assert!(matches!(
+            declaration.validate(&lang),
+            Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == "self"
+        ));
+    }
+
+    for (candidate, spelling) in [("box", "r#box"), ("self", "self_")] {
+        let name = [candidate, "self_"]
+            .into_iter()
+            .find(|name| matches!(lang.classify_field_name(name), Unchanged | RequiresEscape))
+            .unwrap();
+        let [record, choice] = declarations(name)?;
+        let read = sigil_quote!(Rust { fn read(item: Data) -> u8 { item.$N(name) } })?;
+        let output = FileSpec::builder_with("data.rs", lang.clone())
+            .add_type(record)
+            .add_type(choice)
+            .add_code(read)
+            .build()?
+            .render(80)?;
+        assert_eq!(
+            output.matches(&format!("{spelling}: u8,")).count(),
+            2,
+            "{output}"
+        );
+        assert!(output.contains(&format!("item.{spelling}")), "{output}");
+    }
+    Ok(())
 }
 
 // ── %N keyword escaping ─────────────────────────────────

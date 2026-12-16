@@ -52,6 +52,46 @@ impl Config {
 }
 ```
 
+## Choose a field name before building a declaration
+
+Use `Rust::classify_field_name` to decide whether to keep a candidate. A keyword
+like `box` can be written as `r#box`, but Rust forbids `r#self`. Pass **`box`, not
+`r#box`**, to `FieldSpec` and `$N`. Both will supply the `r#` prefix when needed.
+
+```rust
+# extern crate sigil_stitch;
+use sigil_stitch::lang::rust::{FieldNameDisposition, Rust};
+use sigil_stitch::prelude::*;
+
+fn first_usable<'a>(lang: &Rust, candidates: &[&'a str]) -> Option<&'a str> {
+    candidates.iter().copied().find(|&name| {
+        matches!(
+            lang.classify_field_name(name),
+            FieldNameDisposition::Unchanged | FieldNameDisposition::RequiresEscape
+        )
+    })
+}
+
+# fn main() -> Result<(), SigilStitchError> {
+let lang = Rust::new();
+assert_eq!(first_usable(&lang, &["self", "self_"]), Some("self_"));
+assert_eq!(first_usable(&lang, &["self", "_"]), None);
+
+let name = first_usable(&lang, &["box", "box_"]).unwrap();
+let field = FieldSpec::new(name, TypeName::primitive("u8"))?;
+let access = sigil_quote!(Rust { item.$N(name) })?;
+
+let declaration = field.emit(&lang, DeclarationContext::Member)?;
+assert_eq!(declaration.render_standalone(&lang, 80)?.trim(), "r#box: u8,");
+assert_eq!(access.render_standalone(&lang, 80)?.trim(), "item.r#box");
+# Ok(())
+# }
+```
+
+The caller supplies alternatives such as `self_` and resolves collisions with
+other fields. Reuse the chosen name for struct fields, enum record fields, and
+references. Keep the original JSON key separately if it differs from that name.
+
 ## Enum with variants
 
 ```rust
