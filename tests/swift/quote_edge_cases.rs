@@ -89,3 +89,40 @@ fn test_name_keyword_escape_in_macro() {
     let output = render(&block);
     assert!(output.contains("let `class` = 1"), "got: {output}");
 }
+
+#[test]
+fn metatype_suffixes_are_escaped_on_properties_not_labels() -> Result<(), SigilStitchError> {
+    let int = TypeName::primitive("Int");
+    let row = TypeSpec::builder("Row", TypeKind::Struct)
+        .add_field(FieldSpec::of("Type", int.clone()))
+        .add_property(
+            PropertySpec::builder("Protocol", int.clone())
+                .is_static()
+                .getter(CodeBlock::of("return 2", ())?)
+                .build()?,
+        )
+        .build()?;
+    let labels = ["Type", "Protocol", "protocol"].map(|name| FieldSpec::of(name, int.clone()));
+    let outcome = ClosedSumSpec::builder("Outcome")
+        .add_case(ClosedSumCaseSpec::record("ok", labels.into())?)
+        .build()?;
+    let read = sigil_quote!(Swift {
+        func total(_ row: Row) -> Int {
+            return row.$N("Type") + Row.self.$N("Protocol")
+        }
+    })?;
+    let output = FileSpec::builder_with("Row.swift", Swift::new())
+        .add_type(row)
+        .add_closed_sum(outcome)
+        .add_code(read)
+        .build()?
+        .render(80)?;
+    assert!(output.contains("var `Type`: Int"), "{output}");
+    assert!(output.contains("static var `Protocol`: Int"), "{output}");
+    assert!(
+        output.contains("case ok(Type: Int, Protocol: Int, `protocol`: Int)"),
+        "{output}"
+    );
+    assert!(output.contains("row.Type + Row.self.Protocol"), "{output}");
+    Ok(())
+}
