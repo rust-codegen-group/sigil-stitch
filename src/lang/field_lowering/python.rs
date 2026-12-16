@@ -64,6 +64,15 @@ pub(crate) fn collect_validation_errors(
         errors,
     );
     for field in fields.fields() {
+        // Python permits reads of __debug__ but forbids binding its normalized name.
+        if field.name().nfkc().eq("__debug__".chars()) {
+            errors.push(SigilStitchError::InvalidField {
+                language: lang.file_extension().to_string(),
+                field_name: field.name().to_string(),
+                context: fields.context(),
+                reason: "Python forbids assignment to __debug__".to_string(),
+            });
+        }
         let private = field.name().starts_with('_');
         let visibility_is_valid = match field.modifiers().visibility {
             Visibility::Inherited => true,
