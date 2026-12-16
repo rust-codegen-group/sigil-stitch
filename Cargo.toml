@@ -55,6 +55,10 @@ test = true
 name = "source_acceptance"
 test = true
 
+[[example]]
+name = "typescript_codegen"
+test = true
+
 [[bench]]
 name = "type_name_lowering"
 harness = false

@@ -160,6 +160,10 @@ let block = sigil_quote!(TypeScript {
 # }
 ```
 
+`$N` escapes keywords even after a dot. For a JavaScript or TypeScript
+property key use `row[$S(key)]` so `class` does not turn into `class_`.
+See [Reading a property by key](format_specifiers.md#reading-a-property-by-key).
+
 ### String Literals (`$S`)
 
 ```rust
@@ -983,17 +987,17 @@ does not produce target-language loop syntax.
 # extern crate sigil_stitch;
 # use sigil_stitch::prelude::*;
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
-let fields = vec!["name", "age", "email"];
+let fields = ["name", "class", "class_"];
 
 sigil_quote!(TypeScript {
     $for(f in &fields) {
-        this.$N(*f) = null;
+        this[$S(*f)] = null;
     }
 })?;
 // Output:
-// this.name = null;
-// this.age = null;
-// this.email = null;
+// this['name'] = null;
+// this['class'] = null;
+// this['class_'] = null;
 # Ok(())
 # }
 ```

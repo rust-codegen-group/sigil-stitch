@@ -18,6 +18,16 @@ fn main() {
     println!("{macro_output}");
 }
 
+// These public keys are distinct even though `class` would be escaped as a binding.
+fn json_fields() -> [FieldSpec; 2] {
+    [("class", 1), ("class_", 2)].map(|(key, value)| {
+        FieldSpec::builder(key, TypeName::primitive("number"))
+            .initializer(CodeBlock::of("%L", value.to_string()).unwrap())
+            .build()
+            .unwrap()
+    })
+}
+
 fn builder_approach() -> String {
     let user_type = TypeName::importable_type("./models", "User");
     let comment_reason = "Initialize service state";
@@ -94,7 +104,7 @@ fn builder_approach() -> String {
         .unwrap();
 
     // --- Class with service methods ---
-    let tb = TypeSpec::builder("UserService", TypeKind::Class)
+    let mut tb = TypeSpec::builder("UserService", TypeKind::Class)
         .visibility(Visibility::Public)
         .doc("Service for managing users.")
         .add_field(
@@ -186,14 +196,18 @@ fn builder_approach() -> String {
         .build()
         .unwrap();
 
-    // --- toJson(): $C_each inside object literal (builder API) ---
-    let fields = ["id", "name", "email"];
+    // Use the same string key for the output property and the field lookup.
     let mut to_json_body = CodeBlock::builder();
     to_json_body.add("return {", ());
     to_json_body.add_line();
-    for f in &fields {
-        to_json_body.add(&format!("{f}: this.{f},"), ());
+    for field in json_fields() {
+        let key = field.name();
+        to_json_body.add(
+            "[%S]: this[%S],",
+            (StringLitArg(key.into()), StringLitArg(key.into())),
+        );
         to_json_body.add_line();
+        tb = tb.add_field(field);
     }
     to_json_body.add("};", ());
 
@@ -339,12 +353,12 @@ fn macro_approach() -> String {
         .unwrap();
 
     // --- toJson(): $for inside object literal (sigil_quote! macro) ---
-    let fields = ["id", "name", "email"];
+    let fields = json_fields();
 
     let to_json_body = sigil_quote!(TypeScript {
         return {
-            $for(f in &fields) {
-                $N(*f): this.$N(*f),
+            $for(field in &fields) {
+                [$S(field.name())]: this[$S(field.name())],
             }
         };
     })
@@ -366,7 +380,7 @@ fn macro_approach() -> String {
         .build()
         .unwrap();
 
-    let tb = TypeSpec::builder("UserService", TypeKind::Class)
+    let mut tb = TypeSpec::builder("UserService", TypeKind::Class)
         .visibility(Visibility::Public)
         .doc("Service for managing users.")
         .add_field(
@@ -409,6 +423,9 @@ fn macro_approach() -> String {
         .add_method(get_user)
         .add_method(log_fn)
         .add_method(to_json);
+    for field in fields {
+        tb = tb.add_field(field);
+    }
 
     FileSpec::builder("UserService.ts")
         .add_import(ImportSpec::side_effect("reflect-metadata"))
@@ -420,4 +437,15 @@ fn macro_approach() -> String {
         .unwrap()
         .render(80)
         .unwrap()
+}
+
+#[test]
+fn to_json_keeps_keyword_and_suffixed_fields_distinct() {
+    for output in [macro_approach(), builder_approach()] {
+        let compact: String = output.split_whitespace().collect();
+        assert!(compact.contains("['class']:this['class'],"), "{output}");
+        assert!(compact.contains("['class_']:this['class_'],"), "{output}");
+        assert!(compact.contains("class:number=1;"), "{output}");
+        assert!(compact.contains("class_:number=2;"), "{output}");
+    }
 }

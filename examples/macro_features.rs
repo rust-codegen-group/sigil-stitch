@@ -48,12 +48,12 @@ fn name_identifier() {
     println!("--- $N: Name Identifier ---\n");
 
     // Reserved word escaping: "type" → "type_" in TypeScript
-    let field_name = "type";
+    let binding = "type";
     let block = sigil_quote!(TypeScript {
-        const $N(field_name) = getValue();
+        const $N(binding) = getValue();
     })
     .unwrap();
-    println!("Keyword escaping ({field_name}):");
+    println!("Keyword escaping ({binding}):");
     println!("{}", render_ts(&block));
 
     // Dynamic name construction: build getter names from field names
@@ -69,13 +69,13 @@ fn name_identifier() {
     println!("Dynamic name ({getter}):");
     println!("{}", render_ts(&block));
 
-    // Member access: this.$N(name) for dynamic property access
-    let prop = "email";
+    // A property key is data, not a binding: `type` and `type_` are distinct.
+    let key = "type";
     let block = sigil_quote!(TypeScript {
-        this.$N(prop) = value;
+        this[$S(key)] = $N(binding);
     })
     .unwrap();
-    println!("Member access (this.{prop}):");
+    println!("Property key ({key}) and escaped binding:");
     println!("{}", render_ts(&block));
 }
 

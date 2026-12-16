@@ -101,6 +101,36 @@ Rust field, use [`Rust::classify_field_name`](cookbook_rust.md#choose-a-field-na
 first to distinguish names that can be escaped (`box`) from names that must be
 changed (`self`).
 
+### Reading a property by key
+
+`%N` and `$N` are for identifiers, not arbitrary property keys. In JavaScript
+and TypeScript, `row.$N(key)` with `key = "class"` reads `row.class_`. If the
+object has both `class` and `class_`, that can return a valid but wrong value.
+Use a string literal in brackets for a public string key:
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::{javascript::JavaScript, typescript::TypeScript};
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let key = "class";
+let read = CodeBlock::of("row[%S]", StringLitArg(key.into()))?;
+let copy = sigil_quote!(TypeScript {
+    row[$S(key)] = source[$S(key)];
+})?;
+assert_eq!(read.render_standalone(&JavaScript::new(), 80)?, "row['class']");
+assert_eq!(copy.render_standalone(&TypeScript::new(), 80)?.trim(),
+           "row['class'] = source['class'];");
+# Ok(())
+# }
+```
+
+Pass the actual key, not the source spelling of a declaration. For a field
+declared as `'user-id'`, pass `"user-id"` without the single quotes. For a
+numeric key such as `42`, use its string key `"42"`. This is not a way to
+access a private `#id`: `row['#id']` looks up a different, public property.
+For PHP, see [Reading properties by name](cookbook_php.md#reading-properties-by-name).
+
 ## `%S` -- String Literal
 
 Emits a language-aware quoted string. The
