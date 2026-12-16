@@ -176,7 +176,9 @@ impl RendererLang for Kotlin {
     }
 
     fn escape_reserved(&self, name: &str) -> String {
-        if self.reserved_words().contains(&name) {
+        // A single `_` can discard a value, but longer runs require backticks.
+        let repeated_underscores = name.len() > 1 && name.bytes().all(|b| b == b'_');
+        if repeated_underscores || self.reserved_words().contains(&name) {
             format!("`{name}`")
         } else {
             name.to_string()
@@ -903,6 +905,10 @@ mod tests {
         assert_eq!(kt.escape_reserved("val"), "`val`");
         assert_eq!(kt.escape_reserved("name"), "name");
         assert_eq!(kt.escape_reserved("override"), "`override`");
+        assert_eq!(kt.escape_reserved("________"), "`________`");
+        assert_eq!(kt.escape_reserved("_"), "_");
+        assert_eq!(kt.escape_reserved("__x"), "__x");
+        assert_eq!(kt.escape_reserved("_1"), "_1");
     }
 
     #[test]
