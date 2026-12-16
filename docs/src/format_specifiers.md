@@ -96,6 +96,11 @@ let output = file.render(80).unwrap();
 # }
 ```
 
+`%N` and `$N` escape keywords without checking where the name appears. For a
+Rust field, use [`Rust::classify_field_name`](cookbook_rust.md#choose-a-field-name-before-building-a-declaration)
+first to distinguish names that can be escaped (`box`) from names that must be
+changed (`self`).
+
 ## `%S` -- String Literal
 
 Emits a language-aware quoted string. The

@@ -44,6 +44,14 @@ fn is_valid_identifier(name: &str) -> bool {
         && chars.all(unicode_ident::is_xid_continue)
 }
 
+fn is_forbidden_field_name(name: &str) -> bool {
+    matches!(name, "_" | "self" | "Self" | "super" | "crate")
+}
+
+pub(in crate::lang) fn is_usable_field_name(name: &str) -> bool {
+    is_valid_identifier(name) && !is_forbidden_field_name(name)
+}
+
 pub(crate) fn validate(
     lang: &Rust,
     fields: FieldSequenceIntent<'_>,
@@ -64,7 +72,7 @@ pub(crate) fn collect_validation_errors(
         errors,
     );
     for field in fields.fields() {
-        if matches!(field.name(), "_" | "self" | "Self" | "super" | "crate") {
+        if is_forbidden_field_name(field.name()) {
             errors.push(SigilStitchError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
