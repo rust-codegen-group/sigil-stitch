@@ -209,6 +209,34 @@ fn escaped_and_normalized_field_name_collisions_are_rejected() {
 }
 
 #[test]
+fn python_rejects_fields_that_normalize_to_debug_but_allows_reads() {
+    use sigil_stitch::code_block::NameArg;
+
+    let python = sigil_stitch::lang::python::Python::new();
+    for name in ["__debug__", "__ｄebug__", "__debug_＿"] {
+        let ty = TypeSpec::builder("Flags", TypeKind::Class)
+            .add_field(field(name, TypeName::primitive("bool")))
+            .build()
+            .unwrap();
+        assert!(
+            matches!(ty.validate(&python), Err(SigilStitchError::InvalidField {
+                field_name, reason, ..
+            }) if field_name == name && reason.contains("__debug__")),
+            "{name}"
+        );
+
+        let read = CodeBlock::of("%N", NameArg(name.into())).unwrap();
+        assert_eq!(read.render_standalone(&python, 80).unwrap(), name);
+    }
+
+    let legal = field("__debug___", TypeName::primitive("bool"));
+    assert_eq!(
+        render_field(&python, &legal).unwrap().trim(),
+        "__debug___: bool"
+    );
+}
+
+#[test]
 fn python_normalizes_after_keyword_escaping() {
     let ty = TypeSpec::builder("Names", TypeKind::Class)
         .add_field(field("class", TypeName::primitive("str")))
