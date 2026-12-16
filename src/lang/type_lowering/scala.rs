@@ -5,7 +5,7 @@
 use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
 use crate::error::SigilStitchError;
 use crate::lang::function_lowering::inline_default_value;
-use crate::lang::scala::Scala;
+use crate::lang::scala::{Scala, emit_name_and_type};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::parameter_spec::ParameterSpec;
@@ -327,12 +327,10 @@ fn primary_constructor(
         } else if parameter.is_property() {
             block.add("val ", ());
         }
-        block.add(
-            "%L: %T",
-            (
-                lang.escape_reserved(parameter.name()),
-                parameter.param_type().clone(),
-            ),
+        emit_name_and_type(
+            &mut block,
+            lang.escape_reserved(parameter.name()),
+            parameter.param_type(),
         );
         if let Some(default) = parameter.default_value() {
             block.add(" = %L", inline_default_value(default));

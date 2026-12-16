@@ -6,7 +6,7 @@ use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::SigilStitchError;
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::scala::is_valid_identifier;
-use crate::lang::scala::Scala;
+use crate::lang::scala::{Scala, emit_name_and_type};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
@@ -81,10 +81,12 @@ pub(crate) fn lower(
         let mut block = CodeBlock::builder();
         emit_preamble(&mut block, lang, property)?;
         emit_prefix(&mut block, lang, property);
-        block.add("def %L", lang.escape_field_name(property.name()));
-        if !property.property_type().is_empty() {
-            block.add(": %T", property.property_type().clone());
-        }
+        block.add("def ", ());
+        emit_name_and_type(
+            &mut block,
+            lang.escape_field_name(property.name()),
+            property.property_type(),
+        );
         block.add(" =", ());
         emit_body(&mut block, body);
         blocks.push(block.build()?);
@@ -95,14 +97,13 @@ pub(crate) fn lower(
             emit_preamble(&mut block, lang, property)?;
         }
         emit_prefix(&mut block, lang, property);
-        block.add(
-            "def %L_=(%L: %T): Unit =",
-            (
-                lang.escape_field_name(property.name()),
-                lang.escape_reserved(setter.param_name()),
-                property.property_type().clone(),
-            ),
+        block.add("def %L_=(", lang.escape_field_name(property.name()));
+        emit_name_and_type(
+            &mut block,
+            lang.escape_reserved(setter.param_name()),
+            property.property_type(),
         );
+        block.add("): Unit =", ());
         emit_body(&mut block, setter.body());
         blocks.push(block.build()?);
     }

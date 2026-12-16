@@ -1,10 +1,12 @@
 use sigil_stitch::code_block::CodeBlock;
+use sigil_stitch::error::SigilStitchError;
 use sigil_stitch::lang::scala::Scala;
 use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::TypeKind;
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
+use sigil_stitch::spec::property_spec::PropertySpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
 #[allow(
     deprecated,
@@ -38,6 +40,46 @@ fn test_case_class() {
     let output = file.render(80).unwrap();
 
     golden::assert_golden("scala/case_class.scala", &output);
+}
+
+#[test]
+fn trailing_underscores_in_parameters_and_accessors() -> Result<(), SigilStitchError> {
+    let int = TypeName::primitive("Int");
+    let counter = TypeSpec::builder("Counter", TypeKind::Class)
+        .add_primary_constructor_param(
+            ParameterSpec::builder("count_", int.clone())
+                .is_mutable_property()
+                .build()?,
+        )
+        .add_property(
+            PropertySpec::builder("current_", int.clone())
+                .getter(CodeBlock::of("count_", ())?)
+                .setter("value_", CodeBlock::of("count_ = value_", ())?)
+                .build()?,
+        )
+        .add_method(
+            FunSpec::builder("plus")
+                .add_param(ParameterSpec::new("delta_", int.clone())?)
+                .returns(vec![int])
+                .body(CodeBlock::of("count_ + delta_", ())?)
+                .build()?,
+        )
+        .build()?;
+    let output = FileSpec::builder_with("Counter.scala", Scala::new())
+        .add_type(counter)
+        .build()?
+        .render(80)?;
+    assert!(
+        output.contains("class Counter(var count_ : Int)"),
+        "{output}"
+    );
+    assert!(output.contains("def current_ : Int ="), "{output}");
+    assert!(
+        output.contains("def current__=(value_ : Int): Unit"),
+        "{output}"
+    );
+    assert!(output.contains("def plus(delta_ : Int): Int"), "{output}");
+    Ok(())
 }
 
 #[test]

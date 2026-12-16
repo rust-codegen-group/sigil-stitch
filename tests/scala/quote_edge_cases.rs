@@ -84,3 +84,41 @@ fn test_name_keyword_escape_in_macro() {
     let output = render(&block);
     assert!(output.contains("val `class` = 1"), "got: {output}");
 }
+
+#[test]
+fn trailing_underscores_separate_fields_from_type_annotations() -> Result<(), SigilStitchError> {
+    let int = TypeName::primitive("Int");
+    let row = TypeSpec::builder("Row", TypeKind::Class)
+        .add_field(
+            FieldSpec::builder("type_", int.clone())
+                .initializer(CodeBlock::of("1", ())?)
+                .build()?,
+        )
+        .add_field(
+            FieldSpec::builder("inferred_", TypeName::primitive(""))
+                .initializer(CodeBlock::of("2", ())?)
+                .build()?,
+        )
+        .build()?;
+    let fields = ["__", "type", "a_b"].map(|name| FieldSpec::of(name, int.clone()));
+    let outcome = ClosedSumSpec::builder("Outcome")
+        .add_case(ClosedSumCaseSpec::record("Ok", fields.into())?)
+        .build()?;
+    let read = sigil_quote!(Scala {
+        def total(row: Row, result: Outcome.Ok): Int = row.$N("type_") + result.$N("__")
+    })?;
+    let output = FileSpec::builder_with("Row.scala", Scala::new())
+        .add_type(row)
+        .add_closed_sum(outcome)
+        .add_code(read)
+        .build()?
+        .render(80)?;
+    assert!(output.contains("var type_ : Int = 1"), "{output}");
+    assert!(output.contains("var inferred_ = 2"), "{output}");
+    assert!(
+        output.contains("case Ok(__ : Int, `type`: Int, a_b: Int)"),
+        "{output}"
+    );
+    assert!(output.contains("row.type_ + result.__"), "{output}");
+    Ok(())
+}
