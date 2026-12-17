@@ -407,7 +407,7 @@ impl CodeLang for CSharp {
     }
 
     fn validate_type(&self, type_: crate::lang::TypeIntent<'_>) -> Result<(), SigilStitchError> {
-        crate::lang::type_members_validation::validation_result(|errors| {
+        crate::lang::validation::first_error(|errors| {
             self.collect_type_validation_errors(type_, errors)
         })
     }
@@ -462,7 +462,7 @@ impl CodeLang for CSharp {
         &self,
         members: crate::lang::TypeMembersIntent<'_>,
     ) -> Result<(), SigilStitchError> {
-        crate::lang::type_members_validation::validation_result(|errors| {
+        crate::lang::validation::first_error(|errors| {
             self.collect_type_members_validation_errors(members, errors)
         })
     }

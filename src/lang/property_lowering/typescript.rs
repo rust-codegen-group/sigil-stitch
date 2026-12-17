@@ -32,7 +32,7 @@ pub(crate) fn validate(
     lang: &TypeScript,
     property: PropertyIntent<'_>,
 ) -> Result<(), SigilStitchError> {
-    super::validation_result(|errors| collect_validation_errors(lang, property, errors))
+    crate::lang::validation::first_error(|errors| collect_validation_errors(lang, property, errors))
 }
 
 pub(crate) fn collect_validation_errors(

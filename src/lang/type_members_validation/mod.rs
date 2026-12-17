@@ -8,17 +8,6 @@ pub(crate) mod swift;
 
 use crate::error::SigilStitchError;
 
-pub(crate) fn validation_result(
-    collect: impl FnOnce(&mut Vec<SigilStitchError>),
-) -> Result<(), SigilStitchError> {
-    let mut errors = Vec::new();
-    collect(&mut errors);
-    match errors.into_iter().next() {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
-}
-
 /// Use the target's field and parameter names; the latter are only available
 /// on the complete type, not the stand-alone field sequence.
 pub(crate) fn collect_field_parameter_collisions(

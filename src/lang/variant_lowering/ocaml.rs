@@ -11,12 +11,7 @@ use crate::spec::field_spec::{FieldSequenceIntent, FieldSpec};
 use super::{collect_legacy_value_errors, emit_doc};
 
 pub(crate) fn validate(lang: &OCaml, variants: VariantIntent<'_>) -> Result<(), SigilStitchError> {
-    let mut errors = Vec::new();
-    collect_validation_errors(lang, variants, &mut errors);
-    if let Some(error) = errors.into_iter().next() {
-        return Err(error);
-    }
-    Ok(())
+    crate::lang::validation::first_error(|errors| collect_validation_errors(lang, variants, errors))
 }
 
 pub(crate) fn collect_validation_errors(
