@@ -123,7 +123,9 @@ impl MacroSpacingPolicy {
         };
         Some(match context.role {
             PythonGroupRole::Statement => Context::Statement,
-            PythonGroupRole::CallArguments if context.layout => Context::CallArguments,
+            PythonGroupRole::CallArguments | PythonGroupRole::Decorator if context.layout => {
+                Context::CallArguments
+            }
             PythonGroupRole::Comprehension if context.layout => Context::Comprehension,
             PythonGroupRole::Parenthesized | PythonGroupRole::ControlHeader if context.layout => {
                 Context::Parenthesized
@@ -301,7 +303,7 @@ impl MacroSpacingPolicy {
         if is_ident(ident, "for") {
             comprehension_for_start(tokens, pos) == pos
         } else {
-            is_ident(ident, "if")
+            (is_ident(ident, "if") && python_contains_comprehension_for(&tokens[..pos]))
                 || (is_ident(ident, "async")
                     && tokens
                         .get(pos + 1)
@@ -407,7 +409,9 @@ impl PythonGroupRole {
 impl PythonContext {
     fn is_assign_adjacent(self, tokens: &[TokenTree], pos: usize) -> bool {
         match self.role {
-            PythonGroupRole::CallArguments => python_keyword_equals(tokens, pos),
+            PythonGroupRole::CallArguments | PythonGroupRole::Decorator => {
+                python_keyword_equals(tokens, pos)
+            }
             PythonGroupRole::FunctionParameters | PythonGroupRole::LambdaParameters => {
                 python_default_equals(tokens, pos)
             }

@@ -1,7 +1,7 @@
 use proc_macro2::TokenStream;
 
 /// Language identity for macro-level tokenizer decisions.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MacroLang {
     Unaware,
     Bash,
@@ -11,11 +11,16 @@ pub(crate) enum MacroLang {
     Dart,
     Go,
     Haskell,
+    Java,
+    JavaScript,
     Kotlin,
+    Lua,
     OCaml,
     Php,
     Python,
     Ruby,
+    Rust,
+    Scala,
     Swift,
     TypeScript,
     Zsh,
@@ -35,11 +40,16 @@ impl MacroLang {
             "Dart" => Self::Dart,
             "Go" => Self::Go,
             "Haskell" => Self::Haskell,
+            "Java" => Self::Java,
+            "JavaScript" => Self::JavaScript,
             "Kotlin" => Self::Kotlin,
+            "Lua" => Self::Lua,
             "OCaml" => Self::OCaml,
             "Php" => Self::Php,
             "Python" => Self::Python,
             "Ruby" => Self::Ruby,
+            "Rust" => Self::Rust,
+            "Scala" => Self::Scala,
             "Swift" => Self::Swift,
             "TypeScript" => Self::TypeScript,
             "Zsh" => Self::Zsh,
@@ -71,6 +81,9 @@ impl MacroLang {
                 | Self::Php
                 | Self::Go
                 | Self::Haskell
+                | Self::JavaScript
+                | Self::Lua
+                | Self::Scala
         )
     }
 
@@ -86,10 +99,10 @@ impl MacroLang {
         matches!(self, Self::Cpp)
     }
 
-    pub(crate) fn has_postfix_question_type(self) -> bool {
+    pub(crate) fn has_postfix_question(self) -> bool {
         matches!(
             self,
-            Self::CSharp | Self::Dart | Self::Kotlin | Self::Swift | Self::TypeScript
+            Self::CSharp | Self::Dart | Self::Kotlin | Self::Rust | Self::Swift | Self::TypeScript
         )
     }
 }

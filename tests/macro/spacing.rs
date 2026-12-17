@@ -791,3 +791,73 @@ fn test_hyphenated_flag_intact() {
         "hyphenated flag should stay intact, got: {output}"
     );
 }
+
+#[test]
+fn test_postfix_decrement_before_operators_keeps_spaces() {
+    let block = sigil_quote!(JavaScript {
+        while (a-- > 0) {
+            const x = a-- - 1;
+        }
+    })
+    .unwrap();
+
+    let output = render_js(&block);
+    assert!(output.contains("a-- > 0"), "got: {output}");
+    assert!(output.contains("a-- - 1"), "got: {output}");
+}
+
+#[test]
+fn test_javascript_lua_scala_comparisons_not_treated_as_generics() {
+    let js = sigil_quote!(JavaScript {
+        if (Foo < Bar) {
+            return;
+        }
+    })
+    .unwrap();
+    assert!(render_js(&js).contains("Foo < Bar"));
+
+    let lua = sigil_quote!(Lua {
+        if Foo < Bar then {
+            return 1
+        }
+    })
+    .unwrap();
+    let lua_out = FileSpec::builder_with("test.lua", Lua::new())
+        .add_code(lua)
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+    assert!(lua_out.contains("Foo < Bar"), "got: {lua_out}");
+
+    let scala = sigil_quote!(Scala {
+        if (Foo < Bar) {
+            return 1
+        }
+    })
+    .unwrap();
+    let scala_out = FileSpec::builder_with("test.scala", Scala::new())
+        .add_code(scala)
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+    assert!(scala_out.contains("Foo < Bar"), "got: {scala_out}");
+}
+
+#[test]
+fn test_nullable_parameter_and_generic_arrows_spacing() {
+    let ts = sigil_quote!(TypeScript {
+        type Fn = Record<string, (x: number) => boolean>;
+        function f(x: number?, y: string) {
+            return y;
+        }
+    })
+    .unwrap();
+    let ts_out = render_ts(&ts);
+    assert!(
+        ts_out.contains("Record<string, (x: number) => boolean>"),
+        "got: {ts_out}"
+    );
+    assert!(ts_out.contains("x: number?, y: string"), "got: {ts_out}");
+}

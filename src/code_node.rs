@@ -23,7 +23,7 @@ pub enum BlockIntent {
     Generic,
     /// An `if` block.
     If,
-    /// An `elif` / `elseif` / `else if` branch.
+    /// An `elif` / `elseif` / `elsif` / `else if` branch.
     ElseIf,
     /// A bare `else` branch.
     Else,
@@ -71,7 +71,7 @@ impl BlockIntent {
         let first = words.first().copied().unwrap_or_default();
         match first {
             "if" => Self::If,
-            "elif" | "elseif" => Self::ElseIf,
+            "elif" | "elseif" | "elsif" => Self::ElseIf,
             "else" => {
                 if words.get(1) == Some(&"if") {
                     Self::ElseIf
@@ -693,6 +693,7 @@ mod tests {
             ("if (matrix[0] > 0)", BlockIntent::If),
             ("elif x", BlockIntent::ElseIf),
             ("elseif x", BlockIntent::ElseIf),
+            ("elsif x", BlockIntent::ElseIf),
             ("else if x", BlockIntent::ElseIf),
             ("else", BlockIntent::Else),
             ("for i in x", BlockIntent::For),

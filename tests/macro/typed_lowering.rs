@@ -501,3 +501,128 @@ fn generated_names_do_not_capture_caller_bindings() {
         "generated identifiers captured a caller binding"
     );
 }
+
+fn block_on_ready<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::{Context, Poll, Waker};
+
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut future = std::pin::pin!(future);
+    match future.as_mut().poll(&mut cx) {
+        Poll::Ready(output) => output,
+        Poll::Pending => panic!("expected immediately ready future"),
+    }
+}
+
+fn python_delimited_return(early: bool) -> Result<String, &'static str> {
+    let block = sigil_quote!(Python {
+        result = call($L(if early { return Err("returned") } else { "kept" }))
+    })
+    .unwrap();
+    Ok(render_py(&block))
+}
+
+fn python_delimited_loop_question_mark(items: &[Option<&str>]) -> Option<String> {
+    let block = sigil_quote!(Python {
+        result = call($for(item in items; separator = ", ", trailing = items.first().copied().flatten().is_some()) {
+            $N((*item)?)
+        })
+    })
+    .ok()?;
+    Some(render_py(&block))
+}
+
+async fn python_delimited_await(items: &[&str]) -> String {
+    let first = async { "alpha" };
+    let block = sigil_quote!(Python {
+        direct = call($L(first.await), a if flag else $L(async { "beta" }.await))
+        looped = call($for(item in items; separator = ", ") {
+            $N(async { *item }.await)
+        })
+    })
+    .unwrap();
+    render_py(&block)
+}
+
+#[test]
+fn python_delimited_groups_preserve_caller_control_flow_and_await() {
+    assert_eq!(python_delimited_return(true), Err("returned"));
+    assert_eq!(
+        python_delimited_return(false).unwrap(),
+        "result = call(kept)\n"
+    );
+
+    assert_eq!(
+        python_delimited_loop_question_mark(&[Some("a"), Some("b")]).unwrap(),
+        "result = call(\n    a,\n    b,\n)\n"
+    );
+    assert_eq!(
+        python_delimited_loop_question_mark(&[Some("a"), None]),
+        None
+    );
+
+    let awaited = block_on_ready(python_delimited_await(&["x", "y"]));
+    assert_eq!(
+        awaited,
+        "direct = call(alpha, a if flag else beta)\nlooped = call(x, y)\n"
+    );
+
+    let mut seen = Vec::new();
+    for value in [1, 2, 3] {
+        let block = sigil_quote!(Python {
+            item = call($L(if value == 2 { continue } else { value.to_string() }))
+        })
+        .unwrap();
+        seen.push(render_py(&block));
+    }
+    assert_eq!(seen, ["item = call(1)\n", "item = call(3)\n"]);
+
+    let mut broken = Vec::new();
+    'outer: for value in [1, 2, 3] {
+        let block = sigil_quote!(Python {
+            items = call($for(x in [value]; separator = ", ") {
+                $L(if x == 2 { break 'outer } else { x.to_string() })
+            })
+        })
+        .unwrap();
+        broken.push(render_py(&block));
+    }
+    assert_eq!(broken, ["items = call(1)\n"]);
+}
+
+#[test]
+fn python_delimited_loop_short_circuits_on_item_builder_error() {
+    let visits = Cell::new(0);
+    let result = sigil_quote!(Python {
+        items = call($for(item in ["a", "b"]; separator = ", ") {
+            $L({ visits.set(visits.get() + 1); item }) $>
+        })
+    });
+    assert!(result.is_err());
+    assert_eq!(visits.get(), 1);
+}
+
+#[test]
+fn python_delimited_group_preserves_borrowed_temporaries() {
+    let block = sigil_quote!(Python {
+        infallible = call($L(String::from("alpha").as_str()))
+        mixed = call($L(String::from("beta").as_str()), inner($N(String::from("gamma").as_str())))
+    })
+    .unwrap();
+    assert_eq!(
+        render_py(&block),
+        "infallible = call(alpha)\nmixed = call(beta, inner(gamma))\n"
+    );
+}
+
+#[test]
+fn python_delimited_group_short_circuits_on_fallible_arg_error() {
+    let later_ran = Cell::new(false);
+    let result = sigil_quote!(Python {
+        items = call(
+            inner($L("a") $>),
+            $L({ later_ran.set(true); "b" })
+        )
+    });
+    assert!(result.is_err());
+    assert!(!later_ran.get());
+}

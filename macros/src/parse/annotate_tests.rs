@@ -457,3 +457,230 @@ fn ruby_inheritance_angle_preserved() {
         TokenAnnotation::InheritanceAngle
     );
 }
+
+#[test]
+fn macro_lang_parses_all_built_in_languages() {
+    for (name, expected) in [
+        ("Bash", MacroLang::Bash),
+        ("C", MacroLang::C),
+        ("Cpp", MacroLang::Cpp),
+        ("CSharp", MacroLang::CSharp),
+        ("Dart", MacroLang::Dart),
+        ("Go", MacroLang::Go),
+        ("Haskell", MacroLang::Haskell),
+        ("Java", MacroLang::Java),
+        (
+            "sigil_stitch::lang::javascript::JavaScript",
+            MacroLang::JavaScript,
+        ),
+        ("Kotlin", MacroLang::Kotlin),
+        ("Lua", MacroLang::Lua),
+        ("OCaml", MacroLang::OCaml),
+        ("Php", MacroLang::Php),
+        ("Python", MacroLang::Python),
+        ("Ruby", MacroLang::Ruby),
+        ("Rust", MacroLang::Rust),
+        ("Scala", MacroLang::Scala),
+        ("Swift", MacroLang::Swift),
+        ("TypeScript", MacroLang::TypeScript),
+        ("Zsh", MacroLang::Zsh),
+        ("CustomLang", MacroLang::Unaware),
+    ] {
+        let parsed = MacroLang::parse(name.parse().unwrap()).unwrap();
+        assert_eq!(parsed, expected, "for {name}");
+    }
+}
+
+#[test]
+fn generic_open_gated_for_javascript_lua_and_scala() {
+    for lang in [MacroLang::JavaScript, MacroLang::Lua, MacroLang::Scala] {
+        assert_eq!(
+            ann_at(&annotate_lang("Foo < Bar", lang), 1),
+            TokenAnnotation::Normal
+        );
+    }
+    for lang in [MacroLang::Java, MacroLang::Rust] {
+        assert_eq!(
+            ann_at(&annotate_lang("Vec<T>", lang), 1),
+            TokenAnnotation::GenericOpen
+        );
+    }
+}
+
+#[test]
+fn rust_postfix_question_and_binary_minus() {
+    let a = annotate_lang("value? - 1", MacroLang::Rust);
+    assert_eq!(ann_at(&a, 1), TokenAnnotation::PostfixQuestion);
+    assert_eq!(ann_at(&a, 2), TokenAnnotation::Normal);
+
+    let call = annotate_lang("foo()?", MacroLang::Rust);
+    assert_eq!(ann_at(&call, 2), TokenAnnotation::PostfixQuestion);
+
+    let tuple_field = annotate_lang("self.0? - 1", MacroLang::Rust);
+    assert_eq!(ann_at(&tuple_field, 3), TokenAnnotation::PostfixQuestion);
+    assert_eq!(ann_at(&tuple_field, 4), TokenAnnotation::Normal);
+
+    let block_expr = annotate_lang("{ fallible() }? - 1", MacroLang::Rust);
+    assert_eq!(ann_at(&block_expr, 1), TokenAnnotation::PostfixQuestion);
+    assert_eq!(ann_at(&block_expr, 2), TokenAnnotation::Normal);
+
+    let chained = annotate_lang("a?? - 1", MacroLang::Rust);
+    assert_eq!(ann_at(&chained, 1), TokenAnnotation::PostfixQuestion);
+    assert_eq!(ann_at(&chained, 2), TokenAnnotation::PostfixQuestion);
+    assert_eq!(ann_at(&chained, 3), TokenAnnotation::Normal);
+}
+
+#[test]
+fn postfix_decrement_preserves_following_operator_annotations() {
+    let cmp = annotate_lang("a-- > 0", MacroLang::JavaScript);
+    assert_eq!(ann_at(&cmp, 1), TokenAnnotation::PostfixIncDec);
+    assert_eq!(ann_at(&cmp, 2), TokenAnnotation::Normal);
+
+    let sub = annotate_lang("a-- - 1", MacroLang::JavaScript);
+    assert_eq!(ann_at(&sub, 1), TokenAnnotation::PostfixIncDec);
+    assert_eq!(ann_at(&sub, 2), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&sub, 3), TokenAnnotation::Normal);
+
+    let inc_sub = annotate_lang("a++ - 1", MacroLang::JavaScript);
+    assert_eq!(ann_at(&inc_sub, 1), TokenAnnotation::PostfixIncDec);
+    assert_eq!(ann_at(&inc_sub, 3), TokenAnnotation::Normal);
+}
+
+#[test]
+fn postfix_question_in_parameter_list_and_generic_not_ternary() {
+    let params = annotate_lang("x: Int?, y: String", MacroLang::Kotlin);
+    assert_eq!(ann_at(&params, 3), TokenAnnotation::PostfixQuestion);
+
+    let assigned = annotate_lang("val x: Int? = cond ? a : b", MacroLang::Kotlin);
+    assert_eq!(ann_at(&assigned, 4), TokenAnnotation::PostfixQuestion);
+
+    let path = annotate_lang("val x: Int? = Foo::bar", MacroLang::Kotlin);
+    assert_eq!(ann_at(&path, 4), TokenAnnotation::PostfixQuestion);
+
+    let generic = annotate_lang("List<Int>?", MacroLang::Kotlin);
+    assert_eq!(ann_at(&generic, 4), TokenAnnotation::PostfixQuestion);
+
+    let multiline = annotate_lang("Int?\nlabel: String", MacroLang::Kotlin);
+    assert_eq!(ann_at(&multiline, 1), TokenAnnotation::PostfixQuestion);
+
+    let where_clause = annotate_lang("func foo<T>() -> Int? where T: Equatable", MacroLang::Swift);
+    assert_eq!(ann_at(&where_clause, 9), TokenAnnotation::PostfixQuestion);
+
+    let generic_where = annotate_lang("fun <T> foo(): List<Int?> where T: Any", MacroLang::Kotlin);
+    assert_eq!(ann_at(&generic_where, 10), TokenAnnotation::PostfixQuestion);
+
+    let csharp_case = annotate_lang("case int? x: break;", MacroLang::CSharp);
+    assert_eq!(ann_at(&csharp_case, 2), TokenAnnotation::PostfixQuestion);
+
+    let csharp_case_after_semi = annotate_lang("break; case int? x: return;", MacroLang::CSharp);
+    assert_eq!(
+        ann_at(&csharp_case_after_semi, 4),
+        TokenAnnotation::PostfixQuestion
+    );
+
+    let csharp_case_next_line = annotate_lang("foo();\ncase int? x: return;", MacroLang::CSharp);
+    assert_eq!(
+        ann_at(&csharp_case_next_line, 5),
+        TokenAnnotation::PostfixQuestion
+    );
+
+    let swift_case = annotate_lang("case let x as? Int:", MacroLang::Swift);
+    assert_eq!(ann_at(&swift_case, 4), TokenAnnotation::PostfixQuestion);
+
+    let compact_nullish = annotate_lang("x??y", MacroLang::TypeScript);
+    assert_eq!(ann_at(&compact_nullish, 1), TokenAnnotation::Normal);
+
+    let compact_assign_after_nullable = annotate_lang("val x: Int?=a ? b : c", MacroLang::Kotlin);
+    assert_eq!(
+        ann_at(&compact_assign_after_nullable, 4),
+        TokenAnnotation::PostfixQuestion
+    );
+}
+
+#[test]
+fn compact_ternary_with_compound_operators_stays_normal() {
+    for src in [
+        "x?a==b:c",
+        "x?a!=b:c",
+        "x?a<=b:c",
+        "x?a<<1:b",
+        "x?a+=1:b",
+        "x?a-=1:b",
+        "x?a=1:b",
+        "x?a??=1:b",
+        "x?a?.b:c",
+        "x?a?:b:c",
+        "x?Foo::bar:Baz::qux",
+        "x?a?b:c:d",
+    ] {
+        let a = annotate_lang(src, MacroLang::TypeScript);
+        assert_eq!(ann_at(&a, 1), TokenAnnotation::Normal, "for {src}");
+    }
+
+    let generic_ternary = annotate_lang(
+        "type X = Box<T extends Foo?Bar<T>:Baz>",
+        MacroLang::TypeScript,
+    );
+    assert_eq!(ann_at(&generic_ternary, 8), TokenAnnotation::Normal);
+
+    let generic_ge_ternary = annotate_lang(
+        "type X = Box<T extends Foo?a >= b:c>",
+        MacroLang::TypeScript,
+    );
+    assert_eq!(ann_at(&generic_ge_ternary, 8), TokenAnnotation::Normal);
+
+    let generic_shift_ternary = annotate_lang(
+        "type X = Box<T extends Foo?a >> 1:c>",
+        MacroLang::TypeScript,
+    );
+    assert_eq!(ann_at(&generic_shift_ternary, 8), TokenAnnotation::Normal);
+
+    let arrow_ternary = annotate_lang(
+        "type X = Box<T extends Foo?(x: number) => T:never>",
+        MacroLang::TypeScript,
+    );
+    assert_eq!(ann_at(&arrow_ternary, 8), TokenAnnotation::Normal);
+}
+
+#[test]
+fn arrows_and_ge_do_not_pop_generic_stack() {
+    let rust_fn = annotate_lang("Box<fn() -> T>", MacroLang::Rust);
+    assert_eq!(ann_at(&rust_fn, 1), TokenAnnotation::GenericOpen);
+    assert_eq!(ann_at(&rust_fn, 5), TokenAnnotation::Normal); // `>` of `->`
+    assert_eq!(ann_at(&rust_fn, 7), TokenAnnotation::GenericClose);
+
+    let ts_arrow = annotate_lang("Record<string, () => boolean>", MacroLang::TypeScript);
+    assert_eq!(ann_at(&ts_arrow, 1), TokenAnnotation::GenericOpen);
+    assert_eq!(ann_at(&ts_arrow, 6), TokenAnnotation::Normal); // `>` of `=>`
+    assert_eq!(ann_at(&ts_arrow, 8), TokenAnnotation::GenericClose);
+
+    let cpp_ge = annotate_lang("EnableIf<N >= 0, int>", MacroLang::Cpp);
+    assert_eq!(ann_at(&cpp_ge, 1), TokenAnnotation::GenericOpen);
+    assert_eq!(ann_at(&cpp_ge, 3), TokenAnnotation::Normal); // `>` of `>=`
+    assert_eq!(ann_at(&cpp_ge, 8), TokenAnnotation::GenericClose);
+
+    let cpp_shift = annotate_lang("Foo<A >> 1>", MacroLang::Cpp);
+    assert_eq!(ann_at(&cpp_shift, 1), TokenAnnotation::GenericOpen);
+    assert_eq!(ann_at(&cpp_shift, 3), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&cpp_shift, 4), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&cpp_shift, 6), TokenAnnotation::GenericClose);
+
+    let cpp_shift_assign = annotate_lang("Foo<A >>= 1>", MacroLang::Cpp);
+    assert_eq!(ann_at(&cpp_shift_assign, 1), TokenAnnotation::GenericOpen);
+    assert_eq!(ann_at(&cpp_shift_assign, 3), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&cpp_shift_assign, 4), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&cpp_shift_assign, 7), TokenAnnotation::GenericClose);
+
+    let compact_assign = annotate_lang("type Foo<T>=Bar<T>", MacroLang::TypeScript);
+    assert_eq!(ann_at(&compact_assign, 2), TokenAnnotation::GenericOpen);
+    assert_eq!(ann_at(&compact_assign, 4), TokenAnnotation::GenericClose);
+
+    let cpp_generic_ptr = annotate_lang("std::vector<int>* p", MacroLang::Cpp);
+    assert_eq!(ann_at(&cpp_generic_ptr, 7), TokenAnnotation::PostfixStar);
+
+    let cpp_generic_ref = annotate_lang("std::vector<int>& r", MacroLang::Cpp);
+    assert_eq!(
+        ann_at(&cpp_generic_ref, 7),
+        TokenAnnotation::PostfixAmpersand
+    );
+}
