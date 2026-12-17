@@ -1246,3 +1246,329 @@ fn cast_unary_bang_shell_words_swift_try_neg_and_non_ternary_question_boundaries
     assert_eq!(fmt_lang("a ? (x) : b", MacroLang::Ruby), "a ? (x) : b");
     assert_eq!(fmt_lang("a ? b : c", MacroLang::Ruby), "a ? b : c");
 }
+
+#[test]
+fn specifier_group_spacing_preserves_explicit_spaces() {
+    // Span-adjacent groups after interpolations stay tight.
+    assert_eq!(fmt_lang("$T(http_server){}", MacroLang::Go), "%T{}");
+    assert_eq!(fmt_lang("$T(err)(msg)", MacroLang::TypeScript), "%T(msg)");
+    assert_eq!(fmt_lang("$N(name)()", MacroLang::Rust), "%N()");
+    assert_eq!(fmt_lang("$T(arr)[0]", MacroLang::TypeScript), "%T[0]");
+    assert_eq!(
+        fmt_lang("$for(x in xs) { $N(x) }()", MacroLang::Rust),
+        "%L()"
+    );
+    assert_eq!(fmt_lang("$if(cond) { $N(x) }()", MacroLang::Rust), "%L()");
+
+    // Explicit space between an interpolation and a group is preserved.
+    assert_eq!(
+        fmt_lang("if $L(\"test\") [ -f foo ]", MacroLang::Bash),
+        "if %L [ -f foo ]"
+    );
+    assert_eq!(
+        fmt_lang("if $L(\"test\") [ -f foo ]", MacroLang::Zsh),
+        "if %L [ -f foo ]"
+    );
+    assert_eq!(
+        fmt_lang("let u = $T(user) { id: 1 };", MacroLang::Rust),
+        "let u = %T {id: 1};"
+    );
+    assert_eq!(
+        fmt_lang("let y = $N(f) (a + b)", MacroLang::Haskell),
+        "let y = %N (a + b)"
+    );
+    assert_eq!(
+        fmt_lang("let y = $N(f) (a + b)", MacroLang::OCaml),
+        "let y = %N (a + b)"
+    );
+    assert_eq!(
+        fmt_lang(
+            "class User extends BaseModel with $T_join(\", \", &mixins) {}",
+            MacroLang::Dart
+        ),
+        "class User extends BaseModel with %L {}"
+    );
+    assert_eq!(
+        fmt_lang("$for(x in xs) { $N(x) } {}", MacroLang::Rust),
+        "%L {}"
+    );
+    assert_eq!(fmt_lang("$if(cond) { $N(x) } ()", MacroLang::Rust), "%L ()");
+    assert_eq!(
+        fmt_lang("$T(user)$+ { id: 1 }", MacroLang::Rust),
+        "%T {id: 1}"
+    );
+    // Python layout groups also honor adjacency vs explicit space after interpolations.
+    assert_eq!(fmt_lang("$T(callable)(a, b)", MacroLang::Python), "%T(%L");
+    assert_eq!(fmt_lang("$T(callable) (a, b)", MacroLang::Python), "%T (%L");
+    assert_eq!(fmt_lang("$N(f)(a, b)", MacroLang::Python), "%N(%L");
+    assert_eq!(fmt_lang("$N(f) (a, b)", MacroLang::Python), "%N (%L");
+    // `$>(x)` keeps tight CallOpen after span-adjacent `>`, while `$> (x)` preserves the space.
+    assert_eq!(fmt_lang("$>(x)", MacroLang::Rust), "%>(x)");
+    assert_eq!(fmt_lang("$> (x)", MacroLang::Rust), "%> (x)");
+}
+
+#[test]
+fn name_and_type_interpolation_generics_formatting() {
+    assert_eq!(
+        fmt_lang("function $N(name)<T>(x: T)", MacroLang::TypeScript),
+        "function %N<T>(x: T)"
+    );
+    assert_eq!(
+        fmt_lang("class $N(name)<$T(t)>", MacroLang::TypeScript),
+        "class %N<%T>"
+    );
+    assert_eq!(
+        fmt_lang("fn $N(name)<T>(x: T)", MacroLang::Rust),
+        "fn %N<T>(x: T)"
+    );
+    assert_eq!(fmt_lang("$T(vec)<$T(elem)>", MacroLang::Rust), "%T<%T>");
+    assert_eq!(
+        fmt_lang("$N(a)<$T(b)<C>>", MacroLang::TypeScript),
+        "%N<%T<C>>"
+    );
+    assert_eq!(fmt_lang("$L(a)<b", MacroLang::TypeScript), "%L < b");
+    assert_eq!(fmt_lang("$N(a) < $N(b)", MacroLang::TypeScript), "%N < %N");
+    assert_eq!(fmt_lang("$N(a)<=b", MacroLang::TypeScript), "%N <= b");
+    assert_eq!(
+        fmt_lang("$N(a) <= $N(b)", MacroLang::TypeScript),
+        "%N <= %N"
+    );
+    assert_eq!(fmt_lang("$N(a)<<1", MacroLang::TypeScript), "%N << 1");
+    assert_eq!(fmt_lang("$T(a) <= $T(b)", MacroLang::Rust), "%T <= %T");
+    assert_eq!(fmt_lang("$T(a)<<1", MacroLang::Rust), "%T << 1");
+}
+
+#[test]
+fn type_pointer_reference_and_compound_assign_formatting() {
+    for lang in [MacroLang::C, MacroLang::Cpp, MacroLang::CSharp] {
+        assert_eq!(fmt_lang("$T(ty)* ptr;", lang), "%T* ptr;");
+        assert_eq!(fmt_lang("$T(ty)** pp;", lang), "%T** pp;");
+        assert_eq!(fmt_lang("$$T(x)*2;", lang), "$T(x) * 2;");
+        assert_eq!(fmt_lang("a*=2;", lang), "a *= 2;");
+        assert_eq!(fmt_lang("arr[0]*=2;", lang), "arr[0] *= 2;");
+    }
+
+    assert_eq!(fmt_lang("const $T(ty)& r;", MacroLang::Cpp), "const %T& r;");
+    assert_eq!(
+        fmt_lang("const $T(ty)&& r;", MacroLang::Cpp),
+        "const %T&& r;"
+    );
+    assert_eq!(fmt_lang("a&=mask;", MacroLang::Cpp), "a &= mask;");
+    assert_eq!(fmt_lang("arr[0]&=mask;", MacroLang::Cpp), "arr[0] &= mask;");
+    assert_eq!(
+        fmt_lang("std::vector<$T(ty)*> items;", MacroLang::Cpp),
+        "std::vector<%T*> items;"
+    );
+}
+
+#[test]
+fn group_close_compact_operators_and_tight_followers() {
+    // Compact binary operators after groups preserve symmetric spaces.
+    assert_eq!(fmt_lang("arr[0]=1;", MacroLang::TypeScript), "arr[0] = 1;");
+    assert_eq!(
+        fmt_lang("arr[0]+=1;", MacroLang::TypeScript),
+        "arr[0] += 1;"
+    );
+    assert_eq!(fmt_lang("(a+b)+c", MacroLang::TypeScript), "(a + b) + c");
+    assert_eq!(fmt_lang("(a+b)*c", MacroLang::TypeScript), "(a + b) * c");
+    assert_eq!(fmt_lang("(a+b)-c", MacroLang::TypeScript), "(a + b) - c");
+    assert_eq!(fmt_lang("arr[0]-1", MacroLang::TypeScript), "arr[0] - 1");
+    assert_eq!(fmt_lang("(a+b)/c", MacroLang::TypeScript), "(a + b) / c");
+    assert_eq!(fmt_lang("arr[0]/2", MacroLang::TypeScript), "arr[0] / 2");
+    assert_eq!(fmt_lang("(a)&b", MacroLang::Cpp), "(a) & b");
+    assert_eq!(
+        fmt_lang("foo()==bar()", MacroLang::TypeScript),
+        "foo() == bar()"
+    );
+    assert_eq!(
+        fmt_lang("foo()!=bar()", MacroLang::TypeScript),
+        "foo() != bar()"
+    );
+    assert_eq!(
+        fmt_lang("foo()!==bar()", MacroLang::TypeScript),
+        "foo() !== bar()"
+    );
+    assert_eq!(
+        fmt_lang("foo()&&bar()", MacroLang::TypeScript),
+        "foo() && bar()"
+    );
+    assert_eq!(
+        fmt_lang("foo()||bar()", MacroLang::TypeScript),
+        "foo() || bar()"
+    );
+    assert_eq!(fmt_lang("(a+b)>c", MacroLang::TypeScript), "(a + b) > c");
+    assert_eq!(fmt_lang("(a+b)<=c", MacroLang::TypeScript), "(a + b) <= c");
+    assert_eq!(
+        fmt_lang("(a + b)$+\n= c", MacroLang::TypeScript),
+        "(a + b) = c"
+    );
+    assert_eq!(fmt_lang("(a)~=b", MacroLang::Lua), "(a) ~= b");
+    assert_eq!(fmt_lang("foo()!~bar", MacroLang::Ruby), "foo() !~bar");
+
+    // Python layout groups also apply the tightened group-close rule.
+    assert_eq!(fmt_lang("arr[0]=1", MacroLang::Python), "arr[%L = 1");
+    assert_eq!(fmt_lang("(a+b)*c", MacroLang::Python), "(%L * c");
+    assert_eq!(fmt_lang("(a+b)-c", MacroLang::Python), "(%L - c");
+    assert_eq!(
+        fmt_lang("foo()==bar()", MacroLang::Python),
+        "foo(%L == bar(%L"
+    );
+
+    // Legitimate tight followers stay attached.
+    assert_eq!(fmt_lang("(int)x", MacroLang::C), "(int)x");
+    assert_eq!(fmt_lang("(int)0", MacroLang::C), "(int)0");
+    assert_eq!(fmt_lang("(int)~x", MacroLang::C), "(int)~x");
+    assert_eq!(fmt_lang("(bool)!x", MacroLang::C), "(bool)!x");
+    assert_eq!(fmt_lang("foo()!.bar", MacroLang::TypeScript), "foo()!.bar");
+    assert_eq!(fmt_lang("arr[0]!", MacroLang::TypeScript), "arr[0]!");
+    assert_eq!(fmt_lang("foo()!!.bar", MacroLang::Kotlin), "foo()!!.bar");
+    assert_eq!(fmt_lang("foo()()", MacroLang::TypeScript), "foo()()");
+    assert_eq!(
+        fmt_lang("foo()$L(\".x\")", MacroLang::TypeScript),
+        "foo()%L"
+    );
+    assert_eq!(fmt_lang("Box<fn()>", MacroLang::Rust), "Box<fn()>");
+
+    // Go type brackets stay tight while index expressions get spaces.
+    for (src, expected) in [
+        ("[]byte", "[]byte"),
+        ("[]$T(e)", "[]%T"),
+        ("[]*T", "[]*T"),
+        ("[]**T", "[]**T"),
+        ("[]*[]byte", "[]*[]byte"),
+        ("[]*$T(t)", "[]*%T"),
+        ("[3]*int", "[3]*int"),
+        ("[][3]*int", "[][3]*int"),
+        ("var m [2][3]*int", "var m [2][3]*int"),
+        ("x:=[2][3]*int{}", "x := [2][3]*int {}"),
+        ("map[string]*T", "map[string]*T"),
+        ("map[string]*$T(t)", "map[string]*%T"),
+        ("map[string][3]*int", "map[string][3]*int"),
+        ("[]<-chan T", "[]<-chan T"),
+        ("map[string]<-chan T", "map[string]<-chan T"),
+        ("[3]<-chan int", "[3]<-chan int"),
+        ("[]<-chan $T(t)", "[]<-chan %T"),
+        ("[]byte{}", "[]byte {}"),
+        ("struct{}{}", "struct {}{}"),
+        ("arr[0]*2", "arr[0] * 2"),
+        ("arr[0]*b", "arr[0] * b"),
+        ("arr[0][1]*b", "arr[0][1] * b"),
+        ("get()[0]*b", "get()[0] * b"),
+        ("(a+b)*c", "(a + b) * c"),
+        ("arr[0]*=2", "arr[0] *= 2"),
+        ("arr[0]<1", "arr[0] < 1"),
+        ("[]<1", "[] < 1"),
+        ("[]*2", "[] * 2"),
+        ("[]* T", "[] * T"),
+        ("[]*$+ T", "[] *T"),
+        ("chans[0]<-v", "chans[0] <-v"),
+    ] {
+        assert_eq!(fmt_lang(src, MacroLang::Go), expected, "for Go `{src}`");
+    }
+
+    // Shell paths, globs, colons, hyphenated expansions, and adjacent assignment stay tight,
+    // while leading `/$...`, `/?`, `/.env`, and arithmetic `/=` keep separating spaces.
+    for lang in [MacroLang::Bash, MacroLang::Zsh] {
+        for (src, expected) in [
+            ("$${name}-suffix", "${name}-suffix"),
+            ("$${name}-$L(\"a\")", "${name}-%L"),
+            ("$$(cmd)-suffix", "$(cmd)-suffix"),
+            ("echo $N(pkg)-suffix", "echo %N-suffix"),
+            ("echo $L(\"foo\")-bar", "echo %L-bar"),
+            ("echo $L(\"foo\")-$L(\"bar\")", "echo %L-%L"),
+            ("echo $N(pkg) -suffix", "echo %N -suffix"),
+            ("$${dir}/$L(\"a\")", "${dir}/%L"),
+            ("ls /$$dir", "ls /$dir"),
+            ("ls /$N(dir)", "ls /%N"),
+            ("cd /$L(\"tmp\")", "cd /%L"),
+            ("ls /?", "ls /?"),
+            ("ls /.env", "ls /.env"),
+            ("rm -rf $${dir}/?", "rm -rf ${dir}/?"),
+            ("ls $${dir}/?.txt", "ls ${dir}/?.txt"),
+            ("cd $${dir}/..", "cd ${dir}/.."),
+            ("rm $${dir}/.env", "rm ${dir}/.env"),
+            ("ls $${dir}/-file", "ls ${dir}/-file"),
+            ("rsync $${src}/ $${dst}/", "rsync ${src}/ ${dst}/"),
+            ("rsync $$(pwd)/ $${dst}/", "rsync $(pwd)/ ${dst}/"),
+            ("ls $$(pwd)/?.rs", "ls $(pwd)/?.rs"),
+            ("ls $N(dir)/?.txt", "ls %N/?.txt"),
+            ("$$(( a /= 2 ))", "$((a /= 2))"),
+            ("$$(( (a+b)/2 ))", "$(((a + b)/2))"),
+            ("(a+b)/ c", "(a + b) / c"),
+            ("PATH=$${DIR}:$$PATH", "PATH=${DIR}:$PATH"),
+            ("docker pull $${img}:$$tag", "docker pull ${img}:$tag"),
+            ("docker pull $${img}:$N(tag)", "docker pull ${img}:%N"),
+            ("chown $${USER}:$$GROUP file", "chown ${USER}:$GROUP file"),
+            ("export PATH=$${DIR}:", "export PATH=${DIR}:"),
+            ("PATH=$$HOME/bin:$$PATH", "PATH=$HOME/bin:$PATH"),
+            ("myapp:$N(tag)", "myapp:%N"),
+            ("foo::bar", "foo::bar"),
+            ("$${foo:-bar}", "${foo :-bar}"),
+            ("$${foo:+alt}", "${foo :+ alt}"),
+            ("$${foo:=bar}", "${foo := bar}"),
+            ("arr[0]=val", "arr[0]=val"),
+        ] {
+            assert_eq!(fmt_lang(src, lang), expected, "for `{src}` in {lang:?}");
+        }
+    }
+}
+
+#[test]
+fn postfix_inc_dec_interpolation_and_binary_concat_formatting() {
+    for lang in [
+        MacroLang::TypeScript,
+        MacroLang::C,
+        MacroLang::Cpp,
+        MacroLang::Java,
+        MacroLang::Go,
+        MacroLang::Unaware,
+    ] {
+        assert_eq!(fmt_lang("a++$L(\";\")", lang), "a++%L", "{lang:?}");
+        if lang == MacroLang::Unaware {
+            assert_eq!(fmt_lang("a++ $L(\";\")", lang), "a ++ %L", "{lang:?}");
+        } else {
+            assert_eq!(fmt_lang("a++ $L(\";\")", lang), "a++ %L", "{lang:?}");
+        }
+        assert_eq!(fmt_lang("a--$L(\";\")", lang), "a--%L", "{lang:?}");
+        assert_eq!(
+            fmt_lang("arr[0]++$L(\";\")", lang),
+            "arr[0]++%L",
+            "{lang:?}"
+        );
+        assert_eq!(fmt_lang("a++ - 1", lang), "a++ - 1", "{lang:?}");
+        assert_eq!(fmt_lang("a-- > 0", lang), "a-- > 0", "{lang:?}");
+        assert_eq!(fmt_lang("a++$+ + 1", lang), "a++ + 1", "{lang:?}");
+    }
+
+    for lang in [MacroLang::Haskell, MacroLang::Scala] {
+        assert_eq!(fmt_lang("xs ++ $N(ys)", lang), "xs ++ %N", "{lang:?}");
+        assert_eq!(fmt_lang("xs -- $N(ys)", lang), "xs -- %N", "{lang:?}");
+        assert_eq!(fmt_lang("xs++$N(ys)", lang), "xs ++%N", "{lang:?}");
+    }
+
+    assert_eq!(fmt_lang("xs++ $N(ys)", MacroLang::Unaware), "xs ++ %N");
+    assert_eq!(fmt_lang("a++ $W", MacroLang::Unaware), "a++%W");
+    assert_eq!(
+        fmt_lang("a++ $comment(\"inc\")", MacroLang::Unaware),
+        "a++ %R"
+    );
+
+    for lang in [MacroLang::Bash, MacroLang::Zsh] {
+        assert_eq!(fmt_lang("cmd --$L(\"flag\")", lang), "cmd --%L", "{lang:?}");
+        assert_eq!(
+            fmt_lang("git commit --amend", lang),
+            "git commit --amend",
+            "{lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("git checkout -- file.txt", lang),
+            "git checkout -- file.txt",
+            "{lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("git checkout -- $N(file)", lang),
+            "git checkout -- %N",
+            "{lang:?}"
+        );
+    }
+}

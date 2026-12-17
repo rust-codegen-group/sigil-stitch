@@ -117,26 +117,35 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
             // $join(expr) or $T(expr) etc — skip ident + group
             if let TokenTree::Ident(id) = next {
                 let is_type_interp = *id == "T";
+                let is_name_interp = *id == "N";
                 i += 1;
+                let mut interp_end = None;
                 if i < tokens.len() && matches!(&tokens[i], TokenTree::Group(_)) {
+                    interp_end = Some(tokens[i].span().end());
                     i += 1;
                 }
-                // $T(...) always produces a type — mark following `<` as generic
-                // but NOT if it's `<<` (shift operator), and only for
-                // languages that actually use `<>` angle-bracket generics.
-                if is_type_interp
+                // `$T(...)` always produces a type and span-adjacent `$N(...)<`
+                // opens a generic parameter/argument list (matching lowercase `ident<`),
+                // excluding `<<` and `<=` and only for angle-generic languages.
+                if (is_type_interp || is_name_interp)
                     && lang.has_angle_generics()
                     && i < tokens.len()
                     && let TokenTree::Punct(p) = &tokens[i]
                     && p.as_char() == '<'
                 {
-                    // Check if this is `<<` (shift) by looking at spacing
-                    let is_shift = p.spacing() == Spacing::Joint
-                        && i + 1 < tokens.len()
-                        && matches!(&tokens[i + 1], TokenTree::Punct(np) if np.as_char() == '<');
-                    if !is_shift {
+                    let is_adjacent = interp_end.is_some_and(|end| {
+                        let lt_start = p.span().start();
+                        end.line == lt_start.line && end.column == lt_start.column
+                    });
+                    let is_shift_or_le = p.spacing() == Spacing::Joint
+                        && matches!(
+                            tokens.get(i + 1),
+                            Some(TokenTree::Punct(np)) if matches!(np.as_char(), '<' | '=')
+                        );
+                    if (is_type_interp || is_adjacent) && !is_shift_or_le {
                         annotations[i] = TokenAnnotation::GenericOpen;
                         generic_stack.push(i);
+                        i += 1;
                     }
                 }
                 continue;
@@ -186,15 +195,25 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             }
                         }
                         // MethodCallColon: single `:` span-adjacent to both neighbors
-                        // (Lua `obj:method()`, shell `myapp:latest`, global `::std`).
-                        // Preserve existing annotations (`PathSepComplete`) and do not
-                        // hijack Elvis `?:` or compact ternary colons (`a?b?1:2:3`).
+                        // (Lua `obj:method()`, shell `myapp:latest`, `PATH=${DIR}:$PATH`,
+                        // global `::std`). Preserve existing annotations (`PathSepComplete`)
+                        // and do not hijack Elvis `?:` or compact ternary colons (`a?b?1:2:3`).
                         else if annotations[i] == TokenAnnotation::Normal
                             && !prev_is_joint_q
                             && (ternary_depth == 0 || prev_is_double_colon_op)
-                            && p.spacing() == Spacing::Alone
                             && i > 0
                             && i + 1 < tokens.len()
+                            && (p.spacing() == Spacing::Alone
+                                || (lang.is_shell()
+                                    && p.spacing() == Spacing::Joint
+                                    && matches!(
+                                        &tokens[i + 1],
+                                        TokenTree::Punct(np) if np.as_char() == '$'
+                                    )
+                                    && !matches!(
+                                        tokens.get(i + 2),
+                                        Some(TokenTree::Punct(after)) if after.as_char() == '+'
+                                    )))
                         {
                             let prev_end = tokens[i - 1].span().end();
                             let colon_start = p.span().start();
@@ -303,34 +322,64 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             && i + 1 < tokens.len()
                             && matches!(&tokens[i + 1], TokenTree::Punct(np) if np.as_char() == ch) =>
                     {
-                        // ++ or -- : check if postfix (preceded by ident, literal, or group close)
-                        let is_postfix = if i == 0 {
-                            false
-                        } else {
-                            match &tokens[i - 1] {
-                                TokenTree::Ident(id) => {
-                                    let s = id.to_string();
-                                    !CONTROL_FLOW_KEYWORDS.contains(&s.as_str())
+                        // ++ or -- : check if postfix (span-adjacent to preceding ident,
+                        // literal, or paren/bracket group close).
+                        let is_postfix = i > 0 && {
+                            let prev_end = tokens[i - 1].span().end();
+                            let op_start = p.span().start();
+                            prev_end.line == op_start.line
+                                && prev_end.column == op_start.column
+                                && match &tokens[i - 1] {
+                                    TokenTree::Ident(id) => {
+                                        let s = id.to_string();
+                                        !CONTROL_FLOW_KEYWORDS.contains(&s.as_str())
+                                    }
+                                    TokenTree::Literal(_) => true,
+                                    TokenTree::Group(g) => matches!(
+                                        g.delimiter(),
+                                        Delimiter::Parenthesis | Delimiter::Bracket
+                                    ),
+                                    TokenTree::Punct(_) => false,
                                 }
-                                TokenTree::Literal(_) => true,
-                                TokenTree::Group(g) => matches!(
-                                    g.delimiter(),
-                                    Delimiter::Parenthesis | Delimiter::Bracket
-                                ),
-                                _ => false,
-                            }
                         };
                         if is_postfix {
                             // Look-ahead: if the token after `++`/`--` is an operand
-                            // (ident, literal, group, or `$` interpolation), this is a
-                            // binary operator (e.g. Haskell `++`), not postfix inc/dec.
+                            // (ident, literal, group, or binary-op `$` interpolation in
+                            // Haskell/Scala/shell/non-adjacent Unaware), this is a binary
+                            // operator or shell flag rather than postfix inc/dec.
                             let after_second = i + 2;
                             let followed_by_operand = if after_second < tokens.len() {
                                 match &tokens[after_second] {
                                     TokenTree::Ident(_)
                                     | TokenTree::Literal(_)
                                     | TokenTree::Group(_) => true,
-                                    TokenTree::Punct(p2) => p2.as_char() == '$',
+                                    TokenTree::Punct(p2) if p2.as_char() == '$' => {
+                                        let is_non_operand_directive =
+                                            matches!(
+                                                tokens.get(after_second + 1),
+                                                Some(TokenTree::Punct(after_dollar))
+                                                    if after_dollar.as_char() == '+'
+                                            ) || tokens.get(after_second + 1).is_some_and(|t| {
+                                                is_ident(t, "W") || is_ident(t, "comment")
+                                            });
+                                        if is_non_operand_directive {
+                                            false
+                                        } else if matches!(
+                                            lang,
+                                            MacroLang::Haskell | MacroLang::Scala
+                                        ) || lang.is_shell()
+                                        {
+                                            true
+                                        } else if lang == MacroLang::Unaware {
+                                            let second_end = tokens[i + 1].span().end();
+                                            let dollar_start = p2.span().start();
+                                            !(second_end.line == dollar_start.line
+                                                && second_end.column == dollar_start.column)
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    TokenTree::Punct(_) => false,
                                 }
                             } else {
                                 false
@@ -387,16 +436,45 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             continue;
                         }
 
-                        // DashSep: `-` between two ident/literals with no whitespace
-                        // on either side (hyphenated word like `from-oci-layout`).
-                        // Requires prev to be Ident/Literal to avoid false positives
-                        // (e.g. `-- file` where prev `-` is Punct).
+                        // DashSep: `-` span-adjacent to both neighbors (hyphenated word like
+                        // `from-oci-layout`, or shell `${name}-suffix` / `$N(pkg)-suffix`).
+                        // Requires prev to be Ident/Literal (or shell `${...}`/`$(...)`/
+                        // value-producing `$Ident(...)`) to avoid false positives
+                        // (e.g. `-- file` where prev `-` is Punct, or plain `(a+b)-c`).
+                        let dash_next_is_shell_interp = lang.is_shell()
+                            && p.spacing() == Spacing::Joint
+                            && matches!(
+                                tokens.get(i + 1),
+                                Some(TokenTree::Punct(np)) if np.as_char() == '$'
+                            )
+                            && !matches!(
+                                tokens.get(i + 2),
+                                Some(TokenTree::Punct(after)) if after.as_char() == '+'
+                            );
+                        let dash_prev_ok = i > 0
+                            && match &tokens[i - 1] {
+                                TokenTree::Ident(_) | TokenTree::Literal(_) => true,
+                                TokenTree::Group(g) if lang.is_shell() => {
+                                    g.delimiter() == Delimiter::Brace
+                                        || (g.delimiter() == Delimiter::Parenthesis
+                                            && ((i >= 2
+                                                && matches!(
+                                                    &tokens[i - 2],
+                                                    TokenTree::Punct(pp) if pp.as_char() == '$'
+                                                ))
+                                                || prev_is_value_interp(tokens, i)))
+                                }
+                                _ => false,
+                            };
                         if ch == '-'
-                            && p.spacing() == Spacing::Alone
-                            && i > 0
+                            && dash_prev_ok
                             && i + 1 < tokens.len()
-                            && matches!(&tokens[i - 1], TokenTree::Ident(_) | TokenTree::Literal(_))
-                            && matches!(&tokens[i + 1], TokenTree::Ident(_) | TokenTree::Literal(_))
+                            && ((p.spacing() == Spacing::Alone
+                                && matches!(
+                                    &tokens[i + 1],
+                                    TokenTree::Ident(_) | TokenTree::Literal(_)
+                                ))
+                                || dash_next_is_shell_interp)
                         {
                             let prev_end = tokens[i - 1].span().end();
                             let dash_start = p.span().start();
@@ -413,14 +491,23 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             }
                         }
 
-                        // PostfixStar: `*` span-adjacent to preceding ident or generic close
-                        // (pointer type like `Config*`, `std::vector<int>*`).
+                        let is_compound_assign = p.spacing() == Spacing::Joint
+                            && matches!(
+                                tokens.get(i + 1),
+                                Some(TokenTree::Punct(np)) if np.as_char() == '='
+                            );
+
+                        // PostfixStar: `*` span-adjacent to preceding ident, generic close,
+                        // or `$T(...)` type interpolation (pointer type like `Config*`,
+                        // `std::vector<int>*`, `$T(ty)*`), excluding compound `*=`.
                         // Only for languages with postfix pointer syntax (C, C++, C#).
                         if ch == '*'
                             && lang.has_postfix_star()
+                            && !is_compound_assign
                             && i > 0
                             && (matches!(&tokens[i - 1], TokenTree::Ident(_))
-                                || annotations[i - 1] == TokenAnnotation::GenericClose)
+                                || annotations[i - 1] == TokenAnnotation::GenericClose
+                                || prev_is_type_interp(tokens, i))
                         {
                             let prev_end = tokens[i - 1].span().end();
                             let star_start = p.span().start();
@@ -435,7 +522,8 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
 
                         // Go pointer types use prefix `*T`. Treat `*` as prefix
                         // when it is span-adjacent to the following type token,
-                        // while preserving binary multiplication (`a*b`, `a * b`).
+                        // while preserving binary multiplication (`a*b`, `a * b`,
+                        // `(a+b)*c`, `arr[0]*b`).
                         if ch == '*'
                             && lang == MacroLang::Go
                             && i + 1 < tokens.len()
@@ -453,6 +541,13 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                                 && !DECLARATION_KEYWORDS.contains(&s.as_str())
                                         }
                                         TokenTree::Literal(_) => true,
+                                        TokenTree::Group(g) => match g.delimiter() {
+                                            Delimiter::Parenthesis => true,
+                                            Delimiter::Bracket => {
+                                                !is_go_type_bracket(tokens, &annotations, i - 1, g)
+                                            }
+                                            _ => false,
+                                        },
                                         _ => false,
                                     }
                             };
@@ -468,14 +563,17 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             }
                         }
 
-                        // PostfixAmpersand: `&` span-adjacent to preceding ident/keyword or
-                        // generic close (reference type like `auto&`, `int&`, `std::vector<int>&`).
+                        // PostfixAmpersand: `&` span-adjacent to preceding ident/keyword,
+                        // generic close, or `$T(...)` type interpolation (reference type like
+                        // `auto&`, `int&`, `std::vector<int>&`, `$T(ty)&`), excluding `&=`.
                         // C++ only.
                         if ch == '&'
                             && lang.has_postfix_ampersand()
+                            && !is_compound_assign
                             && i > 0
                             && (matches!(&tokens[i - 1], TokenTree::Ident(_))
-                                || annotations[i - 1] == TokenAnnotation::GenericClose)
+                                || annotations[i - 1] == TokenAnnotation::GenericClose
+                                || prev_is_type_interp(tokens, i))
                         {
                             let prev_end = tokens[i - 1].span().end();
                             let amp_start = p.span().start();
@@ -552,17 +650,17 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             annotations[i] = TokenAnnotation::PrefixOp;
                         }
 
-                        // Shell: `-- file` separator. The second `-` of `--` gets
-                        // PrefixOp above (prev is Punct '-'). In shell mode, if
-                        // NOT span-adjacent to next ident, downgrade to Normal so
-                        // the space is preserved (separator, not flag prefix).
-                        if lang.is_shell()
+                        // Shell/Haskell/Scala: `-- <next>` (separator or binary operator).
+                        // The second `-` of `--` gets PrefixOp above (prev is Punct '-').
+                        // If NOT span-adjacent to the next token, downgrade to Normal so
+                        // the space is preserved (separator or binary op, not flag/prefix).
+                        if (lang.is_shell()
+                            || matches!(lang, MacroLang::Haskell | MacroLang::Scala))
                             && ch == '-'
                             && annotations[i] == TokenAnnotation::PrefixOp
                             && i > 0
                             && matches!(&tokens[i - 1], TokenTree::Punct(pp) if pp.as_char() == '-')
                             && i + 1 < tokens.len()
-                            && matches!(&tokens[i + 1], TokenTree::Ident(_) | TokenTree::Literal(_))
                         {
                             let dash_end = p.span().end();
                             let next_start = tokens[i + 1].span().start();
@@ -576,11 +674,28 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         // DashFlag: standalone `-` span-adjacent to following ident/literal.
                         // Overrides PrefixOp or Normal with DashFlag to suppress space after.
                         // Guards: must not be preceded by another `-` (avoids `-- file`
-                        // false positive where proc_macro2 spans are unreliable).
+                        // false positive where proc_macro2 spans are unreliable) or a
+                        // span-adjacent paren/bracket group (`(a+b)-c`, `arr[0]-1`).
+                        let prev_is_adjacent_expr_group = i > 0
+                            && matches!(
+                                &tokens[i - 1],
+                                TokenTree::Group(g)
+                                    if matches!(
+                                        g.delimiter(),
+                                        Delimiter::Parenthesis | Delimiter::Bracket
+                                    )
+                            )
+                            && {
+                                let prev_end = tokens[i - 1].span().end();
+                                let dash_start = p.span().start();
+                                prev_end.line == dash_start.line
+                                    && prev_end.column == dash_start.column
+                            };
                         if ch == '-'
                             && p.spacing() == Spacing::Alone
                             && i + 1 < tokens.len()
                             && matches!(&tokens[i + 1], TokenTree::Ident(_) | TokenTree::Literal(_))
+                            && !prev_is_adjacent_expr_group
                             && !(i > 0
                                 && matches!(
                                     &tokens[i - 1],
@@ -598,25 +713,50 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             }
                         }
                     }
-                    '/' if p.spacing() == Spacing::Alone && i + 1 < tokens.len() => {
+                    '/' if i + 1 < tokens.len()
+                        && (p.spacing() == Spacing::Alone
+                            || (lang.is_shell()
+                                && p.spacing() == Spacing::Joint
+                                && matches!(
+                                    &tokens[i + 1],
+                                    TokenTree::Punct(np)
+                                        if matches!(np.as_char(), '.' | '?' | '-')
+                                            || (np.as_char() == '$'
+                                                && !matches!(
+                                                    tokens.get(i + 2),
+                                                    Some(TokenTree::Punct(after))
+                                                        if after.as_char() == '+'
+                                                ))
+                                ))) =>
+                    {
                         let slash_end = p.span().end();
                         let next_start = tokens[i + 1].span().start();
                         let next_adj = slash_end.line == next_start.line
                             && slash_end.column == next_start.column;
 
                         if i > 0 {
-                            // SlashSep: `/` span-adjacent to both neighbors (path like `linux/amd64`).
+                            let prev_allows_slash = lang.is_shell()
+                                || matches!(
+                                    &tokens[i - 1],
+                                    TokenTree::Ident(_) | TokenTree::Literal(_)
+                                );
+                            // SlashSep: `/` span-adjacent to both neighbors (path like
+                            // `linux/amd64`, or shell `${dir}/$L("a")`, `${dir}/?.txt`).
                             let prev_end = tokens[i - 1].span().end();
                             let slash_start = p.span().start();
-                            if prev_end.line == slash_start.line
+                            if prev_allows_slash
+                                && prev_end.line == slash_start.line
                                 && prev_end.column == slash_start.column
                                 && next_adj
                             {
                                 annotations[i] = TokenAnnotation::SlashSep;
                             }
                         }
-                        // Shell: leading `/` or non-adjacent prev — treat as path prefix
+                        // Shell: leading `/` or non-adjacent prev with Alone spacing —
+                        // treat as path prefix (e.g. `/usr/local`), without fusing
+                        // non-adjacent `ls /$$dir`, `ls /$N(dir)`, `ls /?`, or `ls /.env`.
                         if lang.is_shell()
+                            && p.spacing() == Spacing::Alone
                             && annotations[i] != TokenAnnotation::SlashSep
                             && next_adj
                         {
@@ -907,6 +1047,80 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
     }
 
     annotations
+}
+
+/// Return whether the bracket group at `pos` is a Go slice/array/map type
+/// bracket (`[]`, `[3]`, `map[K]`, `[][3]`, `map[K][3]`, `[2][3]`) rather than
+/// an index expression (`arr[0]`, `arr[0][1]`, `get()[0]`).
+pub(super) fn is_go_type_bracket(
+    tokens: &[TokenTree],
+    annotations: &[TokenAnnotation],
+    pos: usize,
+    g: &proc_macro2::Group,
+) -> bool {
+    if g.delimiter() != Delimiter::Bracket {
+        return false;
+    }
+    let mut head = pos;
+    loop {
+        if let TokenTree::Group(cur_g) = &tokens[head]
+            && cur_g.stream().is_empty()
+        {
+            return true;
+        }
+        if annotations[head] != TokenAnnotation::CallOpen {
+            return true;
+        }
+        match &tokens[head - 1] {
+            TokenTree::Ident(id) if *id == "map" => return true,
+            TokenTree::Group(prev_g) if prev_g.delimiter() == Delimiter::Bracket => {
+                head -= 1;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Return whether `tokens[..pos]` ends with an unescaped `$<ident>(...)`
+/// interpolation whose kind identifier satisfies `allow_ident`.
+fn prev_is_interp(
+    tokens: &[TokenTree],
+    pos: usize,
+    allow_ident: impl FnOnce(&str) -> bool,
+) -> bool {
+    if pos < 3
+        || !matches!(
+            &tokens[pos - 1],
+            TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis
+        )
+    {
+        return false;
+    }
+    let TokenTree::Ident(id) = &tokens[pos - 2] else {
+        return false;
+    };
+    if !allow_ident(&id.to_string()) {
+        return false;
+    }
+    let dollar_count = tokens[..pos - 2]
+        .iter()
+        .rev()
+        .take_while(|tt| matches!(tt, TokenTree::Punct(p) if p.as_char() == '$'))
+        .count();
+    dollar_count % 2 == 1
+}
+
+/// Return whether `tokens[..pos]` ends with an unescaped `$T(...)` interpolation.
+fn prev_is_type_interp(tokens: &[TokenTree], pos: usize) -> bool {
+    prev_is_interp(tokens, pos, |name| name == "T")
+}
+
+/// Return whether `tokens[..pos]` ends with an unescaped value-producing
+/// `$Ident(...)` interpolation (`$T`, `$N`, `$S`, `$V`, `$L`, `$C`, `$join`, `$T_join`).
+fn prev_is_value_interp(tokens: &[TokenTree], pos: usize) -> bool {
+    prev_is_interp(tokens, pos, |name| {
+        matches!(name, "T" | "N" | "S" | "V" | "L" | "C" | "join" | "T_join")
+    })
 }
 
 /// Return whether the `?` at `pos` starts a PHP nullsafe arrow (`?->`).
