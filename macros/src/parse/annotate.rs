@@ -452,7 +452,11 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                 TokenTree::Punct(pp) => {
                                     let prev_ends_postfix = (i >= 2
                                         && annotations[i - 2] == TokenAnnotation::PostfixIncDec)
-                                        || annotations[i - 1] == TokenAnnotation::PostfixQuestion;
+                                        || matches!(
+                                            annotations[i - 1],
+                                            TokenAnnotation::PostfixQuestion
+                                                | TokenAnnotation::GenericClose
+                                        );
                                     !matches!(pp.as_char(), ')' | ']') && !prev_ends_postfix
                                 }
                             }
@@ -775,7 +779,9 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         }
                     }
                     TokenTree::Literal(_) | TokenTree::Group(_) => true,
-                    TokenTree::Punct(p) => p.as_char() == '>',
+                    TokenTree::Punct(p) => {
+                        p.as_char() == '>' || annotations[i - 1] == TokenAnnotation::PostfixQuestion
+                    }
                 };
                 if prev_is_callable {
                     let prev_end = tokens[i - 1].span().end();
@@ -799,7 +805,11 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
 /// `?:` (TS optional property, Kotlin Elvis) is not a ternary because `:` immediately
 /// follows `?`. Scanning stops at line breaks, `;`, `,`, `where`, enclosing generic `>`,
 /// and declaration initializers (`=` outside a compact `?`-adjacent expression).
-fn has_ternary_colon(tokens: &[TokenTree], question_pos: usize, in_generic: bool) -> bool {
+pub(super) fn has_ternary_colon(
+    tokens: &[TokenTree],
+    question_pos: usize,
+    in_generic: bool,
+) -> bool {
     if question_pos + 1 >= tokens.len()
         || matches!(&tokens[question_pos + 1], TokenTree::Punct(p2) if p2.as_char() == ':')
     {

@@ -861,3 +861,112 @@ fn test_nullable_parameter_and_generic_arrows_spacing() {
     );
     assert!(ts_out.contains("x: number?, y: string"), "got: {ts_out}");
 }
+
+#[test]
+fn test_generic_close_adjacent_interpolations() {
+    let inner = TypeName::primitive("unknown");
+    let rhs = TypeName::primitive("B");
+    let ctor = TypeName::primitive("JSONApiResponse");
+    let wrapper = TypeName::primitive("JSONApiResponse");
+    let success = TypeName::primitive("HttpSuccessResponse");
+    let array_suffix = CodeBlock::of("[]", ()).unwrap();
+
+    assert_quote!(TypeScript, {
+        type X = A<unknown>$L("[]");
+    }, "type X = A<unknown>[];\n");
+
+    assert_quote!(TypeScript, {
+        type X = A<unknown>$C(array_suffix);
+    }, "type X = A<unknown>[];\n");
+
+    assert_quote!(TypeScript, {
+        type X = A<unknown>$L("");
+    }, "type X = A<unknown>;\n");
+
+    assert_quote!(TypeScript, {
+        type X = A<unknown> $L("[]");
+    }, "type X = A<unknown> [];\n");
+
+    assert_quote!(TypeScript, {
+        type X = A<$T(inner.clone())>$L(" & ")$T(rhs.clone());
+    }, "type X = A<unknown> & B;\n");
+
+    assert_quote!(TypeScript, {
+        type X = A<$T(inner.clone())> & $T(rhs);
+    }, "type X = A<unknown> & B;\n");
+
+    assert_quote!(TypeScript, {
+        return new $T(ctor)(response) as $T(wrapper)<$T(inner)>$L(" & ")$T(success);
+    }, "return new JSONApiResponse(response) as JSONApiResponse<unknown> & HttpSuccessResponse;\n");
+}
+
+#[test]
+fn test_cross_language_adjacent_interpolations_and_generic_operators() {
+    use sigil_stitch::lang::cpp::Cpp;
+    use sigil_stitch::lang::csharp::CSharp;
+    use sigil_stitch::lang::dart::Dart;
+    use sigil_stitch::lang::java::Java;
+    use sigil_stitch::lang::kotlin::Kotlin;
+    use sigil_stitch::lang::ocaml::OCaml;
+    use sigil_stitch::lang::php::Php;
+    use sigil_stitch::lang::rust::Rust;
+    use sigil_stitch::lang::swift::Swift;
+
+    let inner = TypeName::primitive("unknown");
+    let rhs = TypeName::primitive("B");
+    let user = TypeName::primitive("User");
+    let label = "opt";
+
+    assert_quote!(TypeScript, {
+        type X = string?$L("[]");
+        type Y = A<$T(inner)>?$L(" & ")$T(rhs);
+        type Z = string?[];
+    }, "type X = string?[];\ntype Y = A<unknown>? & B;\ntype Z = string?[];\n");
+
+    assert_quote!(Rust, {
+        let items = Vec<String>$L("::new()");
+        let next = foo()?$L(".bar()");
+        let elem = foo()?[0];
+    }, "let items = Vec<String>::new();\nlet next = foo()?.bar();\nlet elem = foo()?[0];\n");
+
+    assert_quote!(Java, {
+        List<String>$L("[]") items = null;
+        class Box<T extends Comparable<T> & Serializable> {}
+    }, "List<String>[] items = null;\nclass Box<T extends Comparable<T> & Serializable> {\n}\n");
+
+    assert_quote!(CSharp, {
+        List<int>$L("[]") lists = null;
+        int?$L("[]") values = null;
+        int?[] direct = null;
+    }, "List<int>[] lists = null;\nint?[] values = null;\nint?[] direct = null;\n");
+
+    assert_quote!(Kotlin, {
+        val a: List<Int>$L("?") = null;
+        val b: String?$L(" = null");
+    }, "val a: List<Int>? = null\nval b: String? = null\n");
+
+    assert_quote!(Swift, {
+        let a: Array<Int>$L("?") = nil;
+        let b: Int?$L(" = nil");
+    }, "let a: Array<Int>? = nil\nlet b: Int? = nil\n");
+
+    assert_quote!(Dart, {
+        List<int>$L("?") a = null;
+        String?$L(" = null");
+    }, "List<int>? a = null;\nString? = null;\n");
+
+    assert_quote!(Cpp, {
+        std::vector<int>$L("::iterator") it;
+    }, "std::vector<int>::iterator it;\n");
+
+    assert_quote!(Php, {
+        function find(?$T(user.clone()) $$u): ?$T(user.clone()) {
+            return $$u;
+        }
+        public ?$T(user) $$current;
+    }, "function find(?User $u): ?User {\n    return $u;\n}\npublic ?User $current;\n");
+
+    assert_quote!(OCaml, {
+        let f ?$N(label) x = x
+    }, "let f ?opt x = x\n");
+}
