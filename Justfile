@@ -48,22 +48,34 @@ semver-check:
 
 # Show coverage summary table
 coverage:
-    cargo llvm-cov report --summary-only
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'cargo llvm-cov clean --profraw-only' EXIT
+    cargo llvm-cov nextest --workspace --summary-only
 
 # Generate HTML coverage report and open in browser
 coverage-html:
+    #!/usr/bin/env bash
+    set -euo pipefail
     mkdir -p coverage/html
+    trap 'cargo llvm-cov clean --profraw-only' EXIT
     cargo llvm-cov --html --output-dir coverage/html
     open coverage/html/index.html 2>/dev/null || true
 
 # Generate LCOV output for CI/editors
 coverage-lcov:
+    #!/usr/bin/env bash
+    set -euo pipefail
     mkdir -p coverage
+    trap 'cargo llvm-cov clean --profraw-only' EXIT
     cargo llvm-cov --lcov --output-path coverage/lcov.info
 
 # Generate LCOV output using nextest
 coverage-nextest:
+    #!/usr/bin/env bash
+    set -euo pipefail
     mkdir -p coverage
+    trap 'cargo llvm-cov clean --profraw-only' EXIT
     cargo llvm-cov nextest --workspace --lcov --output-path coverage/lcov.info
 
 # Measure standalone TypeName materialization without a timing gate

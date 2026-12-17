@@ -12,3 +12,9 @@ sigil-stitch = { path = ".." }
 
 [lib]
 path = "book_tests.rs"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
