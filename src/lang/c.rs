@@ -19,6 +19,10 @@ use crate::type_name::TypeName;
 
 /// C language implementation.
 ///
+/// Field declarations reject known predefined macros (such as `__FILE__`)
+/// and selected compiler built-ins. This does not model every toolchain, user
+/// macro, or included header. Ordinary name references still allow macro use.
+///
 /// C-specific behaviors:
 /// - Type-before-name declarations (`int count`, not `count: int`)
 /// - Return type as prefix (`int add(int a, int b)`)

@@ -11,6 +11,10 @@ use crate::spec::modifiers::Visibility;
 
 use super::{emit_annotations, emit_case_annotations, emit_case_doc, emit_doc};
 
+pub(crate) fn case_class_name(root: &str, case: &str) -> String {
+    format!("{root}{case}")
+}
+
 pub(crate) fn validate(lang: &Dart, sum: ClosedSumIntent<'_>) -> Result<(), SigilStitchError> {
     if sum.visibility() != Visibility::Inherited {
         return Err(SigilStitchError::InvalidTypeDeclaration {
@@ -27,7 +31,7 @@ pub(crate) fn validate(lang: &Dart, sum: ClosedSumIntent<'_>) -> Result<(), Sigi
         });
     }
     for case in sum.cases() {
-        let generated = format!("{}{}", sum.name(), case.name());
+        let generated = case_class_name(sum.name(), case.name());
         if !crate::lang::type_lowering::dart::is_identifier(case.name())
             || lang.reserved_words().contains(&case.name())
             || !crate::lang::type_lowering::dart::is_identifier(&generated)
@@ -62,7 +66,7 @@ pub(crate) fn lower(
     blocks.push(root.build()?);
 
     for case in sum.cases() {
-        let generated = format!("{}{}", sum.name(), case.name());
+        let generated = case_class_name(sum.name(), case.name());
         let mut block = CodeBlock::builder();
         emit_case_doc(&mut block, lang, case.intent());
         emit_case_annotations(&mut block, case.intent(), "@", "")?;

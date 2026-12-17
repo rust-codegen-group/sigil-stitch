@@ -54,6 +54,17 @@ pub(crate) const PROFILES: &[FieldCapabilityProfile] = &[
         .with_required_capabilities(REQUIRED),
 ];
 
+// Preprocessor and compiler built-ins are not keywords: ordinary references
+// (including a deliberate %N macro expansion) must retain their spelling.
+#[rustfmt::skip]
+const FIELD_BUILTINS: &[&str] = &[
+    "__FILE__", "__LINE__", "__DATE__", "__TIME__", "__STDC__", "__STDC_HOSTED__",
+    "__STDC_VERSION__", "__func__", "_Pragma",
+    // Common implementation-reserved names recognized by Clang in C11 and C17.
+    "__FILE_NAME__", "__BASE_FILE__", "__INCLUDE_LEVEL__", "__TIMESTAMP__", "__COUNTER__",
+    "__FUNCTION__", "__PRETTY_FUNCTION__", "_BitInt", "_Decimal32", "_Decimal64", "_Decimal128",
+];
+
 fn is_valid_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars
@@ -139,6 +150,14 @@ pub(crate) fn collect_validation_errors(
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
     collect_escaped_name_collisions(lang, fields, errors);
     for field in fields.fields() {
+        if FIELD_BUILTINS.contains(&field.name()) {
+            errors.push(SigilStitchError::InvalidField {
+                language: lang.file_extension().to_string(),
+                field_name: field.name().to_string(),
+                context: fields.context(),
+                reason: "this name conflicts with a predefined C macro or built-in".to_string(),
+            });
+        }
         if requires_interleaved_declarator(field.field_type()) {
             errors.push(SigilStitchError::InvalidField {
                 language: lang.file_extension().to_string(),

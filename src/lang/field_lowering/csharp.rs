@@ -5,14 +5,12 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
-use crate::lang::csharp::CSharp;
+use crate::lang::csharp::{CSharp, identifier_key};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
-use super::{
-    collect_escaped_name_collisions, collect_invalid_identifiers, emit_annotations, emit_doc,
-};
+use super::{collect_invalid_identifiers, collect_name_collisions_by, emit_annotations, emit_doc};
 
 const CAPABILITIES: &[FieldCapability] = &[
     FieldCapability::ExplicitType,
@@ -60,6 +58,11 @@ fn is_valid_identifier(name: &str) -> bool {
             )
     }
 
+    // Roslyn classifies individual UTF-16 code units in source identifiers.
+    // Neither half of a surrogate pair can be an identifier character.
+    if name.chars().any(|ch| ch.len_utf16() != 1) {
+        return false;
+    }
     let mut chars = name.chars();
     chars.next().is_some_and(|ch| ch == '_' || is_start(ch)) && chars.all(is_continue)
 }
@@ -77,8 +80,20 @@ pub(crate) fn collect_validation_errors(
     errors: &mut Vec<SigilStitchError>,
 ) {
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
-    collect_escaped_name_collisions(lang, fields, errors);
+    collect_name_collisions_by(lang, fields, identifier_key, errors);
+    let owner = fields.owner_name().map(identifier_key);
     for field in fields.fields() {
+        if owner
+            .as_ref()
+            .is_some_and(|name| *name == identifier_key(field.name()))
+        {
+            errors.push(SigilStitchError::InvalidField {
+                language: lang.file_extension().to_string(),
+                field_name: field.name().to_string(),
+                context: fields.context(),
+                reason: "a C# field cannot have the same name as its enclosing type".to_string(),
+            });
+        }
         if field.modifiers().visibility == Visibility::PublicSuper {
             errors.push(SigilStitchError::InvalidField {
                 language: lang.file_extension().to_string(),

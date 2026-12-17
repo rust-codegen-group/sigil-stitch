@@ -14,6 +14,10 @@ use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
 /// Dart language implementation.
 ///
+/// Field names use ASCII letters, digits (after the first character), `_`
+/// and `$`. They must not shadow the enclosing class or its named type
+/// parameters. A closed-sum field belongs to its generated case class.
+///
 /// Dart-specific behaviors:
 /// - Type-before-name declarations (`String name`, not `name: String`)
 /// - Return type as prefix (`String getName()`, `Future<User> fetch()`)
@@ -428,7 +432,30 @@ impl CodeLang for Dart {
     }
 
     fn validate_type(&self, type_: crate::lang::TypeIntent<'_>) -> Result<(), SigilStitchError> {
-        crate::lang::type_lowering::dart::validate(self, type_)
+        crate::lang::type_members_validation::validation_result(|errors| {
+            self.collect_type_validation_errors(type_, errors)
+        })
+    }
+
+    fn collect_type_validation_errors(
+        &self,
+        type_: crate::lang::TypeIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        if let Err(error) = crate::lang::type_lowering::dart::validate(self, type_) {
+            errors.push(error);
+        }
+        // A wildcard type parameter does not bind a name.
+        crate::lang::type_members_validation::collect_field_parameter_collisions(
+            self.file_extension(),
+            type_,
+            type_
+                .generic_params()
+                .filter(|p| p.name() != "_")
+                .map(|p| p.name().to_string()),
+            |name| self.escape_field_name(name),
+            errors,
+        );
     }
 
     fn validate_closed_sum(
@@ -479,6 +506,29 @@ impl CodeLang for Dart {
         fields: crate::lang::ValidatedFields<'_>,
     ) -> Result<CodeBlock, SigilStitchError> {
         crate::lang::field_lowering::dart::lower(self, fields)
+    }
+
+    fn validate_type_members(
+        &self,
+        members: crate::lang::TypeMembersIntent<'_>,
+    ) -> Result<(), SigilStitchError> {
+        crate::lang::type_members_validation::validation_result(|errors| {
+            self.collect_type_members_validation_errors(members, errors)
+        })
+    }
+
+    fn collect_type_members_validation_errors(
+        &self,
+        members: crate::lang::TypeMembersIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        crate::lang::type_members_validation::collect_field_method_collisions(
+            self.file_extension(),
+            members,
+            |name| self.escape_field_name(name),
+            str::to_owned,
+            errors,
+        );
     }
 
     fn validate_variants(
