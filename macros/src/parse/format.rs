@@ -3,12 +3,15 @@ use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use super::MacroLang;
 use super::annotate::{
     CONTROL_FLOW_KEYWORDS, DECLARATION_KEYWORDS, TokenAnnotation, annotate_tokens,
-    has_ternary_colon,
+    is_ternary_question,
 };
 use super::directives::{parse_for_raw_components, parse_if_components};
 use super::recovery::combine;
 use super::rust_interpolation::{parse_expr, parse_string_expr};
-use super::spacing::{ColonContext, MacroSpacingPolicy, PrevTokenKind, SpacingState, maybe_space};
+use super::spacing::{
+    ColonContext, ColonSpacing, MacroSpacingPolicy, PrevTokenKind, SpacingState, maybe_space,
+    maybe_space_with_colon,
+};
 use super::util::is_ident;
 use crate::ir::{FormattedCode, NoArgMarker, QuoteArg, Statement};
 
@@ -587,23 +590,55 @@ fn tokens_to_format_inner(
                 annotation = policy.annotate_punctuation(tokens, pos, annotation);
                 let new_kind = PrevTokenKind::Punct(ch, p.spacing());
 
-                // Set colon context before spacing decision so `maybe_space`
-                // can use it for the current `:` token.
-                if ch == ':'
+                let is_double_colon_start = ch == ':'
                     && p.spacing() == Spacing::Joint
-                    && pos + 1 < tokens.len()
-                    && let TokenTree::Punct(next_p) = &tokens[pos + 1]
+                    && matches!(
+                        tokens.get(pos + 1),
+                        Some(TokenTree::Punct(next_p)) if next_p.as_char() == ':'
+                    );
+                let is_walrus_start = ch == ':'
+                    && p.spacing() == Spacing::Joint
+                    && matches!(
+                        tokens.get(pos + 1),
+                        Some(TokenTree::Punct(next_p)) if next_p.as_char() == '='
+                    );
+                let prev_is_joint_q = ch == ':'
+                    && pos > 0
+                    && matches!(
+                        &tokens[pos - 1],
+                        TokenTree::Punct(prev_p)
+                            if prev_p.as_char() == '?' && prev_p.spacing() == Spacing::Joint
+                    );
+                let prev_is_joint_colon = ch == ':'
+                    && pos > 0
+                    && matches!(
+                        &tokens[pos - 1],
+                        TokenTree::Punct(prev_p)
+                            if prev_p.as_char() == ':' && prev_p.spacing() == Spacing::Joint
+                    );
+                // Handle single-token `::`, `:=`, and `?:` spacing locally so they
+                // never overwrite `ForRange` or outer ternary tracking.
+                let local_colon = if ch != ':' {
+                    None
+                } else if is_walrus_start {
+                    Some(ColonSpacing::SpaceBefore)
+                } else if (is_double_colon_start
+                    && annotations[pos + 1] == TokenAnnotation::PathSepComplete)
+                    || prev_is_joint_q
+                    || prev_is_joint_colon
                 {
-                    match next_p.as_char() {
-                        '=' => state.colon_ctx = ColonContext::WalrusAssign,
-                        ':' if annotations[pos + 1] == TokenAnnotation::PathSepComplete => {
-                            state.colon_ctx = ColonContext::PathSeparator;
-                        }
-                        _ => {}
-                    }
-                }
+                    Some(ColonSpacing::Suppress)
+                } else {
+                    None
+                };
 
-                maybe_space(formatted.format_mut(), state, new_kind, annotation);
+                maybe_space_with_colon(
+                    formatted.format_mut(),
+                    state,
+                    new_kind,
+                    annotation,
+                    local_colon,
+                );
                 if ch == '%' {
                     formatted.format_mut().push_str("%%");
                 } else {
@@ -621,46 +656,25 @@ fn tokens_to_format_inner(
                         tokens.get(pos + 2),
                         Some(TokenTree::Punct(after_dollar)) if after_dollar.as_char() == '+'
                     );
-                let is_ternary_q = ch == '?'
+                let is_ternary_q = is_ternary_question(tokens, pos, p, annotation, lang);
+                let is_ternary_colon = ch == ':'
                     && annotation == TokenAnnotation::Normal
-                    && lang != MacroLang::Rust
-                    && !matches!(state.prev, PrevTokenKind::Punct('?', Spacing::Joint))
-                    && !(p.spacing() == Spacing::Joint
-                        && pos + 1 < tokens.len()
-                        && matches!(
-                            &tokens[pos + 1],
-                            TokenTree::Punct(next_p) if matches!(next_p.as_char(), '.' | '?' | ':')
-                        ))
-                    && !(lang.nullable_prefix_is_valid()
-                        && next_is_joint_dollar
-                        && !has_ternary_colon(tokens, pos, false));
+                    && !is_double_colon_start
+                    && !is_walrus_start
+                    && !prev_is_joint_q
+                    && !prev_is_joint_colon;
                 // Context transitions after emitting the token.
-                match (ch, p.spacing()) {
-                    ('?', _) if is_ternary_q => {
-                        state.colon_ctx = ColonContext::Ternary;
-                    }
-                    (':', _)
-                        if !matches!(
-                            state.colon_ctx,
-                            ColonContext::MapEntry | ColonContext::ForRange
-                        ) =>
-                    {
-                        state.colon_ctx = if lang.default_colon_is_space_before() {
-                            ColonContext::SpaceBefore
-                        } else {
-                            ColonContext::TypeAnnotation
-                        };
-                    }
-                    // MapEntry (inside braces) or ForRange — preserve group-level context.
-                    (':', _) => {}
-                    (';', _) => {
-                        state.colon_ctx = if lang.default_colon_is_space_before() {
-                            ColonContext::SpaceBefore
-                        } else {
-                            ColonContext::TypeAnnotation
-                        };
-                    }
-                    _ => {}
+                if is_ternary_q {
+                    state.ternary_depth += 1;
+                } else if is_ternary_colon {
+                    state.ternary_depth = state.ternary_depth.saturating_sub(1);
+                } else if ch == ';' {
+                    state.ternary_depth = 0;
+                    state.colon_ctx = if lang.default_colon_is_space_before() {
+                        ColonContext::SpaceBefore
+                    } else {
+                        ColonContext::TypeAnnotation
+                    };
                 }
                 policy = policy.after_punctuation(ch);
                 // Set prev based on annotation.
@@ -677,6 +691,15 @@ fn tokens_to_format_inner(
                                 new_kind
                             } else {
                                 PrevTokenKind::Punct('>', Spacing::Alone)
+                            }
+                        }
+                        TokenAnnotation::MacroBang => {
+                            if next_is_joint_dollar
+                                || (lang.is_shell() && next_is_adjacent(tokens, pos, p))
+                            {
+                                new_kind
+                            } else {
+                                PrevTokenKind::Literal
                             }
                         }
                         TokenAnnotation::PostfixQuestion => {
@@ -702,6 +725,13 @@ fn tokens_to_format_inner(
                             } else {
                                 PrevTokenKind::Literal // standalone `.` — allow space after
                             }
+                        }
+                        TokenAnnotation::Normal
+                            if ch == '!'
+                                && lang.is_shell()
+                                && !next_is_adjacent(tokens, pos, p) =>
+                        {
+                            PrevTokenKind::Literal
                         }
                         _ => new_kind,
                     }
@@ -743,6 +773,8 @@ fn tokens_to_format_inner(
                 formatted.format_mut().push_str(open);
 
                 let saved_ctx = state.colon_ctx;
+                let saved_ternary_depth = state.ternary_depth;
+                state.ternary_depth = 0;
                 let inner: Vec<TokenTree> = g.stream().into_iter().collect();
                 let group_policy = policy.enter_group(tokens, pos, g, annotation, &inner);
                 if group_policy.is_dict_group() {
@@ -766,6 +798,7 @@ fn tokens_to_format_inner(
                         Err(error) => combine(&mut errors, error),
                     }
                     state.colon_ctx = saved_ctx;
+                    state.ternary_depth = saved_ternary_depth;
                     let group_end = g.span().end();
                     let next_adjacent = if pos + 1 < tokens.len() {
                         let next_start = tokens[pos + 1].span().start();
@@ -824,6 +857,7 @@ fn tokens_to_format_inner(
                 }
 
                 state.colon_ctx = saved_ctx;
+                state.ternary_depth = saved_ternary_depth;
                 if add_bracket_spaces {
                     formatted.format_mut().push(' ');
                 }
@@ -853,6 +887,14 @@ fn tokens_to_format_inner(
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+fn next_is_adjacent(tokens: &[TokenTree], pos: usize, p: &proc_macro2::Punct) -> bool {
+    tokens.get(pos + 1).is_some_and(|next| {
+        let cur_end = p.span().end();
+        let next_start = next.span().start();
+        cur_end.line == next_start.line && cur_end.column == next_start.column
+    })
 }
 
 fn fail_with(errors: &mut Option<syn::Error>, error: syn::Error) -> syn::Error {

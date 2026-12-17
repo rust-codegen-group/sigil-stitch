@@ -42,7 +42,7 @@ fn generic_not_triggered_for_lowercase() {
 
 #[test]
 fn macro_bang() {
-    let a = annotate_src("println !");
+    let a = annotate_src("println!");
     assert_eq!(ann_at(&a, 1), TokenAnnotation::MacroBang);
 }
 
@@ -50,9 +50,8 @@ fn macro_bang() {
 fn path_sep_adjacent() {
     let a = annotate_src("std::fmt");
     // tokens: "std" ":" ":" "fmt"
-    // Second ":" gets MethodCallColon (adjacent both sides); both
-    // MethodCallColon and PathSepComplete suppress space — same effect.
-    assert_eq!(ann_at(&a, 2), TokenAnnotation::MethodCallColon);
+    // Second ":" retains PathSepComplete instead of being overwritten by MethodCallColon.
+    assert_eq!(ann_at(&a, 2), TokenAnnotation::PathSepComplete);
 }
 
 #[test]
@@ -737,4 +736,283 @@ fn postfix_question_marks_adjacent_call_or_index_as_call_open() {
     let compact_ternary_array = annotate_lang("x?[0]:y", MacroLang::TypeScript);
     assert_eq!(ann_at(&compact_ternary_array, 1), TokenAnnotation::Normal);
     assert_eq!(ann_at(&compact_ternary_array, 2), TokenAnnotation::Normal);
+}
+
+#[test]
+fn macro_bang_requires_span_adjacency_and_preserves_unary_bang_after_keywords() {
+    for (src, lang) in [
+        ("if !flag", MacroLang::TypeScript),
+        ("return !flag;", MacroLang::Rust),
+        ("while !done", MacroLang::JavaScript),
+        ("await !p", MacroLang::TypeScript),
+        ("throw !e", MacroLang::TypeScript),
+        ("assert !ok;", MacroLang::Java),
+        ("then ! cmd", MacroLang::Bash),
+        ("println !()", MacroLang::Rust),
+    ] {
+        let a = annotate_lang(src, lang);
+        assert_eq!(ann_at(&a, 1), TokenAnnotation::Normal, "for {src}");
+    }
+
+    // Span-adjacent postfix/macro `!` works even after keyword identifiers.
+    for (src, lang, idx) in [
+        ("try! decode(data)", MacroLang::Swift, 1),
+        ("obj as! User", MacroLang::Swift, 2),
+        ("ref!.current", MacroLang::TypeScript, 1),
+        ("val!.foo", MacroLang::TypeScript, 1),
+        ("foo()!.bar", MacroLang::TypeScript, 2),
+        ("arr[0]!", MacroLang::TypeScript, 2),
+        ("Array<String>!", MacroLang::Swift, 4),
+        ("List<String!>", MacroLang::Swift, 3),
+        ("name!: string;", MacroLang::TypeScript, 1),
+        ("foo!;", MacroLang::TypeScript, 1),
+        (r#"println!$L("()")"#, MacroLang::Rust, 1),
+    ] {
+        let a = annotate_lang(src, lang);
+        assert_eq!(ann_at(&a, idx), TokenAnnotation::MacroBang, "for {src}");
+    }
+
+    // Compound operators and literals do not annotate as MacroBang.
+    for (src, lang, idx) in [
+        ("a!=b", MacroLang::TypeScript, 1),
+        ("a!==b", MacroLang::TypeScript, 1),
+        ("name!!.length", MacroLang::Kotlin, 1),
+        ("name!!.length", MacroLang::Kotlin, 2),
+        ("a!~b", MacroLang::Ruby, 1),
+        ("1!", MacroLang::Unaware, 1),
+    ] {
+        let a = annotate_lang(src, lang);
+        assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "for {src}");
+    }
+}
+
+#[test]
+fn macro_bang_keeps_following_binary_operators_normal_and_marks_adjacent_groups_call_open() {
+    for src in ["foo! - 1", "foo! * 2", "foo! & mask"] {
+        let a = annotate_lang(src, MacroLang::TypeScript);
+        assert_eq!(ann_at(&a, 1), TokenAnnotation::MacroBang, "for {src}");
+        assert_eq!(ann_at(&a, 2), TokenAnnotation::Normal, "for {src}");
+    }
+
+    assert_eq!(
+        ann_at(&annotate_lang("println!()", MacroLang::Rust), 2),
+        TokenAnnotation::CallOpen
+    );
+    assert_eq!(
+        ann_at(&annotate_lang("vec![1, 2]", MacroLang::Rust), 2),
+        TokenAnnotation::CallOpen
+    );
+    assert_eq!(
+        ann_at(&annotate_lang("println!{}", MacroLang::Rust), 2),
+        TokenAnnotation::CallOpen
+    );
+    assert_eq!(
+        ann_at(&annotate_lang("println! {}", MacroLang::Rust), 2),
+        TokenAnnotation::Normal
+    );
+    assert_eq!(
+        ann_at(&annotate_lang("macro_rules! foo {}", MacroLang::Rust), 3),
+        TokenAnnotation::Normal
+    );
+}
+
+#[test]
+fn path_sep_complete_and_compact_ternary_colon_annotations() {
+    let cpp = annotate_lang("x ? std::min(a, b) : std::max(a, b)", MacroLang::Cpp);
+    // "x" "?" "std" ":" ":" "min" "(a, b)" ":" "std" ":" ":" "max" "(a, b)"
+    assert_eq!(ann_at(&cpp, 4), TokenAnnotation::PathSepComplete);
+    assert_eq!(ann_at(&cpp, 7), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&cpp, 10), TokenAnnotation::PathSepComplete);
+
+    let compact = annotate_lang("a?b?1:2:3", MacroLang::TypeScript);
+    assert_eq!(ann_at(&compact, 1), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&compact, 3), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&compact, 5), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&compact, 7), TokenAnnotation::Normal);
+
+    let simple_compact = annotate_lang("x?a:b", MacroLang::TypeScript);
+    assert_eq!(ann_at(&simple_compact, 1), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&simple_compact, 3), TokenAnnotation::Normal);
+
+    let qualified_generic = annotate_lang("std::map<int, int>", MacroLang::Cpp);
+    // "std" ":" ":" "map" "<" "int" "," "int" ">"
+    assert_eq!(
+        ann_at(&qualified_generic, 2),
+        TokenAnnotation::PathSepComplete
+    );
+    assert_eq!(ann_at(&qualified_generic, 4), TokenAnnotation::GenericOpen);
+    assert_eq!(ann_at(&qualified_generic, 8), TokenAnnotation::GenericClose);
+
+    let spaced_qualified_generic = annotate_lang("std::map <int, int>", MacroLang::Cpp);
+    assert_eq!(
+        ann_at(&spaced_qualified_generic, 2),
+        TokenAnnotation::PathSepComplete
+    );
+    assert_eq!(
+        ann_at(&spaced_qualified_generic, 4),
+        TokenAnnotation::GenericOpen
+    );
+    assert_eq!(
+        ann_at(&spaced_qualified_generic, 8),
+        TokenAnnotation::GenericClose
+    );
+
+    let global = annotate_lang("x ? ::foo() : ::bar()", MacroLang::Cpp);
+    // "x" "?" ":" ":" "foo" "()" ":" ":" ":" "bar" "()"
+    assert_eq!(ann_at(&global, 2), TokenAnnotation::DoubleColonOp);
+    assert_eq!(ann_at(&global, 3), TokenAnnotation::MethodCallColon);
+    assert_eq!(ann_at(&global, 6), TokenAnnotation::Normal);
+
+    let elvis = annotate_lang("a ? b ?: c : d", MacroLang::Php);
+    // "a" "?" "b" "?" ":" "c" ":" "d"
+    assert_eq!(ann_at(&elvis, 4), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&elvis, 6), TokenAnnotation::Normal);
+
+    let bash_tag = annotate_lang("ls foo? myapp:latest", MacroLang::Bash);
+    // "ls" "foo" "?" "myapp" ":" "latest"
+    assert_eq!(ann_at(&bash_tag, 4), TokenAnnotation::MethodCallColon);
+
+    let lua_call = annotate_lang("obj:method()", MacroLang::Lua);
+    assert_eq!(ann_at(&lua_call, 1), TokenAnnotation::MethodCallColon);
+
+    let lua_ternary_method = annotate_lang("cond ? obj:method() : other", MacroLang::Lua);
+    // "cond" "?" "obj" ":" "method" "()" ":" "other"
+    assert_eq!(
+        ann_at(&lua_ternary_method, 3),
+        TokenAnnotation::MethodCallColon
+    );
+    assert_eq!(ann_at(&lua_ternary_method, 6), TokenAnnotation::Normal);
+}
+
+#[test]
+fn nullable_prefix_annotates_php_and_ocaml_prefixes() {
+    let php_prop = annotate_lang("public ?User $$user;", MacroLang::Php);
+    assert_eq!(ann_at(&php_prop, 1), TokenAnnotation::NullablePrefix);
+
+    let php_param = annotate_lang("int $$x, ?User $$y", MacroLang::Php);
+    // "int" "$" "$" "x" "," "?" "User" "$" "$" "y"
+    assert_eq!(ann_at(&php_param, 5), TokenAnnotation::NullablePrefix);
+
+    let php_ret = annotate_lang("function findUser(int $$id): ?User", MacroLang::Php);
+    assert_eq!(ann_at(&php_ret, 4), TokenAnnotation::NullablePrefix);
+
+    let ocaml = annotate_lang("let f ?label x = x", MacroLang::OCaml);
+    assert_eq!(ann_at(&ocaml, 2), TokenAnnotation::NullablePrefix);
+}
+
+#[test]
+fn ruby_symbol_colon_supports_value_interpolations_without_overwriting_paths_or_hashes() {
+    let interp = annotate_lang("attr_reader :$N(sym)", MacroLang::Ruby);
+    assert_eq!(ann_at(&interp, 1), TokenAnnotation::SymbolColon);
+
+    let literal_interp = annotate_lang(r#"attr_reader :$L("name")"#, MacroLang::Ruby);
+    assert_eq!(ann_at(&literal_interp, 1), TokenAnnotation::SymbolColon);
+
+    // Path separator keeps PathSepComplete instead of SymbolColon.
+    let path_interp = annotate_lang("Foo::$N(bar)", MacroLang::Ruby);
+    assert_eq!(ann_at(&path_interp, 2), TokenAnnotation::PathSepComplete);
+
+    // Adjacent predecessor (`key:$N(val)`) is a hash entry, not a symbol prefix.
+    let hash_entry = annotate_lang("key:$N(val)", MacroLang::Ruby);
+    assert_eq!(ann_at(&hash_entry, 1), TokenAnnotation::Normal);
+
+    // Non-value `$` markers do not annotate as SymbolColon.
+    for src in [
+        "a :$W",
+        "a :$+",
+        "a :$>",
+        "a :$<",
+        "a :$$",
+        r#"a :$comment("x")"#,
+    ] {
+        let a = annotate_lang(src, MacroLang::Ruby);
+        assert_eq!(ann_at(&a, 1), TokenAnnotation::Normal, "for {src}");
+    }
+
+    // Non-Ruby languages are unaffected.
+    let ts = annotate_lang("attr_reader :$N(sym)", MacroLang::TypeScript);
+    assert_eq!(ann_at(&ts, 1), TokenAnnotation::Normal);
+}
+
+#[test]
+fn cast_unary_bang_and_try_bang_unary_minus_annotations() {
+    // Unary `!` directly after a cast or parenthesized condition stays Normal.
+    for (src, lang, idx) in [
+        ("(bool)!x", MacroLang::C, 1),
+        ("(int)!0", MacroLang::Cpp, 1),
+        ("(boolean)!ok", MacroLang::Java, 1),
+        ("if(a)!b", MacroLang::TypeScript, 2),
+        ("static_cast<bool>!x", MacroLang::Cpp, 4),
+    ] {
+        let a = annotate_lang(src, lang);
+        assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "for {src}");
+    }
+
+    // Swift `try! -(a + b)` treats `-` as PrefixOp, while `foo! - (a + b)` stays binary.
+    let swift_try_neg = annotate_lang("try! -(a + b)", MacroLang::Swift);
+    assert_eq!(ann_at(&swift_try_neg, 1), TokenAnnotation::MacroBang);
+    assert_eq!(ann_at(&swift_try_neg, 2), TokenAnnotation::PrefixOp);
+
+    let ts_bang_sub = annotate_lang("foo! - (a + b)", MacroLang::TypeScript);
+    assert_eq!(ann_at(&ts_bang_sub, 1), TokenAnnotation::MacroBang);
+    assert_eq!(ann_at(&ts_bang_sub, 2), TokenAnnotation::Normal);
+}
+
+#[test]
+fn non_ternary_questions_in_ocaml_haskell_php_java_and_ruby() {
+    // OCaml `?(x = 1)` and `?$N(label):int` preserve MethodCallColon on labeled/type colons.
+    let ocaml_opt = annotate_lang("let f ?(x = 1) ~y:z = x", MacroLang::OCaml);
+    // "let" "f" "?" "(x = 1)" "~" "y" ":" "z" "=" "x"
+    assert_eq!(ann_at(&ocaml_opt, 6), TokenAnnotation::MethodCallColon);
+
+    let ocaml_interp = annotate_lang("val f : ?$N(label):int -> int", MacroLang::OCaml);
+    // "val" "f" ":" "?" "$" "N" "(label)" ":" "int" "-" ">" "int"
+    assert_eq!(ann_at(&ocaml_interp, 7), TokenAnnotation::MethodCallColon);
+
+    // Haskell implicit param `?x` preserves MethodCallColon on cons `a:bs`.
+    let haskell_cons = annotate_lang("f ?x = a:bs", MacroLang::Haskell);
+    // "f" "?" "x" "=" "a" ":" "bs"
+    assert_eq!(ann_at(&haskell_cons, 5), TokenAnnotation::MethodCallColon);
+
+    // PHP compact ternary `?a : b` does not annotate as NullablePrefix; OCaml `?label:int` still does.
+    let php_compact = annotate_lang("$$x ?a : b", MacroLang::Php);
+    // "$" "$" "x" "?" "a" ":" "b"
+    assert_eq!(ann_at(&php_compact, 3), TokenAnnotation::Normal);
+
+    let php_nullsafe_compact = annotate_lang("$$x?$$a?->b():$$c", MacroLang::Php);
+    // "$" "$" "x" "?" "$" "$" "a" "?" "-" ">" "b" "()" ":" "$" "$" "c"
+    assert_eq!(ann_at(&php_nullsafe_compact, 3), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&php_nullsafe_compact, 12), TokenAnnotation::Normal);
+
+    let ocaml_labeled = annotate_lang("val f : ?label:int -> int", MacroLang::OCaml);
+    // "val" "f" ":" "?" "label" ":" "int" "-" ">" "int"
+    assert_eq!(ann_at(&ocaml_labeled, 3), TokenAnnotation::NullablePrefix);
+
+    // Ruby predicate `ident?` (including parenthesized calls like `include?(x)`)
+    // followed by a symbol does not leak ternary depth onto later colons.
+    let ruby_pred_sym = annotate_lang(
+        "status: items.empty? ? :none : :some, limit: 10",
+        MacroLang::Ruby,
+    );
+    // "status" ":" "items" "." "empty" "?" "?" ":" "none" ":" ":" "some" "," "limit" ":" "10"
+    assert_eq!(ann_at(&ruby_pred_sym, 5), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&ruby_pred_sym, 7), TokenAnnotation::SymbolColon);
+    assert_eq!(ann_at(&ruby_pred_sym, 9), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&ruby_pred_sym, 10), TokenAnnotation::SymbolColon);
+
+    let ruby_paren_pred_sym = annotate_lang(
+        "status: items.include?(x) ? :none : :some, limit: 10",
+        MacroLang::Ruby,
+    );
+    // "status" ":" "items" "." "include" "?" "(x)" "?" ":" "none" ":" ":" "some" "," "limit" ":" "10"
+    assert_eq!(ann_at(&ruby_paren_pred_sym, 5), TokenAnnotation::Normal);
+    assert_eq!(
+        ann_at(&ruby_paren_pred_sym, 8),
+        TokenAnnotation::SymbolColon
+    );
+    assert_eq!(ann_at(&ruby_paren_pred_sym, 10), TokenAnnotation::Normal);
+    assert_eq!(
+        ann_at(&ruby_paren_pred_sym, 11),
+        TokenAnnotation::SymbolColon
+    );
 }

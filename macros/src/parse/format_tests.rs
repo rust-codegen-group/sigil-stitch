@@ -849,3 +849,400 @@ fn binary_operators_after_generic_close_preserve_spaces() {
     assert_eq!(fmt_lang("Foo<T> - 1", MacroLang::Rust), "Foo<T> - 1");
     assert_eq!(fmt_lang("Foo<T> * 2", MacroLang::Rust), "Foo<T> * 2");
 }
+
+#[test]
+fn unary_and_postfix_bang_spacing_across_languages() {
+    // Unary `!` after keywords keeps leading space; non-shell `! flag` stays tight after `!`.
+    assert_eq!(fmt_lang("if !flag", MacroLang::TypeScript), "if !flag");
+    assert_eq!(fmt_lang("if ! flag", MacroLang::TypeScript), "if !flag");
+    assert_eq!(fmt_lang("if ! flag", MacroLang::Rust), "if !flag");
+    assert_eq!(fmt_lang("return !flag;", MacroLang::Rust), "return !flag;");
+    assert_eq!(
+        fmt_lang("while !done", MacroLang::JavaScript),
+        "while !done"
+    );
+    assert_eq!(fmt_lang("await !p", MacroLang::TypeScript), "await !p");
+    assert_eq!(fmt_lang("throw !e", MacroLang::TypeScript), "throw !e");
+    assert_eq!(fmt_lang("assert !ok;", MacroLang::Java), "assert !ok;");
+    assert_eq!(fmt_lang("then ! cmd", MacroLang::Bash), "then ! cmd");
+    assert_eq!(fmt_lang("then !cmd", MacroLang::Bash), "then !cmd");
+    assert_eq!(fmt_lang("! cmd", MacroLang::Bash), "! cmd");
+    assert_eq!(fmt_lang("!cmd", MacroLang::Bash), "!cmd");
+    assert_eq!(
+        fmt_lang("if ! grep -q foo bar", MacroLang::Bash),
+        "if ! grep -q foo bar"
+    );
+    assert_eq!(fmt_lang("if ! cmd", MacroLang::Zsh), "if ! cmd");
+    assert_eq!(fmt_lang("[ ! -f foo ]", MacroLang::Bash), "[ ! -f foo ]");
+    assert_eq!(
+        fmt_lang("[[ ! -f foo ]]", MacroLang::Bash),
+        "[[ ! -f foo ]]"
+    );
+    assert_eq!(fmt_lang("$$(( !flag ))", MacroLang::Bash), "$((!flag))");
+    assert_eq!(
+        fmt_lang("#!/usr/bin/env bash", MacroLang::Bash),
+        "#!/usr/bin/env bash"
+    );
+    assert_eq!(fmt_lang("$${!var}", MacroLang::Bash), "${!var}");
+
+    // Postfix `!` and macro `!` preserve tight leading spacing and proper trailing spacing.
+    assert_eq!(
+        fmt_lang("try! decode(data)", MacroLang::Swift),
+        "try! decode(data)"
+    );
+    assert_eq!(fmt_lang("obj as! User", MacroLang::Swift), "obj as! User");
+    assert_eq!(
+        fmt_lang("let s: String! = nil", MacroLang::Swift),
+        "let s: String! = nil"
+    );
+    assert_eq!(fmt_lang("List<String!>", MacroLang::Swift), "List<String!>");
+    assert_eq!(
+        fmt_lang("Array<String>! = nil", MacroLang::Swift),
+        "Array<String>! = nil"
+    );
+    assert_eq!(
+        fmt_lang("ref!.current", MacroLang::TypeScript),
+        "ref!.current"
+    );
+    assert_eq!(fmt_lang("val!.foo", MacroLang::TypeScript), "val!.foo");
+    assert_eq!(fmt_lang("foo()!.bar", MacroLang::TypeScript), "foo()!.bar");
+    assert_eq!(fmt_lang("arr[0]!", MacroLang::TypeScript), "arr[0]!");
+    assert_eq!(fmt_lang("foo!.bar", MacroLang::TypeScript), "foo!.bar");
+    assert_eq!(fmt_lang("foo!;", MacroLang::TypeScript), "foo!;");
+    assert_eq!(
+        fmt_lang("name!: string;", MacroLang::TypeScript),
+        "name!: string;"
+    );
+    assert_eq!(fmt_lang("foo! + 1", MacroLang::TypeScript), "foo! + 1");
+    assert_eq!(fmt_lang("foo! - 1", MacroLang::TypeScript), "foo! - 1");
+    assert_eq!(fmt_lang("foo! * 2", MacroLang::TypeScript), "foo! * 2");
+    assert_eq!(
+        fmt_lang("foo! & mask", MacroLang::TypeScript),
+        "foo! & mask"
+    );
+    assert_eq!(
+        fmt_lang("foo! as number", MacroLang::TypeScript),
+        "foo! as number"
+    );
+    assert_eq!(fmt_lang("x ? a! : b", MacroLang::TypeScript), "x ? a! : b");
+    assert_eq!(
+        fmt_lang("macro_rules! foo {}", MacroLang::Rust),
+        "macro_rules! foo {}"
+    );
+    assert_eq!(fmt_lang("println!()", MacroLang::Rust), "println!()");
+    assert_eq!(fmt_lang("vec![1, 2]", MacroLang::Rust), "vec![1, 2]");
+    assert_eq!(fmt_lang("println!{}", MacroLang::Rust), "println!{}");
+    assert_eq!(fmt_lang("println! {}", MacroLang::Rust), "println! {}");
+    assert_eq!(
+        fmt_lang(r#"println!$L("()")"#, MacroLang::Rust),
+        "println!%L"
+    );
+    assert_eq!(
+        fmt_lang(r#"println! $L("()")"#, MacroLang::Rust),
+        "println! %L"
+    );
+    assert_eq!(fmt_lang("foo!$+ + 1", MacroLang::TypeScript), "foo! + 1");
+
+    // Compound operators stay intact.
+    assert_eq!(fmt_lang("a!=b", MacroLang::TypeScript), "a != b");
+    assert_eq!(fmt_lang("a!==b", MacroLang::TypeScript), "a !== b");
+    assert_eq!(fmt_lang("a!~b", MacroLang::Ruby), "a !~b");
+    assert_eq!(
+        fmt_lang("name!!.length", MacroLang::Kotlin),
+        "name !!.length"
+    );
+}
+
+#[test]
+fn colon_contexts_path_sep_walrus_for_range_and_nested_ternaries() {
+    assert_eq!(
+        fmt_lang("x ? std::min(a, b) : std::max(a, b)", MacroLang::Cpp),
+        "x ? std::min(a, b) : std::max(a, b)"
+    );
+    assert_eq!(
+        fmt_lang("x ? ::foo() : ::bar()", MacroLang::Cpp),
+        "x ? ::foo() : ::bar()"
+    );
+    assert_eq!(
+        fmt_lang("for (std::string s : items)", MacroLang::Cpp),
+        "for (std::string s : items)"
+    );
+    assert_eq!(
+        fmt_lang("$$x ? Foo::bar() : Baz::qux()", MacroLang::Php),
+        "$x ? Foo::bar() : Baz::qux()"
+    );
+    for lang in [MacroLang::OCaml, MacroLang::Bash, MacroLang::Zsh] {
+        assert_eq!(fmt_lang("foo::bar", lang), "foo::bar", "for {lang:?}");
+    }
+    assert_eq!(
+        fmt_lang("let x = foo::bar : int", MacroLang::OCaml),
+        "let x = foo::bar : int"
+    );
+
+    // Nested and compact ternaries.
+    assert_eq!(fmt_lang("x?a:b", MacroLang::TypeScript), "x ? a : b");
+    assert_eq!(
+        fmt_lang("a ? b ? 1 : 2 : 3", MacroLang::TypeScript),
+        "a ? b ? 1 : 2 : 3"
+    );
+    assert_eq!(
+        fmt_lang("a?b?1:2:3", MacroLang::TypeScript),
+        "a ? b ? 1 : 2 : 3"
+    );
+    assert_eq!(
+        fmt_lang("x?Foo::bar:Baz::qux", MacroLang::Cpp),
+        "x ? Foo::bar : Baz::qux"
+    );
+    assert_eq!(
+        fmt_lang("std::map<int, int>", MacroLang::Cpp),
+        "std::map<int, int>"
+    );
+    assert_eq!(
+        fmt_lang("std::map <int, int>", MacroLang::Cpp),
+        "std::map<int, int>"
+    );
+    assert_eq!(
+        fmt_lang("cond ? obj:method() : other", MacroLang::Lua),
+        "cond ? obj:method() : other"
+    );
+    assert_eq!(fmt_lang("a ? b ?: c : d", MacroLang::Php), "a ? b ?: c : d");
+    assert_eq!(
+        fmt_lang("cond ? (x: number) => x : y", MacroLang::TypeScript),
+        "cond ? (x: number) => x : y"
+    );
+    assert_eq!(
+        fmt_lang("cond ? { a: 1 } : { b: 2 }", MacroLang::TypeScript),
+        "cond ? {a: 1} : {b: 2}"
+    );
+    assert_eq!(
+        fmt_lang("cond ? (a ? 1 : 2) : (b ? 3 : 4)", MacroLang::TypeScript),
+        "cond ? (a ? 1 : 2) : (b ? 3 : 4)"
+    );
+    assert_eq!(
+        fmt_lang("a ? b := 1 : 2", MacroLang::Unaware),
+        "a ? b := 1 : 2"
+    );
+    assert_eq!(
+        fmt_lang("a ? b; c: number", MacroLang::TypeScript),
+        "a ? b; c: number"
+    );
+    assert_eq!(
+        fmt_lang("a ? b : c; d: number", MacroLang::TypeScript),
+        "a ? b : c; d: number"
+    );
+    for (src, expected_inner) in [
+        ("items[start:stop]", "start:stop"),
+        ("items[i := 0]", "i := 0"),
+        ("items[i := 0 : j := 1]", "i := 0:j := 1"),
+    ] {
+        let ts: TokenStream = src.parse().unwrap();
+        let tokens: Vec<TokenTree> = ts.into_iter().collect();
+        let formatted = tokens_to_format(&tokens, MacroLang::Python).unwrap();
+        assert!(
+            matches!(formatted.args(), [QuoteArg::Layout { code, .. }] if code.format() == expected_inner),
+            "expected layout {expected_inner:?} for {src} (format: {:?})",
+            formatted.format()
+        );
+    }
+}
+
+#[test]
+fn nullable_prefix_preserves_leading_space_in_php_and_ocaml() {
+    assert_eq!(
+        fmt_lang("public ?User $$user;", MacroLang::Php),
+        "public ?User $user;"
+    );
+    assert_eq!(
+        fmt_lang("function foo(int $$x, ?User $$y)", MacroLang::Php),
+        "function foo(int $x, ?User $y)"
+    );
+    assert_eq!(fmt_lang("(?User)", MacroLang::Php), "(?User)");
+    assert_eq!(
+        fmt_lang("function findUser(int $$id): ?User", MacroLang::Php),
+        "function findUser(int $id): ?User"
+    );
+    assert_eq!(
+        fmt_lang("let f ?label x = x", MacroLang::OCaml),
+        "let f ?label x = x"
+    );
+}
+
+#[test]
+fn ruby_symbol_interpolation_spacing() {
+    assert_eq!(
+        fmt_lang("attr_reader :$N(sym)", MacroLang::Ruby),
+        "attr_reader :%N"
+    );
+    assert_eq!(fmt_lang("[:$N(a), :$N(b)]", MacroLang::Ruby), "[:%N, :%N]");
+    assert_eq!(fmt_lang("{ key:$N(val) }", MacroLang::Ruby), "{key:%N}");
+    assert_eq!(fmt_lang("{ key: :$N(val) }", MacroLang::Ruby), "{key: :%N}");
+    assert_eq!(fmt_lang("Foo::$N(bar)", MacroLang::Ruby), "Foo::%N");
+    assert_eq!(
+        fmt_lang("cond ? :$N(a) : :$N(b)", MacroLang::Ruby),
+        "cond ? :%N : :%N"
+    );
+    assert_eq!(fmt_lang(r#"a :$comment("x")"#, MacroLang::Ruby), "a:%R");
+}
+
+#[test]
+fn cast_unary_bang_shell_words_swift_try_neg_and_non_ternary_question_boundaries() {
+    // Casts and parenthesized conditions keep unary `!` attached to its operand.
+    assert_eq!(fmt_lang("(bool)!x", MacroLang::C), "(bool)!x");
+    assert_eq!(fmt_lang("(int)!0", MacroLang::Cpp), "(int)!0");
+    assert_eq!(fmt_lang("(boolean)!ok", MacroLang::Java), "(boolean)!ok");
+    assert_eq!(fmt_lang("if(a)!b", MacroLang::TypeScript), "if (a)!b");
+    assert_eq!(
+        fmt_lang("(a ?? b)! + 1", MacroLang::TypeScript),
+        "(a ?? b)! + 1"
+    );
+    assert_eq!(
+        fmt_lang("(a ?? b)! as number", MacroLang::TypeScript),
+        "(a ?? b)! as number"
+    );
+    assert_eq!(fmt_lang("foo()!()", MacroLang::TypeScript), "foo()!()");
+    assert_eq!(fmt_lang("foo()![0]", MacroLang::TypeScript), "foo()![0]");
+
+    // Swift `try! -(a + b)` keeps unary minus tight while postfix `!` keeps binary subtraction spaced.
+    assert_eq!(fmt_lang("try! -(a + b)", MacroLang::Swift), "try! -(a + b)");
+    assert_eq!(
+        fmt_lang("foo! - (a + b)", MacroLang::TypeScript),
+        "foo! - (a + b)"
+    );
+
+    // Shell words containing `!` stay unsplit, while space-separated `!` keeps trailing space.
+    for lang in [MacroLang::Bash, MacroLang::Zsh] {
+        assert_eq!(fmt_lang("sed s!foo!bar!g", lang), "sed s!foo!bar!g");
+        assert_eq!(fmt_lang("echo a!b", lang), "echo a!b");
+        assert_eq!(fmt_lang("echo foo!-bar", lang), "echo foo!-bar");
+        assert_eq!(fmt_lang("echo foo! bar", lang), "echo foo! bar");
+        assert_eq!(fmt_lang("echo foo!", lang), "echo foo!");
+        assert_eq!(fmt_lang("echo $$! done", lang), "echo $! done");
+    }
+
+    // OCaml optional arguments and Haskell implicit params do not leak ternary depth.
+    assert_eq!(
+        fmt_lang("let f ?(x = 1) ~y:z = x", MacroLang::OCaml),
+        "let f ? (x = 1) ~y:z = x"
+    );
+    assert_eq!(
+        fmt_lang("val f : ?$N(label):int -> int", MacroLang::OCaml),
+        "val f : ?%N:int -> int"
+    );
+    assert_eq!(
+        fmt_lang("val f : ?label:int -> int", MacroLang::OCaml),
+        "val f : ?label:int -> int"
+    );
+    assert_eq!(fmt_lang("f ?x = a:bs", MacroLang::Haskell), "f ? x = a:bs");
+
+    // PHP compact ternaries and nullsafe `?->` inside ternaries.
+    assert_eq!(fmt_lang("$$x ?a : b", MacroLang::Php), "$x ? a : b");
+    assert_eq!(fmt_lang("$$x?a:b", MacroLang::Php), "$x ? a : b");
+    assert_eq!(
+        fmt_lang("$$x ?Foo::bar() : Baz::qux()", MacroLang::Php),
+        "$x ? Foo::bar() : Baz::qux()"
+    );
+    assert_eq!(
+        fmt_lang("foo(res: $$x ? $$a?->b() : $$c, next: 1)", MacroLang::Php),
+        "foo(res: $x ? $a ?->b() : $c, next: 1)"
+    );
+    assert_eq!(
+        fmt_lang("$$x?$$a?->b() : $$c", MacroLang::Php),
+        "$x ? $a ?->b() : $c"
+    );
+    assert_eq!(
+        fmt_lang("$$x?$$a?->b:c", MacroLang::Php),
+        "$x ? $a ?->b : c"
+    );
+
+    // Java generic wildcards (including comma-separated) do not leak ternary depth.
+    assert_eq!(
+        fmt_lang(
+            "case Foo f when f instanceof List<?> ? true : false:",
+            MacroLang::Java
+        ),
+        "case Foo f when f instanceof List<?> ? true : false:"
+    );
+    assert_eq!(
+        fmt_lang("case List<? extends Foo> x:", MacroLang::Java),
+        "case List<? extends Foo> x:"
+    );
+    assert_eq!(
+        fmt_lang("case Map<? super A, ? extends B> m:", MacroLang::Java),
+        "case Map<? super A, ? extends B> m:"
+    );
+    assert_eq!(
+        fmt_lang("case Map<?, String> m:", MacroLang::Java),
+        "case Map<?, String> m:"
+    );
+    assert_eq!(
+        fmt_lang("case Map<?, ?> m:", MacroLang::Java),
+        "case Map<?, ?> m:"
+    );
+    assert_eq!(
+        fmt_lang("cond ? super.foo() : other", MacroLang::Java),
+        "cond ? super.foo() : other"
+    );
+
+    // Ruby predicate methods do not leak ternary depth onto following keyword args.
+    assert_eq!(
+        fmt_lang("foo(res: x.empty? ? a : b, next: 1)", MacroLang::Ruby),
+        "foo(res: x.empty ? ? a : b, next: 1)"
+    );
+    assert_eq!(
+        fmt_lang("foo(x.empty?, y.nil?, a: 1, b: 2)", MacroLang::Ruby),
+        "foo(x.empty ?, y.nil ?, a: 1, b: 2)"
+    );
+    assert_eq!(
+        fmt_lang(
+            "foo(status: items.empty? ? :none : :some, limit: 10)",
+            MacroLang::Ruby
+        ),
+        "foo(status: items.empty ? ? :none : :some, limit: 10)"
+    );
+    assert_eq!(
+        fmt_lang(
+            "foo(status: items.empty? ? :$N(a) : :$N(b), limit: 10)",
+            MacroLang::Ruby
+        ),
+        "foo(status: items.empty ? ? :%N : :%N, limit: 10)"
+    );
+    assert_eq!(
+        fmt_lang("foo(x.empty? && status == :ok, limit: 10)", MacroLang::Ruby),
+        "foo(x.empty ? &&status == :ok, limit: 10)"
+    );
+    assert_eq!(
+        fmt_lang("foo(x.empty? or status == :ok, limit: 10)", MacroLang::Ruby),
+        "foo(x.empty ? or status == :ok, limit: 10)"
+    );
+    assert_eq!(
+        fmt_lang(
+            "foo(status: items.include?(x) ? :none : :some, limit: 10)",
+            MacroLang::Ruby
+        ),
+        "foo(status: items.include ? (x) ? :none : :some, limit: 10)"
+    );
+    assert_eq!(
+        fmt_lang(
+            "foo(status: items.include?(x) ? :$N(a) : :$N(b), limit: 10)",
+            MacroLang::Ruby
+        ),
+        "foo(status: items.include ? (x) ? :%N : :%N, limit: 10)"
+    );
+    assert_eq!(
+        fmt_lang(
+            "foo(x.is_a?(String) && status == :ok, limit: 10)",
+            MacroLang::Ruby
+        ),
+        "foo(x.is_a ? (String) && status == :ok, limit: 10)"
+    );
+    assert_eq!(
+        fmt_lang(
+            "foo(items.include?(x) or status == :ok, limit: 10)",
+            MacroLang::Ruby
+        ),
+        "foo(items.include ? (x) or status == :ok, limit: 10)"
+    );
+    assert_eq!(fmt_lang("a?b:c", MacroLang::Ruby), "a ? b : c");
+    assert_eq!(fmt_lang("a ? (x) : b", MacroLang::Ruby), "a ? (x) : b");
+    assert_eq!(fmt_lang("a ? b : c", MacroLang::Ruby), "a ? b : c");
+}

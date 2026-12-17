@@ -19,7 +19,7 @@ pub(super) enum TokenAnnotation {
     InheritanceAngle,
     /// `&` or `*` used as prefix operator (not binary).
     PrefixOp,
-    /// `!` used as macro-call bang (after ident).
+    /// `!` used as macro-call or postfix bang (span-adjacent to ident, paren/bracket group, or generic close).
     MacroBang,
     /// `?` in `?.` safe-call — suppress space before it.
     SafeCallQ,
@@ -31,14 +31,14 @@ pub(super) enum TokenAnnotation {
     PostfixAmpersand,
     /// `?` used as postfix nullable type or Rust try marker (e.g. `Int?`, `foo()?`) — suppress space before.
     PostfixQuestion,
-    /// `?` used as nullable prefix (e.g. `?User`, `?string`) — suppress space around.
+    /// `?` used as nullable prefix (e.g. `?User`, `?string`) — suppress space after.
     NullablePrefix,
     /// `-` starting `->` when adjacent to preceding token (member access, not type arrow).
     ArrowOp,
     /// First `:` of `::` used as operator (not path separator) — space before it.
     DoubleColonOp,
-    /// Group open (paren/bracket) that is span-adjacent to preceding token —
-    /// suppress space (function call, array index).
+    /// Group open (paren/bracket, or brace after `MacroBang`) that is span-adjacent
+    /// to preceding token — suppress space (function call, array index, macro invocation).
     CallOpen,
     /// `=` span-adjacent to preceding token (shell-style `NAME=val`) — suppress space.
     AssignAdjacent,
@@ -87,6 +87,7 @@ pub(super) const DECLARATION_KEYWORDS: &[&str] = &[
 pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<TokenAnnotation> {
     let mut annotations = vec![TokenAnnotation::Normal; tokens.len()];
     let mut generic_stack: Vec<usize> = Vec::new();
+    let mut ternary_depth = 0usize;
     let mut i = 0;
 
     while i < tokens.len() {
@@ -148,15 +149,30 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                 let ch = p.as_char();
                 match ch {
                     ':' => {
+                        let prev_is_joint_q = i > 0
+                            && matches!(
+                                &tokens[i - 1],
+                                TokenTree::Punct(pp)
+                                    if pp.as_char() == '?' && pp.spacing() == Spacing::Joint
+                            );
+                        let is_double_colon_start = p.spacing() == Spacing::Joint
+                            && matches!(
+                                tokens.get(i + 1),
+                                Some(TokenTree::Punct(next_p)) if next_p.as_char() == ':'
+                            );
+                        let is_walrus = p.spacing() == Spacing::Joint
+                            && matches!(
+                                tokens.get(i + 1),
+                                Some(TokenTree::Punct(next_p)) if next_p.as_char() == '='
+                            );
+                        let prev_is_double_colon_op =
+                            i > 0 && annotations[i - 1] == TokenAnnotation::DoubleColonOp;
+
                         // PathSepComplete: first `:` is Joint, next is `:`, and
                         // the `::` is span-adjacent to the preceding token
                         // (no whitespace before `::` → path separator like `std::fmt`).
                         // When user writes `fmap :: Type` with space, it's an operator.
-                        if p.spacing() == Spacing::Joint
-                            && i + 1 < tokens.len()
-                            && let TokenTree::Punct(next_p) = &tokens[i + 1]
-                            && next_p.as_char() == ':'
-                        {
+                        if is_double_colon_start {
                             let is_path_sep = i > 0 && {
                                 let prev_end = tokens[i - 1].span().end();
                                 let colon_start = p.span().start();
@@ -170,8 +186,16 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             }
                         }
                         // MethodCallColon: single `:` span-adjacent to both neighbors
-                        // (Lua `obj:method()`)
-                        else if p.spacing() == Spacing::Alone && i > 0 && i + 1 < tokens.len() {
+                        // (Lua `obj:method()`, shell `myapp:latest`, global `::std`).
+                        // Preserve existing annotations (`PathSepComplete`) and do not
+                        // hijack Elvis `?:` or compact ternary colons (`a?b?1:2:3`).
+                        else if annotations[i] == TokenAnnotation::Normal
+                            && !prev_is_joint_q
+                            && (ternary_depth == 0 || prev_is_double_colon_op)
+                            && p.spacing() == Spacing::Alone
+                            && i > 0
+                            && i + 1 < tokens.len()
+                        {
                             let prev_end = tokens[i - 1].span().end();
                             let colon_start = p.span().start();
                             let colon_end = p.span().end();
@@ -185,11 +209,11 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             }
                         }
 
-                        // Ruby symbol prefix: `:foo` — space before, no space after.
+                        // Ruby symbol prefix: `:foo` or `:$N(sym)` — space before, no space after.
                         if lang == MacroLang::Ruby
-                            && p.spacing() == Spacing::Alone
+                            && annotations[i] == TokenAnnotation::Normal
+                            && !prev_is_joint_q
                             && i + 1 < tokens.len()
-                            && matches!(&tokens[i + 1], TokenTree::Ident(_))
                         {
                             let colon_start = p.span().start();
                             let colon_end = p.span().end();
@@ -199,19 +223,80 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                 prev_end.line == colon_start.line
                                     && prev_end.column == colon_start.column
                             };
-                            if !prev_adjacent
-                                && colon_end.line == next_start.line
-                                && colon_end.column == next_start.column
-                            {
+                            let next_adjacent = colon_end.line == next_start.line
+                                && colon_end.column == next_start.column;
+                            let next_is_symbol_name = (p.spacing() == Spacing::Alone
+                                && matches!(&tokens[i + 1], TokenTree::Ident(_)))
+                                || (p.spacing() == Spacing::Joint
+                                    && matches!(
+                                        &tokens[i + 1],
+                                        TokenTree::Punct(np) if np.as_char() == '$'
+                                    )
+                                    && matches!(
+                                        tokens.get(i + 2),
+                                        Some(TokenTree::Ident(id))
+                                            if matches!(
+                                                id.to_string().as_str(),
+                                                "T" | "N"
+                                                    | "S"
+                                                    | "V"
+                                                    | "L"
+                                                    | "C"
+                                                    | "join"
+                                                    | "T_join"
+                                                    | "for"
+                                                    | "if"
+                                            )
+                                    ));
+                            if !prev_adjacent && next_adjacent && next_is_symbol_name {
                                 annotations[i] = TokenAnnotation::SymbolColon;
                             }
                         }
+
+                        if ternary_depth > 0
+                            && annotations[i] == TokenAnnotation::Normal
+                            && !prev_is_joint_q
+                            && !is_double_colon_start
+                            && !is_walrus
+                            && !prev_is_double_colon_op
+                        {
+                            ternary_depth -= 1;
+                        }
                     }
-                    '!' if p.spacing() == Spacing::Alone
-                        && i > 0
-                        && matches!(&tokens[i - 1], TokenTree::Ident(_)) =>
-                    {
-                        annotations[i] = TokenAnnotation::MacroBang;
+                    '!' if i > 0 => {
+                        let prev_end = tokens[i - 1].span().end();
+                        let bang_start = p.span().start();
+                        let is_adjacent = prev_end.line == bang_start.line
+                            && prev_end.column == bang_start.column;
+                        let is_compound_op = p.spacing() == Spacing::Joint
+                            && matches!(
+                                tokens.get(i + 1),
+                                Some(TokenTree::Punct(np))
+                                    if matches!(np.as_char(), '=' | '!' | '~')
+                            );
+                        let next_is_adjacent_operand = tokens.get(i + 1).is_some_and(|next| {
+                            matches!(next, TokenTree::Ident(_) | TokenTree::Literal(_)) && {
+                                let bang_end = p.span().end();
+                                let next_start = next.span().start();
+                                bang_end.line == next_start.line
+                                    && bang_end.column == next_start.column
+                            }
+                        });
+                        let prev_allows_bang = match &tokens[i - 1] {
+                            TokenTree::Ident(_) => true,
+                            TokenTree::Group(g) => {
+                                matches!(g.delimiter(), Delimiter::Parenthesis | Delimiter::Bracket)
+                                    && !next_is_adjacent_operand
+                            }
+                            TokenTree::Punct(_) => {
+                                annotations[i - 1] == TokenAnnotation::GenericClose
+                                    && !next_is_adjacent_operand
+                            }
+                            TokenTree::Literal(_) => false,
+                        };
+                        if is_adjacent && !is_compound_op && prev_allows_bang {
+                            annotations[i] = TokenAnnotation::MacroBang;
+                        }
                     }
                     '+' | '-'
                         if p.spacing() == Spacing::Joint
@@ -456,7 +541,9 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                             annotations[i - 1],
                                             TokenAnnotation::PostfixQuestion
                                                 | TokenAnnotation::GenericClose
-                                        );
+                                        )
+                                        || (annotations[i - 1] == TokenAnnotation::MacroBang
+                                            && !(i >= 2 && is_ident(&tokens[i - 2], "try")));
                                     !matches!(pp.as_char(), ')' | ']') && !prev_ends_postfix
                                 }
                             }
@@ -641,12 +728,23 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             && annotations[i] == TokenAnnotation::Normal
                             && i + 1 < tokens.len()
                             && matches!(&tokens[i + 1], TokenTree::Ident(_))
+                            && (lang != MacroLang::Php || !has_ternary_colon(tokens, i, false))
                         {
                             let q_end = p.span().end();
                             let next_start = tokens[i + 1].span().start();
                             if q_end.line == next_start.line && q_end.column == next_start.column {
                                 annotations[i] = TokenAnnotation::NullablePrefix;
                             }
+                        }
+                        // Only track annotate-pass ternary depth outside shell/Lua so
+                        // shell `?` globs (`ls foo? myapp:latest`) and Lua `obj:method()`
+                        // still keep `MethodCallColon`, while `is_ternary_question` stays
+                        // shared with `format.rs` for spaced ternary colons.
+                        if !lang.is_shell()
+                            && lang != MacroLang::Lua
+                            && is_ternary_question(tokens, i, p, annotations[i], lang)
+                        {
+                            ternary_depth += 1;
                         }
                     }
                     '<' => {
@@ -731,8 +829,9 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         }
                     }
                     ';' => {
-                        // Reset generic stack at statement boundaries
+                        // Reset generic stack and ternary depth at statement boundaries.
                         generic_stack.clear();
+                        ternary_depth = 0;
                     }
                     '=' if lang.is_shell() && i > 0 => {
                         let prev_is_assignable = matches!(
@@ -760,27 +859,38 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
             }
             TokenTree::Group(g)
                 if i > 0
-                    && matches!(g.delimiter(), Delimiter::Parenthesis | Delimiter::Bracket) =>
+                    && matches!(
+                        g.delimiter(),
+                        Delimiter::Parenthesis | Delimiter::Bracket | Delimiter::Brace
+                    ) =>
             {
-                // Mark groups that are span-adjacent to the preceding ident/literal/>
-                // as CallOpen (function call / array index). Non-adjacent groups
-                // or groups after operators/keywords get default spacing.
-                let prev_is_callable = match &tokens[i - 1] {
-                    TokenTree::Ident(id) => {
-                        let s = id.to_string();
-                        let is_keyword = CONTROL_FLOW_KEYWORDS.contains(&s.as_str())
-                            || DECLARATION_KEYWORDS.contains(&s.as_str());
-                        if !is_keyword {
-                            true
-                        } else if i >= 2 {
-                            matches!(&tokens[i - 2], TokenTree::Punct(p) if p.as_char() == '.')
-                        } else {
-                            false
+                // Mark groups that are span-adjacent to the preceding callable token
+                // as CallOpen (function call, array index, or macro invocation).
+                // Non-adjacent groups or groups after operators/keywords get default spacing.
+                let prev_is_callable = if g.delimiter() == Delimiter::Brace {
+                    annotations[i - 1] == TokenAnnotation::MacroBang
+                } else {
+                    match &tokens[i - 1] {
+                        TokenTree::Ident(id) => {
+                            let s = id.to_string();
+                            let is_keyword = CONTROL_FLOW_KEYWORDS.contains(&s.as_str())
+                                || DECLARATION_KEYWORDS.contains(&s.as_str());
+                            if !is_keyword {
+                                true
+                            } else if i >= 2 {
+                                matches!(&tokens[i - 2], TokenTree::Punct(p) if p.as_char() == '.')
+                            } else {
+                                false
+                            }
                         }
-                    }
-                    TokenTree::Literal(_) | TokenTree::Group(_) => true,
-                    TokenTree::Punct(p) => {
-                        p.as_char() == '>' || annotations[i - 1] == TokenAnnotation::PostfixQuestion
+                        TokenTree::Literal(_) | TokenTree::Group(_) => true,
+                        TokenTree::Punct(p) => {
+                            p.as_char() == '>'
+                                || matches!(
+                                    annotations[i - 1],
+                                    TokenAnnotation::PostfixQuestion | TokenAnnotation::MacroBang
+                                )
+                        }
                     }
                 };
                 if prev_is_callable {
@@ -797,6 +907,101 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
     }
 
     annotations
+}
+
+/// Return whether the `?` at `pos` starts a PHP nullsafe arrow (`?->`).
+fn is_nullsafe_arrow_start(tokens: &[TokenTree], pos: usize, p: &proc_macro2::Punct) -> bool {
+    p.spacing() == Spacing::Joint
+        && matches!(
+            tokens.get(pos + 1),
+            Some(TokenTree::Punct(dash))
+                if dash.as_char() == '-' && dash.spacing() == Spacing::Joint
+        )
+        && matches!(
+            tokens.get(pos + 2),
+            Some(TokenTree::Punct(gt)) if gt.as_char() == '>'
+        )
+}
+
+/// Return whether the `?` punctuation token at `pos` opens a ternary expression.
+pub(super) fn is_ternary_question(
+    tokens: &[TokenTree],
+    pos: usize,
+    p: &proc_macro2::Punct,
+    annotation: TokenAnnotation,
+    lang: MacroLang,
+) -> bool {
+    if p.as_char() != '?'
+        || annotation != TokenAnnotation::Normal
+        || matches!(
+            lang,
+            MacroLang::Rust | MacroLang::OCaml | MacroLang::Haskell
+        )
+    {
+        return false;
+    }
+    let prev_is_joint_q = pos > 0
+        && matches!(
+            &tokens[pos - 1],
+            TokenTree::Punct(prev_p)
+                if prev_p.as_char() == '?' && prev_p.spacing() == Spacing::Joint
+        );
+    if prev_is_joint_q {
+        return false;
+    }
+    if is_nullsafe_arrow_start(tokens, pos, p)
+        || (p.spacing() == Spacing::Joint
+            && matches!(
+                tokens.get(pos + 1),
+                Some(TokenTree::Punct(next_p)) if matches!(next_p.as_char(), '.' | '?' | ':')
+            ))
+    {
+        return false;
+    }
+    if lang == MacroLang::Java {
+        let is_wildcard = match tokens.get(pos + 1) {
+            Some(TokenTree::Punct(next_p)) => matches!(next_p.as_char(), '>' | ','),
+            Some(TokenTree::Ident(id)) if *id == "extends" => true,
+            Some(TokenTree::Ident(id)) if *id == "super" => !matches!(
+                tokens.get(pos + 2),
+                Some(TokenTree::Punct(after)) if matches!(after.as_char(), '.' | ':')
+            ),
+            _ => false,
+        };
+        if is_wildcard {
+            return false;
+        }
+    }
+    if lang == MacroLang::Ruby && pos > 0 && matches!(&tokens[pos - 1], TokenTree::Ident(_)) && {
+        let prev_end = tokens[pos - 1].span().end();
+        let q_start = p.span().start();
+        prev_end.line == q_start.line && prev_end.column == q_start.column
+    } {
+        let next_is_adjacent = tokens.get(pos + 1).is_some_and(|next| {
+            let q_end = p.span().end();
+            let next_start = next.span().start();
+            q_end.line == next_start.line && q_end.column == next_start.column
+        });
+        let next_is_call_paren = matches!(
+            tokens.get(pos + 1),
+            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
+        );
+        if !next_is_adjacent || next_is_call_paren || !has_ternary_colon(tokens, pos, false) {
+            return false;
+        }
+    }
+    let next_is_joint_dollar = p.spacing() == Spacing::Joint
+        && matches!(
+            tokens.get(pos + 1),
+            Some(TokenTree::Punct(next_p)) if next_p.as_char() == '$'
+        )
+        && !matches!(
+            tokens.get(pos + 2),
+            Some(TokenTree::Punct(after_dollar)) if after_dollar.as_char() == '+'
+        );
+    !(lang.nullable_prefix_is_valid()
+        && next_is_joint_dollar
+        && !has_ternary_colon(tokens, pos, false))
 }
 
 /// Look ahead from a `?` at `question_pos` to distinguish a compact ternary
@@ -885,12 +1090,13 @@ pub(super) fn has_ternary_colon(
                 }
             }
             TokenTree::Punct(p2) if p2.as_char() == '?' => {
-                let is_non_ternary_q = (p2.spacing() == Spacing::Joint
-                    && j + 1 < tokens.len()
-                    && matches!(
-                        &tokens[j + 1],
-                        TokenTree::Punct(p3) if matches!(p3.as_char(), '.' | '?' | ':')
-                    ))
+                let is_non_ternary_q = is_nullsafe_arrow_start(tokens, j, p2)
+                    || (p2.spacing() == Spacing::Joint
+                        && j + 1 < tokens.len()
+                        && matches!(
+                            &tokens[j + 1],
+                            TokenTree::Punct(p3) if matches!(p3.as_char(), '.' | '?' | ':')
+                        ))
                     || matches!(
                         &tokens[j - 1],
                         TokenTree::Punct(prev_p)
