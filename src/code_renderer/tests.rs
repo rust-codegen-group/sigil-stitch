@@ -647,23 +647,85 @@ fn direct_adapter_reports_invalid_internal_operations() {
         Err(SigilStitchError::Render { context, .. })
             if context == "CodeRenderer direct indentation"
     ));
+    assert!(matches!(
+        adapter.end_group(),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer direct groups"
+    ));
 
     let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new());
-    let mut adapter = DirectAdapter::new("  ", 80);
-    adapter.end_layout(&layout).unwrap();
     assert!(matches!(
         adapter.end_layout(&layout),
         Err(SigilStitchError::Render { context, .. })
             if context == "CodeRenderer direct layout"
     ));
+
+    let mut mismatched = DirectAdapter::new("  ", 80);
+    mismatched
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    assert!(matches!(
+        mismatched.end_layout(&layout),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer direct layout"
+    ));
+    assert!(matches!(
+        mismatched.finish(),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer direct groups"
+    ));
+
+    let mut mismatched_group = DirectAdapter::new("  ", 80);
+    mismatched_group.begin_layout(&layout).unwrap();
+    assert!(matches!(
+        mismatched_group.end_group(),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer direct groups"
+    ));
+
+    let mut underflow = DirectAdapter::new("  ", 80);
+    underflow.begin_layout(&layout).unwrap();
+    assert!(matches!(
+        underflow.dedent(),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer direct indentation"
+    ));
+
+    let mut unbalanced = DirectAdapter::new("  ", 80);
+    unbalanced.begin_layout(&layout).unwrap();
+    unbalanced.indent().unwrap();
+    assert!(matches!(
+        unbalanced.end_layout(&layout),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer direct indentation"
+    ));
+
+    let mut global_overflow = DirectAdapter::new("  ", 80);
+    global_overflow.set_indent_depth_for_test(usize::MAX);
+    assert!(matches!(
+        global_overflow.indent(),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer direct indentation"
+    ));
+
+    let mut layout_overflow = DirectAdapter::new("  ", 80);
+    layout_overflow.begin_layout(&layout).unwrap();
+    layout_overflow.set_layout_indent_for_test(usize::MAX);
+    assert!(matches!(
+        layout_overflow.indent(),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer direct indentation"
+    ));
+
     let empty_layout =
         LayoutBlock::consistent(LayoutBreakMode::Empty, "[", "]", "[", "]", Vec::new());
     let mut empty_adapter = DirectAdapter::new("  ", 80);
     empty_adapter.begin_layout(&empty_layout).unwrap();
     empty_adapter.soft_break().unwrap();
     empty_adapter.end_layout(&empty_layout).unwrap();
+    assert_eq!(empty_adapter.finish().unwrap(), "[]");
     adapter.soft_break().unwrap();
-    assert_eq!(adapter.finish(), " ");
+    assert_eq!(adapter.finish().unwrap(), " ");
 }
 
 #[test]
@@ -753,6 +815,26 @@ fn pretty_adapter_rejects_unbalanced_layout_scopes() {
         unbalanced.end_layout(&layout),
         Err(SigilStitchError::Render { context, .. })
             if context == "CodeRenderer pretty indentation"
+    ));
+
+    let preferred_comma_layout =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
+            .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+            .with_preferred_inner_breaks();
+    let mut preferred_overflow = PrettyAdapter::new("  ", 80);
+    preferred_overflow
+        .begin_layout(&preferred_comma_layout)
+        .unwrap();
+    preferred_overflow.indent().unwrap();
+    preferred_overflow.layout_edge(LayoutEdge::Open).unwrap();
+    preferred_overflow.hard_break().unwrap();
+    preferred_overflow.dedent().unwrap();
+    preferred_overflow.layout_edge(LayoutEdge::Close).unwrap();
+    preferred_overflow.set_indent_depth_for_test(usize::MAX);
+    assert!(matches!(
+        preferred_overflow.end_layout(&preferred_comma_layout),
+        Err(SigilStitchError::Render { context, message })
+            if context == "CodeRenderer pretty indentation" && message == "indent depth overflow"
     ));
 }
 
@@ -855,5 +937,1267 @@ fn renderer_state_is_local_between_successful_calls() {
     assert_eq!(
         renderer.render(&second).unwrap(),
         "list(\n  alpha,\n  beta)"
+    );
+}
+
+#[test]
+fn layout_indentation_matches_across_direct_and_pretty_adapters() {
+    let plain = CodeBlock::__sigil_layout(
+        CodeBlock::of("value", ()).unwrap(),
+        true,
+        false,
+        "",
+        "",
+        "",
+        "",
+    );
+    assert_eq!(render_block(&plain, 80), "value");
+    assert_eq!(
+        render_block(&CodeBlock::of("%L%Wtail", (plain,)).unwrap(), 80),
+        "value tail"
+    );
+
+    let multiline = CodeBlock::__sigil_layout(
+        CodeBlock::of("first\nsecond", ()).unwrap(),
+        true,
+        false,
+        "(",
+        ")",
+        "(",
+        ")",
+    );
+    assert_eq!(render_block(&multiline, 80), "(first\nsecond)");
+    assert_eq!(
+        render_block(&CodeBlock::of("%L%Wtail", (multiline,)).unwrap(), 80),
+        "(first\nsecond) tail"
+    );
+
+    let nested_indented = CodeBlock::of("%>inner\nline%<", ()).unwrap();
+    let layout_with_nested = CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "(",
+            ")",
+            "(",
+            ")",
+            vec![
+                CodeNode::Indent,
+                CodeNode::Nested(nested_indented),
+                CodeNode::Sequence(vec![
+                    CodeNode::Newline,
+                    CodeNode::Indent,
+                    CodeNode::Literal("seq".to_string()),
+                    CodeNode::Dedent,
+                ]),
+                CodeNode::Dedent,
+            ],
+        ))],
+    };
+    let direct = render_block(&layout_with_nested, 80);
+    let pretty = render_block(
+        &CodeBlock::of("%L%Wtail", (layout_with_nested,)).unwrap(),
+        80,
+    );
+    assert_eq!(direct, "(inner\n  line\n  seq)");
+    assert_eq!(pretty, "(inner\n  line\n  seq) tail");
+}
+
+#[test]
+fn layout_with_broken_alternatives_without_soft_break_selects_pretty_adapter() {
+    let diff_delimiters = CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "",
+            "",
+            "(",
+            ")",
+            vec![CodeNode::Literal("very_long_expression".to_string())],
+        ))],
+    };
+    assert_eq!(render_block(&diff_delimiters, 80), "very_long_expression");
+    assert_eq!(render_block(&diff_delimiters, 8), "(very_long_expression)");
+
+    let multiline_delimiters = CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "",
+            "",
+            "(",
+            ")",
+            vec![
+                CodeNode::Literal("alpha".to_string()),
+                CodeNode::Newline,
+                CodeNode::Literal("beta".to_string()),
+            ],
+        ))],
+    };
+    assert_eq!(render_block(&multiline_delimiters, 80), "(alpha\nbeta)");
+
+    let conditional_comma = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(",
+                ")",
+                vec![CodeNode::Literal("very_long_item".to_string())],
+            )
+            .with_trailing_comma(TrailingCommaPolicy::IfBroken),
+        )],
+    };
+    assert_eq!(render_block(&conditional_comma, 80), "(very_long_item)");
+    assert_eq!(render_block(&conditional_comma, 8), "(very_long_item,)");
+
+    let forced_conditional_comma = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(",
+                ")",
+                vec![CodeNode::Literal("item".to_string())],
+            )
+            .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+            .with_force_break(true),
+        )],
+    };
+    assert_eq!(render_block(&forced_conditional_comma, 80), "(item,)");
+}
+
+#[test]
+fn indented_layout_prefixes_suffixes_and_edges_preserve_indentation() {
+    let edged = CodeBlock::__sigil_layout_with_edges(
+        CodeBlock::of("alpha,%Wbeta", ()).unwrap(),
+        true,
+        false,
+        true,
+        true,
+        "(",
+        ")",
+        "(",
+        ")",
+    );
+    let indented_edged = CodeBlock::of("%>%L%<", (edged,)).unwrap();
+    assert_eq!(render_block(&indented_edged, 80), "  (alpha, beta)");
+    assert_eq!(
+        render_block(&indented_edged, 10),
+        "  (\n    alpha,\n    beta,\n  )"
+    );
+
+    let infix = CodeBlock::__sigil_layout_with_edges(
+        CodeBlock::of("alpha%W| beta", ()).unwrap(),
+        true,
+        false,
+        true,
+        false,
+        "",
+        "",
+        "(",
+        ")",
+    );
+    let indented_infix = CodeBlock::of("%>%L%<", (infix,)).unwrap();
+    assert_eq!(render_block(&indented_infix, 80), "  alpha | beta");
+    assert_eq!(
+        render_block(&indented_infix, 10),
+        "  (\n    alpha\n    | beta\n  )"
+    );
+
+    let coupled = CodeBlock::of("alpha,%Wbeta", ())
+        .unwrap()
+        .__sigil_coupled_layout(")", TrailingCommaPolicy::IfBroken, false);
+    let indented_coupled = CodeBlock::of("%>%L%<", (coupled,)).unwrap();
+    assert_eq!(render_block(&indented_coupled, 80), "  alpha, beta)");
+    assert_eq!(
+        render_block(&indented_coupled, 10),
+        "\n    alpha,\n    beta,\n  )"
+    );
+
+    let forced_prefix = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(
+                LayoutBlock::consistent(
+                    LayoutBreakMode::Space,
+                    "flat(",
+                    ")",
+                    "broken(",
+                    ")",
+                    vec![CodeNode::Literal("alpha".to_string()), CodeNode::Newline],
+                )
+                .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+                .with_force_break(true),
+            ),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&forced_prefix, 80), "  broken(alpha\n  ,)");
+
+    let newline_before_if_broken_comma = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(
+                LayoutBlock::consistent(
+                    LayoutBreakMode::Space,
+                    "(",
+                    ")",
+                    "(",
+                    ")",
+                    vec![CodeNode::Literal("alpha".to_string()), CodeNode::Newline],
+                )
+                .with_trailing_comma(TrailingCommaPolicy::IfBroken),
+            ),
+            CodeNode::Literal(";".to_string()),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&newline_before_if_broken_comma, 80),
+        "  (alpha\n  ,);"
+    );
+
+    let multiline_delims = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(\n",
+                "\n)",
+                "[\n\n",
+                "\n]",
+                vec![CodeNode::Literal("item".to_string())],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&multiline_delims, 80), "  [\n\n  item\n  ]");
+
+    let leading_newline_delims = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(
+                LayoutBlock::consistent(
+                    LayoutBreakMode::Space,
+                    "\n(",
+                    "\n",
+                    "\n(",
+                    "\n",
+                    vec![CodeNode::Literal("item".to_string())],
+                )
+                .with_force_break(true),
+            ),
+            CodeNode::Literal("next".to_string()),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&leading_newline_delims, 80),
+        "\n  (item\n  next"
+    );
+}
+
+#[test]
+fn preferred_layout_handles_leading_indent_force_break_and_trailing_comma() {
+    let body = CodeBlock::of("first_value\n\nsecond_value", ()).unwrap();
+    let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", body.nodes)
+        .with_preferred_inner_breaks();
+    let indented = CodeBlock::of(
+        "%>%L%<",
+        CodeBlock {
+            nodes: vec![CodeNode::Layout(layout)],
+        },
+    )
+    .unwrap();
+    let lang = test_lang("\t");
+    let imports = ImportGroup::new();
+    assert_eq!(
+        CodeRenderer::new(&lang, &imports, 80)
+            .render(&indented)
+            .unwrap(),
+        "\tfirst_value\n\n\tsecond_value"
+    );
+    assert_eq!(
+        CodeRenderer::new(&lang, &imports, 10)
+            .render(&indented)
+            .unwrap(),
+        "\t(\n\t\tfirst_value\n\n\t\tsecond_value\n\t)"
+    );
+
+    let forced_comma = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "(",
+        ")",
+        vec![CodeNode::Literal("value".to_string())],
+    )
+    .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+    .with_force_break(true)
+    .with_preferred_inner_breaks();
+    let forced_block = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(forced_comma),
+            CodeNode::Literal("!".to_string()),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&forced_block, 80), "  (\n    value,\n  )!");
+
+    let trailing_newline_body = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        ")",
+        "(",
+        ")",
+        vec![CodeNode::Literal("value".to_string()), CodeNode::Newline],
+    )
+    .with_preferred_inner_breaks();
+    let trailing_newline_block = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(trailing_newline_body),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&trailing_newline_block, 80), "  value\n  )");
+
+    let empty_prefix_wrapped = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "",
+        "",
+        vec![CodeNode::Literal("very_long_value".to_string())],
+    )
+    .with_preferred_inner_breaks();
+    let empty_prefix_block = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(empty_prefix_wrapped),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&empty_prefix_block, 80), "  very_long_value");
+    assert_eq!(
+        render_block(&empty_prefix_block, 6),
+        "\n    very_long_value\n  "
+    );
+}
+
+#[test]
+fn pretty_adapter_rejects_mismatched_group_and_layout_ends() {
+    let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new());
+
+    let mut group_as_layout = PrettyAdapter::new("  ", 80);
+    group_as_layout
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    assert!(matches!(
+        group_as_layout.end_layout(&layout),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer pretty groups"
+    ));
+
+    let mut layout_as_group = PrettyAdapter::new("  ", 80);
+    layout_as_group.begin_layout(&layout).unwrap();
+    assert!(matches!(
+        layout_as_group.end_group(),
+        Err(SigilStitchError::Render { context, .. })
+            if context == "CodeRenderer pretty groups"
+    ));
+
+    let incomplete_preferred =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
+            .with_preferred_inner_breaks();
+    let mut incomplete = PrettyAdapter::new("  ", 80);
+    incomplete.begin_layout(&incomplete_preferred).unwrap();
+    assert!(matches!(
+        incomplete.end_layout(&incomplete_preferred),
+        Err(SigilStitchError::Render { context, message })
+            if context == "CodeRenderer pretty groups"
+                && message == "incomplete preferred layout edges"
+    ));
+}
+
+#[test]
+fn asymmetric_layout_delimiters_and_commas_preserve_indentation() {
+    let broken_comma_no_suffix = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(
+                LayoutBlock::consistent(
+                    LayoutBreakMode::Space,
+                    "",
+                    "",
+                    "",
+                    "",
+                    vec![CodeNode::Literal("alpha".to_string()), CodeNode::Newline],
+                )
+                .with_trailing_comma(TrailingCommaPolicy::IfBroken),
+            ),
+            CodeNode::Literal("next".to_string()),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&broken_comma_no_suffix, 80),
+        "  alpha\n  ,next"
+    );
+
+    let empty_flat_broken_suffix = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(
+                LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", ")", Vec::new())
+                    .with_trailing_comma(TrailingCommaPolicy::IfBroken),
+            ),
+            CodeNode::Literal("next".to_string()),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&empty_flat_broken_suffix, 80), "  next");
+
+    let empty_flat_before_newline = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                ")",
+                Vec::new(),
+            )),
+            CodeNode::Newline,
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&empty_flat_before_newline, 80), "\n");
+
+    let leading_newline_broken_prefix = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "\n(",
+                ")",
+                vec![CodeNode::Literal("very_long_item".to_string())],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&leading_newline_broken_prefix, 80),
+        "  (very_long_item)"
+    );
+    assert_eq!(
+        render_block(&leading_newline_broken_prefix, 8),
+        "\n  (very_long_item)"
+    );
+
+    let trailing_newline_broken_prefix = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(\n",
+                "\n)",
+                vec![CodeNode::Literal("very_long_item".to_string())],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&trailing_newline_broken_prefix, 80),
+        "  (very_long_item)"
+    );
+    assert_eq!(
+        render_block(&trailing_newline_broken_prefix, 8),
+        "  (\n  very_long_item\n  )"
+    );
+
+    let broken_suffix_leading_newline = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                ")",
+                "",
+                "\n)",
+                vec![CodeNode::Literal("a".to_string()), CodeNode::Newline],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&broken_suffix_leading_newline, 80),
+        "  a\n\n  )"
+    );
+
+    let empty_preferred =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
+            .with_preferred_inner_breaks();
+    let after_empty_preferred = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(empty_preferred),
+            CodeNode::Literal("next".to_string()),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&after_empty_preferred, 80), "  next");
+
+    let preferred_leading_newline = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "(",
+        ")",
+        vec![CodeNode::Newline, CodeNode::Literal("foo".to_string())],
+    )
+    .with_preferred_inner_breaks();
+    let preferred_leading_newline_block = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(preferred_leading_newline),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&preferred_leading_newline_block, 80),
+        "\n  foo"
+    );
+
+    let preferred_wrapped_newline_comma = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "(",
+        ")",
+        vec![CodeNode::Literal("value".to_string()), CodeNode::Newline],
+    )
+    .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+    .with_force_break(true)
+    .with_preferred_inner_breaks();
+    let preferred_wrapped_block = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(preferred_wrapped_newline_comma),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&preferred_wrapped_block, 80),
+        "  (\n    value\n    ,\n  )"
+    );
+
+    let preferred_multiline_flat_prefix = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "(\n",
+        ")",
+        "(",
+        ")",
+        vec![CodeNode::Literal("value".to_string())],
+    )
+    .with_preferred_inner_breaks();
+    let preferred_multiline_block = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(preferred_multiline_flat_prefix),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&preferred_multiline_block, 80),
+        "  (\n  value)"
+    );
+}
+
+#[test]
+fn nested_groups_soft_breaks_and_preferred_layouts_preserve_indentation_and_clean_lines() {
+    // Nested/Sequence/forced Layout with mid-body newline inside PreferInner
+    // must not falsely mark starts_with_newline and drop leading indentation.
+    let nested_multiline = CodeBlock::of("first_value\nsecond_value", ()).unwrap();
+    let preferred_nested = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "(",
+        ")",
+        vec![CodeNode::Nested(nested_multiline)],
+    )
+    .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_nested),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "  first_value\n  second_value"
+    );
+
+    let preferred_with_forced_inner = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "(",
+        ")",
+        vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "[",
+                "]",
+                "[",
+                "]",
+                vec![CodeNode::Literal("item".to_string())],
+            )
+            .with_force_break(true),
+        )],
+    )
+    .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_with_forced_inner),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "  [item]"
+    );
+
+    // Trailing SoftBreak inside Nested keeps indentation for following sibling.
+    let nested_trailing_break = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Nested(CodeBlock {
+                nodes: vec![
+                    CodeNode::Literal("very_long_first_token".to_string()),
+                    CodeNode::SoftBreak,
+                ],
+            }),
+            CodeNode::Literal("very_long_second_token".to_string()),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&nested_trailing_break, 10),
+        "  very_long_first_token\n  very_long_second_token"
+    );
+
+    // Leading SoftBreak, nested newlines, and empty bodies with asymmetric delimiters.
+    let soft_break_no_dangling = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Empty,
+                "(",
+                ")",
+                "(\n",
+                ")",
+                vec![
+                    CodeNode::Indent,
+                    CodeNode::SoftBreak,
+                    CodeNode::Literal("very_long_identifier".to_string()),
+                    CodeNode::Dedent,
+                    CodeNode::SoftBreak,
+                ],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&soft_break_no_dangling, 10),
+        "  (\n\n    very_long_identifier\n  )"
+    );
+
+    let nested_leading_newline = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(\n",
+                ")",
+                vec![
+                    CodeNode::Nested(CodeBlock {
+                        nodes: vec![CodeNode::Literal("\nfoo".to_string())],
+                    }),
+                    CodeNode::Literal("bar".to_string()),
+                ],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&nested_leading_newline, 80),
+        "  (\n\n  foobar)"
+    );
+
+    let empty_body_broken_trailing = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(\n",
+                ")",
+                Vec::new(),
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&empty_body_broken_trailing, 2), "  (\n  )");
+
+    let empty_body_empty_broken_prefix = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "",
+                ")",
+                Vec::new(),
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&empty_body_empty_broken_prefix, 2), "  )");
+
+    // Empty-break layout with suffix inside PreferInner + no dangling indent before \n.
+    let inner_suffix_only = LayoutBlock::consistent(
+        LayoutBreakMode::Empty,
+        "",
+        ")",
+        "",
+        ")",
+        vec![CodeNode::SoftBreak],
+    );
+    let outer_preferred = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "[",
+        "]",
+        vec![CodeNode::Layout(inner_suffix_only)],
+    )
+    .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(outer_preferred),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "  )"
+    );
+
+    let empty_soft_break_before_newline = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Empty,
+                "",
+                "",
+                "",
+                "",
+                vec![CodeNode::SoftBreak],
+            )),
+            CodeNode::Newline,
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&empty_soft_break_before_newline, 80), "\n");
+
+    let broken_suffix_newline_after_soft_break = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(",
+                "\n)",
+                vec![
+                    CodeNode::Literal("very_long_value".to_string()),
+                    CodeNode::SoftBreak,
+                ],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&broken_suffix_newline_after_soft_break, 10),
+        "  (very_long_value\n\n  )"
+    );
+
+    // PreferInner trailing newline with empty flat_suffix, empty body after
+    // multiline flat_prefix, and PreferInner nested inside an outer Layout continuation.
+    let preferred_trailing_nl = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "(",
+        ")",
+        vec![CodeNode::Literal("value".to_string()), CodeNode::Newline],
+    )
+    .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_trailing_nl),
+                    CodeNode::Literal("next".to_string()),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "  value\n  next"
+    );
+
+    let preferred_empty_after_nl_prefix =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "(\n", ")", "(", ")", Vec::new())
+            .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_empty_after_nl_prefix),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "  (\n  )"
+    );
+
+    let nested_preferred_in_layout = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "(",
+        ")",
+        vec![CodeNode::Literal("value".to_string()), CodeNode::Newline],
+    )
+    .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+    .with_force_break(true)
+    .with_preferred_inner_breaks();
+    let outer_call = LayoutBlock::consistent(
+        LayoutBreakMode::Empty,
+        "call(",
+        ")",
+        "call(",
+        ")",
+        vec![
+            CodeNode::Indent,
+            CodeNode::SoftBreak,
+            CodeNode::Layout(nested_preferred_in_layout),
+            CodeNode::Dedent,
+            CodeNode::SoftBreak,
+        ],
+    );
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![CodeNode::Layout(outer_call)],
+            },
+            80,
+        ),
+        "call(\n  (\n    value\n    ,\n  )\n)"
+    );
+}
+
+#[test]
+fn layout_leading_probes_coupled_always_comma_and_preferred_suffix_edges_are_covered() {
+    let preferred_empty_inline_suffix =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "", ")", "(", ")", Vec::new())
+            .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_empty_inline_suffix),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "  )"
+    );
+
+    let preferred_empty_newline_suffix =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "", "\n)", "(", "\n)", Vec::new())
+            .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_empty_newline_suffix),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "\n  )"
+    );
+
+    let preferred_leading_newline_flat_prefix = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "\n(",
+        "\n",
+        "\n(",
+        "\n",
+        vec![CodeNode::Literal("item".to_string())],
+    )
+    .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_leading_newline_flat_prefix),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "\n  (item\n"
+    );
+
+    let preferred_forced_empty_broken_prefix = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "",
+        "",
+        vec![CodeNode::Newline, CodeNode::Literal("item".to_string())],
+    )
+    .with_force_break(true)
+    .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_forced_empty_broken_prefix),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "\n\n    item\n  "
+    );
+
+    let flat_trailing_only = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(\n",
+                ")",
+                "(",
+                ")",
+                vec![CodeNode::Literal("item".to_string())],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&flat_trailing_only, 80), "  (item)");
+
+    let inline_empty_broken_prefix = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("x = ".to_string()),
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "",
+                ")",
+                vec![CodeNode::Literal("very_long_item".to_string())],
+            )),
+        ],
+    };
+    assert_eq!(
+        render_block(&inline_empty_broken_prefix, 80),
+        "x = (very_long_item)"
+    );
+    assert_eq!(
+        render_block(&inline_empty_broken_prefix, 8),
+        "x = very_long_item)"
+    );
+
+    let coupled_always = CodeBlock::of("alpha,%Wbeta", ())
+        .unwrap()
+        .__sigil_coupled_layout(")", TrailingCommaPolicy::Always, false);
+    assert_eq!(
+        render_block(&CodeBlock::of("%>(%L%<", (coupled_always,)).unwrap(), 80),
+        "  (\n    alpha,\n    beta,\n  )"
+    );
+
+    let pending_break_newline_suffix = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Empty,
+                "\n(",
+                "\n",
+                "\n[",
+                "\n",
+                vec![CodeNode::Literal("a".to_string()), CodeNode::SoftBreak],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&pending_break_newline_suffix, 80),
+        "\n  [a\n\n"
+    );
+
+    // Exercise every branch of leading_content through non-preferred outer layouts.
+    let leading_newline_node = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(\n",
+                ")",
+                vec![CodeNode::Newline, CodeNode::Literal("foo".to_string())],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&leading_newline_node, 80), "  (\n\n  foo)");
+
+    let leading_empty_containers_and_sequence = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(\n",
+                ")",
+                vec![
+                    CodeNode::Literal(String::new()),
+                    CodeNode::Nested(CodeBlock { nodes: Vec::new() }),
+                    CodeNode::Sequence(Vec::new()),
+                    CodeNode::Sequence(vec![CodeNode::Literal("very_long_seq".to_string())]),
+                ],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&leading_empty_containers_and_sequence, 8),
+        "  (\n  very_long_seq)"
+    );
+
+    let leading_inner_layout_variants = [
+        (
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "\n[",
+                "]",
+                "\n[",
+                "]",
+                Vec::new(),
+            )),
+            "  (\n\n  [])",
+        ),
+        (
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "]",
+                "",
+                "]",
+                Vec::new(),
+            )),
+            "  (\n  ])",
+        ),
+        (
+            CodeNode::Layout(
+                LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "\n]", Vec::new())
+                    .with_force_break(true),
+            ),
+            "  (\n\n  ])",
+        ),
+        (
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                Vec::new(),
+            )),
+            "  (\n  after)",
+        ),
+    ];
+    for (inner, expected) in leading_inner_layout_variants {
+        let mut nodes = vec![inner];
+        if expected.contains("after") {
+            nodes.push(CodeNode::Literal("after".to_string()));
+        }
+        let outer = CodeBlock {
+            nodes: vec![
+                CodeNode::Indent,
+                CodeNode::Layout(LayoutBlock::consistent(
+                    LayoutBreakMode::Space,
+                    "(",
+                    ")",
+                    "(\n",
+                    ")",
+                    nodes,
+                )),
+                CodeNode::Dedent,
+            ],
+        };
+        assert_eq!(render_block(&outer, 2), expected);
+    }
+
+    // Forced layout without hardlines must not mark its enclosing layout as broken.
+    let forced_inline_child = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "[",
+        "]",
+        "[",
+        "]",
+        vec![CodeNode::Literal("item".to_string())],
+    )
+    .with_force_break(true);
+    let outer_around_forced_inline = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "(",
+                ")\n",
+                vec![CodeNode::Layout(forced_inline_child)],
+            )),
+            CodeNode::Literal("after".to_string()),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&outer_around_forced_inline, 80),
+        "  [item]after"
+    );
+
+    // Forced SoftBreak inside a forced PreferInner layout avoids dangling indent on the open line.
+    let forced_soft_break_inner = LayoutBlock::new(
+        LayoutGroupMode::Independent,
+        LayoutBreakMode::Empty,
+        "",
+        "",
+        "",
+        "",
+        vec![CodeNode::SoftBreak, CodeNode::Literal("item".to_string())],
+    )
+    .with_force_break(true);
+    let preferred_around_forced_break = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "(",
+        ")",
+        vec![CodeNode::Layout(forced_soft_break_inner)],
+    )
+    .with_force_break(true)
+    .with_preferred_inner_breaks();
+    assert_eq!(
+        render_block(
+            &CodeBlock {
+                nodes: vec![
+                    CodeNode::Indent,
+                    CodeNode::Layout(preferred_around_forced_break),
+                    CodeNode::Dedent,
+                ],
+            },
+            80,
+        ),
+        "  (\n\n    item\n  )"
+    );
+
+    // Consecutive Empty soft breaks at line start preserve leading indentation in flat mode.
+    let consecutive_empty_breaks = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Empty,
+                "",
+                "",
+                "",
+                "",
+                vec![
+                    CodeNode::SoftBreak,
+                    CodeNode::SoftBreak,
+                    CodeNode::Literal("x".to_string()),
+                ],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(render_block(&consecutive_empty_breaks, 80), "  x");
+
+    // Outer layout probing a forced preferred child with empty broken_prefix avoids dangling indent.
+    let forced_empty_prefix_preferred = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "",
+        "",
+        vec![CodeNode::Literal("item".to_string())],
+    )
+    .with_force_break(true)
+    .with_preferred_inner_breaks();
+    let outer_around_forced_preferred = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(\n",
+                ")",
+                vec![CodeNode::Layout(forced_empty_prefix_preferred)],
+            )),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        render_block(&outer_around_forced_preferred, 2),
+        "  (\n\n    item\n  )"
     );
 }

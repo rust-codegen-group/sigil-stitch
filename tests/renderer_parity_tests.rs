@@ -1760,3 +1760,110 @@ fn string_literal_escaping_matches_across_direct_and_pretty_adapters() {
         }
     }
 }
+
+#[test]
+fn every_builtin_preserves_layout_indentation_parity_across_direct_and_pretty() {
+    for descriptor in languages_registry::BUILT_IN_LANGUAGES {
+        for (label, language) in [
+            ("default", descriptor.adapter()),
+            ("custom", descriptor.adapter_with_indent("--->")),
+        ] {
+            let indent = language.indent_unit();
+
+            let plain_layout = CodeBlock::__sigil_layout(
+                CodeBlock::of("alpha\nbeta", ()).unwrap(),
+                true,
+                false,
+                "(",
+                ")",
+                "(",
+                ")",
+            );
+            let direct = CodeBlock::of("%>%L%<", (plain_layout.clone(),))
+                .unwrap()
+                .render_standalone(language.as_ref(), 120)
+                .unwrap();
+            let pretty = CodeBlock::of("%>%L%Wtail%<", (plain_layout,))
+                .unwrap()
+                .render_standalone(language.as_ref(), 120)
+                .unwrap();
+            assert_eq!(
+                direct,
+                format!("{indent}(alpha\n{indent}beta)"),
+                "direct layout parity failed for {} ({label})",
+                descriptor.id
+            );
+            assert_eq!(
+                pretty,
+                format!("{direct} tail"),
+                "pretty layout parity failed for {} ({label})",
+                descriptor.id
+            );
+
+            let edged = CodeBlock::__sigil_layout_with_edges(
+                CodeBlock::of("alpha,%Wbeta", ()).unwrap(),
+                true,
+                false,
+                true,
+                true,
+                "(",
+                ")",
+                "(",
+                ")",
+            );
+            let indented_edged = CodeBlock::of("%>%L%<", (edged,)).unwrap();
+            assert_eq!(
+                indented_edged
+                    .render_standalone(language.as_ref(), 120)
+                    .unwrap(),
+                format!("{indent}(alpha, beta)"),
+                "flat indented edged layout failed for {} ({label})",
+                descriptor.id
+            );
+            assert_eq!(
+                indented_edged
+                    .render_standalone(language.as_ref(), 10)
+                    .unwrap(),
+                format!("{indent}(\n{indent}{indent}alpha,\n{indent}{indent}beta,\n{indent})"),
+                "broken indented edged layout failed for {} ({label})",
+                descriptor.id
+            );
+
+            let alt_delims = CodeBlock::__sigil_layout(
+                CodeBlock::of("very_long_expression", ()).unwrap(),
+                true,
+                false,
+                "",
+                "",
+                "(",
+                ")",
+            );
+            let indented_alt = CodeBlock::of("%>%L%<", (alt_delims.clone(),)).unwrap();
+            assert_eq!(
+                indented_alt
+                    .render_standalone(language.as_ref(), 120)
+                    .unwrap(),
+                format!("{indent}very_long_expression"),
+                "flat alt-delimiter layout failed for {} ({label})",
+                descriptor.id
+            );
+            assert_eq!(
+                indented_alt
+                    .render_standalone(language.as_ref(), 8)
+                    .unwrap(),
+                format!("{indent}(very_long_expression)"),
+                "broken alt-delimiter layout failed for {} ({label})",
+                descriptor.id
+            );
+            let with_sibling = CodeBlock::of("%>%L%Wtail%<", (alt_delims,)).unwrap();
+            assert_eq!(
+                with_sibling
+                    .render_standalone(language.as_ref(), 120)
+                    .unwrap(),
+                format!("{indent}very_long_expression tail"),
+                "sibling-pretty alt-delimiter layout failed for {} ({label})",
+                descriptor.id
+            );
+        }
+    }
+}

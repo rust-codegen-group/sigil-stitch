@@ -153,6 +153,21 @@ pub(crate) fn function_body(body: &CodeBlock) -> CodeBlock {
         return body.clone();
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TailScan {
+        Found,
+        NotFound,
+        Transparent,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum CloseTail {
+        None,
+        PendingSkip,
+        ContainerTerminatedClose,
+        UnterminatedClose { newlines: usize },
+    }
+
     #[allow(deprecated)]
     fn is_block_close(node: &CodeNode) -> bool {
         matches!(
@@ -161,96 +176,121 @@ pub(crate) fn function_body(body: &CodeBlock) -> CodeBlock {
         )
     }
 
-    fn ends_with_close(nodes: &[CodeNode]) -> bool {
-        match nodes.last() {
-            Some(node) if is_block_close(node) => true,
-            Some(CodeNode::Newline) => ends_with_close(&nodes[..nodes.len() - 1]),
-            Some(CodeNode::Nested(block)) => ends_with_close(&block.nodes),
-            Some(CodeNode::Sequence(children)) => ends_with_close(children),
-            _ => false,
-        }
-    }
-
-    fn ends_with_terminated_close(nodes: &[CodeNode]) -> bool {
-        match nodes.last() {
-            Some(CodeNode::Newline) => ends_with_close(&nodes[..nodes.len() - 1]),
-            Some(CodeNode::Nested(block)) => ends_with_terminated_close(&block.nodes),
-            Some(CodeNode::Sequence(children)) => ends_with_terminated_close(children),
-            _ => false,
-        }
-    }
-
-    fn tail_breaks_after_closes(nodes: &[CodeNode]) -> usize {
-        let mut breaks = 0;
-        let mut saw_close = false;
-        for node in nodes.iter().rev() {
-            match node {
-                CodeNode::Newline if saw_close => {
-                    breaks += 1;
-                    if breaks == 2 {
-                        return breaks;
-                    }
-                }
-                CodeNode::Newline | CodeNode::Indent | CodeNode::Dedent => {}
-                CodeNode::Nested(block) => return tail_breaks_after_closes(&block.nodes),
-                CodeNode::Sequence(children) => return tail_breaks_after_closes(children),
-                node if is_block_close(node) => {
-                    saw_close = true;
-                }
-                _ => break,
-            }
-        }
-        breaks
-    }
-
-    fn line_break_precedes_close(nodes: &[CodeNode]) -> bool {
-        let mut terminated = false;
+    fn scan_line_break_precedes_close(nodes: &[CodeNode]) -> TailScan {
         for node in nodes.iter().rev() {
             match node {
                 CodeNode::Indent
                 | CodeNode::Dedent
                 | CodeNode::StatementBegin
                 | CodeNode::StatementEnd => {}
-                CodeNode::Newline => {
-                    terminated = true;
-                    break;
-                }
+                CodeNode::Newline => return TailScan::Found,
+                CodeNode::Nested(block) => match scan_line_break_precedes_close(&block.nodes) {
+                    TailScan::Transparent => {}
+                    result => return result,
+                },
+                CodeNode::Sequence(children) => match scan_line_break_precedes_close(children) {
+                    TailScan::Transparent => {}
+                    result => return result,
+                },
                 node if is_block_close(node) => {}
-                _ => break,
+                _ => return TailScan::NotFound,
             }
         }
-        terminated
+        TailScan::Transparent
     }
 
-    fn normalize(nodes: &mut Vec<CodeNode>) {
-        let mut normalized = Vec::with_capacity(nodes.len());
-        let mut skip_next_newline = false;
-        for mut node in std::mem::take(nodes) {
-            let skip_newline = std::mem::take(&mut skip_next_newline);
-            match &mut node {
-                CodeNode::Nested(block) => normalize(&mut block.nodes),
-                CodeNode::Sequence(children) => normalize(children),
-                CodeNode::Newline if skip_newline => continue,
-                CodeNode::Newline
-                    if normalized.last().is_some_and(|node| {
-                        matches!(node, CodeNode::Nested(block)
-                            if ends_with_terminated_close(&block.nodes)
-                                || tail_breaks_after_closes(&block.nodes) >= 2)
-                    }) =>
-                {
-                    continue;
+    fn line_break_precedes_close(nodes: &[CodeNode]) -> bool {
+        scan_line_break_precedes_close(nodes) == TailScan::Found
+    }
+
+    fn pure_newlines_count(nodes: &[CodeNode]) -> Option<usize> {
+        let mut count = 0usize;
+        for node in nodes {
+            match node {
+                CodeNode::Newline => count = count.saturating_add(1),
+                CodeNode::StatementEnd => {}
+                CodeNode::Nested(block) => {
+                    count = count.saturating_add(pure_newlines_count(&block.nodes)?);
                 }
-                node if is_block_close(node) => {
-                    if matches!(normalized.last(), Some(CodeNode::Newline)) {
-                        normalized.pop();
+                CodeNode::Sequence(children) => {
+                    count = count.saturating_add(pure_newlines_count(children)?);
+                }
+                _ => return None,
+            }
+        }
+        Some(count)
+    }
+
+    fn apply_container_tail(
+        tail: CloseTail,
+        child_nodes: &[CodeNode],
+        child_tail: CloseTail,
+    ) -> CloseTail {
+        if let Some(newlines) = pure_newlines_count(child_nodes) {
+            if newlines == 0 {
+                return tail;
+            }
+            return match tail {
+                CloseTail::UnterminatedClose { newlines: existing } => {
+                    CloseTail::UnterminatedClose {
+                        newlines: existing.saturating_add(newlines),
                     }
-                    skip_next_newline = line_break_precedes_close(&normalized);
                 }
-                _ => {}
+                _ => CloseTail::None,
+            };
+        }
+        match child_tail {
+            CloseTail::UnterminatedClose { newlines: 1 } | CloseTail::ContainerTerminatedClose => {
+                CloseTail::ContainerTerminatedClose
+            }
+            CloseTail::UnterminatedClose { newlines: 0 } => {
+                CloseTail::UnterminatedClose { newlines: 0 }
+            }
+            _ => CloseTail::None,
+        }
+    }
+
+    fn normalize(nodes: &mut Vec<CodeNode>) -> CloseTail {
+        let mut normalized = Vec::with_capacity(nodes.len());
+        let mut tail = CloseTail::None;
+        for mut node in std::mem::take(nodes) {
+            match &mut node {
+                CodeNode::Nested(block) => {
+                    let child_tail = normalize(&mut block.nodes);
+                    tail = apply_container_tail(tail, &block.nodes, child_tail);
+                }
+                CodeNode::Sequence(children) => {
+                    let child_tail = normalize(children);
+                    tail = apply_container_tail(tail, children, child_tail);
+                }
+                CodeNode::Newline => match tail {
+                    CloseTail::PendingSkip | CloseTail::ContainerTerminatedClose => {
+                        tail = CloseTail::None;
+                        continue;
+                    }
+                    CloseTail::UnterminatedClose { newlines } => {
+                        tail = CloseTail::UnterminatedClose {
+                            newlines: newlines.saturating_add(1),
+                        };
+                    }
+                    CloseTail::None => {}
+                },
+                CodeNode::StatementEnd => {}
+                node if is_block_close(node) => {
+                    tail = if line_break_precedes_close(&normalized) {
+                        CloseTail::PendingSkip
+                    } else {
+                        CloseTail::UnterminatedClose { newlines: 0 }
+                    };
+                }
+                _ => {
+                    tail = CloseTail::None;
+                }
             }
             normalized.push(node);
         }
         *nodes = normalized;
+        tail
     }
 
     fn trim_terminal_breaks(nodes: &mut Vec<CodeNode>) -> bool {
@@ -286,7 +326,7 @@ pub(crate) fn function_body(body: &CodeBlock) -> CodeBlock {
     }
 
     let mut body = body.clone();
-    normalize(&mut body.nodes);
+    let _ = normalize(&mut body.nodes);
     trim_terminal_breaks(&mut body.nodes);
     body.nodes.push(CodeNode::Newline);
     body
@@ -302,4 +342,369 @@ pub(crate) fn keyword_argument(label: CodeBlock, value: CodeBlock) -> CodeBlock 
     nodes.push(CodeNode::Literal("=".to_string()));
     nodes.extend(value.nodes);
     CodeBlock { nodes }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::code_block::StringLitArg;
+    use crate::code_node::BlockIntent;
+    use crate::lang::python::Python;
+    use crate::spec::file_spec::FileSpec;
+    use crate::spec::fun_spec::FunSpec;
+
+    fn render_fn_body(body: CodeBlock) -> String {
+        let function = FunSpec::builder("check").body(body).build().unwrap();
+        FileSpec::builder_with("check.py", Python::new())
+            .add_function(function)
+            .build()
+            .unwrap()
+            .render(88)
+            .unwrap()
+    }
+
+    #[test]
+    fn function_body_preserves_explicit_blank_line_after_nested_and_sequenced_closes() {
+        let mut guard_builder = CodeBlock::builder();
+        guard_builder.begin_control_flow("if present", ());
+        guard_builder.add("pass", ());
+        guard_builder.end_control_flow();
+        let guard = guard_builder.build().unwrap();
+
+        let mut nested_blank = CodeBlock::builder();
+        nested_blank.add_code(guard.clone());
+        nested_blank.add_line();
+        nested_blank.add_line();
+        nested_blank.add_statement("return value", ());
+        assert_eq!(
+            render_fn_body(nested_blank.build().unwrap()),
+            "def check():\n    if present:\n        pass\n\n    return value\n"
+        );
+
+        let sequence_single = CodeBlock {
+            nodes: vec![
+                CodeNode::Sequence(guard.nodes.clone()),
+                CodeNode::Newline,
+                CodeNode::StatementBegin,
+                CodeNode::Literal("return value".to_string()),
+                CodeNode::StatementEnd,
+                CodeNode::Newline,
+            ],
+        };
+        assert_eq!(
+            render_fn_body(sequence_single),
+            "def check():\n    if present:\n        pass\n    return value\n"
+        );
+
+        let sequence_blank = CodeBlock {
+            nodes: vec![
+                CodeNode::Sequence(guard.nodes),
+                CodeNode::Newline,
+                CodeNode::Newline,
+                CodeNode::StatementBegin,
+                CodeNode::Literal("return value".to_string()),
+                CodeNode::StatementEnd,
+                CodeNode::Newline,
+            ],
+        };
+        assert_eq!(
+            render_fn_body(sequence_blank),
+            "def check():\n    if present:\n        pass\n\n    return value\n"
+        );
+    }
+
+    #[test]
+    fn function_body_drops_redundant_closer_break_after_nested_or_sequenced_suite_content() {
+        let mut inner = CodeBlock::builder();
+        inner.add_statement("return 1", ());
+        let inner = inner.build().unwrap();
+
+        let mut nested_body = CodeBlock::builder();
+        nested_body.begin_control_flow("if ready", ());
+        nested_body.add_code(inner.clone());
+        nested_body.end_control_flow();
+        nested_body.add_statement("return 2", ());
+        assert_eq!(
+            render_fn_body(nested_body.build().unwrap()),
+            "def check():\n    if ready:\n        return 1\n    return 2\n"
+        );
+
+        let sequenced_body = CodeBlock {
+            nodes: vec![
+                CodeNode::Literal("if ready".to_string()),
+                CodeNode::BlockOpenIntent {
+                    condition: "if ready".to_string(),
+                    intent: BlockIntent::If,
+                },
+                CodeNode::Newline,
+                CodeNode::Indent,
+                CodeNode::Sequence(inner.nodes),
+                CodeNode::Nested(CodeBlock { nodes: Vec::new() }),
+                CodeNode::Sequence(Vec::new()),
+                CodeNode::Dedent,
+                CodeNode::BlockCloseIntent {
+                    condition: "if ready".to_string(),
+                    intent: BlockIntent::If,
+                },
+                CodeNode::Newline,
+                CodeNode::StatementBegin,
+                CodeNode::Literal("return 2".to_string()),
+                CodeNode::StatementEnd,
+                CodeNode::Newline,
+            ],
+        };
+        assert_eq!(
+            render_fn_body(sequenced_body),
+            "def check():\n    if ready:\n        return 1\n    return 2\n"
+        );
+
+        let mut inner_if = CodeBlock::builder();
+        inner_if.begin_control_flow("if nested", ());
+        inner_if.add_statement("return 1", ());
+        inner_if.end_control_flow();
+        let inner_if = inner_if.build().unwrap();
+
+        let mut outer_if = CodeBlock::builder();
+        outer_if.begin_control_flow("if ready", ());
+        outer_if.add_code(inner_if);
+        outer_if.end_control_flow();
+        outer_if.add_statement("return 2", ());
+        assert_eq!(
+            render_fn_body(outer_if.build().unwrap()),
+            "def check():\n    if ready:\n        if nested:\n            return 1\n    return 2\n"
+        );
+    }
+
+    #[test]
+    fn function_body_preserves_line_break_before_bare_block_close() {
+        let bare_close = CodeBlock {
+            nodes: vec![
+                CodeNode::Literal("pass".to_string()),
+                CodeNode::Newline,
+                CodeNode::BlockCloseIntent {
+                    condition: "if ready".to_string(),
+                    intent: BlockIntent::If,
+                },
+                CodeNode::Literal("return 1".to_string()),
+            ],
+        };
+        assert_eq!(
+            render_fn_body(bare_close),
+            "def check():\n    pass\n    return 1\n"
+        );
+
+        let explicit_blank_before_close = CodeBlock {
+            nodes: vec![
+                CodeNode::Literal("pass".to_string()),
+                CodeNode::Newline,
+                CodeNode::Newline,
+                CodeNode::BlockCloseIntent {
+                    condition: "if ready".to_string(),
+                    intent: BlockIntent::If,
+                },
+                CodeNode::Newline,
+                CodeNode::Literal("return 1".to_string()),
+            ],
+        };
+        assert_eq!(
+            render_fn_body(explicit_blank_before_close),
+            "def check():\n    pass\n\n    return 1\n"
+        );
+    }
+
+    #[test]
+    fn function_body_handles_semicolon_closes_and_transparent_containers() {
+        let mut semicolon_close = CodeBlock::builder();
+        semicolon_close.begin_control_flow("if ready", ());
+        semicolon_close.add_statement("return 1", ());
+        semicolon_close.end_control_flow_with_semicolon();
+        semicolon_close.add_statement("return 2", ());
+        assert_eq!(
+            render_fn_body(semicolon_close.build().unwrap()),
+            "def check():\n    if ready:\n        return 1\n    return 2\n"
+        );
+
+        let mut nested_semi_guard = CodeBlock::builder();
+        nested_semi_guard.begin_control_flow("if ready", ());
+        nested_semi_guard.add("pass", ());
+        nested_semi_guard.end_control_flow_with_semicolon();
+        let nested_semi_guard = nested_semi_guard.build().unwrap();
+
+        let body_with_empty_containers = CodeBlock {
+            nodes: vec![
+                CodeNode::Nested(CodeBlock {
+                    nodes: vec![
+                        CodeNode::Nested(nested_semi_guard),
+                        CodeNode::Nested(CodeBlock { nodes: Vec::new() }),
+                        CodeNode::Sequence(Vec::new()),
+                    ],
+                }),
+                CodeNode::Nested(CodeBlock { nodes: Vec::new() }),
+                CodeNode::Sequence(Vec::new()),
+                CodeNode::Newline,
+                CodeNode::StatementBegin,
+                CodeNode::Literal("return 2".to_string()),
+                CodeNode::StatementEnd,
+                CodeNode::Newline,
+            ],
+        };
+        assert_eq!(
+            render_fn_body(body_with_empty_containers),
+            "def check():\n    if ready:\n        pass\n    return 2\n"
+        );
+
+        let nested_plain_terminated = CodeBlock {
+            nodes: vec![
+                CodeNode::Nested(CodeBlock {
+                    nodes: vec![CodeNode::Literal("pass".to_string()), CodeNode::Newline],
+                }),
+                CodeNode::Newline,
+                CodeNode::Literal("return 2".to_string()),
+            ],
+        };
+        assert_eq!(
+            render_fn_body(nested_plain_terminated),
+            "def check():\n    pass\n\n    return 2\n"
+        );
+
+        let nested_unterminated_in_close = CodeBlock {
+            nodes: vec![
+                CodeNode::Literal("if ready".to_string()),
+                CodeNode::BlockOpenIntent {
+                    condition: "if ready".to_string(),
+                    intent: BlockIntent::If,
+                },
+                CodeNode::Newline,
+                CodeNode::Indent,
+                CodeNode::Nested(CodeBlock::of("pass", ()).unwrap()),
+                CodeNode::Dedent,
+                CodeNode::BlockCloseIntent {
+                    condition: "if ready".to_string(),
+                    intent: BlockIntent::If,
+                },
+                CodeNode::Newline,
+                CodeNode::Literal("return 2".to_string()),
+            ],
+        };
+        assert_eq!(
+            render_fn_body(nested_unterminated_in_close),
+            "def check():\n    if ready:\n        pass\n    return 2\n"
+        );
+
+        let opaque = CodeBlock::of("return %S\n", (StringLitArg("line1\nline2".into()),)).unwrap();
+        let rendered_opaque = function_body(&opaque);
+        assert_eq!(rendered_opaque.nodes.len(), opaque.nodes.len());
+
+        let split_close_and_newline = CodeBlock {
+            nodes: vec![
+                CodeNode::Nested(CodeBlock {
+                    nodes: vec![
+                        CodeNode::Nested(CodeBlock {
+                            nodes: vec![
+                                CodeNode::Literal("if ready".to_string()),
+                                CodeNode::BlockOpenIntent {
+                                    condition: "if ready".to_string(),
+                                    intent: BlockIntent::If,
+                                },
+                                CodeNode::Newline,
+                                CodeNode::Indent,
+                                CodeNode::Literal("pass".to_string()),
+                                CodeNode::Dedent,
+                                CodeNode::BlockCloseIntent {
+                                    condition: "if ready".to_string(),
+                                    intent: BlockIntent::If,
+                                },
+                            ],
+                        }),
+                        CodeNode::Sequence(vec![CodeNode::Newline]),
+                    ],
+                }),
+                CodeNode::Nested(CodeBlock {
+                    nodes: vec![CodeNode::Nested(CodeBlock { nodes: Vec::new() })],
+                }),
+                CodeNode::Sequence(vec![CodeNode::StatementEnd]),
+                CodeNode::Newline,
+                CodeNode::StatementBegin,
+                CodeNode::Literal("return 2".to_string()),
+                CodeNode::StatementEnd,
+                CodeNode::Newline,
+            ],
+        };
+        assert_eq!(
+            render_fn_body(split_close_and_newline),
+            "def check():\n    if ready:\n        pass\n    return 2\n"
+        );
+
+        let nested_sequence_and_pure_newline_after_literal = CodeBlock {
+            nodes: vec![
+                CodeNode::Nested(CodeBlock {
+                    nodes: vec![CodeNode::Sequence(vec![CodeNode::Literal(
+                        "pass".to_string(),
+                    )])],
+                }),
+                CodeNode::Nested(CodeBlock {
+                    nodes: vec![CodeNode::Sequence(Vec::new())],
+                }),
+                CodeNode::Nested(CodeBlock {
+                    nodes: vec![CodeNode::Newline],
+                }),
+                CodeNode::Literal("return 2".to_string()),
+            ],
+        };
+        assert_eq!(
+            render_fn_body(nested_sequence_and_pure_newline_after_literal),
+            "def check():\n    pass\n    return 2\n"
+        );
+    }
+
+    #[test]
+    fn function_body_preserves_explicit_blank_lines_across_nested_closes() {
+        let mut inner_blank_guard = CodeBlock::builder();
+        inner_blank_guard.begin_control_flow("if ready", ());
+        inner_blank_guard.add_statement("pass", ());
+        inner_blank_guard.add_line();
+        inner_blank_guard.end_control_flow();
+        let inner_blank_guard = inner_blank_guard.build().unwrap();
+
+        let mut body_after_inner_blank = CodeBlock::builder();
+        body_after_inner_blank.add_code(inner_blank_guard);
+        body_after_inner_blank.add_line();
+        body_after_inner_blank.add_statement("return 2", ());
+        assert_eq!(
+            render_fn_body(body_after_inner_blank.build().unwrap()),
+            "def check():\n    if ready:\n        pass\n\n\n    return 2\n"
+        );
+
+        let mut trailing_blank_guard = CodeBlock::builder();
+        trailing_blank_guard.begin_control_flow("if ready", ());
+        trailing_blank_guard.add_statement("pass", ());
+        trailing_blank_guard.end_control_flow();
+        trailing_blank_guard.add_line();
+        let trailing_blank_guard = trailing_blank_guard.build().unwrap();
+
+        let mut body_after_trailing_blank = CodeBlock::builder();
+        body_after_trailing_blank.add_code(trailing_blank_guard);
+        body_after_trailing_blank.add_line();
+        body_after_trailing_blank.add_statement("return 2", ());
+        assert_eq!(
+            render_fn_body(body_after_trailing_blank.build().unwrap()),
+            "def check():\n    if ready:\n        pass\n\n\n    return 2\n"
+        );
+
+        let mut unterminated_blank_guard = CodeBlock::builder();
+        unterminated_blank_guard.begin_control_flow("if ready", ());
+        unterminated_blank_guard.add("pass", ());
+        unterminated_blank_guard.end_control_flow();
+        unterminated_blank_guard.add_line();
+        let unterminated_blank_guard = unterminated_blank_guard.build().unwrap();
+
+        let mut body_after_unterminated_blank = CodeBlock::builder();
+        body_after_unterminated_blank.add_code(unterminated_blank_guard);
+        body_after_unterminated_blank.add_line();
+        body_after_unterminated_blank.add_statement("return 2", ());
+        assert_eq!(
+            render_fn_body(body_after_unterminated_blank.build().unwrap()),
+            "def check():\n    if ready:\n        pass\n\n\n    return 2\n"
+        );
+    }
 }
