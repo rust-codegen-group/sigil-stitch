@@ -141,26 +141,26 @@ just semver-check
 Focused cross-language and fixture-harness checks are:
 
 ```text
-cargo test --test capability_matrix_tests
-cargo test --test field_capability_matrix_tests
-cargo test --test function_capability_matrix_tests
-cargo test --test property_capability_matrix_tests
-cargo test --test variant_capability_matrix_tests
-cargo test --test closed_sum_spec_tests
-cargo test --test closed_sum_validation_tests
-cargo test --test closed_sum_lowering_tests
-cargo test --test renderer_parity_tests
-cargo test --test declaration_generic_lowering_tests
-cargo test --test quote_structured_types
-cargo test --test float_values
-cargo test --test typescript shared::golden::tests
+cargo test --test integration capability_matrix_tests
+cargo test --test integration field_capability_matrix_tests
+cargo test --test integration function_capability_matrix_tests
+cargo test --test integration property_capability_matrix_tests
+cargo test --test integration variant_capability_matrix_tests
+cargo test --test integration closed_sum_spec_tests
+cargo test --test integration closed_sum_validation_tests
+cargo test --test integration closed_sum_lowering_tests
+cargo test --test integration renderer_parity_tests
+cargo test --test integration declaration_generic_lowering_tests
+cargo test --test integration quote_structured_types
+cargo test --test integration float_values
+cargo test --test integration shared::golden::tests
 ```
 
 Focused pipeline and import-resolution checks are:
 
 ```text
-cargo test --test file_spec_tests
-cargo test --test import_spec_tests
+cargo test --test integration file_spec_tests
+cargo test --test integration import_spec_tests
 cargo test import::tests
 ```
 

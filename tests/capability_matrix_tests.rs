@@ -6,8 +6,7 @@ use sigil_stitch::lang::capability::{
 };
 use sigil_stitch::spec::modifiers::TypeKind;
 
-#[path = "shared/languages.rs"]
-mod languages_registry;
+use crate::shared::languages as languages_registry;
 
 use languages_registry::adapter_for;
 

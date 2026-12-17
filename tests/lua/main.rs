@@ -7,6 +7,4 @@ mod quote_control_flow;
 mod quote_edge_cases;
 mod quote_imports;
 mod quote_suite;
-#[path = "../shared/mod.rs"]
-mod shared;
-use shared::golden;
+use crate::shared::golden;

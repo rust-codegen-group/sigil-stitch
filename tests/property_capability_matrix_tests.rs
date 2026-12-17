@@ -2,8 +2,7 @@ use sigil_stitch::lang::CodeLang;
 use sigil_stitch::lang::capability::{PropertyCapability, PropertyContext};
 use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind};
 
-#[path = "shared/languages.rs"]
-mod languages_registry;
+use crate::shared::languages as languages_registry;
 
 use languages_registry::{BUILT_IN_LANGUAGES, adapter_for};
 

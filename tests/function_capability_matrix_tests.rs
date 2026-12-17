@@ -3,8 +3,7 @@ use sigil_stitch::lang::capability::{
     FunctionBodyPolicy, FunctionCapability, FunctionContext, FunctionForm,
 };
 
-#[path = "shared/languages.rs"]
-mod languages_registry;
+use crate::shared::languages as languages_registry;
 
 use languages_registry::adapter_for;
 

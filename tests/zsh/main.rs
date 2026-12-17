@@ -1,6 +1,4 @@
-#[path = "../shared/mod.rs"]
-mod shared;
-use shared::golden;
+use crate::shared::golden;
 
 mod block_delimiters;
 mod builder_control_flow;

@@ -13,7 +13,5 @@ mod quote_imports;
 mod quote_suite;
 mod quote_verbatim_string;
 mod ruff_compatibility;
-#[path = "../shared/mod.rs"]
-mod shared;
 mod signature_layout;
-use shared::golden;
+use crate::shared::golden;
