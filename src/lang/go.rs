@@ -232,26 +232,267 @@ impl Go {
         }
     }
 
-    /// Rewrite `<- ` to `<-` when used as prefix receive operator.
+    /// Rewrite `<- ` to `<-` when used as prefix receive operator outside
+    /// string literals, rune literals, raw strings, and comments, threading
+    /// lexical state through nested layout groups.
     /// In Go, `<-ch` receives from channel. The tokenizer produces `<- ch` because
     /// `<` and `-` are separate puncts.
-    #[allow(clippy::ptr_arg)]
-    fn rewrite_receive_op(nodes: &mut Vec<CodeNode>) {
-        for node in nodes.iter_mut() {
-            if let CodeNode::Literal(s) | CodeNode::InlineLiteral(s) = node {
-                let replacements: &[(&str, &str)] = &[
-                    (":= <- ", ":= <-"),
-                    ("= <- ", "= <-"),
-                    ("return <- ", "return <-"),
-                ];
-                for &(pat, fixed) in replacements {
-                    *s = s.replace(pat, fixed);
+    fn rewrite_receive_op(nodes: &mut [CodeNode]) {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum LexState {
+            Code,
+            Quoted { quote: char, escaped: bool },
+            RawString,
+            LineComment,
+            BlockComment,
+        }
+
+        #[derive(Debug, Clone, Copy)]
+        struct ScanContext {
+            state: LexState,
+            at_line_start: bool,
+            after_receive_prefix: bool,
+            prev_was_ident_char: bool,
+        }
+
+        fn is_ident_char(ch: char) -> bool {
+            ch.is_alphanumeric() || ch == '_'
+        }
+
+        fn starts_with_chars(chars: &[char], offset: usize, pat: &[char]) -> bool {
+            chars.get(offset..offset + pat.len()) == Some(pat)
+        }
+
+        const RECEIVE: &[char] = &['<', '-', ' '];
+        const RETURN_KW: &[char] = &['r', 'e', 't', 'u', 'r', 'n'];
+
+        fn rewrite_slice(nodes: &mut [CodeNode], ctx: &mut ScanContext) {
+            for node in nodes.iter_mut() {
+                let s = match node {
+                    CodeNode::Nested(block) => {
+                        rewrite_slice(&mut block.nodes, ctx);
+                        continue;
+                    }
+                    CodeNode::Layout(layout) => {
+                        rewrite_slice(layout.nodes_mut(), ctx);
+                        continue;
+                    }
+                    CodeNode::Sequence(children) => {
+                        rewrite_slice(children, ctx);
+                        continue;
+                    }
+                    CodeNode::Newline => {
+                        ctx.state = match ctx.state {
+                            LexState::RawString => LexState::RawString,
+                            LexState::BlockComment => LexState::BlockComment,
+                            LexState::Code | LexState::LineComment | LexState::Quoted { .. } => {
+                                LexState::Code
+                            }
+                        };
+                        ctx.at_line_start = true;
+                        ctx.after_receive_prefix = false;
+                        ctx.prev_was_ident_char = false;
+                        continue;
+                    }
+                    other if crate::lang::rewrite::is_statement_or_block_boundary(other) => {
+                        ctx.state = LexState::Code;
+                        ctx.at_line_start = true;
+                        ctx.after_receive_prefix = false;
+                        ctx.prev_was_ident_char = false;
+                        continue;
+                    }
+                    CodeNode::Literal(s) | CodeNode::InlineLiteral(s) => s,
+                    CodeNode::Indent | CodeNode::Dedent => continue,
+                    CodeNode::SoftBreak => {
+                        ctx.prev_was_ident_char = false;
+                        continue;
+                    }
+                    CodeNode::NameRef(_) | CodeNode::TypeRef(_) => {
+                        ctx.at_line_start = false;
+                        ctx.after_receive_prefix = false;
+                        ctx.prev_was_ident_char = true;
+                        continue;
+                    }
+                    _ => {
+                        ctx.at_line_start = false;
+                        ctx.after_receive_prefix = false;
+                        ctx.prev_was_ident_char = false;
+                        continue;
+                    }
+                };
+
+                let chars: Vec<char> = s.chars().collect();
+                let mut result = String::with_capacity(s.len());
+                let mut changed = false;
+                let mut i = 0;
+                while i < chars.len() {
+                    let ch = chars[i];
+                    match ctx.state {
+                        LexState::Quoted {
+                            quote,
+                            escaped: true,
+                        } => {
+                            result.push(ch);
+                            ctx.state = if ch == '\n' {
+                                LexState::Code
+                            } else {
+                                LexState::Quoted {
+                                    quote,
+                                    escaped: false,
+                                }
+                            };
+                            ctx.at_line_start = ch == '\n';
+                            ctx.after_receive_prefix = false;
+                            ctx.prev_was_ident_char = false;
+                            i += 1;
+                        }
+                        LexState::Quoted {
+                            quote,
+                            escaped: false,
+                        } => {
+                            result.push(ch);
+                            if ch == '\\' {
+                                ctx.state = LexState::Quoted {
+                                    quote,
+                                    escaped: true,
+                                };
+                            } else if ch == quote || ch == '\n' {
+                                ctx.state = LexState::Code;
+                            }
+                            ctx.at_line_start = ch == '\n';
+                            ctx.after_receive_prefix = false;
+                            ctx.prev_was_ident_char = false;
+                            i += 1;
+                        }
+                        LexState::RawString => {
+                            result.push(ch);
+                            if ch == '`' {
+                                ctx.state = LexState::Code;
+                            }
+                            ctx.at_line_start = ch == '\n';
+                            ctx.after_receive_prefix = false;
+                            ctx.prev_was_ident_char = false;
+                            i += 1;
+                        }
+                        LexState::LineComment => {
+                            result.push(ch);
+                            if ch == '\n' {
+                                ctx.state = LexState::Code;
+                                ctx.at_line_start = true;
+                                ctx.after_receive_prefix = false;
+                                ctx.prev_was_ident_char = false;
+                            }
+                            i += 1;
+                        }
+                        LexState::BlockComment => {
+                            if ch == '*' && chars.get(i + 1) == Some(&'/') {
+                                result.push('*');
+                                result.push('/');
+                                ctx.state = LexState::Code;
+                                ctx.at_line_start = false;
+                                ctx.prev_was_ident_char = false;
+                                i += 2;
+                            } else {
+                                result.push(ch);
+                                if ch == '\n' {
+                                    ctx.at_line_start = true;
+                                    ctx.after_receive_prefix = false;
+                                }
+                                i += 1;
+                            }
+                        }
+                        LexState::Code => {
+                            if ch == '"' || ch == '\'' {
+                                result.push(ch);
+                                ctx.state = LexState::Quoted {
+                                    quote: ch,
+                                    escaped: false,
+                                };
+                                ctx.at_line_start = false;
+                                ctx.after_receive_prefix = false;
+                                ctx.prev_was_ident_char = false;
+                                i += 1;
+                            } else if ch == '`' {
+                                result.push(ch);
+                                ctx.state = LexState::RawString;
+                                ctx.at_line_start = false;
+                                ctx.after_receive_prefix = false;
+                                ctx.prev_was_ident_char = false;
+                                i += 1;
+                            } else if ch == '/' && chars.get(i + 1) == Some(&'/') {
+                                result.push('/');
+                                result.push('/');
+                                ctx.state = LexState::LineComment;
+                                ctx.at_line_start = false;
+                                ctx.prev_was_ident_char = false;
+                                i += 2;
+                            } else if ch == '/' && chars.get(i + 1) == Some(&'*') {
+                                result.push('/');
+                                result.push('*');
+                                ctx.state = LexState::BlockComment;
+                                ctx.at_line_start = false;
+                                ctx.prev_was_ident_char = false;
+                                i += 2;
+                            } else if (ctx.at_line_start || ctx.after_receive_prefix)
+                                && starts_with_chars(&chars, i, RECEIVE)
+                            {
+                                result.push_str("<-");
+                                changed = true;
+                                ctx.at_line_start = false;
+                                ctx.after_receive_prefix = false;
+                                ctx.prev_was_ident_char = false;
+                                i += RECEIVE.len();
+                            } else if ch == ':' && chars.get(i + 1) == Some(&'=') {
+                                result.push_str(":=");
+                                ctx.at_line_start = false;
+                                ctx.after_receive_prefix = true;
+                                ctx.prev_was_ident_char = false;
+                                i += 2;
+                            } else if ch == '=' {
+                                result.push('=');
+                                ctx.at_line_start = false;
+                                ctx.after_receive_prefix = true;
+                                ctx.prev_was_ident_char = false;
+                                i += 1;
+                            } else if !ctx.prev_was_ident_char
+                                && starts_with_chars(&chars, i, RETURN_KW)
+                                && chars
+                                    .get(i + RETURN_KW.len())
+                                    .is_none_or(|&next| !is_ident_char(next))
+                            {
+                                result.push_str("return");
+                                ctx.at_line_start = false;
+                                ctx.after_receive_prefix = true;
+                                ctx.prev_was_ident_char = true;
+                                i += RETURN_KW.len();
+                            } else {
+                                result.push(ch);
+                                if ch == '\n' {
+                                    ctx.at_line_start = true;
+                                    ctx.after_receive_prefix = false;
+                                } else if !matches!(ch, ' ' | '\t') {
+                                    ctx.at_line_start = false;
+                                    ctx.after_receive_prefix = false;
+                                }
+                                ctx.prev_was_ident_char = is_ident_char(ch);
+                                i += 1;
+                            }
+                        }
+                    }
                 }
-                if s.starts_with("<- ") {
-                    *s = format!("<-{}", &s[3..]);
+                if changed {
+                    *s = result;
                 }
             }
         }
+
+        let mut ctx = ScanContext {
+            state: LexState::Code,
+            at_line_start: true,
+            after_receive_prefix: false,
+            prev_was_ident_char: false,
+        };
+        rewrite_slice(nodes, &mut ctx);
     }
 }
 
@@ -389,7 +630,7 @@ impl RendererLang for Go {
 
     fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
         crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_iife);
-        crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_receive_op);
+        Self::rewrite_receive_op(nodes);
     }
 }
 
@@ -1015,5 +1256,226 @@ mod tests {
     fn test_module_separator() {
         let go = Go::new();
         assert_eq!(go.module_separator(), Some("."));
+    }
+
+    #[test]
+    fn receive_op_rewrite_preserves_strings_runes_raw_strings_comments_and_sends() {
+        let go = Go::new();
+        let render = |block: CodeBlock| block.render_standalone(&go, 120).unwrap();
+
+        // Standard code rewrites remain intact.
+        assert_eq!(
+            render(CodeBlock::of("x := <- ch", ()).unwrap()),
+            "x := <-ch"
+        );
+        assert_eq!(render(CodeBlock::of("x = <- ch", ()).unwrap()), "x = <-ch");
+        assert_eq!(
+            render(CodeBlock::of("return <- ch", ()).unwrap()),
+            "return <-ch"
+        );
+        assert_eq!(render(CodeBlock::of("<- ch", ()).unwrap()), "<-ch");
+        assert_eq!(
+            render(CodeBlock::of("a := \"hi\"\n\t<- ch", ()).unwrap()),
+            "a := \"hi\"\n\t<-ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("x := %L", ("<- ch",)).unwrap()),
+            "x := <-ch"
+        );
+
+        // Channel sends and identifier suffixes ending in `return` are not corrupted.
+        assert_eq!(render(CodeBlock::of("ch <- 42", ()).unwrap()), "ch <- 42");
+        assert_eq!(
+            render(CodeBlock::of("%L <- 42", ("ch",)).unwrap()),
+            "ch <- 42"
+        );
+        assert_eq!(
+            render(CodeBlock::of("myreturn <- ch", ()).unwrap()),
+            "myreturn <- ch"
+        );
+
+        // Double-quoted strings with and without escapes.
+        assert_eq!(
+            render(CodeBlock::of("fmt.Println(\"x := <- ch\")", ()).unwrap()),
+            "fmt.Println(\"x := <- ch\")"
+        );
+        assert_eq!(
+            render(CodeBlock::of("fmt.Println(\"return <- ch\")", ()).unwrap()),
+            "fmt.Println(\"return <- ch\")"
+        );
+        assert_eq!(
+            render(CodeBlock::of("fmt.Println(\"say \\\"x = <- ch\\\"\")", ()).unwrap()),
+            "fmt.Println(\"say \\\"x = <- ch\\\"\")"
+        );
+        assert_eq!(
+            render(CodeBlock::of("s := \"path\\\\\"; x := <- ch", ()).unwrap()),
+            "s := \"path\\\\\"; x := <-ch"
+        );
+
+        // Rune literals (including '"' and '\'') do not desynchronize string tracking.
+        assert_eq!(
+            render(CodeBlock::of("r := '\"'; s := \"x := <- ch\"", ()).unwrap()),
+            "r := '\"'; s := \"x := <- ch\""
+        );
+        assert_eq!(
+            render(CodeBlock::of("r := '\\''; x := <- ch", ()).unwrap()),
+            "r := '\\''; x := <-ch"
+        );
+
+        // Raw backtick strings (no backslash escaping, multiline).
+        assert_eq!(
+            render(CodeBlock::of("msg := `x := <- ch`", ()).unwrap()),
+            "msg := `x := <- ch`"
+        );
+        assert_eq!(
+            render(CodeBlock::of("msg := `a\\`; x := <- ch", ()).unwrap()),
+            "msg := `a\\`; x := <-ch"
+        );
+        let mut raw_multiline = CodeBlock::builder();
+        raw_multiline.add("msg := `line1", ());
+        raw_multiline.add_line();
+        raw_multiline.add("return <- ch`", ());
+        assert_eq!(
+            render(raw_multiline.build().unwrap()),
+            "msg := `line1\nreturn <- ch`"
+        );
+
+        // Line comments and block comments (including multiline across CodeNode::Newline).
+        assert_eq!(
+            render(CodeBlock::of("// x := <- ch\ny := <- ch", ()).unwrap()),
+            "// x := <- ch\ny := <-ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("/* return <- ch */ y := <- ch", ()).unwrap()),
+            "/* return <- ch */ y := <-ch"
+        );
+        let mut block_comment = CodeBlock::builder();
+        block_comment.add("/* start", ());
+        block_comment.add_line();
+        block_comment.add("x := <- ch */ y := <- ch", ());
+        assert_eq!(
+            render(block_comment.build().unwrap()),
+            "/* start\nx := <- ch */ y := <-ch"
+        );
+
+        // Cross-node split string literals via %L are protected.
+        assert_eq!(
+            render(CodeBlock::of("fmt.Println(\"%L\")", ("<- ch",)).unwrap()),
+            "fmt.Println(\"<- ch\")"
+        );
+        assert_eq!(
+            render(CodeBlock::of("fmt.Println(\"%L\")", ("x := <- ch",)).unwrap()),
+            "fmt.Println(\"x := <- ch\")"
+        );
+
+        // Split sends, channel types, and identifier suffixes are not misclassified as receives.
+        assert_eq!(
+            render(CodeBlock::of("%L<- 42", ("ch",)).unwrap()),
+            "ch<- 42"
+        );
+        assert_eq!(
+            render(CodeBlock::of("ch%L", ("<- 42",)).unwrap()),
+            "ch<- 42"
+        );
+        assert_eq!(
+            render(CodeBlock::of("%N<- 42", (crate::code_block::NameArg("ch".into()),)).unwrap()),
+            "ch<- 42"
+        );
+        assert_eq!(
+            render(CodeBlock::of("%L<- int", ("chan",)).unwrap()),
+            "chan<- int"
+        );
+        assert_eq!(
+            render(CodeBlock::of("my%L", ("return <- ch",)).unwrap()),
+            "myreturn <- ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("return %L", ("<- ch",)).unwrap()),
+            "return <-ch"
+        );
+
+        // Inline `\n` after `\` in a malformed Go quoted string still exits string mode.
+        assert_eq!(
+            render(CodeBlock::of("\"foo\\\nreturn <- ch", ()).unwrap()),
+            "\"foo\\\nreturn <-ch"
+        );
+
+        // Nested CodeBlock spliced inside a string stays protected.
+        assert_eq!(
+            render(
+                CodeBlock::of(
+                    "fmt.Println(\"%L\")",
+                    (CodeBlock::of("x := <- ch", ()).unwrap(),)
+                )
+                .unwrap()
+            ),
+            "fmt.Println(\"x := <- ch\")"
+        );
+
+        // Space/tab after `:=`, `=`, or `return` works across node boundaries and SoftBreak.
+        assert_eq!(
+            render(CodeBlock::of("x :=%L", (" <- ch",)).unwrap()),
+            "x := <-ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("x =%L", (" <- ch",)).unwrap()),
+            "x = <-ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("return%L", (" <- ch",)).unwrap()),
+            "return <-ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("x :=\t<- ch", ()).unwrap()),
+            "x :=\t<-ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("foo%Wreturn <- ch", ()).unwrap()),
+            "foo return <-ch"
+        );
+
+        // Embedded newline inside block comment, unclosed string/comment resets, and return-prefixed ident.
+        assert_eq!(
+            render(CodeBlock::of("/* start\n<- ch */ x := <- ch", ()).unwrap()),
+            "/* start\n<- ch */ x := <-ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("returnVal <- ch", ()).unwrap()),
+            "returnVal <- ch"
+        );
+        assert_eq!(
+            render(CodeBlock::of("s := \"unclosed\nreturn <- ch", ()).unwrap()),
+            "s := \"unclosed\nreturn <-ch"
+        );
+        let mut comment_nl = CodeBlock::builder();
+        comment_nl.add("// x := <- ch", ());
+        comment_nl.add_line();
+        comment_nl.add("y := <- ch", ());
+        assert_eq!(
+            render(comment_nl.build().unwrap()),
+            "// x := <- ch\ny := <-ch"
+        );
+
+        // Lexical state threads cleanly through Layout and Sequence nodes.
+        use crate::code_node::{LayoutBlock, LayoutBreakMode};
+        let mut nodes = vec![
+            CodeNode::Literal("fmt.Println(\"".to_string()),
+            CodeNode::Sequence(vec![CodeNode::Literal("x := <- ch ".to_string())]),
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![CodeNode::Literal("return <- ch".to_string())],
+            )),
+            CodeNode::Literal("\"); y := <- ch".to_string()),
+        ];
+        Go::rewrite_receive_op(&mut nodes);
+        let rendered = CodeBlock { nodes }.render_standalone(&go, 120).unwrap();
+        assert_eq!(
+            rendered,
+            "fmt.Println(\"x := <- ch return <- ch\"); y := <-ch"
+        );
     }
 }

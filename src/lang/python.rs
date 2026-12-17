@@ -170,13 +170,35 @@ const PYTHON_RESERVED: &[&str] = &[
     "with", "yield",
 ];
 
-fn is_valid_import_alias(alias: &str) -> bool {
-    let mut characters = alias.chars();
-    characters
+fn is_valid_python_import_name(name: &str) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+
+    let mut characters = name.chars();
+    let valid_lexeme = characters
         .next()
         .is_some_and(|character| character == '_' || unicode_ident::is_xid_start(character))
-        && characters.all(unicode_ident::is_xid_continue)
-        && !PYTHON_RESERVED.contains(&alias)
+        && characters.all(unicode_ident::is_xid_continue);
+    if !valid_lexeme {
+        return false;
+    }
+    let normalized: String = name.nfkc().collect();
+    !PYTHON_RESERVED.contains(&normalized.as_str())
+}
+
+fn normalized_python_import_binding(binding: &str) -> Option<String> {
+    use unicode_normalization::UnicodeNormalization;
+
+    let mut characters = binding.chars();
+    let valid_lexeme = characters
+        .next()
+        .is_some_and(|character| character == '_' || unicode_ident::is_xid_start(character))
+        && characters.all(unicode_ident::is_xid_continue);
+    if !valid_lexeme {
+        return None;
+    }
+    let normalized: String = binding.nfkc().collect();
+    (normalized != "__debug__" && !PYTHON_RESERVED.contains(&normalized.as_str()))
+        .then_some(normalized)
 }
 
 /// Common Python stdlib top-level module names.
@@ -614,11 +636,59 @@ impl CodeLang for Python {
                 reason: "Python does not permit wildcard imports from __future__".to_string(),
             });
         }
-        crate::lang::import_validation::validate_identifier_aliases(
-            self,
-            imports,
-            is_valid_import_alias,
-        )
+        let mut normalized_bindings = std::collections::HashSet::new();
+        for entry in imports.entries() {
+            if entry.is_side_effect {
+                if entry.is_wildcard
+                    || !entry.name.is_empty()
+                    || entry.alias.is_some()
+                    || entry.is_type_only
+                {
+                    return Err(SigilStitchError::InvalidResolvedImports {
+                        language: self.file_extension().to_string(),
+                        reason: "Python side-effect import cannot carry a name, alias, wildcard, or type-only marker"
+                            .to_string(),
+                    });
+                }
+                continue;
+            }
+            if entry.is_wildcard {
+                if !entry.name.is_empty() || entry.alias.is_some() || entry.is_type_only {
+                    return Err(SigilStitchError::InvalidResolvedImports {
+                        language: self.file_extension().to_string(),
+                        reason:
+                            "Python wildcard import cannot carry a name, alias, or type-only marker"
+                                .to_string(),
+                    });
+                }
+                continue;
+            }
+            if !is_valid_python_import_name(&entry.name) {
+                return Err(SigilStitchError::InvalidResolvedImports {
+                    language: self.file_extension().to_string(),
+                    reason: format!(
+                        "Python imported name {:?} is not a valid identifier",
+                        entry.name
+                    ),
+                });
+            }
+            let binding = entry.resolved_name();
+            let Some(normalized) = normalized_python_import_binding(binding) else {
+                return Err(SigilStitchError::InvalidResolvedImports {
+                    language: self.file_extension().to_string(),
+                    reason: format!("Python import binding {binding:?} is not a valid identifier"),
+                });
+            };
+            if !normalized_bindings.insert(normalized) {
+                return Err(SigilStitchError::InvalidResolvedImports {
+                    language: self.file_extension().to_string(),
+                    reason: format!(
+                        "multiple Python imports produce the normalized local binding {binding:?}"
+                    ),
+                });
+            }
+        }
+        Ok(())
     }
     fn capabilities(&self) -> LanguageCapabilities<'_> {
         LanguageCapabilities::strict()
@@ -1393,5 +1463,156 @@ mod tests {
             py.block_open_for_intent(BlockIntent::Generic, "with open(path)"),
             Some(":")
         );
+    }
+
+    #[test]
+    fn import_validation_rejects_debug_nfkc_keywords_and_normalized_collisions() {
+        let py = Python::new();
+
+        for bad in [
+            "__debug__",
+            "__ｄebug__",
+            "__debug_＿",
+            "not-valid",
+            "import",
+            "ｉｍｐｏｒｔ",
+            "ｃｌａｓｓ",
+            "Ｆａｌｓｅ",
+            "Ｔｒｕｅ",
+            "Ｎｏｎｅ",
+        ] {
+            let aliased = ImportGroup::from(vec![ImportEntry {
+                module: "math".into(),
+                name: "sin".into(),
+                alias: Some(bad.into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            }]);
+            assert!(
+                matches!(
+                    py.validate_resolved_imports(&aliased),
+                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                ),
+                "expected alias {bad:?} to be rejected"
+            );
+
+            let unaliased = ImportGroup::from(vec![ImportEntry {
+                module: "mod_a".into(),
+                name: bad.into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            }]);
+            assert!(
+                matches!(
+                    py.validate_resolved_imports(&unaliased),
+                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                ),
+                "expected unaliased binding {bad:?} to be rejected"
+            );
+        }
+
+        // Importing __debug__ under a legal alias is valid in Python.
+        let aliased_debug = ImportGroup::from(vec![ImportEntry {
+            module: "mod_a".into(),
+            name: "__debug__".into(),
+            alias: Some("debug_flag".into()),
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: false,
+        }]);
+        assert!(py.validate_resolved_imports(&aliased_debug).is_ok());
+
+        // Valid Unicode identifiers and non-__debug__ names remain accepted.
+        let valid_unicode = ImportGroup::from(vec![
+            ImportEntry {
+                module: "mod_a".into(),
+                name: "alpha".into(),
+                alias: Some("ｖａｌｉｄ".into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "mod_b".into(),
+                name: "beta".into(),
+                alias: Some("__debug___".into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+        ]);
+        assert!(py.validate_resolved_imports(&valid_unicode).is_ok());
+
+        // NFKC-equivalent bindings collide in Python and must be rejected.
+        let nfkc_collision = ImportGroup::from(vec![
+            ImportEntry {
+                module: "mod_a".into(),
+                name: "x".into(),
+                alias: Some("foo".into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "mod_b".into(),
+                name: "y".into(),
+                alias: Some("ｆｏｏ".into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+        ]);
+        assert!(matches!(
+            py.validate_resolved_imports(&nfkc_collision),
+            Err(SigilStitchError::InvalidResolvedImports { ref reason, .. })
+                if reason.contains("normalized local binding")
+        ));
+
+        // Invalid imported names (keywords, non-identifiers, wildcard `*`) are rejected even when aliased.
+        for bad_name in ["class", "True", "foo-bar", "*", "123", "ｉｍｐｏｒｔ"] {
+            let aliased_bad_name = ImportGroup::from(vec![ImportEntry {
+                module: "mod_a".into(),
+                name: bad_name.into(),
+                alias: Some("valid_alias".into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            }]);
+            assert!(
+                matches!(
+                    py.validate_resolved_imports(&aliased_bad_name),
+                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                ),
+                "expected invalid imported name {bad_name:?} to be rejected even with valid alias"
+            );
+        }
+
+        // Incoherent direct side-effect and wildcard entries are rejected.
+        for bad_entry in [
+            ImportEntry {
+                module: "os".into(),
+                name: String::new(),
+                alias: Some("o".into()),
+                is_type_only: false,
+                is_side_effect: true,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "math".into(),
+                name: String::new(),
+                alias: Some("m".into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: true,
+            },
+        ] {
+            assert!(matches!(
+                py.validate_resolved_imports(&ImportGroup::from(vec![bad_entry])),
+                Err(SigilStitchError::InvalidResolvedImports { .. })
+            ));
+        }
     }
 }
