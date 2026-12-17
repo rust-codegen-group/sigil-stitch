@@ -133,6 +133,8 @@ jobs:
     name: Coverage
     runs-on: ubuntu-latest
     needs: [basics]
+    env:
+      LLVM_PROFILE_FILE_NAME: "sigil-stitch-%4m.profraw"
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
