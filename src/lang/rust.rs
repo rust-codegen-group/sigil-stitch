@@ -225,7 +225,7 @@ impl RendererLang for Rust {
     }
 
     fn render_string_literal(&self, s: &str) -> String {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+        crate::lang::escape_double_quoted_string(s, "\\x00")
     }
 
     fn line_comment_prefix(&self) -> &str {
@@ -981,6 +981,10 @@ mod tests {
         let rs = Rust::new();
         assert_eq!(rs.render_string_literal("hello"), "\"hello\"");
         assert_eq!(rs.render_string_literal("it\"s"), "\"it\\\"s\"");
+        assert_eq!(
+            rs.render_string_literal("a\nb\tc\rd\x000"),
+            "\"a\\nb\\tc\\rd\\x000\""
+        );
     }
 
     #[test]

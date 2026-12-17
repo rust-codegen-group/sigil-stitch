@@ -158,13 +158,7 @@ impl RendererLang for Lua {
     }
 
     fn render_string_literal(&self, s: &str) -> String {
-        let escaped = s
-            .replace('\\', "\\\\")
-            .replace('"', "\\\"")
-            .replace('\n', "\\n")
-            .replace('\t', "\\t")
-            .replace('\r', "\\r");
-        format!("\"{}\"", escaped)
+        crate::lang::escape_double_quoted_string(s, "\\000")
     }
 
     fn reserved_words(&self) -> &[&str] {
@@ -400,6 +394,7 @@ mod tests {
             lua.render_string_literal("line1\nline2"),
             r#""line1\nline2""#
         );
+        assert_eq!(lua.render_string_literal("a\x000\r\t"), r#""a\0000\r\t""#);
     }
 
     #[test]

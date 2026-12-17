@@ -717,6 +717,14 @@ impl CodeBlockBuilder {
         self
     }
 
+    pub(crate) fn push_nodes(&mut self, nodes: Vec<CodeNode>) {
+        if let Err(err) = validate_no_unresolved_indent_markers(&nodes) {
+            self.errors.push(err);
+            return;
+        }
+        self.nodes.extend(nodes);
+    }
+
     /// Add a statement (wraps in `%[`...`%]`, appends the complete
     /// language-owned statement-end suffix, and adds a newline).
     pub fn add_statement(&mut self, format: &str, args: impl IntoArgs) -> &mut Self {

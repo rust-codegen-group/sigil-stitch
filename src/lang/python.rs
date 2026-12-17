@@ -604,6 +604,16 @@ impl CodeLang for Python {
         &self,
         imports: &crate::import::ImportGroup,
     ) -> Result<(), crate::error::SigilStitchError> {
+        if imports
+            .entries()
+            .iter()
+            .any(|entry| entry.module == "__future__" && (entry.is_wildcard || entry.name == "*"))
+        {
+            return Err(SigilStitchError::InvalidResolvedImports {
+                language: self.file_extension().to_string(),
+                reason: "Python does not permit wildcard imports from __future__".to_string(),
+            });
+        }
         crate::lang::import_validation::validate_identifier_aliases(
             self,
             imports,
@@ -729,67 +739,56 @@ impl CodeLang for Python {
             return String::new();
         }
 
-        let mut lines: Vec<String> = Vec::new();
-
-        // Handle side-effect and wildcard imports first.
-        for entry in imports.entries() {
-            if entry.is_side_effect {
-                lines.push(format!("import {}", entry.module));
-            } else if entry.is_wildcard {
-                lines.push(format!("from {} import *", entry.module));
-            }
-        }
-
-        // Group named imports by module, merging names from the same module.
+        let mut future: Vec<&ImportEntry> = Vec::new();
+        let mut side_effect_and_wildcard: Vec<String> = Vec::new();
         let mut stdlib: std::collections::BTreeMap<&str, Vec<&ImportEntry>> =
             std::collections::BTreeMap::new();
         let mut thirdparty: std::collections::BTreeMap<&str, Vec<&ImportEntry>> =
             std::collections::BTreeMap::new();
 
         for entry in imports.entries() {
-            if entry.is_side_effect || entry.is_wildcard {
-                continue;
-            }
-            let target = if is_stdlib(&entry.module) {
-                &mut stdlib
+            if entry.is_side_effect {
+                side_effect_and_wildcard.push(format!("import {}", entry.module));
+            } else if entry.is_wildcard {
+                side_effect_and_wildcard.push(format!("from {} import *", entry.module));
+            } else if entry.module == "__future__" {
+                future.push(entry);
+            } else if is_stdlib(&entry.module) {
+                stdlib.entry(entry.module.as_str()).or_default().push(entry);
             } else {
-                &mut thirdparty
-            };
-            target.entry(entry.module.as_str()).or_default().push(entry);
+                thirdparty
+                    .entry(entry.module.as_str())
+                    .or_default()
+                    .push(entry);
+            }
         }
 
-        if !lines.is_empty() && (!stdlib.is_empty() || !thirdparty.is_empty()) {
-            lines.push(String::new());
-        }
-
-        // Emit stdlib imports.
-        for (module, entries) in &stdlib {
-            lines.push(render_from_import(
-                module,
-                entries,
+        let mut sections: Vec<String> = Vec::new();
+        if !future.is_empty() {
+            sections.push(render_from_import(
+                "__future__",
+                &future,
                 width,
                 imports,
                 &self.indent,
             ));
         }
-
-        // Blank line between groups.
-        if !stdlib.is_empty() && !thirdparty.is_empty() {
-            lines.push(String::new());
+        if !side_effect_and_wildcard.is_empty() {
+            sections.push(side_effect_and_wildcard.join("\n"));
+        }
+        for group in [&stdlib, &thirdparty] {
+            if !group.is_empty() {
+                let rendered: Vec<String> = group
+                    .iter()
+                    .map(|(module, entries)| {
+                        render_from_import(module, entries, width, imports, &self.indent)
+                    })
+                    .collect();
+                sections.push(rendered.join("\n"));
+            }
         }
 
-        // Emit third-party imports.
-        for (module, entries) in &thirdparty {
-            lines.push(render_from_import(
-                module,
-                entries,
-                width,
-                imports,
-                &self.indent,
-            ));
-        }
-
-        lines.join("\n")
+        sections.join("\n\n")
     }
 
     fn import_only_file_suffix(&self) -> &str {
@@ -1040,6 +1039,147 @@ mod tests {
         assert_eq!(lines[0], "from json import dumps");
         assert_eq!(lines[1], "");
         assert_eq!(lines[2], "from flask import Flask");
+    }
+
+    #[test]
+    fn test_render_imports_places_future_first() {
+        let py = Python::new();
+        let imports = ImportGroup::from(vec![
+            ImportEntry {
+                module: "flask".into(),
+                name: "Flask".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "os".into(),
+                name: String::new(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: true,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "json".into(),
+                name: "dumps".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "__future__".into(),
+                name: "annotations".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+        ]);
+        assert_eq!(
+            py.render_imports(&imports),
+            "from __future__ import annotations\n\nimport os\n\nfrom json import dumps\n\nfrom flask import Flask"
+        );
+
+        let future_only = ImportGroup::from(vec![ImportEntry {
+            module: "__future__".into(),
+            name: "annotations".into(),
+            alias: None,
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: false,
+        }]);
+        assert_eq!(
+            py.render_imports(&future_only),
+            "from __future__ import annotations"
+        );
+
+        let wildcard_future = ImportGroup::from(vec![ImportEntry {
+            module: "__future__".into(),
+            name: "*".into(),
+            alias: None,
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: true,
+        }]);
+        let error = py.validate_resolved_imports(&wildcard_future).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                SigilStitchError::InvalidResolvedImports { ref reason, .. }
+                    if reason.contains("__future__")
+            ),
+            "{error:?}"
+        );
+
+        let named_star_future = ImportGroup::from(vec![ImportEntry {
+            module: "__future__".into(),
+            name: "*".into(),
+            alias: None,
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: false,
+        }]);
+        let named_star_error = py
+            .validate_resolved_imports(&named_star_future)
+            .unwrap_err();
+        assert!(
+            matches!(
+                named_star_error,
+                SigilStitchError::InvalidResolvedImports { ref reason, .. }
+                    if reason.contains("__future__")
+            ),
+            "{named_star_error:?}"
+        );
+
+        assert_eq!(py.render_imports(&ImportGroup::new()), "");
+
+        let wrapped_file = crate::spec::file_spec::FileSpec::builder_with("app.py", Python::new())
+            .add_import(crate::spec::import_spec::ImportSpec::side_effect("os"))
+            .add_import(crate::spec::import_spec::ImportSpec::wildcard("math"))
+            .add_import(crate::spec::import_spec::ImportSpec::named(
+                "__future__",
+                "annotations",
+            ))
+            .add_import(crate::spec::import_spec::ImportSpec::named(
+                "__future__",
+                "division",
+            ))
+            .add_code(
+                CodeBlock::of(
+                    "value: %T = %T",
+                    (
+                        TypeName::importable("pathlib", "Path"),
+                        TypeName::importable("pydantic", "BaseModel"),
+                    ),
+                )
+                .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let rendered_narrow = wrapped_file.render(32).unwrap();
+        assert_eq!(
+            rendered_narrow,
+            "from __future__ import (\n    annotations,\n    division,\n)\n\nimport os\nfrom math import *\n\nfrom pathlib import Path\n\nfrom pydantic import BaseModel\n\n\nvalue: Path = BaseModel\n"
+        );
+
+        let invalid_wildcard_file =
+            crate::spec::file_spec::FileSpec::builder_with("bad.py", Python::new())
+                .add_import(crate::spec::import_spec::ImportSpec::wildcard("__future__"))
+                .add_code(CodeBlock::of("pass", ()).unwrap())
+                .build()
+                .unwrap();
+        let file_error = invalid_wildcard_file.render(80).unwrap_err();
+        assert!(
+            matches!(
+                file_error,
+                SigilStitchError::InvalidResolvedImports { ref reason, .. }
+                    if reason.contains("__future__")
+            ),
+            "{file_error:?}"
+        );
     }
 
     #[test]

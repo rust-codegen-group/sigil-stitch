@@ -268,6 +268,10 @@ impl RendererLang for Scala {
         }
     }
 
+    fn render_string_literal(&self, s: &str) -> String {
+        crate::lang::escape_double_quoted_string(s, "\\u0000")
+    }
+
     fn render_verbatim_string(&self, s: &str) -> String {
         let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
         format!("s\"{escaped}\"")
@@ -1070,6 +1074,10 @@ mod tests {
         assert_eq!(sc.render_string_literal("it\"s"), "\"it\\\"s\"");
         assert_eq!(sc.render_string_literal("new\nline"), "\"new\\nline\"");
         assert_eq!(sc.render_string_literal("$name"), "\"$name\"");
+        assert_eq!(
+            sc.render_string_literal("a\nb\tc\rd\0e"),
+            "\"a\\nb\\tc\\rd\\u0000e\""
+        );
     }
 
     #[test]

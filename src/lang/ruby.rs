@@ -113,7 +113,8 @@ impl RendererLang for Ruby {
             .replace('#', "\\#")
             .replace('\n', "\\n")
             .replace('\t', "\\t")
-            .replace('\r', "\\r");
+            .replace('\r', "\\r")
+            .replace('\0', "\\u0000");
         format!("\"{escaped}\"")
     }
 
@@ -469,6 +470,10 @@ mod tests {
         assert_eq!(
             ruby.render_string_literal("line1\nline2"),
             "\"line1\\nline2\""
+        );
+        assert_eq!(
+            ruby.render_string_literal("a\x000\r\t"),
+            "\"a\\u00000\\r\\t\""
         );
     }
 

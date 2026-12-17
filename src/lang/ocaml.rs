@@ -209,14 +209,7 @@ impl RendererLang for OCaml {
     }
 
     fn render_string_literal(&self, s: &str) -> String {
-        format!(
-            "\"{}\"",
-            s.replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n")
-                .replace('\t', "\\t")
-                .replace('\r', "\\r")
-        )
+        crate::lang::escape_double_quoted_string(s, "\\000")
     }
 
     fn line_comment_prefix(&self) -> &str {
@@ -725,6 +718,7 @@ mod tests {
         assert_eq!(ml.render_string_literal("hello"), "\"hello\"");
         assert_eq!(ml.render_string_literal("it\"s"), "\"it\\\"s\"");
         assert_eq!(ml.render_string_literal("new\nline"), "\"new\\nline\"");
+        assert_eq!(ml.render_string_literal("a\x000\r\t"), "\"a\\0000\\r\\t\"");
     }
 
     #[test]
