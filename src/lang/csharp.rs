@@ -11,6 +11,10 @@ use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
 /// C# language implementation.
 ///
+/// Field names use Roslyn's UTF-16 identifier characters. Formatting characters
+/// and the verbatim `@` prefix are ignored when comparing names, not when
+/// emitting them. Pass the original field name (`class`, not `@class`).
+///
 /// C#-specific behaviors:
 /// - Type-before-name declarations (`int count`, not `count: int`)
 /// - Return type as prefix (`int Add(int a, int b)`)
@@ -95,6 +99,8 @@ const CSHARP_RESERVED: &[&str] = &[
     "stackalloc", "static", "string", "struct", "switch", "this", "throw",
     "true", "try", "typeof", "uint", "ulong", "unchecked", "unsafe",
     "ushort", "using", "virtual", "void", "volatile", "while",
+    // Roslyn intrinsic keywords
+    "__arglist", "__makeref", "__reftype", "__refvalue",
     // Contextual keywords
     "add", "and", "alias", "ascending", "args", "async", "await", "by",
     "descending", "dynamic", "equals", "file", "from", "get", "global",
@@ -103,6 +109,18 @@ const CSHARP_RESERVED: &[&str] = &[
     "required", "scoped", "select", "set", "unmanaged", "value", "var",
     "when", "where", "with", "yield",
 ];
+
+// C# §6.4.3: neither the verbatim prefix nor formatting characters are
+// significant for identity. Do not use this comparison key for rendering.
+pub(super) fn identifier_key(name: &str) -> String {
+    use unicode_general_category::{GeneralCategory, get_general_category};
+
+    name.strip_prefix('@')
+        .unwrap_or(name)
+        .chars()
+        .filter(|&ch| get_general_category(ch) != GeneralCategory::Format)
+        .collect()
+}
 
 /// Classify an import namespace into a group for ordering.
 /// 0 = System.*, 1 = Microsoft.*, 2 = everything else.
@@ -389,7 +407,26 @@ impl CodeLang for CSharp {
     }
 
     fn validate_type(&self, type_: crate::lang::TypeIntent<'_>) -> Result<(), SigilStitchError> {
-        crate::lang::type_lowering::csharp::validate(self, type_)
+        crate::lang::type_members_validation::validation_result(|errors| {
+            self.collect_type_validation_errors(type_, errors)
+        })
+    }
+
+    fn collect_type_validation_errors(
+        &self,
+        type_: crate::lang::TypeIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        if let Err(error) = crate::lang::type_lowering::csharp::validate(self, type_) {
+            errors.push(error);
+        }
+        crate::lang::type_members_validation::collect_field_parameter_collisions(
+            self.file_extension(),
+            type_,
+            type_.generic_params().map(|p| identifier_key(p.name())),
+            identifier_key,
+            errors,
+        );
     }
 
     fn lower_type(
@@ -419,6 +456,29 @@ impl CodeLang for CSharp {
         fields: crate::lang::ValidatedFields<'_>,
     ) -> Result<CodeBlock, SigilStitchError> {
         crate::lang::field_lowering::csharp::lower(self, fields)
+    }
+
+    fn validate_type_members(
+        &self,
+        members: crate::lang::TypeMembersIntent<'_>,
+    ) -> Result<(), SigilStitchError> {
+        crate::lang::type_members_validation::validation_result(|errors| {
+            self.collect_type_members_validation_errors(members, errors)
+        })
+    }
+
+    fn collect_type_members_validation_errors(
+        &self,
+        members: crate::lang::TypeMembersIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        crate::lang::type_members_validation::collect_field_method_collisions(
+            self.file_extension(),
+            members,
+            identifier_key,
+            identifier_key,
+            errors,
+        );
     }
 
     fn lower_variants(

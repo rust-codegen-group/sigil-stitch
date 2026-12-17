@@ -17,8 +17,8 @@ pub(crate) fn is_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()
-        .is_some_and(|ch| ch == '_' || ch == '$' || unicode_ident::is_xid_start(ch))
-        && chars.all(|ch| ch == '$' || unicode_ident::is_xid_continue(ch))
+        .is_some_and(|ch| ch == '_' || ch == '$' || ch.is_ascii_alphabetic())
+        && chars.all(|ch| ch == '_' || ch == '$' || ch.is_ascii_alphanumeric())
 }
 
 pub(crate) fn validate(lang: &Dart, type_: TypeIntent<'_>) -> Result<(), SigilStitchError> {

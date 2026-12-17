@@ -5,10 +5,13 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
+use crate::lang::closed_sum_lowering::dart::case_class_name;
 use crate::lang::dart::Dart;
+use crate::lang::type_lowering::dart::is_identifier;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
+use crate::type_name::TypeName;
 
 use super::{
     collect_escaped_name_collisions, collect_invalid_identifiers, emit_annotations, emit_doc,
@@ -33,21 +36,21 @@ pub(crate) const PROFILES: &[FieldCapabilityProfile] = &[
     FieldCapabilityProfile::new(FieldContext::TypeMember(TypeKind::Struct), CAPABILITIES),
 ];
 
-fn is_valid_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|ch| ch == '_' || ch == '$' || unicode_ident::is_xid_start(ch))
-        && chars.all(|ch| ch == '$' || unicode_ident::is_xid_continue(ch))
-}
-
-fn has_implicit_null_initializer(field_type: &crate::type_name::TypeName) -> bool {
-    use crate::type_name::TypeName;
-
+fn has_implicit_null_initializer(field_type: &TypeName) -> bool {
     match field_type {
         TypeName::Optional(_) => true,
         TypeName::Primitive(name) | TypeName::Raw(name) => name.is_empty() || name == "dynamic",
         _ => false,
+    }
+}
+
+// The member scope includes its own type annotation. Restrict this check to
+// plain type names: no import resolution or parsing of raw type expressions.
+fn primitive_name(ty: &TypeName) -> Option<&str> {
+    match ty {
+        TypeName::Primitive(name) => Some(name),
+        TypeName::Optional(inner) => primitive_name(inner),
+        _ => None,
     }
 }
 
@@ -63,9 +66,41 @@ pub(crate) fn collect_validation_errors(
     fields: FieldSequenceIntent<'_>,
     errors: &mut Vec<SigilStitchError>,
 ) {
-    collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
+    collect_invalid_identifiers(lang, fields, is_identifier, errors);
     collect_escaped_name_collisions(lang, fields, errors);
+    let case_owner = fields
+        .owner_name()
+        .zip(fields.variant_name())
+        .map(|(root, case)| case_class_name(root, case));
+    let owner = case_owner.as_deref().or(fields.owner_name());
+    let type_names: std::collections::HashSet<_> = fields
+        .fields()
+        .iter()
+        .filter_map(|field| primitive_name(field.field_type()))
+        .collect();
     for field in fields.fields() {
+        let name = lang.escape_field_name(field.name());
+        let conflict = match name.as_str() {
+            name if owner == Some(name) => {
+                Some("a Dart field cannot have the same name as its enclosing class")
+            }
+            "toString" | "noSuchMethod" => Some("a Dart field cannot override an Object method"),
+            "hashCode" | "runtimeType" if field.modifiers().is_static => {
+                Some("a Dart static field cannot hide an Object getter")
+            }
+            name if type_names.contains(name) => {
+                Some("a Dart field cannot hide a type used in a field declaration")
+            }
+            _ => None,
+        };
+        if let Some(reason) = conflict {
+            errors.push(SigilStitchError::InvalidField {
+                language: lang.file_extension().to_string(),
+                field_name: field.name().to_string(),
+                context: fields.context(),
+                reason: reason.to_string(),
+            });
+        }
         if fields.context() == FieldContext::ClosedSumRecordPayload
             && (!field.doc().is_empty() || field.modifiers().visibility != Visibility::Inherited)
         {

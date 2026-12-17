@@ -77,6 +77,10 @@ fn ocaml_block_close_from_condition_text(condition: &str) -> Option<&'static str
 
 /// OCaml language implementation.
 ///
+/// Record labels use the OCaml lexer's Latin alphabet. Canonically equivalent
+/// spellings collide, but valid labels keep their original spelling. The
+/// `effect` keyword introduced in OCaml 5.3 is emitted as `effect_`.
+///
 /// OCaml-specific behaviors:
 /// - Postfix generic application: `int list`, `(int, string) result`
 /// - `let` function keyword
@@ -179,7 +183,7 @@ impl OCaml {
 #[rustfmt::skip]
 const OCAML_RESERVED: &[&str] = &[
     "and", "as", "assert", "asr", "begin", "class", "constraint", "do",
-    "done", "downto", "else", "end", "exception", "external", "false",
+    "done", "downto", "effect", "else", "end", "exception", "external", "false",
     "for", "fun", "function", "functor", "if", "in", "include",
     "inherit", "initializer", "land", "lazy", "let", "lor", "lsl",
     "lsr", "lxor", "match", "method", "mod", "module", "mutable",

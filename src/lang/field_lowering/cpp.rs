@@ -50,6 +50,18 @@ pub(crate) const PROFILES: &[FieldCapabilityProfile] = &[
         .with_required_capabilities(REQUIRED),
 ];
 
+// Restrict declarations, not ordinary references to the built-ins. The C-style
+// extensions in this list are not C++ keywords and must not be auto-suffixed.
+#[rustfmt::skip]
+const FIELD_BUILTINS: &[&str] = &[
+    "__FILE__", "__LINE__", "__DATE__", "__TIME__", "__STDC_HOSTED__", "__cplusplus", "__func__",
+    // Conditional macros and implementation-reserved names in Clang C++14 and C++20.
+    "__STDC__", "__FILE_NAME__", "__BASE_FILE__", "__INCLUDE_LEVEL__", "__TIMESTAMP__", "__COUNTER__",
+    "__FUNCTION__", "__PRETTY_FUNCTION__", "_Pragma", "_BitInt", "_Decimal32", "_Decimal64", "_Decimal128",
+    "_Alignas", "_Alignof", "_Atomic", "_Complex", "_Generic", "_Imaginary", "_Noreturn",
+    "_Static_assert", "_Thread_local",
+];
+
 fn is_valid_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars
@@ -112,6 +124,14 @@ pub(crate) fn collect_validation_errors(
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
     collect_escaped_name_collisions(lang, fields, errors);
     for field in fields.fields() {
+        if FIELD_BUILTINS.contains(&field.name()) {
+            errors.push(SigilStitchError::InvalidField {
+                language: lang.file_extension().to_string(),
+                field_name: field.name().to_string(),
+                context: fields.context(),
+                reason: "this name conflicts with a predefined C++ macro or built-in".to_string(),
+            });
+        }
         if fields.context() == FieldContext::Direct(DeclarationContext::TopLevel)
             && field.modifiers().visibility != Visibility::Inherited
         {

@@ -9,8 +9,9 @@ use crate::lang::ocaml::OCaml;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
+use unicode_normalization::UnicodeNormalization;
 
-use super::{collect_escaped_name_collisions, collect_invalid_identifiers, emit_doc};
+use super::{collect_invalid_identifiers, collect_name_collisions_by, emit_doc};
 
 pub(crate) const CAPABILITIES: &[FieldCapability] =
     &[FieldCapability::ExplicitType, FieldCapability::ReadOnly];
@@ -34,11 +35,25 @@ pub(crate) const PROFILES: &[FieldCapabilityProfile] = &[
 ];
 
 fn is_valid_identifier(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .is_some_and(|ch| ch == '_' || ch.is_lowercase())
-        && chars.all(|ch| ch == '\'' || unicode_ident::is_xid_continue(ch))
+    // OCaml 5.5, Lexical conventions: a limited Latin alphabet, not Unicode XID.
+    fn lowercase(ch: char) -> bool {
+        matches!(ch, '_' | 'a'..='z' | 'ß'..='ö' | 'ø'..='ÿ' | 'œ' | 'š' | 'ž')
+    }
+    fn continuation(ch: char) -> bool {
+        lowercase(ch)
+            || matches!(ch, '\'' | '0'..='9' | 'A'..='Z' | 'À'..='Ö' | 'Ø'..='Þ' | 'Œ' | 'Š' | 'Ž' | 'Ÿ' | 'ẞ')
+    }
+    // The lexer composes Latin letters with accents, but rejects e.g. K
+    // even though unrestricted NFC would replace it with ASCII K.
+    name.chars().next().is_some_and(lowercase)
+        && name.chars().all(|ch| {
+            continuation(ch)
+                || matches!(
+                    ch,
+                    '\u{300}'..='\u{303}' | '\u{308}' | '\u{30a}' | '\u{30c}' | '\u{327}'
+                )
+        })
+        && name.nfc().all(continuation)
 }
 
 pub(crate) fn validate(
@@ -54,7 +69,12 @@ pub(crate) fn collect_validation_errors(
     errors: &mut Vec<SigilStitchError>,
 ) {
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
-    collect_escaped_name_collisions(lang, fields, errors);
+    collect_name_collisions_by(
+        lang,
+        fields,
+        |name| lang.escape_field_name(name).nfc().collect(),
+        errors,
+    );
     for field in fields.fields() {
         if field.name() == "_" {
             errors.push(SigilStitchError::InvalidField {
