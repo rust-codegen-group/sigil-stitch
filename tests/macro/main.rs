@@ -1,7 +1,6 @@
 mod helpers;
 
-#[path = "../shared/golden.rs"]
-mod golden;
+use crate::shared::golden;
 
 mod args_tuple;
 mod basic;

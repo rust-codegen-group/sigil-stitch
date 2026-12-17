@@ -13,8 +13,7 @@ use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
 use sigil_stitch::type_name::TypeName;
 
-#[path = "shared/languages.rs"]
-mod languages_registry;
+use crate::shared::languages as languages_registry;
 
 fn languages() -> impl Iterator<Item = Box<dyn CodeLang>> {
     languages_registry::BUILT_IN_LANGUAGES

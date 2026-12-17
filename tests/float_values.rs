@@ -4,8 +4,7 @@ use sigil_stitch::lang::rust::Rust;
 use sigil_stitch::prelude::*;
 use sigil_stitch::{code_renderer::CodeRenderer, import::ImportGroup};
 
-#[path = "shared/languages.rs"]
-mod languages_registry;
+use crate::shared::languages as languages_registry;
 
 fn render_value(
     value: FloatValue,

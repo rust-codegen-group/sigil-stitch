@@ -6,8 +6,7 @@ use sigil_stitch::lang::java::Java;
 use sigil_stitch::lang::typescript::TypeScript;
 use sigil_stitch::prelude::*;
 
-#[path = "shared/languages.rs"]
-mod languages_registry;
+use crate::shared::languages as languages_registry;
 
 #[test]
 fn callable_return_sequences_keep_native_empty_and_cardinality_rules() {

@@ -21,10 +21,8 @@ use sigil_stitch::spec::where_spec::{TypeParamKind, TypeParamSpec};
 use sigil_stitch::type_name::TypeName;
 use std::fmt::Write;
 
-#[path = "shared/golden.rs"]
-mod golden;
-#[path = "shared/languages.rs"]
-mod languages_registry;
+use crate::shared::golden;
+use crate::shared::languages as languages_registry;
 
 const TYPE_GENERIC_LANGUAGES: [&str; 12] = [
     "cpp",

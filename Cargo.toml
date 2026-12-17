@@ -20,6 +20,7 @@ authors.workspace = true
 repository.workspace = true
 description = "Type-safe, import-aware, width-aware code generation for multiple languages"
 readme = "README.md"
+autotests = false
 keywords = ["codegen", "code-generation", "pretty-printing", "multi-language", "builder"]
 categories = ["development-tools"]
 exclude = [
@@ -47,6 +48,18 @@ criterion = "=0.8.2"
 regex = "1"
 serde_json = "1"
 trybuild = "1"
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "compatibility_0_6_8"
+path = "tests/compatibility_0_6_8.rs"
+
+[[test]]
+name = "compatibility_semver_script"
+path = "tests/compatibility_semver_script.rs"
 
 [[example]]
 name = "response_types"

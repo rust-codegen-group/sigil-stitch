@@ -22,8 +22,7 @@ use sigil_stitch::spec::type_spec::TypeSpec;
 use sigil_stitch::spec::where_spec::{TypeArgument, TypeParamKind, TypeParamSpec};
 use sigil_stitch::type_name::TypeName;
 
-#[path = "shared/languages.rs"]
-mod languages_registry;
+use crate::shared::languages as languages_registry;
 
 #[test]
 fn missing_function_lowerers_fail_for_every_return_shape_and_composition_path() {

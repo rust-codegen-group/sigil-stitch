@@ -9,6 +9,4 @@ mod quote_edge_cases;
 mod quote_imports;
 mod quote_suite;
 mod quote_verbatim_string;
-#[path = "../shared/mod.rs"]
-mod shared;
-use shared::golden;
+use crate::shared::golden;
