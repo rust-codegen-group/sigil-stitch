@@ -72,6 +72,14 @@ pub(crate) fn collect_validation_errors(
     if !is_valid_identifier(property.name()) || property.name() == "_" {
         invalid("property name is not a valid Kotlin identifier", errors);
     }
+    if intent.context() == PropertyContext::TypeMember(TypeKind::Enum)
+        && Kotlin::inherited_enum_property(property.name())
+    {
+        invalid(
+            "Kotlin enums already inherit this property from Enum",
+            errors,
+        );
+    }
     if let Some(setter) = property.setter()
         && (!is_valid_identifier(setter.param_name()) || setter.param_name() == "_")
     {

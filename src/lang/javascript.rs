@@ -495,8 +495,34 @@ impl CodeLang for JavaScript {
         crate::lang::javascript_function_lowering::lower(self, function)
     }
 
+    fn validate_type_members(
+        &self,
+        members: crate::lang::TypeMembersIntent<'_>,
+    ) -> Result<(), SigilStitchError> {
+        use crate::lang::field_lowering::ecmascript::Syntax;
+        crate::lang::type_members_validation::ecmascript::validate(
+            self,
+            Syntax::JavaScript,
+            members,
+        )
+    }
+
+    fn collect_type_members_validation_errors(
+        &self,
+        members: crate::lang::TypeMembersIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        use crate::lang::field_lowering::ecmascript::Syntax;
+        crate::lang::type_members_validation::ecmascript::collect_validation_errors(
+            self,
+            Syntax::JavaScript,
+            members,
+            errors,
+        );
+    }
+
     fn escape_field_name(&self, name: &str) -> String {
-        name.to_string()
+        crate::lang::field_lowering::ecmascript::property_spelling(name)
     }
 
     fn validate_fields(

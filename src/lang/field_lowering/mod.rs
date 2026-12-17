@@ -9,6 +9,7 @@ pub(crate) mod c;
 pub(crate) mod cpp;
 pub(crate) mod csharp;
 pub(crate) mod dart;
+pub(crate) mod ecmascript;
 pub(crate) mod go;
 pub(crate) mod haskell;
 pub(crate) mod java;
@@ -84,17 +85,17 @@ pub(crate) fn collect_escaped_name_collisions<L: CodeLang + ?Sized>(
 pub(crate) fn collect_name_collisions_by<L, F>(
     lang: &L,
     fields: FieldSequenceIntent<'_>,
-    emitted_name: F,
+    collision_key: F,
     errors: &mut Vec<crate::error::SigilStitchError>,
 ) where
     L: CodeLang + ?Sized,
     F: Fn(&str) -> String,
 {
-    let mut escaped_names = std::collections::HashMap::new();
+    let mut names = std::collections::HashMap::new();
     for field in fields.fields() {
-        let escaped = emitted_name(field.name());
-        if let Some(previous) = escaped_names
-            .insert(escaped.clone(), field.name())
+        let key = collision_key(field.name());
+        if let Some(previous) = names
+            .insert(key.clone(), field.name())
             .filter(|previous| *previous != field.name())
         {
             errors.push(crate::error::SigilStitchError::InvalidField {
@@ -102,7 +103,7 @@ pub(crate) fn collect_name_collisions_by<L, F>(
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: format!(
-                    "field name collides with {previous:?} after both escape as {escaped:?}"
+                    "field name collides with {previous:?} under the target's identifier rules (same key {key:?})"
                 ),
             });
         }

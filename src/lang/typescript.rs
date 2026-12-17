@@ -634,7 +634,12 @@ impl CodeLang for TypeScript {
         &self,
         members: crate::lang::TypeMembersIntent<'_>,
     ) -> Result<(), SigilStitchError> {
-        crate::lang::type_members_validation::typescript::validate(self, members)
+        use crate::lang::field_lowering::ecmascript::Syntax;
+        crate::lang::type_members_validation::ecmascript::validate(
+            self,
+            Syntax::TypeScript,
+            members,
+        )
     }
 
     fn collect_type_members_validation_errors(
@@ -642,8 +647,12 @@ impl CodeLang for TypeScript {
         members: crate::lang::TypeMembersIntent<'_>,
         errors: &mut Vec<SigilStitchError>,
     ) {
-        crate::lang::type_members_validation::typescript::collect_validation_errors(
-            self, members, errors,
+        use crate::lang::field_lowering::ecmascript::Syntax;
+        crate::lang::type_members_validation::ecmascript::collect_validation_errors(
+            self,
+            Syntax::TypeScript,
+            members,
+            errors,
         );
     }
 
@@ -753,7 +762,7 @@ impl CodeLang for TypeScript {
     }
 
     fn escape_field_name(&self, name: &str) -> String {
-        name.to_string()
+        crate::lang::field_lowering::ecmascript::property_spelling(name)
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {

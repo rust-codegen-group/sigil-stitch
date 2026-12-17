@@ -184,7 +184,7 @@ pub(crate) fn validate(lang: &Kotlin, type_: TypeIntent<'_>) -> Result<(), Sigil
             }
         }
     }
-    Ok(())
+    crate::lang::type_members_validation::kotlin::validate_accessors(type_)
 }
 
 pub(crate) fn lower(

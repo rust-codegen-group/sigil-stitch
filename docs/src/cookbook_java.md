@@ -47,6 +47,11 @@ public class UserService {
 }
 ```
 
+Java ignores Unicode format characters when comparing field identifiers.
+For example, `ab` and `a\u{200c}b` (with a zero-width non-joiner in the
+Rust input) cannot coexist. The same check applies to record components:
+inserting a format character does not make `getClass` a legal component.
+
 ## Interface
 
 ```rust

@@ -56,6 +56,12 @@ export class UserService {
 }
 ```
 
+In TypeScript and JavaScript, field names are compared as property keys:
+`repo`, `"repo"`, and `"\u0072epo"` denote one key, as do `0x10` and `"16"`.
+Public instance and static keys are separate. A private name such as `#repo`
+belongs to the class, not to the public string key `"#repo"`. Use a quoted
+string for a key such as `"1n"`; TypeScript rejects BigInt literal names.
+
 ## Interface with generics
 
 ```rust

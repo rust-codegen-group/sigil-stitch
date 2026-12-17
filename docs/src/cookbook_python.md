@@ -46,6 +46,11 @@ type UserId = str
 
 ## Class with bases
 
+Choose distinct class attributes after Python's Unicode normalization and
+private-name mangling. In `AdminService`, `__token` and `_AdminService__token`
+would write to the same attribute. Validation catches the collision without
+renaming either field. Special names ending in `__` are not mangled.
+
 ```rust
 # extern crate sigil_stitch;
 # use sigil_stitch::prelude::*;

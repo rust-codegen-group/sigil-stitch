@@ -21,7 +21,17 @@ data class User(
 )
 ```
 
+When targeting Kotlin/JVM, `val foo: Int` and `val Foo: Int` would both
+declare `getFoo()`. Validation checks default accessors on unannotated
+properties with the same explicit type, including primary-constructor
+properties. It does not infer initializer types or resolve JVM type erasure.
+Use `%N` or `$N` to read fields so names containing combining marks get
+the same backticks as their declarations.
+
 ## Enum
+
+Kotlin enums inherit `name` and `ordinal` from `Enum`. Use a different
+name for a field or computed property in the enum body.
 
 ```rust
 # extern crate sigil_stitch;
