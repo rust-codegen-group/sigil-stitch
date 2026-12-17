@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "sigil-stitch"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "pretty",
  "ryu-js",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "sigil-stitch-macros"
-version = "0.7.7"
+version = "0.7.8"
 dependencies = [
  "proc-macro2",
  "quote",

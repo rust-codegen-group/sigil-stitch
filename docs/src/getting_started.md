@@ -15,7 +15,14 @@ Or add it directly to your `Cargo.toml`:
 sigil-stitch = "0.7"
 ```
 
-sigil-stitch requires Rust edition 2024 and MSRV 1.88.0. Runtime dependencies (`pretty`, `serde` with `derive`, and `snafu`) are pulled in automatically. No feature flags are needed. First-class serializable spec and source values support same-version round-trips with a caller-provided Serde format; `FileSpec::add_spec()` extension members are not serializable, and a deserialized `FileSpec`, or each file inside a deserialized `ProjectSpec`, needs a language configured again before rendering. These representations are not a versioned wire protocol.
+sigil-stitch uses Rust edition 2024 and requires Rust 1.88.0 or newer. Cargo
+installs the macros and other dependencies automatically. No feature flags are needed.
+
+Serializable specs and source values support same-version round-trips in a
+Serde format you choose. `FileSpec::add_spec()` extension members are not
+serializable. After deserialization, configure a language on each `FileSpec`
+before rendering, including files in a `ProjectSpec`. These representations
+are not a versioned wire protocol.
 
 ## Your First CodeBlock
 

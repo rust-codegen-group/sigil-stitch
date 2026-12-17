@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.7.8
+
+### Added
+
+- `Rust::is_usable_field_name` checks a candidate before you build a field.
+  Pass `box` unchanged to `FieldSpec` and `$N` or `%N` to get `r#box` in both
+  declarations and references. Choose another name for `self`. The check does
+  not detect collisions or choose a replacement.
+
+### Fixed
+
+- Field validation catches names that resolve to the same member, including
+  equivalent JavaScript and TypeScript property keys, Java identifiers with
+  ignorable characters, Python private names and Kotlin JVM accessors.
+- Generated identifiers now escape Java `true`, `false` and `null`, Kotlin
+  names made of repeated underscores, Swift properties named `Type` or
+  `Protocol`, and Scala keywords. Scala type annotations keep the colon
+  separate from a trailing underscore.
+- Field validation rejects Python bindings that normalize to `__debug__`,
+  conflicts with known C and C++ built-ins, and C# and Dart fields that clash
+  with the enclosing type. OCaml checks record labels after normalization.
+- `sigil_quote!` recognizes Rust postfix `?` and Ruby `elsif`, and distinguishes
+  generic brackets from operators in more contexts. Python layout groups
+  preserve caller control flow and borrowed temporaries in interpolations.
+  Decorators and comprehensions use the correct spacing and line breaks.
+- Python `__future__` imports precede other imports. Wildcard imports from
+  `__future__` are rejected.
+- String literals use target-specific escapes for carriage returns and NUL.
+  Function signatures no longer reparse operator names or suffixes as format
+  strings. Template and interpolation parsing handle UTF-8 boundaries safely.
+- `FileSpec` detects extensions from the final path component. `ProjectSpec`
+  checks for unsafe relative paths, duplicate destinations, file/directory
+  conflicts and symlinks below the output directory before writing files.
+- Legacy type presentation hooks reject unsupported argument counts instead
+  of panicking or silently dropping types.
+
+### Changed
+
+- The semver check now verifies the 0.7.7 to 0.7.8 patch boundary against the
+  published 0.7.7 baseline, with no approved breaking API changes.
+
 ## 0.7.7
 
 ### Fixed

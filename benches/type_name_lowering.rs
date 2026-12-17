@@ -1,4 +1,4 @@
-use criterion::{BenchmarkId, Criterion, Throughput, black_box, criterion_group, criterion_main};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::code_node::CodeNode;
 use sigil_stitch::code_renderer::CodeRenderer;
@@ -6,6 +6,7 @@ use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::typescript::TypeScript;
 use sigil_stitch::prelude::{CallableParam, CallableParamPresence, FileSpec, TypeArgument};
 use sigil_stitch::type_name::TypeName;
+use std::hint::black_box;
 
 #[allow(
     deprecated,
