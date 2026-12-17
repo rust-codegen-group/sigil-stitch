@@ -109,6 +109,32 @@ impl Scala {
         self.extension = s.to_string();
         self
     }
+
+    pub(super) fn escape_parameter_name(&self, name: &str, starts_clause: bool) -> String {
+        // Only a leading `using` introduces a context parameter clause.
+        if starts_clause && name == "using" {
+            "`using`".to_string()
+        } else {
+            self.escape_reserved(name)
+        }
+    }
+}
+
+// A val, var or parameterless getter cannot silently override these methods.
+// Backticks change the spelling, not the member shared with the superclass.
+pub(super) fn getter_conflict(name: &str, owner: Option<TypeKind>) -> Option<&'static str> {
+    match name {
+        "clone" | "finalize" | "hashCode" | "notify" | "notifyAll" | "toString" | "wait" => {
+            Some("Scala getter conflicts with an inherited Any or Object method")
+        }
+        "productPrefix" | "productIterator" | "productElementNames"
+            if matches!(owner, Some(TypeKind::Struct | TypeKind::Enum)) =>
+        {
+            Some("Scala getter conflicts with an inherited Product method")
+        }
+        "ordinal" if owner == Some(TypeKind::Enum) => Some("Scala enums already define ordinal"),
+        _ => None,
+    }
 }
 
 pub(super) fn emit_name_and_type(block: &mut CodeBlockBuilder, name: String, ty: &TypeName) {
@@ -200,7 +226,7 @@ const SCALA_RESERVED: &[&str] = &[
     // Scala 2 + 3 keywords
     "abstract", "case", "catch", "class", "def", "do", "else", "enum",
     "export", "extends", "false", "final", "finally", "for", "forSome",
-    "given", "if", "implicit", "import", "lazy", "match", "new", "null",
+    "given", "if", "implicit", "import", "lazy", "macro", "match", "new", "null",
     "object", "override", "package", "private", "protected", "return",
     "sealed", "super", "then", "this", "throw", "trait", "true", "try",
     "type", "val", "var", "while", "with", "yield",

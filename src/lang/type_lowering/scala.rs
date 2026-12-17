@@ -2,10 +2,12 @@
 
 #![deny(deprecated)]
 
+use std::collections::HashMap;
+
 use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
 use crate::error::SigilStitchError;
 use crate::lang::function_lowering::inline_default_value;
-use crate::lang::scala::{Scala, emit_name_and_type};
+use crate::lang::scala::{Scala, emit_name_and_type, getter_conflict};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::parameter_spec::ParameterSpec;
@@ -54,7 +56,7 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
                     .to_string(),
         });
     }
-    let mut constructor_names = std::collections::HashSet::new();
+    let mut constructor_parameters = HashMap::new();
     for parameter in type_.primary_constructor_parameters() {
         if !is_identifier(parameter.name())
             || parameter.name() == "_"
@@ -69,7 +71,10 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
                 ),
             });
         }
-        if !constructor_names.insert(parameter.name()) {
+        if constructor_parameters
+            .insert(parameter.name(), parameter)
+            .is_some()
+        {
             return Err(SigilStitchError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
@@ -83,6 +88,20 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "primary-constructor parameter {:?} cannot be both val and var",
+                    parameter.name()
+                ),
+            });
+        }
+        // In a case class even a plain constructor parameter is a val.
+        if (type_.kind() == TypeKind::Struct
+            || parameter.is_property()
+            || parameter.is_mutable_property())
+            && let Some(reason) = getter_conflict(parameter.name(), Some(type_.kind()))
+        {
+            return Err(SigilStitchError::InvalidTypeDeclaration {
+                type_name: type_.name().to_string(),
+                reason: format!(
+                    "primary-constructor parameter {:?}: {reason}",
                     parameter.name()
                 ),
             });
@@ -112,6 +131,9 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
             });
         }
     }
+    if !constructor_parameters.is_empty() {
+        validate_constructor_members(type_, &constructor_parameters)?;
+    }
     common::validate_constraint_subjects(type_, lang.file_extension(), type_.where_constraints())?;
     if matches!(type_.kind(), TypeKind::Class | TypeKind::Struct)
         && type_.nominal_super_types().len() > 1
@@ -120,6 +142,45 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
             type_name: type_.name().to_string(),
             reason: "Scala classes may inherit from at most one superclass".to_string(),
         });
+    }
+    Ok(())
+}
+
+fn validate_constructor_members(
+    type_: TypeIntent<'_>,
+    parameters: &HashMap<&str, &ParameterSpec>,
+) -> Result<(), SigilStitchError> {
+    let conflict = |name: &str, member: &str| SigilStitchError::InvalidTypeDeclaration {
+        type_name: type_.name().to_string(),
+        reason: format!("Scala primary-constructor parameter {name:?} conflicts with a {member}"),
+    };
+    // Even a plain class parameter occupies a private name inside the class.
+    for field in type_.fields() {
+        if parameters.contains_key(field.name()) {
+            return Err(conflict(field.name(), "field"));
+        }
+    }
+    for property in type_.properties() {
+        let Some(parameter) = parameters.get(property.name()) else {
+            continue;
+        };
+        if property.getter().is_some() {
+            return Err(conflict(property.name(), "getter"));
+        }
+        if parameter.is_mutable_property() && parameter.param_type() == property.property_type() {
+            return Err(conflict(
+                property.name(),
+                "setter with the same parameter type",
+            ));
+        }
+    }
+    for method in type_.methods() {
+        if method.name() != "this"
+            && method.params.is_empty()
+            && parameters.contains_key(method.name())
+        {
+            return Err(conflict(method.name(), "zero-argument method"));
+        }
     }
     Ok(())
 }
@@ -327,9 +388,11 @@ fn primary_constructor(
         } else if parameter.is_property() {
             block.add("val ", ());
         }
+        let starts_clause =
+            index == 0 && !parameter.is_property() && !parameter.is_mutable_property();
         emit_name_and_type(
             &mut block,
-            lang.escape_reserved(parameter.name()),
+            lang.escape_parameter_name(parameter.name(), starts_clause),
             parameter.param_type(),
         );
         if let Some(default) = parameter.default_value() {

@@ -32,6 +32,41 @@ case class User(name: String, age: Int, email: String) {
 }
 ```
 
+## Read fields named `using` and `macro`
+
+Pass the original names to the builders. Scala treats `using` as a context
+parameter marker at the start of a parameter list, but not after a dot.
+The reserved word `macro` needs backticks in both places.
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::scala::Scala;
+# fn main() -> Result<(), SigilStitchError> {
+let int = TypeName::primitive("Int");
+let row = TypeSpec::builder("Row", TypeKind::Struct)
+    .add_primary_constructor_param(ParameterSpec::new("using", int.clone())?)
+    .add_primary_constructor_param(ParameterSpec::new("macro", int)?)
+    .build()?;
+let read = sigil_quote!(Scala {
+    def total(row: Row): Int = row.$N("using") + row.$N("macro")
+})?;
+let source = FileSpec::builder_with("Row.scala", Scala::new())
+    .add_type(row)
+    .add_code(read)
+    .build()?
+    .render(80)?;
+assert!(source.contains("case class Row(`using`: Int, `macro`: Int)"));
+assert!(source.contains("row.using + row.`macro`"));
+# Ok(())
+# }
+```
+
+Backticks do not resolve an inherited method conflict. For example, a field
+named `wait` would generate a getter that conflicts with `Object.wait()`.
+Choose a distinct field name such as `wait_` and use that same name for reads.
+An ordinary method parameter named `wait` does not create a getter.
+
 ## Trait with type parameter
 
 ```rust

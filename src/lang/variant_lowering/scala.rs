@@ -4,6 +4,7 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::RendererLang;
 use crate::lang::scala::Scala;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
 use crate::spec::field_spec::{FieldSequenceIntent, FieldSpec};
@@ -14,7 +15,7 @@ use super::{
 };
 
 pub(crate) fn validate(lang: &Scala, variants: VariantIntent<'_>) -> Result<(), SigilStitchError> {
-    reject_legacy_values(crate::lang::RendererLang::file_extension(lang), &variants)
+    reject_legacy_values(lang.file_extension(), &variants)
 }
 
 pub(crate) fn collect_validation_errors(
@@ -22,11 +23,7 @@ pub(crate) fn collect_validation_errors(
     variants: VariantIntent<'_>,
     errors: &mut Vec<SigilStitchError>,
 ) {
-    collect_legacy_value_errors(
-        crate::lang::RendererLang::file_extension(lang),
-        &variants,
-        errors,
-    );
+    collect_legacy_value_errors(lang.file_extension(), &variants, errors);
 }
 
 pub(crate) fn lower(
@@ -38,7 +35,7 @@ pub(crate) fn lower(
         emit_doc(&mut block, lang, variant);
         emit_structured_annotations(&mut block, variant, "@", "")?;
         emit_raw_annotations(&mut block, variant);
-        block.add(&format!("case {}", variant.name()), ());
+        block.add("case %L", lang.escape_reserved(variant.name()));
         if !variant.positional_payload().is_empty() {
             block.add("(", ());
             for (index, payload) in variant.positional_payload().iter().enumerate() {
