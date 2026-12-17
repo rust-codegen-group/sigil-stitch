@@ -28,21 +28,9 @@ pub(crate) use compatibility::{
 };
 
 use crate::code_block::CodeBlockBuilder;
-use crate::error::SigilStitchError;
 use crate::lang::CodeLang;
 use crate::spec::field_spec::FieldSequenceIntent;
 use crate::spec::field_spec::FieldSpec;
-
-pub(crate) fn validation_result(
-    collect: impl FnOnce(&mut Vec<SigilStitchError>),
-) -> Result<(), SigilStitchError> {
-    let mut errors = Vec::new();
-    collect(&mut errors);
-    match errors.into_iter().next() {
-        Some(error) => Err(error),
-        None => Ok(()),
-    }
-}
 
 pub(crate) fn emit_doc<L: CodeLang + ?Sized>(
     block: &mut CodeBlockBuilder,

@@ -17,7 +17,7 @@ pub(crate) fn validate(
     lang: &Scala,
     members: TypeMembersIntent<'_>,
 ) -> Result<(), SigilStitchError> {
-    super::validation_result(|errors| collect_validation_errors(lang, members, errors))
+    crate::lang::validation::first_error(|errors| collect_validation_errors(lang, members, errors))
 }
 
 pub(crate) fn collect_validation_errors(

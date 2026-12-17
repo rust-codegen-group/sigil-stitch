@@ -78,6 +78,7 @@ pub(crate) mod type_lowering;
 pub(crate) mod type_members_validation;
 pub(crate) mod type_name_lowering;
 mod typescript_function_lowering;
+pub(crate) mod validation;
 pub(crate) mod variant_lowering;
 mod zsh_function_lowering;
 

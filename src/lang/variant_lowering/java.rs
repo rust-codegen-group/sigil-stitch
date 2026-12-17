@@ -10,12 +10,7 @@ use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
 use super::{emit_doc, emit_raw_annotations, emit_structured_annotations};
 
 pub(crate) fn validate(lang: &Java, variants: VariantIntent<'_>) -> Result<(), SigilStitchError> {
-    let mut errors = Vec::new();
-    collect_validation_errors(lang, variants, &mut errors);
-    if let Some(error) = errors.into_iter().next() {
-        return Err(error);
-    }
-    Ok(())
+    crate::lang::validation::first_error(|errors| collect_validation_errors(lang, variants, errors))
 }
 
 pub(crate) fn collect_validation_errors(

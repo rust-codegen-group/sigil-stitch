@@ -46,7 +46,7 @@ pub(crate) fn validate(
     lang: &Kotlin,
     fields: FieldSequenceIntent<'_>,
 ) -> Result<(), SigilStitchError> {
-    super::validation_result(|errors| collect_validation_errors(lang, fields, errors))
+    crate::lang::validation::first_error(|errors| collect_validation_errors(lang, fields, errors))
 }
 
 pub(crate) fn collect_validation_errors(
