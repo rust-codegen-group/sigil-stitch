@@ -343,13 +343,7 @@ impl RendererLang for Haskell {
     }
 
     fn render_string_literal(&self, s: &str) -> String {
-        format!(
-            "\"{}\"",
-            s.replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n")
-                .replace('\t', "\\t")
-        )
+        crate::lang::escape_double_quoted_string(s, "\\NUL")
     }
 
     fn line_comment_prefix(&self) -> &str {
@@ -1358,6 +1352,10 @@ mod tests {
         assert_eq!(hs.render_string_literal("hello"), "\"hello\"");
         assert_eq!(hs.render_string_literal("it\"s"), "\"it\\\"s\"");
         assert_eq!(hs.render_string_literal("new\nline"), "\"new\\nline\"");
+        assert_eq!(
+            hs.render_string_literal("a\rb\x000\0a"),
+            "\"a\\rb\\NUL0\\NULa\""
+        );
     }
 
     #[test]

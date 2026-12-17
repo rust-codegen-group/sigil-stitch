@@ -193,7 +193,7 @@ impl RendererLang for Kotlin {
                 .replace('\n', "\\n")
                 .replace('\t', "\\t")
                 .replace('\r', "\\r")
-                .replace('\0', "\\0")
+                .replace('\0', "\\u0000")
                 .replace('$', "\\$")
         )
     }
@@ -1056,6 +1056,7 @@ mod tests {
         assert_eq!(kt.render_string_literal("new\nline"), "\"new\\nline\"");
         // Kotlin needs $ escaping for string templates.
         assert_eq!(kt.render_string_literal("$name"), "\"\\$name\"");
+        assert_eq!(kt.render_string_literal("a\0b\r\t"), "\"a\\u0000b\\r\\t\"");
     }
 
     #[test]

@@ -1719,3 +1719,44 @@ fn block_intent_negative_near_matches_pass_on_the_pretty_adapter() {
     assert!(go_output.contains("}\n(\"ordinary\")"), "{go_output}");
     assert!(!go_output.contains("}(\"ordinary\")"), "{go_output}");
 }
+
+#[test]
+fn string_literal_escaping_matches_across_direct_and_pretty_adapters() {
+    let payload = "a\\b\"'c\nd\te\rf\\\x007\x00a\x00A$a${a}#{a}#$a";
+    let direct = CodeBlock::of(
+        "value = %S",
+        (sigil_stitch::code_block::StringLitArg(payload.into()),),
+    )
+    .unwrap();
+    let pretty = CodeBlock::of(
+        "value =%W%S",
+        (sigil_stitch::code_block::StringLitArg(payload.into()),),
+    )
+    .unwrap();
+
+    for descriptor in languages_registry::BUILT_IN_LANGUAGES {
+        let lang = descriptor.adapter();
+        let direct_out = direct.render_standalone(lang.as_ref(), 200).unwrap();
+        let wide_pretty = pretty.render_standalone(lang.as_ref(), 200).unwrap();
+        assert_eq!(
+            wide_pretty, direct_out,
+            "wide string literal adapter parity failed for .{}",
+            descriptor.extension
+        );
+        let narrow_pretty = pretty.render_standalone(lang.as_ref(), 12).unwrap();
+        let expected_literal = lang.render_string_literal(payload);
+        assert_eq!(
+            narrow_pretty,
+            format!("value =\n{expected_literal}"),
+            "wrapped string literal adapter parity failed for .{}",
+            descriptor.extension
+        );
+        if !matches!(descriptor.id, "bash" | "zsh") {
+            assert!(
+                !direct_out.contains(['\r', '\n', '\t', '\0']),
+                "raw control character leaked for .{}: {direct_out:?}",
+                descriptor.extension
+            );
+        }
+    }
+}

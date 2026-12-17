@@ -492,3 +492,30 @@ fn literal_separator_loop_subscripts_are_ruff_fixed_points() {
         assert_ruff_fixed_point(&source, file.filename(), width);
     }
 }
+
+#[test]
+#[ignore = "requires the pinned Ruff 0.17.5 oracle; run scripts/check-ruff-python.sh"]
+fn future_imports_precede_other_imports_and_stay_ruff_fixed_point() {
+    let body = sigil_quote!(Python {
+        def load(path: $T(TypeName::importable("pathlib", "Path"))) -> $T(TypeName::importable("pydantic", "BaseModel")): {
+            return path
+        }
+    })
+    .unwrap();
+    let file = FileSpec::builder_with("future_imports.py", Python::new())
+        .add_import(ImportSpec::side_effect("os"))
+        .add_import(ImportSpec::named("__future__", "annotations"))
+        .add_import(ImportSpec::named("__future__", "division"))
+        .add_code(body)
+        .build()
+        .unwrap();
+    for width in WIDTHS {
+        let source = file.render(width).unwrap();
+        assert!(source.starts_with("from __future__ import "), "{source}");
+        assert!(
+            source.find("from __future__ import ").unwrap() < source.find("import os").unwrap(),
+            "{source}"
+        );
+        assert_ruff_fixed_point(&source, file.filename(), width);
+    }
+}

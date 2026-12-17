@@ -199,6 +199,10 @@ impl RendererLang for Cpp {
         CPP_RESERVED
     }
 
+    fn render_string_literal(&self, s: &str) -> String {
+        crate::lang::escape_double_quoted_string(s, "\\000")
+    }
+
     fn line_comment_prefix(&self) -> &str {
         "//"
     }
@@ -904,6 +908,7 @@ mod tests {
         assert_eq!(cpp.render_string_literal("hello"), "\"hello\"");
         assert_eq!(cpp.render_string_literal("it\"s"), "\"it\\\"s\"");
         assert_eq!(cpp.render_string_literal("new\nline"), "\"new\\nline\"");
+        assert_eq!(cpp.render_string_literal("a\x007\r\t"), "\"a\\0007\\r\\t\"");
     }
 
     #[test]

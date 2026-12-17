@@ -138,20 +138,11 @@ pub trait RendererLang: std::fmt::Debug + 'static {
 
     /// Render a string literal with language-appropriate quoting and escaping.
     ///
-    /// Default: double-quote with C-style escaping (`\\`, `\"`, `\n`, `\t`,
-    /// `\r`, `\0`). Override for languages with different quoting
-    /// conventions (shell, JS/TS, Python, Kotlin, Dart, Go, Haskell,
-    /// Rust, OCaml, Lua).
+    /// Default: double-quote escaping (`\\`, `\"`, `\n`, `\t`, `\r`, `\0`).
+    /// Built-in adapters override this whenever the target language has
+    /// different quoting, interpolation, or escape rules.
     fn render_string_literal(&self, s: &str) -> String {
-        format!(
-            "\"{}\"",
-            s.replace('\\', "\\\\")
-                .replace('"', "\\\"")
-                .replace('\n', "\\n")
-                .replace('\t', "\\t")
-                .replace('\r', "\\r")
-                .replace('\0', "\\0")
-        )
+        escape_double_quoted_string(s, "\\0")
     }
 
     /// Render a verbatim string literal with minimal escaping.
@@ -1339,6 +1330,24 @@ pub trait CodeLang: RendererLang {
     fn enum_and_annotation(&self) -> config::EnumAndAnnotationConfig<'_> {
         config::EnumAndAnnotationConfig::default()
     }
+}
+
+pub(crate) fn escape_double_quoted_string(s: &str, nul_escape: &str) -> String {
+    let mut escaped = String::with_capacity(s.len() + 2);
+    escaped.push('"');
+    for ch in s.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\t' => escaped.push_str("\\t"),
+            '\r' => escaped.push_str("\\r"),
+            '\0' => escaped.push_str(nul_escape),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped.push('"');
+    escaped
 }
 
 /// Create a default `CodeLang` implementation from a file extension.

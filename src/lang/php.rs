@@ -172,7 +172,7 @@ impl RendererLang for Php {
                 .replace('\n', "\\n")
                 .replace('\t', "\\t")
                 .replace('\r', "\\r")
-                .replace('\0', "\\0")
+                .replace('\0', "\\x00")
         )
     }
 
@@ -755,6 +755,7 @@ mod tests {
         );
         assert_eq!(php.render_string_literal("$var"), "\"\\$var\"");
         assert_eq!(php.render_string_literal("new\nline"), "\"new\\nline\"");
+        assert_eq!(php.render_string_literal("a\x007\r\t"), "\"a\\x007\\r\\t\"");
     }
 
     #[test]
