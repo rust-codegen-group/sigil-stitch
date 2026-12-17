@@ -83,7 +83,16 @@ fn test_interface_declaration() {
         }
     })
     .unwrap();
-    golden::assert_golden("php/quote_interface.php", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("public function findById(string $id): ?User;"),
+        "expected space before nullable return type, got:\n{output}"
+    );
+    assert!(
+        !output.contains("):?User"),
+        "nullable return type should not attach directly to `:`, got:\n{output}"
+    );
+    golden::assert_golden("php/quote_interface.php", &output);
 }
 
 #[test]
@@ -143,7 +152,16 @@ fn test_nullable_type() {
         }
     })
     .unwrap();
-    golden::assert_golden("php/quote_nullable.php", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("function findUser(int $id): ?User {"),
+        "expected space before nullable return type, got:\n{output}"
+    );
+    assert!(
+        !output.contains("):?User"),
+        "nullable return type should not attach directly to `:`, got:\n{output}"
+    );
+    golden::assert_golden("php/quote_nullable.php", &output);
 }
 
 #[test]

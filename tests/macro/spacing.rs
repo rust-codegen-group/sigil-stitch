@@ -970,3 +970,223 @@ fn test_cross_language_adjacent_interpolations_and_generic_operators() {
         let f ?$N(label) x = x
     }, "let f ?opt x = x\n");
 }
+
+#[test]
+fn test_unary_and_postfix_bang_spacing_end_to_end() {
+    use sigil_stitch::lang::bash::Bash;
+    use sigil_stitch::lang::java::Java;
+    use sigil_stitch::lang::ruby::Ruby;
+    use sigil_stitch::lang::rust::Rust;
+    use sigil_stitch::lang::swift::Swift;
+
+    assert_quote!(TypeScript, {
+        if (!flag) {
+            return !flag;
+        }
+        if !flag {
+            throw !e;
+        }
+        while !done {
+            const p = await !ready;
+        }
+    }, "if (!flag) {\n  return !flag;\n}\nif !flag {\n  throw !e;\n}\nwhile !done {\n  const p = await !ready;\n}\n");
+
+    assert_quote!(Java, {
+        assert !ok;
+    }, "assert !ok;\n");
+
+    assert_quote!(Bash, {
+        if ! grep -q foo bar {
+            echo missing
+        }
+        if [[ ! -f foo ]] {
+            echo absent
+        }
+    }, "if ! grep -q foo bar; then\n    echo missing\nfi\nif [[ ! -f foo ]]; then\n    echo absent\nfi\n");
+
+    assert_quote!(Zsh, {
+        if ! cmd {
+            echo failed
+        }
+    }, "if ! cmd; then\n    echo failed\nfi\n");
+
+    assert_quote!(Swift, {
+        let decoded = try! decode(data)
+        let user = obj as! User
+        let s: String! = nil
+        let arr: Array<String>! = nil
+        let list: List<String!> = []
+    }, "let decoded = try! decode(data)\nlet user = obj as! User\nlet s: String! = nil\nlet arr: Array<String>! = nil\nlet list: List<String!> = []\n");
+
+    assert_quote!(TypeScript, {
+        const a = ref!.current;
+        const b = val!.foo;
+        const c = foo()!.bar;
+        const d = arr[0]!;
+        const e = foo! + 1;
+        const f = foo! - 1;
+        const g = foo! * 2;
+        const h = foo! & mask;
+        const i = foo! as number;
+        const j = x ? a! : b;
+        name!: string;
+    }, "const a = ref!.current;\nconst b = val!.foo;\nconst c = foo()!.bar;\nconst d = arr[0]!;\nconst e = foo! + 1;\nconst f = foo! - 1;\nconst g = foo! * 2;\nconst h = foo! & mask;\nconst i = foo! as number;\nconst j = x ? a! : b;\nname!: string;\n");
+
+    assert_quote!(Rust, {
+        println!();
+        vec![1, 2];
+        println!{};
+        println!$L("()");
+        macro_rules! foo {}
+    }, "println!();\nvec![1, 2];\nprintln!{};\nprintln!();\nmacro_rules! foo {\n}\n");
+
+    assert_quote!(Ruby, {
+        s!~pat
+    }, "s !~pat\n");
+}
+
+#[test]
+fn test_colon_path_sep_for_range_and_nested_ternaries_end_to_end() {
+    use sigil_stitch::lang::bash::Bash;
+    use sigil_stitch::lang::cpp::Cpp;
+    use sigil_stitch::lang::ocaml::OCaml;
+    use sigil_stitch::lang::php::Php;
+    use sigil_stitch::lang::python::Python;
+    use sigil_stitch::lang::zsh::Zsh;
+
+    assert_quote!(Python, {
+        x = items[i := 0]
+        y = items[i := 0 : j := 1]
+    }, "x = items[i := 0]\ny = items[i := 0:j := 1]\n");
+
+    assert_quote!(Cpp, {
+        auto v = x ? std::min(a, b) : std::max(a, b);
+        for (std::string s : items) {
+            use_item(s);
+        }
+    }, "auto v = x ? std::min(a, b) : std::max(a, b);\nfor (std::string s : items) {\n    use_item(s);\n}\n");
+
+    assert_quote!(Php, {
+        $$res = $$x ? Foo::bar() : Baz::qux();
+        $$elvis = $$a ? $$b ?: $$c : $$d;
+    }, "$res = $x ? Foo::bar() : Baz::qux();\n$elvis = $a ? $b ?: $c : $d;\n");
+
+    assert_quote!(OCaml, {
+        let x = foo::bar
+    }, "let x = foo::bar\n");
+
+    assert_quote!(Bash, {
+        echo foo::bar
+    }, "echo foo::bar\n");
+
+    assert_quote!(Zsh, {
+        echo foo::bar
+    }, "echo foo::bar\n");
+
+    assert_quote!(TypeScript, {
+        const a = x ? y ? 1 : 2 : 3;
+        const b = x?y?1:2:3;
+        const c = cond ? (x: number) => x : y;
+        const d = (cond ? { a: 1 } : { b: 2 });
+    }, "const a = x ? y ? 1 : 2 : 3;\nconst b = x ? y ? 1 : 2 : 3;\nconst c = cond ? (x: number) => x : y;\nconst d = (cond ? {a: 1} : {b: 2});\n");
+}
+
+#[test]
+fn test_nullable_prefix_and_ruby_symbol_interpolation_end_to_end() {
+    use sigil_stitch::lang::ocaml::OCaml;
+    use sigil_stitch::lang::php::Php;
+    use sigil_stitch::lang::ruby::Ruby;
+
+    assert_quote!(Php, {
+        public ?User $$user;
+        function foo(int $$x, ?User $$y): ?User {
+            return $$y;
+        }
+    }, "public ?User $user;\nfunction foo(int $x, ?User $y): ?User {\n    return $y;\n}\n");
+
+    assert_quote!(OCaml, {
+        let f ?label x = x
+    }, "let f ?label x = x\n");
+
+    let sym = "name";
+    let val = "user_name";
+    let a = "yes";
+    let b = "no";
+    assert_quote!(Ruby, {
+        attr_reader :$N(sym)
+        h = { key:$N(val) }
+        s = { key: :$N(sym) }
+        pick = cond ? :$N(a) : :$N(b)
+    }, "attr_reader :name\nh = {key:user_name}\ns = {key: :name}\npick = cond ? :yes : :no\n");
+}
+
+#[test]
+fn test_cross_language_bang_and_non_ternary_question_boundaries_end_to_end() {
+    use sigil_stitch::lang::bash::Bash;
+    use sigil_stitch::lang::c::C;
+    use sigil_stitch::lang::haskell::Haskell;
+    use sigil_stitch::lang::java::Java;
+    use sigil_stitch::lang::ocaml::OCaml;
+    use sigil_stitch::lang::php::Php;
+    use sigil_stitch::lang::ruby::Ruby;
+    use sigil_stitch::lang::swift::Swift;
+    use sigil_stitch::lang::zsh::Zsh;
+
+    assert_quote!(C, {
+        int b = (bool)!x;
+    }, "int b = (bool)!x;\n");
+
+    assert_quote!(Java, {
+        boolean ok = (boolean)!failed;
+        switch (obj) {
+            case List<?> x:
+                break;
+            case Map<?, String> m:
+                break;
+            case Map<? super A, ? extends B> n:
+                break;
+        }
+    }, "boolean ok = (boolean)!failed;\nswitch (obj) {\n    case List<?> x:\n    break;\n    case Map<?, String> m:\n    break;\n    case Map<? super A, ? extends B> n:\n    break;\n}\n");
+
+    assert_quote!(Swift, {
+        let neg = try! -(a + b)
+    }, "let neg = try! -(a + b)\n");
+
+    assert_quote!(Bash, {
+        sed s!foo!bar!g
+        echo a!b
+        echo foo! bar
+    }, "sed s!foo!bar!g\necho a!b\necho foo! bar\n");
+
+    assert_quote!(Zsh, {
+        sed s!foo!bar!g
+        echo a!b
+    }, "sed s!foo!bar!g\necho a!b\n");
+
+    let label = "opt";
+    assert_quote!(OCaml, {
+        let f ?(x = 1) ~y:z = x
+        val g : ?$N(label):int -> int
+    }, "let f ? (x = 1) ~y:z = x\nval g : ?opt:int -> int\n");
+
+    assert_quote!(Haskell, {
+        f ?x = a:bs
+    }, "f ? x = a:bs\n");
+
+    assert_quote!(Php, {
+        $$v = $$x ?a : b;
+        foo(res: $$x ? $$a?->b() : $$c, next: 1);
+    }, "$v = $x ? a : b;\nfoo(res: $x ? $a ?->b() : $c, next: 1);\n");
+
+    let none_sym = "none";
+    let some_sym = "some";
+    assert_quote!(Ruby, {
+        foo(x.empty?, y.nil?, a: 1, b: 2)
+        foo(status: items.empty? ? :none : :some, limit: 10)
+        foo(status: items.empty? ? :$N(none_sym) : :$N(some_sym), limit: 10)
+        foo(x.empty? or status == :ok, limit: 10)
+        foo(status: items.include?(x) ? :none : :some, limit: 10)
+        foo(status: items.include?(x) ? :$N(none_sym) : :$N(some_sym), limit: 10)
+        foo(x.is_a?(String) && status == :ok, limit: 10)
+    }, "foo(x.empty ?, y.nil ?, a: 1, b: 2)\nfoo(status: items.empty ? ? :none : :some, limit: 10)\nfoo(status: items.empty ? ? :none : :some, limit: 10)\nfoo(x.empty ? or status == :ok, limit: 10)\nfoo(status: items.include ? (x) ? :none : :some, limit: 10)\nfoo(status: items.include ? (x) ? :none : :some, limit: 10)\nfoo(x.is_a ? (String) && status == :ok, limit: 10)\n");
+}

@@ -37,16 +37,20 @@ pub(super) enum ColonContext {
     TypeAnnotation,
     /// `key: value` in map/object literals — no space before `:`.
     MapEntry,
-    /// `cond ? a : b` — space before `:`.
-    Ternary,
-    /// `std::mem` — no space before `:`.
-    PathSeparator,
-    /// `x := 42` — space before `:`.
-    WalrusAssign,
     /// `for (item : collection)` — space before `:`.
     ForRange,
     /// Explicit space-before-colon for languages where `:` is not a type annotation
-    /// (OCaml, Shell). Behaves like `Ternary`/`ForRange` — allows space before `:`.
+    /// (OCaml, Shell). Behaves like `ForRange` — allows space before `:`.
+    SpaceBefore,
+}
+
+/// Single-token spacing override for `:` (such as `::`, `:=`, or `?:`)
+/// applied locally without mutating `SpacingState::colon_ctx`.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum ColonSpacing {
+    /// Suppress space before `:` (path separator `::` or Elvis `?:`).
+    Suppress,
+    /// Allow space before `:` (walrus assignment `:=`).
     SpaceBefore,
 }
 
@@ -209,7 +213,13 @@ impl MacroSpacingPolicy {
             return annotation;
         };
         let mut annotation = annotation;
-        if punctuation.as_char() == ':' && context.role == PythonGroupRole::Subscript {
+        let is_walrus = punctuation.spacing() == Spacing::Joint
+            && matches!(
+                tokens.get(pos + 1),
+                Some(TokenTree::Punct(next)) if next.as_char() == '='
+            );
+        if punctuation.as_char() == ':' && context.role == PythonGroupRole::Subscript && !is_walrus
+        {
             annotation = TokenAnnotation::SliceColon;
         }
         if punctuation.as_char() == '.'
@@ -551,6 +561,8 @@ pub(super) fn python_default_equals(tokens: &[TokenTree], pos: usize) -> bool {
 pub(super) struct SpacingState {
     pub prev: PrevTokenKind,
     pub colon_ctx: ColonContext,
+    /// Number of open ternary `?` expressions at the current group nesting level.
+    pub ternary_depth: usize,
     /// End position (line, column) of the last specifier's closing group,
     /// used to detect adjacent specifiers like `$L("a")$L("b")`.
     pub prev_specifier_end: Option<(usize, usize)>,
@@ -565,6 +577,7 @@ impl SpacingState {
             } else {
                 ColonContext::TypeAnnotation
             },
+            ternary_depth: 0,
             prev_specifier_end: None,
         }
     }
@@ -576,6 +589,18 @@ pub(super) fn maybe_space(
     state: &SpacingState,
     current: PrevTokenKind,
     annotation: TokenAnnotation,
+) {
+    maybe_space_with_colon(format, state, current, annotation, None);
+}
+
+/// Insert a space between the previous and current tokens if needed,
+/// applying an optional single-token colon spacing override.
+pub(super) fn maybe_space_with_colon(
+    format: &mut String,
+    state: &SpacingState,
+    current: PrevTokenKind,
+    annotation: TokenAnnotation,
+    local_colon: Option<ColonSpacing>,
 ) {
     let prev = state.prev;
 
@@ -597,9 +622,9 @@ pub(super) fn maybe_space(
         | TokenAnnotation::PostfixStar
         | TokenAnnotation::PostfixAmpersand
         | TokenAnnotation::PostfixQuestion
-        | TokenAnnotation::NullablePrefix
         | TokenAnnotation::ArrowOp
         | TokenAnnotation::AssignAdjacent
+        | TokenAnnotation::SliceColon
         | TokenAnnotation::MethodCallColon
         | TokenAnnotation::DashSep
         | TokenAnnotation::SlashSep => return,
@@ -626,14 +651,14 @@ pub(super) fn maybe_space(
             ':' if annotation != TokenAnnotation::DoubleColonOp
                 && annotation != TokenAnnotation::SymbolColon =>
             {
-                match state.colon_ctx {
-                    ColonContext::Ternary
-                    | ColonContext::WalrusAssign
-                    | ColonContext::ForRange
-                    | ColonContext::SpaceBefore => {}
-                    ColonContext::TypeAnnotation
-                    | ColonContext::MapEntry
-                    | ColonContext::PathSeparator => return,
+                match local_colon {
+                    Some(ColonSpacing::Suppress) => return,
+                    Some(ColonSpacing::SpaceBefore) => {}
+                    None if state.ternary_depth > 0 => {}
+                    None => match state.colon_ctx {
+                        ColonContext::ForRange | ColonContext::SpaceBefore => {}
+                        ColonContext::TypeAnnotation | ColonContext::MapEntry => return,
+                    },
                 }
             }
             _ => {}
@@ -650,8 +675,8 @@ pub(super) fn maybe_space(
         return;
     }
 
-    // No space before `(` or `[` when span-adjacent to preceding token
-    // (function call, array index). Non-adjacent groups get default spacing.
+    // No space before `(`, `[`, or `{` when span-adjacent to preceding callable token
+    // (function call, array index, macro invocation). Non-adjacent groups get default spacing.
     if annotation == TokenAnnotation::CallOpen {
         return;
     }
@@ -813,5 +838,29 @@ mod tests {
         assert!(python_type_like_before(&group_before, 1));
         let punctuation_before = tokens(">(x)");
         assert!(python_type_like_before(&punctuation_before, 1));
+
+        // Python subscript marks slice `:` as SliceColon but leaves walrus `:=` Normal.
+        let subscript_tokens = tokens("items[i := 0 : j := 1]");
+        let subscript_group = Group::new(Delimiter::Bracket, TokenStream::new());
+        let subscript_inner = tokens("i := 0 : j := 1");
+        let subscript_policy = python.enter_group(
+            &subscript_tokens,
+            1,
+            &subscript_group,
+            TokenAnnotation::CallOpen,
+            &subscript_inner,
+        );
+        assert_eq!(
+            subscript_policy.annotate_punctuation(&subscript_inner, 1, TokenAnnotation::Normal),
+            TokenAnnotation::Normal
+        );
+        assert_eq!(
+            subscript_policy.annotate_punctuation(&subscript_inner, 4, TokenAnnotation::Normal),
+            TokenAnnotation::SliceColon
+        );
+        assert_eq!(
+            subscript_policy.annotate_punctuation(&subscript_inner, 6, TokenAnnotation::Normal),
+            TokenAnnotation::Normal
+        );
     }
 }
