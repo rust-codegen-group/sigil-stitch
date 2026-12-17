@@ -134,7 +134,7 @@ sigil-stitch generates source code. Malformed or malicious input to the code gen
 - **String literals are escaped.** `%S` / `StringLitArg` passes through `lang.render_string_literal()`, which escapes quotes, backslashes, and control characters per language. Never bypass this by using `%L` for user-supplied strings.
 - **Identifiers from `%N` / `NameArg` are not escaped.** If an identifier comes from untrusted input, validate it before passing it to the code generator.
 - **`%L` and `Raw` are escape hatches.** They emit content verbatim with no sanitization. Only use them for trusted, developer-controlled values.
-- **File paths in `FileSpec` and `ProjectSpec`** are used as-is when writing to disk via `write_to()`. Validate paths before passing them in if they come from external input.
+- **Project file paths are validated before building and writing.** `ProjectSpecBuilder::build()` normalizes relative paths and rejects empty or directory-only paths, absolute paths, drive prefixes, `..` traversal, control characters, duplicate targets, and file-versus-directory collisions. `ProjectSpec::write_to()` and `write_to_with_import_alias_resolver()` re-check those invariants and reject pre-existing symlinks or conflicting directory/file entries under `base_dir` before writing to disk. Standalone `FileSpec` filenames check only non-emptiness and extension detection in memory until added to a `ProjectSpec`.
 - **No network access.** The library is purely in-memory. `ProjectSpec::write_to()` writes to local disk but never makes network calls.
 - **Dependencies are minimal.** `pretty`, `serde`, `snafu` — all well-audited, widely-used crates. No `unsafe` in sigil-stitch itself.
 

@@ -1609,3 +1609,54 @@ fn legacy_adapter_defaults_to_permissive_function_capabilities() {
 
     assert!(file.validate().is_ok());
 }
+
+#[test]
+fn file_spec_builder_detects_extension_from_path_component_only() {
+    for no_extension in [
+        "rs",
+        "dir.rs/foo",
+        "dir.rs\\foo",
+        "dir.rs/",
+        "dir.rs\\.",
+        "dir.rs/.",
+        "dir.rs/..",
+        "C:.ts",
+        ".rs",
+        "foo.",
+        "Makefile",
+    ] {
+        let error = FileSpec::builder(no_extension).build().unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("no file extension"),
+            "expected missing-extension error for {no_extension:?}, got: {message}"
+        );
+    }
+
+    let unknown = FileSpec::builder("src/file.unknown").build().unwrap_err();
+    assert!(
+        unknown
+            .to_string()
+            .contains("unrecognized file extension '.unknown'"),
+        "got: {unknown}"
+    );
+
+    for valid in ["src/dir.rs/user.ts", "src\\dir.rs\\user.ts", ".hidden.ts"] {
+        let rendered = FileSpec::builder(valid)
+            .add_code(
+                CodeBlock::of(
+                    "export const name: %T = null",
+                    TypeName::optional(TypeName::primitive("string")),
+                )
+                .unwrap(),
+            )
+            .build()
+            .unwrap()
+            .render(80)
+            .unwrap();
+        assert!(
+            rendered.contains("export const name: string | null = null"),
+            "expected TypeScript rendering for {valid}, got: {rendered}"
+        );
+    }
+}

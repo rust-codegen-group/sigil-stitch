@@ -170,6 +170,27 @@ pub struct FileSpec {
     lang: Option<Box<dyn CodeLang>>,
 }
 
+fn file_extension(filename: &str) -> Option<&str> {
+    if filename.ends_with(['/', '\\']) {
+        return None;
+    }
+    let basename = filename
+        .rsplit_once(['/', '\\'])
+        .map_or(filename, |(_, base)| base);
+    let basename = match basename.as_bytes() {
+        [drive, b':', ..] if drive.is_ascii_alphabetic() => &basename[2..],
+        _ => basename,
+    };
+    if basename.is_empty() || basename == "." || basename == ".." {
+        return None;
+    }
+    let (stem, ext) = basename.rsplit_once('.')?;
+    if stem.is_empty() || ext.is_empty() {
+        return None;
+    }
+    Some(ext)
+}
+
 impl FileSpec {
     /// Create a builder that auto-detects the language from the filename extension.
     ///
@@ -177,8 +198,7 @@ impl FileSpec {
     /// return an error. Use [`builder_with`](FileSpec::builder_with) for explicit
     /// language control or unsupported extensions.
     pub fn builder(filename: &str) -> FileSpecBuilder {
-        let ext = filename.rsplit('.').next().unwrap_or("");
-        let lang = crate::lang::lang_from_extension(ext);
+        let lang = file_extension(filename).and_then(crate::lang::lang_from_extension);
         FileSpecBuilder {
             filename: filename.to_string(),
             header: None,
@@ -426,14 +446,21 @@ impl FileSpecBuilder {
             }
         );
         let lang = self.lang.ok_or_else(|| {
-            let ext = self.filename.rsplit('.').next().unwrap_or("");
-            SigilStitchError::Render {
-                context: "FileSpecBuilder::build()".to_string(),
-                message: format!(
+            let message = match file_extension(&self.filename) {
+                Some(ext) => format!(
                     "unrecognized file extension '.{ext}' in filename '{}'; \
                      use FileSpec::builder_with() to specify the language explicitly",
                     self.filename
                 ),
+                None => format!(
+                    "no file extension in filename '{}'; \
+                     use FileSpec::builder_with() to specify the language explicitly",
+                    self.filename
+                ),
+            };
+            SigilStitchError::Render {
+                context: "FileSpecBuilder::build()".to_string(),
+                message,
             }
         })?;
         Ok(FileSpec {
