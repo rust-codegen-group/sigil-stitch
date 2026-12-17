@@ -49,13 +49,22 @@ pub(crate) fn lower(
         signature.push_literal("override ");
     }
     signature.push_literal("def ");
-    signature.push_literal(function.name());
+    if function.name() == "this" {
+        // `def this(...)` declares an auxiliary constructor.
+        signature.push_literal("this");
+    } else {
+        signature.push_literal(&lang.escape_reserved(function.name()));
+    }
     let type_params = type_params_with_inline_constraints(function, lang.file_extension())?;
     append_type_parameters(&mut signature, type_params.as_ref())?;
     signature.push_literal("(");
+    let mut first = true;
     signature.push_code(tupled_parameter_list(
         function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
+        |parameters, parameter| {
+            emit_parameter(parameters, lang, parameter, first);
+            first = false;
+        },
     )?);
     signature.push_literal(")");
     append_suffixes(&mut signature, function);
@@ -135,10 +144,15 @@ fn scala_kind(kind: &crate::spec::where_spec::TypeParamKind) -> String {
     }
 }
 
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Scala, parameter: &ParameterSpec) {
+fn emit_parameter(
+    block: &mut CodeBlockBuilder,
+    lang: &Scala,
+    parameter: &ParameterSpec,
+    first: bool,
+) {
     emit_name_and_type(
         block,
-        lang.escape_reserved(parameter.name()),
+        lang.escape_parameter_name(parameter.name(), first),
         parameter.param_type(),
     );
     if let Some(default) = parameter.default_value() {

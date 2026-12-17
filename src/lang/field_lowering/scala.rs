@@ -5,7 +5,7 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
-use crate::lang::scala::{Scala, emit_name_and_type};
+use crate::lang::scala::{Scala, emit_name_and_type, getter_conflict};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -55,6 +55,11 @@ pub(crate) fn collect_validation_errors(
 ) {
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
     collect_escaped_name_collisions(lang, fields, errors);
+    let owner = match fields.context() {
+        FieldContext::TypeMember(kind) => Some(kind),
+        FieldContext::ClosedSumRecordPayload => Some(TypeKind::Enum),
+        _ => None,
+    };
     for field in fields.fields() {
         if fields.context() == FieldContext::ClosedSumRecordPayload
             && (!field.doc().is_empty() || field.modifiers().visibility != Visibility::Inherited)
@@ -67,12 +72,16 @@ pub(crate) fn collect_validation_errors(
                     .to_string(),
             });
         }
-        if field.name() == "_" {
+        let invalid_name = match field.name() {
+            "_" => Some("Scala reserves the single underscore identifier"),
+            name => getter_conflict(name, owner),
+        };
+        if let Some(reason) = invalid_name {
             errors.push(SigilStitchError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
-                reason: "Scala reserves the single underscore identifier".to_string(),
+                reason: reason.to_string(),
             });
         }
         if !matches!(
@@ -122,7 +131,7 @@ pub(crate) fn lower(
             }
             emit_name_and_type(
                 &mut block,
-                lang.escape_field_name(field.name()),
+                lang.escape_parameter_name(field.name(), index == 0),
                 field.field_type(),
             );
         }

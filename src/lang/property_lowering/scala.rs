@@ -6,7 +6,7 @@ use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::SigilStitchError;
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::scala::is_valid_identifier;
-use crate::lang::scala::{Scala, emit_name_and_type};
+use crate::lang::scala::{Scala, emit_name_and_type, getter_conflict};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
@@ -48,6 +48,15 @@ pub(crate) fn collect_validation_errors(
     };
     if !is_valid_identifier(property.name()) || property.name() == "_" {
         invalid("property name is not a valid Scala identifier", errors);
+    }
+    let owner = match intent.context() {
+        PropertyContext::Direct(_) => None,
+        PropertyContext::TypeMember(kind) => Some(kind),
+    };
+    if property.getter().is_some()
+        && let Some(reason) = getter_conflict(property.name(), owner)
+    {
+        invalid(reason, errors);
     }
     if let Some(setter) = property.setter() {
         if !is_valid_identifier(setter.param_name()) || setter.param_name() == "_" {
@@ -97,10 +106,11 @@ pub(crate) fn lower(
             emit_preamble(&mut block, lang, property)?;
         }
         emit_prefix(&mut block, lang, property);
-        block.add("def %L_=(", lang.escape_field_name(property.name()));
+        // The suffix is part of the identifier: `type_=` is not a keyword.
+        block.add("def %L_=(", property.name());
         emit_name_and_type(
             &mut block,
-            lang.escape_reserved(setter.param_name()),
+            lang.escape_parameter_name(setter.param_name(), true),
             property.property_type(),
         );
         block.add("): Unit =", ());
