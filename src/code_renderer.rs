@@ -4,7 +4,7 @@ mod pretty;
 mod tests;
 
 use crate::code_block::CodeBlock;
-use crate::code_node::{BlockIntent, CodeNode, LayoutBlock, LayoutEdge};
+use crate::code_node::{BlockIntent, CodeNode, LayoutBlock, LayoutEdge, TrailingCommaPolicy};
 use crate::error::SigilStitchError;
 use crate::import::ImportGroup;
 use crate::lang::{CommentLayout, RendererLang};
@@ -45,7 +45,7 @@ impl<'a> CodeRenderer<'a> {
     pub(crate) fn render_prepared(&self, block: &CodeBlock) -> Result<String, SigilStitchError> {
         let nodes = &block.nodes;
         let indent_unit = self.lang.indent_unit();
-        if contains_soft_break(nodes) {
+        if requires_pretty_adapter(nodes) {
             let mut adapter = PrettyAdapter::new(indent_unit, self.width);
             adapter.begin_group(LayoutGroup::IndependentBreaks)?;
             self.walk_nodes(nodes, None, &mut adapter)?;
@@ -56,7 +56,7 @@ impl<'a> CodeRenderer<'a> {
             adapter.begin_group(LayoutGroup::IndependentBreaks)?;
             self.walk_nodes(nodes, None, &mut adapter)?;
             adapter.end_group()?;
-            Ok(adapter.finish())
+            adapter.finish()
         }
     }
 
@@ -266,12 +266,21 @@ trait RenderAdapter {
     }
 }
 
-fn contains_soft_break(nodes: &[CodeNode]) -> bool {
+fn requires_pretty_adapter(nodes: &[CodeNode]) -> bool {
     nodes.iter().any(|node| match node {
         CodeNode::SoftBreak => true,
-        CodeNode::Nested(block) => contains_soft_break(&block.nodes),
-        CodeNode::Layout(layout) => layout.force_break() || contains_soft_break(layout.nodes()),
-        CodeNode::Sequence(children) => contains_soft_break(children),
+        CodeNode::Nested(block) => requires_pretty_adapter(&block.nodes),
+        CodeNode::Layout(layout) => layout_requires_pretty_adapter(layout),
+        CodeNode::Sequence(children) => requires_pretty_adapter(children),
         _ => false,
     })
+}
+
+fn layout_requires_pretty_adapter(layout: &LayoutBlock) -> bool {
+    layout.force_break()
+        || layout.prefers_inner_breaks()
+        || layout.trailing_comma() != TrailingCommaPolicy::Never
+        || layout.flat_prefix() != layout.broken_prefix()
+        || layout.flat_suffix() != layout.broken_suffix()
+        || requires_pretty_adapter(layout.nodes())
 }
