@@ -249,14 +249,16 @@ fn raw_string_start(input: &str, start: usize) -> Option<(usize, usize)> {
 }
 
 fn raw_string_end(input: &str, mut pos: usize, hashes: usize) -> Option<usize> {
-    while pos < input.len() {
+    let bytes = input.as_bytes();
+    while pos < bytes.len() {
         let relative = input[pos..].find('"')?;
         let quote = pos + relative;
-        let end = quote + 1 + hashes;
-        if end <= input.len() && input[quote + 1..end].bytes().all(|byte| byte == b'#') {
+        let after_quote = quote + 1;
+        let end = after_quote.checked_add(hashes)?;
+        if end <= bytes.len() && bytes[after_quote..end].iter().all(|byte| *byte == b'#') {
             return Some(end);
         }
-        pos = quote + 1;
+        pos = after_quote;
     }
     None
 }
@@ -398,6 +400,34 @@ mod tests {
             Err(error) => error.to_string(),
         };
         assert!(unclosed.contains("decoded byte offset 7"), "{unclosed}");
+    }
+
+    #[test]
+    fn raw_string_with_utf8_after_inner_quote_does_not_panic() {
+        for source in [
+            r####"r###"@{r#"foo"é}"#}"###"####,
+            r####"r###"@{r##"foo"中}"##}"###"####,
+        ] {
+            let parsed = parse(source).unwrap();
+            let StringValue::Interpolated { expressions, .. } = parsed else {
+                panic!("expected interpolation for {source}");
+            };
+            assert_eq!(expressions.len(), 1);
+        }
+    }
+
+    #[test]
+    fn unclosed_raw_string_in_interpolation_reports_unclosed_without_panicking() {
+        for source in [
+            r####"r###"@{r#"no closing quote}"###"####,
+            r####"r###"@{r##"ends with quote""###"####,
+        ] {
+            let error = match parse(source) {
+                Ok(_) => panic!("expected unclosed interpolation error for {source}"),
+                Err(error) => error.to_string(),
+            };
+            assert!(error.contains("unclosed"), "{error}");
+        }
     }
 
     #[test]

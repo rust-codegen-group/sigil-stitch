@@ -16,13 +16,33 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
     let config = lang.type_presentation();
     let generics = lang.generic_syntax();
 
+    fn single_item(
+        items: Vec<CodeBlock>,
+        language: &str,
+        kind: &str,
+    ) -> Result<Option<CodeBlock>, SigilStitchError> {
+        let mut iter = items.into_iter();
+        let first = iter.next();
+        if iter.next().is_some() {
+            return Err(SigilStitchError::InvalidTypeNameLowering {
+                language: language.to_string(),
+                context: "root".to_string(),
+                reason: format!(
+                    "compatibility {kind} presentation accepts at most one type argument"
+                ),
+            });
+        }
+        Ok(first)
+    }
+
     fn presentation(
         value: &TypePresentation<'_>,
         items: Vec<CodeBlock>,
         generic_open: &str,
         generic_close: &str,
-    ) -> CodeBlock {
-        match value {
+        language: &str,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        Ok(match value {
             TypePresentation::GenericWrap { name: wrapper } => {
                 let open = if generic_open.is_empty() && !wrapper.is_empty() {
                     " "
@@ -35,22 +55,37 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
                 ])
             }
             TypePresentation::Prefix { prefix } => {
-                concat([literal(*prefix), items.into_iter().next().unwrap()])
+                let mut parts = vec![literal(*prefix)];
+                if let Some(item) = single_item(items, language, "prefix")? {
+                    parts.push(item);
+                }
+                concat(parts)
             }
             TypePresentation::Postfix { suffix } => {
-                concat([items.into_iter().next().unwrap(), literal(*suffix)])
+                let mut parts = Vec::with_capacity(2);
+                if let Some(item) = single_item(items, language, "postfix")? {
+                    parts.push(item);
+                }
+                parts.push(literal(*suffix));
+                concat(parts)
             }
-            TypePresentation::Surround { prefix, suffix } => concat([
-                literal(*prefix),
-                items.into_iter().next().unwrap(),
-                literal(*suffix),
-            ]),
+            TypePresentation::Surround { prefix, suffix } => {
+                let mut parts = Vec::with_capacity(3);
+                parts.push(literal(*prefix));
+                if let Some(item) = single_item(items, language, "surround")? {
+                    parts.push(item);
+                }
+                parts.push(literal(*suffix));
+                concat(parts)
+            }
             TypePresentation::Delimited { open, sep, close } => {
                 surround(open, join(items, sep), close)
             }
             TypePresentation::Infix { sep } => join_soft(items, sep.trim_start()),
-        }
+        })
     }
+
+    let language = lang.file_extension();
 
     let recurse = |value: &TypeName| lower(lang, value);
     let lowered = match type_name {
@@ -111,11 +146,13 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
                     }
                     concat(parts)
                 }
-                GenericApplicationStyle::PostfixJuxtaposition if params.len() == 1 => {
-                    concat([params.into_iter().next().unwrap(), literal(" "), base])
-                }
                 GenericApplicationStyle::PostfixJuxtaposition => {
-                    concat([delimited_soft("(", params, ",", ")"), literal(" "), base])
+                    match <[CodeBlock; 1]>::try_from(params) {
+                        Ok([only]) => concat([only, literal(" "), base]),
+                        Err(params) => {
+                            concat([delimited_soft("(", params, ",", ")"), literal(" "), base])
+                        }
+                    }
                 }
             }
         }
@@ -124,11 +161,16 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
             vec![recurse(inner)?],
             generics.open,
             generics.close,
-        ),
+            language,
+        )?,
         TypeName::ReadonlyArray(inner) => match config.readonly_array {
-            Some(value) => {
-                presentation(&value, vec![recurse(inner)?], generics.open, generics.close)
-            }
+            Some(value) => presentation(
+                &value,
+                vec![recurse(inner)?],
+                generics.open,
+                generics.close,
+                language,
+            )?,
             None => concat([
                 literal("readonly "),
                 presentation(
@@ -136,7 +178,8 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
                     vec![recurse(inner)?],
                     generics.open,
                     generics.close,
-                ),
+                    language,
+                )?,
             ]),
         },
         TypeName::Union(members) => presentation(
@@ -144,51 +187,59 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
             members.iter().map(recurse).collect::<Result<_, _>>()?,
             generics.open,
             generics.close,
-        ),
+            language,
+        )?,
         TypeName::Intersection(members) => presentation(
             &config.intersection,
             members.iter().map(recurse).collect::<Result<_, _>>()?,
             generics.open,
             generics.close,
-        ),
+            language,
+        )?,
         TypeName::Pointer(inner) => presentation(
             &config.pointer,
             vec![recurse(inner)?],
             generics.open,
             generics.close,
-        ),
+            language,
+        )?,
         TypeName::Slice(inner) => presentation(
             &config.slice,
             vec![recurse(inner)?],
             generics.open,
             generics.close,
-        ),
+            language,
+        )?,
         TypeName::Map { key, value } => presentation(
             &config.map,
             vec![recurse(key)?, recurse(value)?],
             generics.open,
             generics.close,
-        ),
+            language,
+        )?,
         TypeName::Optional(inner) => match config.optional {
             TypePresentation::Infix { .. } => presentation(
                 &config.optional,
                 vec![recurse(inner)?, literal(config.optional_absent_literal)],
                 generics.open,
                 generics.close,
-            ),
+                language,
+            )?,
             _ => presentation(
                 &config.optional,
                 vec![recurse(inner)?],
                 generics.open,
                 generics.close,
-            ),
+                language,
+            )?,
         },
         TypeName::Tuple(elements) => presentation(
             &config.tuple,
             elements.iter().map(recurse).collect::<Result<_, _>>()?,
             generics.open,
             generics.close,
-        ),
+            language,
+        )?,
         TypeName::Reference {
             inner,
             mutable,
@@ -213,7 +264,8 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
                     vec![inner],
                     generics.open,
                     generics.close,
-                )
+                    language,
+                )?
             }
         }
         TypeName::Function {
@@ -301,7 +353,12 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
                 concat([literal(config.wildcard.lower_keyword), recurse(bound)?])
             }
             (None, None) => literal(config.wildcard.unbounded),
-            (Some(_), Some(_)) => unreachable!("intrinsic validation rejects dual bounds"),
+            (Some(_), Some(_)) => {
+                return Err(SigilStitchError::InvalidTypeName {
+                    context: "root".to_string(),
+                    reason: "wildcard type cannot have both upper and lower bounds".to_string(),
+                });
+            }
         },
     };
     Ok(lowered)
@@ -595,5 +652,82 @@ mod tests {
             "Value[\"Item\"]"
         );
         assert_eq!(render(&indexed, TypeName::qualified("pkg", "Item")), "Item");
+    }
+
+    #[test]
+    fn compatibility_presentation_handles_empty_tuple_without_panicking() {
+        #[derive(Debug)]
+        struct TuplePresentationLang(TypePresentation<'static>);
+
+        impl RendererLang for TuplePresentationLang {
+            fn file_extension(&self) -> &str {
+                "compat"
+            }
+
+            fn line_comment_prefix(&self) -> &str {
+                "//"
+            }
+
+            fn type_presentation(&self) -> TypePresentationConfig<'_> {
+                TypePresentationConfig {
+                    tuple: self.0,
+                    ..TypePresentationConfig::default()
+                }
+            }
+        }
+
+        impl CodeLang for TuplePresentationLang {}
+
+        let render_unit = |lang: &TuplePresentationLang| {
+            CodeBlock::of("%T", TypeName::unit())
+                .unwrap()
+                .render_standalone(lang, 80)
+        };
+
+        let prefix = TuplePresentationLang(TypePresentation::Prefix { prefix: "unit:" });
+        assert_eq!(render_unit(&prefix).unwrap(), "unit:");
+
+        let postfix = TuplePresentationLang(TypePresentation::Postfix { suffix: ":unit" });
+        assert_eq!(render_unit(&postfix).unwrap(), ":unit");
+
+        let surround = TuplePresentationLang(TypePresentation::Surround {
+            prefix: "(",
+            suffix: ")",
+        });
+        assert_eq!(render_unit(&surround).unwrap(), "()");
+
+        let empty_prefix = TuplePresentationLang(TypePresentation::Prefix { prefix: "" });
+        let error = render_unit(&empty_prefix).unwrap_err();
+        assert!(matches!(
+            error,
+            SigilStitchError::InvalidTypeNameLowering { .. }
+        ));
+
+        let pair = TypeName::tuple(vec![
+            TypeName::primitive("Left"),
+            TypeName::primitive("Right"),
+        ]);
+        for lang in [&prefix, &postfix, &surround] {
+            let multi_error = CodeBlock::of("%T", pair.clone())
+                .unwrap()
+                .render_standalone(lang, 80)
+                .unwrap_err();
+            assert!(matches!(
+                multi_error,
+                SigilStitchError::InvalidTypeNameLowering { ref reason, .. }
+                    if reason.contains("at most one type argument")
+            ));
+        }
+
+        let dual_wildcard = TypeName::Wildcard {
+            upper_bound: Some(Box::new(TypeName::primitive("Upper"))),
+            lower_bound: Some(Box::new(TypeName::primitive("Lower"))),
+        };
+        let dual_error = prefix.lower_type_name(&dual_wildcard).unwrap_err();
+        assert!(matches!(
+            dual_error,
+            SigilStitchError::InvalidTypeName { ref reason, .. }
+                if reason.contains("both upper and lower bounds")
+        ));
     }
 }

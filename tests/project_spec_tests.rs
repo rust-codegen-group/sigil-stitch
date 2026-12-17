@@ -535,3 +535,264 @@ fn project_custom_resolver_is_file_local_and_write_is_all_or_error() {
     assert!(error.to_string().contains("second file rejected"));
     assert!(!output_dir.exists());
 }
+
+#[test]
+fn project_builder_rejects_unsafe_relative_and_absolute_paths() {
+    let invalid_paths = [
+        "/abs/escape.ts",
+        "\\abs\\escape.ts",
+        "C:/escape.ts",
+        "C:\\escape.ts",
+        "C:escape.ts",
+        "./C:escape.ts",
+        "./C:/escape.ts",
+        ".\\c:\\escape.ts",
+        "src/C:escape.ts",
+        "../escape.ts",
+        "src/../escape.ts",
+        "..\\escape.ts",
+        "src/escape.ts/",
+        "src/escape.ts\\",
+        "src/models/.",
+        "dir.rs/.",
+        ".",
+        "./.",
+        ".\\.",
+        "bad\0name.ts",
+        "bad\nname.ts",
+    ];
+
+    for path in invalid_paths {
+        let file = FileSpec::builder_with(path, sigil_stitch::lang::typescript::TypeScript::new())
+            .add_code(CodeBlock::of("export const x = 1", ()).unwrap())
+            .build()
+            .unwrap();
+        let error = ProjectSpec::builder()
+            .add_file(file)
+            .build()
+            .expect_err(&format!("expected path {path:?} to be rejected"));
+        assert!(
+            matches!(error, SigilStitchError::Render { .. }),
+            "unexpected error for {path:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn project_builder_rejects_normalized_duplicates_deterministically() {
+    let project = ProjectSpec::builder()
+        .add_file(FileSpec::builder("first.ts").build().unwrap())
+        .add_file(FileSpec::builder("second.ts").build().unwrap())
+        .add_file(FileSpec::builder("./first.ts").build().unwrap())
+        .add_file(FileSpec::builder("src//nested/./a.ts").build().unwrap())
+        .add_file(FileSpec::builder("src/nested/a.ts").build().unwrap())
+        .add_file(FileSpec::builder("./second.ts").build().unwrap())
+        .build();
+
+    assert!(matches!(
+        project,
+        Err(SigilStitchError::DuplicateFileName { ref filename, count: 2 })
+            if filename == "first.ts"
+    ));
+
+    let nested_dup = ProjectSpec::builder()
+        .add_file(FileSpec::builder("src/nested/a.ts").build().unwrap())
+        .add_file(FileSpec::builder("src//nested/./a.ts").build().unwrap())
+        .build();
+    assert!(matches!(
+        nested_dup,
+        Err(SigilStitchError::DuplicateFileName { ref filename, count: 2 })
+            if filename == "src/nested/a.ts"
+    ));
+
+    let backslash_dup = ProjectSpec::builder()
+        .add_file(FileSpec::builder("src/nested/a.ts").build().unwrap())
+        .add_file(FileSpec::builder("src\\nested\\a.ts").build().unwrap())
+        .build();
+    assert!(matches!(
+        backslash_dup,
+        Err(SigilStitchError::DuplicateFileName { ref filename, count: 2 })
+            if filename == "src/nested/a.ts"
+    ));
+}
+
+#[test]
+fn project_builder_rejects_file_and_directory_prefix_collisions() {
+    let file_as_dir = ProjectSpec::builder()
+        .add_file(
+            FileSpec::builder_with(
+                "src/models",
+                sigil_stitch::lang::typescript::TypeScript::new(),
+            )
+            .build()
+            .unwrap(),
+        )
+        .add_file(FileSpec::builder("src/models/user.ts").build().unwrap())
+        .build();
+    assert!(matches!(
+        file_as_dir,
+        Err(SigilStitchError::Render { ref message, .. })
+            if message.contains("conflicts with directory prefix")
+    ));
+
+    let dir_then_file = ProjectSpec::builder()
+        .add_file(FileSpec::builder("src\\models\\user.ts").build().unwrap())
+        .add_file(
+            FileSpec::builder_with(
+                "src/models",
+                sigil_stitch::lang::typescript::TypeScript::new(),
+            )
+            .build()
+            .unwrap(),
+        )
+        .build();
+    assert!(matches!(
+        dir_then_file,
+        Err(SigilStitchError::Render { ref message, .. })
+            if message.contains("conflicts with directory prefix")
+    ));
+}
+
+struct TempDirGuard(std::path::PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn project_write_rejects_existing_directory_or_file_conflicts_before_writing() {
+    let guard = TempDirGuard(std::env::temp_dir().join(format!(
+        "sigil_stitch_conflict_guard_{}",
+        std::process::id()
+    )));
+    let root = &guard.0;
+    let _ = std::fs::remove_dir_all(root);
+    std::fs::create_dir_all(root.join("existing_dir")).unwrap();
+    std::fs::write(root.join("existing_file"), "keep").unwrap();
+
+    let overwrite_dir = ProjectSpec::builder()
+        .add_file(
+            FileSpec::builder("safe.ts")
+                .add_code(CodeBlock::of("export const safe = 1", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_file(
+            FileSpec::builder_with(
+                "existing_dir",
+                sigil_stitch::lang::typescript::TypeScript::new(),
+            )
+            .add_code(CodeBlock::of("export const bad = 2", ()).unwrap())
+            .build()
+            .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let dir_error = overwrite_dir.write_to(root, 80).unwrap_err();
+    assert!(
+        matches!(dir_error, SigilStitchError::Io { ref source, .. } if source.kind() == std::io::ErrorKind::IsADirectory),
+        "{dir_error:?}"
+    );
+    assert!(!root.join("safe.ts").exists());
+
+    let under_file = ProjectSpec::builder()
+        .add_file(
+            FileSpec::builder("safe.ts")
+                .add_code(CodeBlock::of("export const safe = 1", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_file(
+            FileSpec::builder("existing_file/child.ts")
+                .add_code(CodeBlock::of("export const bad = 2", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let file_error = under_file.write_to(root, 80).unwrap_err();
+    assert!(
+        matches!(file_error, SigilStitchError::Io { ref source, .. } if source.kind() == std::io::ErrorKind::AlreadyExists),
+        "{file_error:?}"
+    );
+    assert!(!root.join("safe.ts").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn project_write_rejects_symlink_inside_base_dir_before_writing_anything() {
+    let guard = TempDirGuard(
+        std::env::temp_dir().join(format!("sigil_stitch_symlink_guard_{}", std::process::id())),
+    );
+    let root = &guard.0;
+    let _ = std::fs::remove_dir_all(root);
+    let base_dir = root.join("out");
+    let outside_dir = root.join("outside");
+    std::fs::create_dir_all(&base_dir).unwrap();
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    std::os::unix::fs::symlink(&outside_dir, base_dir.join("linked")).unwrap();
+
+    let project = ProjectSpec::builder()
+        .add_file(
+            FileSpec::builder("safe.ts")
+                .add_code(CodeBlock::of("export const safe = 1", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_file(
+            FileSpec::builder("linked/escape.ts")
+                .add_code(CodeBlock::of("export const bad = 2", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+
+    let error = project.write_to(&base_dir, 80).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            SigilStitchError::Io { ref source, .. }
+                if source.kind() == std::io::ErrorKind::InvalidInput
+                    && source.to_string().contains("symbolic link")
+        ),
+        "{error:?}"
+    );
+    assert!(!base_dir.join("safe.ts").exists());
+    assert!(!outside_dir.join("escape.ts").exists());
+
+    std::os::unix::fs::symlink(
+        outside_dir.join("dangling.ts"),
+        base_dir.join("target_link.ts"),
+    )
+    .unwrap();
+    let file_link_project = ProjectSpec::builder()
+        .add_file(
+            FileSpec::builder("safe.ts")
+                .add_code(CodeBlock::of("export const safe = 1", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_file(
+            FileSpec::builder("target_link.ts")
+                .add_code(CodeBlock::of("export const bad = 2", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let link_error = file_link_project.write_to(&base_dir, 80).unwrap_err();
+    assert!(
+        matches!(
+            link_error,
+            SigilStitchError::Io { ref source, .. }
+                if source.kind() == std::io::ErrorKind::InvalidInput
+                    && source.to_string().contains("symbolic link")
+        ),
+        "{link_error:?}"
+    );
+    assert!(!base_dir.join("safe.ts").exists());
+    assert!(!outside_dir.join("dangling.ts").exists());
+}

@@ -56,12 +56,12 @@ impl ParamKind {
         }
     }
 
-    fn from_char(c: u8) -> Option<Self> {
+    fn from_char(c: char) -> Option<Self> {
         match c {
-            b'T' => Some(ParamKind::Type),
-            b'N' => Some(ParamKind::Name),
-            b'S' => Some(ParamKind::StringLit),
-            b'L' => Some(ParamKind::Literal),
+            'T' => Some(ParamKind::Type),
+            'N' => Some(ParamKind::Name),
+            'S' => Some(ParamKind::StringLit),
+            'L' => Some(ParamKind::Literal),
             _ => None,
         }
     }
@@ -225,126 +225,140 @@ fn template_err(message: String) -> crate::error::SigilStitchError {
     crate::error::SigilStitchError::Template { message }
 }
 
-/// Parse a template format string, replacing `#{name:K}` with positional
-/// specifiers and collecting parameter declarations.
 fn parse_template(
     format: &str,
 ) -> Result<(String, Vec<TemplateParam>), crate::error::SigilStitchError> {
     let mut output = String::with_capacity(format.len());
     let mut params = Vec::new();
-    let bytes = format.as_bytes();
-    let mut i = 0;
+    let mut chars = format.char_indices().peekable();
 
-    while i < bytes.len() {
-        // Check for bare positional arg-consuming specifiers.
-        if bytes[i] == b'%' && i + 1 < bytes.len() {
-            let spec = bytes[i + 1];
+    while let Some((i, ch)) = chars.next() {
+        if ch == '%' {
+            let Some((_, spec)) = chars.next() else {
+                return Err(crate::error::SigilStitchError::TrailingFormatMarker {
+                    format: format.to_string(),
+                    offset: i,
+                });
+            };
             match spec {
-                // Arg-consuming specifiers are forbidden in templates.
-                b'T' | b'N' | b'S' | b'L' => {
-                    return Err(template_err(format!(
-                        "Template format string contains bare positional specifier '%{}' \
-                         at byte {}; use #{{name:{}}} syntax instead",
-                        spec as char, i, spec as char,
-                    )));
-                }
-                // Non-arg specifiers pass through.
-                b'W' | b'>' | b'<' | b'[' | b']' | b'%' => {
+                'W' | '>' | '<' | '[' | ']' | '%' => {
                     output.push('%');
-                    output.push(spec as char);
-                    i += 2;
+                    output.push(spec);
+                }
+                _ if Specifier::from_format_char(spec).is_some() => {
+                    let message = if ParamKind::from_char(spec).is_some() {
+                        format!(
+                            "Template format string contains bare positional specifier '%{spec}' \
+                             at byte {i}; use #{{name:{spec}}} syntax instead",
+                        )
+                    } else {
+                        format!(
+                            "Template format string contains bare positional specifier '%{spec}' \
+                             at byte {i}",
+                        )
+                    };
+                    return Err(template_err(message));
                 }
                 _ => {
-                    // Unknown %-specifier, pass through as literal.
-                    output.push('%');
-                    output.push(spec as char);
-                    i += 2;
+                    return Err(crate::error::SigilStitchError::InvalidFormatSpecifier {
+                        format: format.to_string(),
+                        specifier: spec,
+                    });
                 }
             }
             continue;
         }
 
-        // Check for `#` sequences.
-        if bytes[i] == b'#' {
-            // `##` → literal `#`.
-            if i + 1 < bytes.len() && bytes[i + 1] == b'#' {
-                output.push('#');
-                i += 2;
-                continue;
+        if ch == '#' {
+            match chars.peek().copied() {
+                Some((_, '#')) => {
+                    chars.next();
+                    output.push('#');
+                    continue;
+                }
+                Some((_, '{')) => {
+                    chars.next();
+                    let start = i;
+                    let content_start = i + 2;
+                    let close = format[content_start..]
+                        .find('}')
+                        .ok_or_else(|| template_err(format!("Unclosed '#{{' at byte {start}")))?;
+                    let inner = &format[content_start..content_start + close];
+
+                    let colon = inner.find(':').ok_or_else(|| {
+                        template_err(format!(
+                            "Expected '#{{name:K}}' but found '#{{{}}}' at byte {} \
+                             (missing ':' separator)",
+                            inner, start
+                        ))
+                    })?;
+                    let name = &inner[..colon];
+                    let kind_str = &inner[colon + 1..];
+
+                    if name.is_empty() {
+                        return Err(template_err(format!(
+                            "Empty parameter name in '#{{{}}}' at byte {}",
+                            inner, start
+                        )));
+                    }
+                    if name.contains('{') {
+                        return Err(template_err(format!(
+                            "Invalid parameter name '{}' in '#{{{}}}' at byte {}",
+                            name, inner, start
+                        )));
+                    }
+
+                    let mut kind_chars = kind_str.chars();
+                    let kind_char = match (kind_chars.next(), kind_chars.next()) {
+                        (Some(ch), None) => ch,
+                        _ => {
+                            return Err(template_err(format!(
+                                "Expected single kind letter (T/N/S/L) but found '{}' in '#{{{}}}' at byte {}",
+                                kind_str, inner, start
+                            )));
+                        }
+                    };
+
+                    let kind = ParamKind::from_char(kind_char).ok_or_else(|| {
+                        template_err(format!(
+                            "Unknown parameter kind '{}' in '#{{{}}}' at byte {} \
+                             (expected T, N, S, or L)",
+                            kind_str, inner, start
+                        ))
+                    })?;
+
+                    if let Some(existing) = params.iter().find(|p: &&TemplateParam| p.name == name)
+                        && existing.kind != kind
+                    {
+                        return Err(template_err(format!(
+                            "Parameter '{}' declared as {} at byte {} but previously declared as {}",
+                            name,
+                            kind.label(),
+                            start,
+                            existing.kind.label(),
+                        )));
+                    }
+
+                    output.push_str(kind.specifier());
+                    params.push(TemplateParam {
+                        name: name.to_string(),
+                        kind,
+                    });
+
+                    let resume_at = content_start + close + 1;
+                    while chars.peek().is_some_and(|&(idx, _)| idx < resume_at) {
+                        chars.next();
+                    }
+                    continue;
+                }
+                _ => {
+                    output.push('#');
+                    continue;
+                }
             }
-
-            // `#{...}` → named parameter.
-            if i + 1 < bytes.len() && bytes[i + 1] == b'{' {
-                let start = i;
-                let close = format[i + 2..]
-                    .find('}')
-                    .ok_or_else(|| template_err(format!("Unclosed '#{{' at byte {start}")))?;
-                let inner = &format[i + 2..i + 2 + close];
-
-                // Parse "name:K".
-                let colon = inner.find(':').ok_or_else(|| {
-                    template_err(format!(
-                        "Expected '#{{name:K}}' but found '#{{{}}}' at byte {} \
-                         (missing ':' separator)",
-                        inner, start
-                    ))
-                })?;
-                let name = &inner[..colon];
-                let kind_str = &inner[colon + 1..];
-
-                if name.is_empty() {
-                    return Err(template_err(format!(
-                        "Empty parameter name in '#{{{}}}' at byte {}",
-                        inner, start
-                    )));
-                }
-                if kind_str.len() != 1 {
-                    return Err(template_err(format!(
-                        "Expected single kind letter (T/N/S/L) but found '{}' in '#{{{}}}' at byte {}",
-                        kind_str, inner, start
-                    )));
-                }
-
-                let kind = ParamKind::from_char(kind_str.as_bytes()[0]).ok_or_else(|| {
-                    template_err(format!(
-                        "Unknown parameter kind '{}' in '#{{{}}}' at byte {} \
-                         (expected T, N, S, or L)",
-                        kind_str, inner, start
-                    ))
-                })?;
-
-                // Check duplicate names have consistent kinds.
-                if let Some(existing) = params.iter().find(|p: &&TemplateParam| p.name == name)
-                    && existing.kind != kind
-                {
-                    return Err(template_err(format!(
-                        "Parameter '{}' declared as {} at byte {} but previously declared as {}",
-                        name,
-                        kind.label(),
-                        start,
-                        existing.kind.label(),
-                    )));
-                }
-
-                output.push_str(kind.specifier());
-                params.push(TemplateParam {
-                    name: name.to_string(),
-                    kind,
-                });
-
-                i = i + 2 + close + 1; // skip past '}'
-                continue;
-            }
-
-            // Bare `#` followed by anything else → literal.
-            output.push('#');
-            i += 1;
-            continue;
         }
 
-        // Regular character.
-        output.push(bytes[i] as char);
-        i += 1;
+        output.push(ch);
     }
 
     Ok((output, params))
@@ -568,5 +582,74 @@ mod tests {
         let body = CodeBlock::of("println!(\"hi\")", ()).unwrap();
         let block = tmpl.apply().set("body", body).build().unwrap();
         assert!(!block.is_empty());
+    }
+
+    #[test]
+    fn test_preserves_utf8_text_and_param_names() {
+        let tmpl = CodeTemplate::new("// 注释 café #{名称:N}: #{类型:T} = \"π\"").unwrap();
+        assert_eq!(tmpl.positional_format, "// 注释 café %N: %T = \"π\"");
+        let block = tmpl
+            .apply()
+            .set("名称", NameArg("值".into()))
+            .set("类型", TypeName::primitive("string"))
+            .build()
+            .unwrap();
+        let rendered = block
+            .render_standalone(&crate::lang::typescript::TypeScript::new(), 80)
+            .unwrap();
+        assert_eq!(rendered, "// 注释 café 值: string = \"π\"");
+    }
+
+    #[test]
+    fn test_rejects_invalid_and_trailing_percent_specifiers_at_parse_time() {
+        assert!(matches!(
+            CodeTemplate::new("const x = %V"),
+            Err(crate::error::SigilStitchError::Template { message })
+                if message.contains("bare positional specifier '%V'")
+        ));
+        assert!(matches!(
+            CodeTemplate::new("const x = %R"),
+            Err(crate::error::SigilStitchError::Template { message })
+                if message.contains("bare positional specifier '%R'")
+        ));
+        assert!(matches!(
+            CodeTemplate::new("100%"),
+            Err(crate::error::SigilStitchError::TrailingFormatMarker { offset: 3, .. })
+        ));
+        assert!(matches!(
+            CodeTemplate::new("value %X"),
+            Err(crate::error::SigilStitchError::InvalidFormatSpecifier { specifier: 'X', .. })
+        ));
+        assert!(matches!(
+            CodeTemplate::new("value %é"),
+            Err(crate::error::SigilStitchError::InvalidFormatSpecifier {
+                specifier: 'é', ..
+            })
+        ));
+        assert!(matches!(
+            CodeTemplate::new("#{#{b:T}}"),
+            Err(crate::error::SigilStitchError::Template { message })
+                if message.contains("Invalid parameter name")
+        ));
+        assert!(matches!(
+            CodeTemplate::new("#{a#{b:T}}"),
+            Err(crate::error::SigilStitchError::Template { message })
+                if message.contains("Invalid parameter name")
+        ));
+        assert!(matches!(
+            CodeTemplate::new("#{x:}"),
+            Err(crate::error::SigilStitchError::Template { message })
+                if message.contains("Expected single kind letter")
+        ));
+        assert!(matches!(
+            CodeTemplate::new("#{x:TT}"),
+            Err(crate::error::SigilStitchError::Template { message })
+                if message.contains("Expected single kind letter")
+        ));
+        assert!(matches!(
+            CodeTemplate::new("#{x:é}"),
+            Err(crate::error::SigilStitchError::Template { message })
+                if message.contains("Unknown parameter kind 'é'")
+        ));
     }
 }
