@@ -4,6 +4,7 @@
 use proc_macro2::{Spacing, TokenTree};
 
 use super::{
+    recovery::combine,
     spacing::{MacroSpacingPolicy, comprehension_for_start},
     util::is_ident,
 };
@@ -70,8 +71,9 @@ pub(super) fn format_expression(
             if !args.iter().any(|arg| conditional_branches(arg).is_some()) {
                 return None;
             }
-            Some((|| {
+            Some({
                 let mut out = FormattedCode::new();
+                let mut errors = None;
                 for (index, argument) in args.iter().enumerate() {
                     if index != 0 {
                         out.format_mut().push(',');
@@ -79,15 +81,22 @@ pub(super) fn format_expression(
                             out.push_marker(NoArgMarker::SoftBreak);
                         }
                     }
-                    if let Some(branches) = conditional_branches(argument) {
-                        let child = break_before(argument, &branches, &mut format)?;
-                        out.push_layout(child, expr_layout(false));
+                    let result = if let Some(branches) = conditional_branches(argument) {
+                        break_before(argument, &branches, &mut format).map(|child| {
+                            out.push_layout(child, expr_layout(false));
+                        })
                     } else {
-                        out.append(format(argument)?);
+                        format(argument).map(|piece| out.append(piece))
+                    };
+                    if let Err(error) = result {
+                        combine(&mut errors, error);
                     }
                 }
-                Ok(out)
-            })())
+                match errors {
+                    Some(error) => Err(error),
+                    None => Ok(out),
+                }
+            })
         }
         Context::Parenthesized => {
             let breaks =
@@ -103,11 +112,24 @@ pub(super) fn format_expression(
             if breaks.is_empty() {
                 return None;
             }
-            Some((|| {
-                let mut out = break_before(element, &breaks, &mut format)?;
-                out.append(format(&tokens[clause_start..])?);
-                Ok(out)
-            })())
+            Some({
+                let mut errors = None;
+                let mut out = match break_before(element, &breaks, &mut format) {
+                    Ok(out) => out,
+                    Err(error) => {
+                        combine(&mut errors, error);
+                        FormattedCode::new()
+                    }
+                };
+                match format(&tokens[clause_start..]) {
+                    Ok(clauses) => out.append(clauses),
+                    Err(error) => combine(&mut errors, error),
+                }
+                match errors {
+                    Some(error) => Err(error),
+                    None => Ok(out),
+                }
+            })
         }
         Context::Other => None,
     }
@@ -158,21 +180,39 @@ fn format_conditional_statement(
         }
     }
 
-    Some((|| {
-        let mut out = format(&statement[..start])?;
+    Some({
+        let mut errors = None;
+        let mut out = match format(&statement[..start]) {
+            Ok(out) => out,
+            Err(error) => {
+                combine(&mut errors, error);
+                FormattedCode::new()
+            }
+        };
         if start == 0 {
             // Preserve the statement column before a layout whose first token may be `(`.
             out.format_mut().push_str("%[");
         } else {
             out.format_mut().push(' ');
         }
-        append_conditional_operand(&mut out, &statement[start..], breaks.as_deref(), format)?;
+        if let Err(error) =
+            append_conditional_operand(&mut out, &statement[start..], breaks.as_deref(), format)
+        {
+            combine(&mut errors, error);
+        }
         if let Some(cause) = cause {
             out.format_mut().push_str(" from ");
-            append_conditional_operand(&mut out, cause, cause_breaks.as_deref(), format)?;
+            if let Err(error) =
+                append_conditional_operand(&mut out, cause, cause_breaks.as_deref(), format)
+            {
+                combine(&mut errors, error);
+            }
         }
-        Ok(out)
-    })())
+        match errors {
+            Some(error) => Err(error),
+            None => Ok(out),
+        }
+    })
 }
 
 fn append_conditional_operand(
@@ -258,14 +298,24 @@ fn break_before(
     format: &mut impl FnMut(&[TokenTree]) -> syn::Result<FormattedCode>,
 ) -> syn::Result<FormattedCode> {
     let mut out = FormattedCode::new();
+    let mut errors = None;
     let mut start = 0;
     for &end in offsets {
-        out.append(format(&tokens[start..end])?);
+        match format(&tokens[start..end]) {
+            Ok(piece) => out.append(piece),
+            Err(error) => combine(&mut errors, error),
+        }
         out.push_marker(NoArgMarker::SoftBreak);
         start = end;
     }
-    out.append(format(&tokens[start..])?);
-    Ok(out)
+    match format(&tokens[start..]) {
+        Ok(piece) => out.append(piece),
+        Err(error) => combine(&mut errors, error),
+    }
+    match errors {
+        Some(error) => Err(error),
+        None => Ok(out),
+    }
 }
 
 fn expr_layout(continuation_parens: bool) -> LayoutPlan {

@@ -29,7 +29,7 @@ pub(super) enum TokenAnnotation {
     PostfixStar,
     /// `&` used as postfix reference marker (e.g. `auto&`, `int&`) — suppress space before.
     PostfixAmpersand,
-    /// `?` used as postfix type marker (e.g. `Int?`, `String?`) — suppress space before.
+    /// `?` used as postfix nullable type or Rust try marker (e.g. `Int?`, `foo()?`) — suppress space before.
     PostfixQuestion,
     /// `?` used as nullable prefix (e.g. `?User`, `?string`) — suppress space around.
     NullablePrefix,
@@ -328,12 +328,14 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             }
                         }
 
-                        // PostfixStar: `*` span-adjacent to preceding ident (pointer type like `Config*`).
+                        // PostfixStar: `*` span-adjacent to preceding ident or generic close
+                        // (pointer type like `Config*`, `std::vector<int>*`).
                         // Only for languages with postfix pointer syntax (C, C++, C#).
                         if ch == '*'
                             && lang.has_postfix_star()
                             && i > 0
-                            && matches!(&tokens[i - 1], TokenTree::Ident(_))
+                            && (matches!(&tokens[i - 1], TokenTree::Ident(_))
+                                || annotations[i - 1] == TokenAnnotation::GenericClose)
                         {
                             let prev_end = tokens[i - 1].span().end();
                             let star_start = p.span().start();
@@ -381,12 +383,14 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             }
                         }
 
-                        // PostfixAmpersand: `&` span-adjacent to preceding ident/keyword
-                        // (reference type like `auto&`, `int&`). C++ only.
+                        // PostfixAmpersand: `&` span-adjacent to preceding ident/keyword or
+                        // generic close (reference type like `auto&`, `int&`, `std::vector<int>&`).
+                        // C++ only.
                         if ch == '&'
                             && lang.has_postfix_ampersand()
                             && i > 0
-                            && matches!(&tokens[i - 1], TokenTree::Ident(_))
+                            && (matches!(&tokens[i - 1], TokenTree::Ident(_))
+                                || annotations[i - 1] == TokenAnnotation::GenericClose)
                         {
                             let prev_end = tokens[i - 1].span().end();
                             let amp_start = p.span().start();
@@ -397,6 +401,16 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                 i += 1;
                                 continue;
                             }
+                        }
+
+                        // Second `-` of a postfix `--` (e.g. `a-- > 0`, `a-- - 1`):
+                        // keep Normal so space before the following token is preserved.
+                        if ch == '-'
+                            && i > 0
+                            && annotations[i - 1] == TokenAnnotation::PostfixIncDec
+                        {
+                            i += 1;
+                            continue;
                         }
 
                         // Compound-operator second char (&&, **):
@@ -435,7 +449,12 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                     g.delimiter(),
                                     Delimiter::Parenthesis | Delimiter::Bracket
                                 ),
-                                TokenTree::Punct(pp) => !matches!(pp.as_char(), ')' | ']'),
+                                TokenTree::Punct(pp) => {
+                                    let prev_ends_postfix = (i >= 2
+                                        && annotations[i - 2] == TokenAnnotation::PostfixIncDec)
+                                        || annotations[i - 1] == TokenAnnotation::PostfixQuestion;
+                                    !matches!(pp.as_char(), ')' | ']') && !prev_ends_postfix
+                                }
                             }
                         };
                         if is_prefix {
@@ -567,63 +586,44 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         {
                             annotations[i] = TokenAnnotation::SafeCallQ;
                         }
-                        // PostfixQuestion: `?` span-adjacent to preceding ident or group-close
-                        // (e.g. `Int?`, `String?`, `(Int)?`)
-                        // Only for languages with postfix nullable type syntax
-                        // (C#, TS, Swift, Kotlin, Dart).
-                        else if lang.has_postfix_question_type() && i > 0 {
+                        // PostfixQuestion: `?` span-adjacent to preceding ident, group-close,
+                        // or generic close (e.g. `Int?`, `String?`, `(Int)?`, `List<Int>?`,
+                        // or Rust `foo()?`, `self.0?`, `{ expr }?`, `a??`).
+                        // Only for languages with postfix nullable or try `?` syntax
+                        // (C#, TS, Swift, Kotlin, Dart, Rust).
+                        else if lang.has_postfix_question() && i > 0 {
+                            let is_nullish_coalesce = lang != MacroLang::Rust
+                                && p.spacing() == Spacing::Joint
+                                && i + 1 < tokens.len()
+                                && matches!(
+                                    &tokens[i + 1],
+                                    TokenTree::Punct(np) if np.as_char() == '?'
+                                );
                             let prev_end = tokens[i - 1].span().end();
                             let q_start = p.span().start();
                             let is_adjacent =
                                 prev_end.line == q_start.line && prev_end.column == q_start.column;
-                            if is_adjacent {
-                                let is_type_context = match &tokens[i - 1] {
+                            if !is_nullish_coalesce && is_adjacent {
+                                let is_postfix_target = match &tokens[i - 1] {
                                     TokenTree::Ident(_) => true,
-                                    TokenTree::Group(g) => matches!(
-                                        g.delimiter(),
-                                        Delimiter::Parenthesis | Delimiter::Bracket
-                                    ),
-                                    _ => false,
+                                    TokenTree::Literal(_) => lang == MacroLang::Rust,
+                                    TokenTree::Group(g) => {
+                                        matches!(
+                                            g.delimiter(),
+                                            Delimiter::Parenthesis | Delimiter::Bracket
+                                        ) || (lang == MacroLang::Rust
+                                            && g.delimiter() == Delimiter::Brace)
+                                    }
+                                    TokenTree::Punct(_) => {
+                                        annotations[i - 1] == TokenAnnotation::GenericClose
+                                            || (lang == MacroLang::Rust
+                                                && annotations[i - 1]
+                                                    == TokenAnnotation::PostfixQuestion)
+                                    }
                                 };
-                                if is_type_context {
-                                    // If `:` appears after an expression consequent
-                                    // (not immediately), this is a compact ternary
-                                    // (x?y:z, x?1:2, x?(a):b), not a nullable type.
-                                    // `?:` (TS optional property, Kotlin Elvis) is
-                                    // NOT a ternary — `:` immediately follows `?`.
-                                    let is_ternary = i + 1 < tokens.len()
-                                        && !matches!(
-                                            &tokens[i + 1],
-                                            TokenTree::Punct(p2) if p2.as_char() == ':'
-                                        )
-                                        && {
-                                            let mut j = i + 1;
-                                            let mut found = false;
-                                            while j < tokens.len() {
-                                                match &tokens[j] {
-                                                    TokenTree::Punct(p2) if p2.as_char() == ':' => {
-                                                        found = true;
-                                                        break;
-                                                    }
-                                                    TokenTree::Punct(p2) if p2.as_char() == ';' => {
-                                                        break;
-                                                    }
-                                                    TokenTree::Group(_) => {
-                                                        // skip — could be (a) in x?(a):b
-                                                    }
-                                                    _ => {}
-                                                }
-                                                if j > 0 {
-                                                    let prev_end = tokens[j - 1].span().end();
-                                                    let curr_start = tokens[j].span().start();
-                                                    if curr_start.line > prev_end.line {
-                                                        break;
-                                                    }
-                                                }
-                                                j += 1;
-                                            }
-                                            found
-                                        };
+                                if is_postfix_target {
+                                    let is_ternary = lang != MacroLang::Rust
+                                        && has_ternary_colon(tokens, i, !generic_stack.is_empty());
                                     if !is_ternary {
                                         annotations[i] = TokenAnnotation::PostfixQuestion;
                                     }
@@ -695,8 +695,36 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         }
                     }
                     '>' if !generic_stack.is_empty() => {
-                        generic_stack.pop();
-                        annotations[i] = TokenAnnotation::GenericClose;
+                        let is_arrow = i > 0
+                            && matches!(
+                                &tokens[i - 1],
+                                TokenTree::Punct(pp)
+                                    if pp.spacing() == Spacing::Joint
+                                        && matches!(pp.as_char(), '-' | '=' | '|')
+                            );
+                        let prev_adjacent = i > 0 && {
+                            let prev_end = tokens[i - 1].span().end();
+                            let gt_start = p.span().start();
+                            prev_end.line == gt_start.line && prev_end.column == gt_start.column
+                        };
+                        let is_shift_or_ge = (!prev_adjacent
+                            && p.spacing() == Spacing::Joint
+                            && i + 1 < tokens.len()
+                            && matches!(
+                                &tokens[i + 1],
+                                TokenTree::Punct(np) if matches!(np.as_char(), '=' | '>')
+                            ))
+                            || (i > 0
+                                && matches!(
+                                    &tokens[i - 1],
+                                    TokenTree::Punct(pp)
+                                        if pp.as_char() == '>' && pp.spacing() == Spacing::Joint
+                                )
+                                && annotations[i - 1] != TokenAnnotation::GenericClose);
+                        if !is_arrow && !is_shift_or_ge {
+                            generic_stack.pop();
+                            annotations[i] = TokenAnnotation::GenericClose;
+                        }
                     }
                     ';' => {
                         // Reset generic stack at statement boundaries
@@ -763,6 +791,192 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
     }
 
     annotations
+}
+
+/// Look ahead from a `?` at `question_pos` to distinguish a compact ternary
+/// (`x?y:z`, `x?1:2`, `x?(a):b`) from a postfix nullable type (`Int?`, `x: Int?, y: String`).
+///
+/// `?:` (TS optional property, Kotlin Elvis) is not a ternary because `:` immediately
+/// follows `?`. Scanning stops at line breaks, `;`, `,`, `where`, enclosing generic `>`,
+/// and declaration initializers (`=` outside a compact `?`-adjacent expression).
+fn has_ternary_colon(tokens: &[TokenTree], question_pos: usize, in_generic: bool) -> bool {
+    if question_pos + 1 >= tokens.len()
+        || matches!(&tokens[question_pos + 1], TokenTree::Punct(p2) if p2.as_char() == ':')
+    {
+        return false;
+    }
+
+    let q_end = tokens[question_pos].span().end();
+    let next_start = tokens[question_pos + 1].span().start();
+    let question_adjacent_to_next =
+        q_end.line == next_start.line && q_end.column == next_start.column;
+
+    // A `case` label on the same line (e.g. C# `case int? x:`, Swift `case let x as? Int:`)
+    // ends with a case `:`, not a ternary `:`, unless `?` is compactly glued to its consequent.
+    if !question_adjacent_to_next && statement_starts_with_case(tokens, question_pos) {
+        return false;
+    }
+
+    let mut j = question_pos + 1;
+    let mut depth = 0usize;
+    let mut angle_depth = 0usize;
+    let mut prev_gt_was_shift = false;
+    while j < tokens.len() {
+        let prev_end = tokens[j - 1].span().end();
+        let curr_start = tokens[j].span().start();
+        if curr_start.line > prev_end.line {
+            return false;
+        }
+        let mut current_gt_is_shift = false;
+        match &tokens[j] {
+            TokenTree::Ident(id) if id == "where" => return false,
+            TokenTree::Punct(p2) if p2.as_char() == '<' => {
+                let is_shift_or_le = p2.spacing() == Spacing::Joint
+                    && j + 1 < tokens.len()
+                    && matches!(
+                        &tokens[j + 1],
+                        TokenTree::Punct(p3) if matches!(p3.as_char(), '<' | '=')
+                    );
+                if !is_shift_or_le {
+                    angle_depth += 1;
+                }
+            }
+            TokenTree::Punct(p2) if p2.as_char() == '>' => {
+                let is_arrow = matches!(
+                    &tokens[j - 1],
+                    TokenTree::Punct(prev_p)
+                        if prev_p.spacing() == Spacing::Joint
+                            && matches!(prev_p.as_char(), '-' | '=' | '|')
+                );
+                let prev_adj = {
+                    let gt_start = p2.span().start();
+                    prev_end.line == gt_start.line && prev_end.column == gt_start.column
+                };
+                let is_shift_or_ge = (!prev_adj
+                    && p2.spacing() == Spacing::Joint
+                    && j + 1 < tokens.len()
+                    && matches!(
+                        &tokens[j + 1],
+                        TokenTree::Punct(p3) if matches!(p3.as_char(), '=' | '>')
+                    ))
+                    || (prev_gt_was_shift
+                        && matches!(
+                            &tokens[j - 1],
+                            TokenTree::Punct(prev_p)
+                                if prev_p.as_char() == '>' && prev_p.spacing() == Spacing::Joint
+                        ));
+                current_gt_is_shift = is_shift_or_ge;
+                if !is_arrow && !is_shift_or_ge {
+                    if angle_depth > 0 {
+                        angle_depth -= 1;
+                    } else if in_generic {
+                        return false;
+                    }
+                }
+            }
+            TokenTree::Punct(p2) if p2.as_char() == '?' => {
+                let is_non_ternary_q = (p2.spacing() == Spacing::Joint
+                    && j + 1 < tokens.len()
+                    && matches!(
+                        &tokens[j + 1],
+                        TokenTree::Punct(p3) if matches!(p3.as_char(), '.' | '?' | ':')
+                    ))
+                    || matches!(
+                        &tokens[j - 1],
+                        TokenTree::Punct(prev_p)
+                            if prev_p.as_char() == '?' && prev_p.spacing() == Spacing::Joint
+                    );
+                if !is_non_ternary_q {
+                    depth += 1;
+                }
+            }
+            TokenTree::Punct(p2) if p2.as_char() == ':' => {
+                let is_non_ternary_colon = (p2.spacing() == Spacing::Joint
+                    && j + 1 < tokens.len()
+                    && matches!(
+                        &tokens[j + 1],
+                        TokenTree::Punct(p3) if p3.as_char() == ':'
+                    ))
+                    || matches!(
+                        &tokens[j - 1],
+                        TokenTree::Punct(prev_p)
+                            if prev_p.spacing() == Spacing::Joint
+                                && matches!(prev_p.as_char(), ':' | '?')
+                    );
+                if !is_non_ternary_colon {
+                    if depth == 0 {
+                        return true;
+                    }
+                    depth -= 1;
+                }
+            }
+            TokenTree::Punct(p2) if matches!(p2.as_char(), ';' | ',') => return false,
+            TokenTree::Punct(p2) if p2.as_char() == '=' => {
+                let is_nullish_assign = j >= 2
+                    && matches!(
+                        &tokens[j - 1],
+                        TokenTree::Punct(prev_p)
+                            if prev_p.as_char() == '?' && prev_p.spacing() == Spacing::Joint
+                    )
+                    && matches!(
+                        &tokens[j - 2],
+                        TokenTree::Punct(prev2)
+                            if prev2.as_char() == '?' && prev2.spacing() == Spacing::Joint
+                    );
+                let is_compound = is_nullish_assign
+                    || (p2.spacing() == Spacing::Joint
+                        && j + 1 < tokens.len()
+                        && matches!(
+                            &tokens[j + 1],
+                            TokenTree::Punct(p3) if matches!(p3.as_char(), '=' | '>')
+                        ))
+                    || matches!(
+                        &tokens[j - 1],
+                        TokenTree::Punct(prev_p)
+                            if prev_p.spacing() == Spacing::Joint
+                                && matches!(
+                                    prev_p.as_char(),
+                                    '!' | '='
+                                        | '<'
+                                        | '>'
+                                        | '+'
+                                        | '-'
+                                        | '*'
+                                        | '/'
+                                        | '%'
+                                        | '&'
+                                        | '|'
+                                        | '^'
+                                )
+                    );
+                if !is_compound && (j == question_pos + 1 || !question_adjacent_to_next) {
+                    return false;
+                }
+            }
+            TokenTree::Group(_) => {
+                // skip — could be (a) in x?(a):b
+            }
+            _ => {}
+        }
+        prev_gt_was_shift = current_gt_is_shift;
+        j += 1;
+    }
+    false
+}
+
+fn statement_starts_with_case(tokens: &[TokenTree], question_pos: usize) -> bool {
+    let q_line = tokens[question_pos].span().start().line;
+    let mut k = question_pos;
+    while k > 0 {
+        let prev = &tokens[k - 1];
+        if prev.span().end().line < q_line
+            || matches!(prev, TokenTree::Punct(p) if p.as_char() == ';')
+        {
+            break;
+        }
+        k -= 1;
+    }
+    is_ident(&tokens[k], "case")
 }
 
 #[cfg(test)]

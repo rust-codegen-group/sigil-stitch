@@ -115,7 +115,10 @@ fn tokens_to_format_inner(
 
             pos += 1;
             if pos >= tokens.len() {
-                return Err(syn::Error::new(p.span(), "unexpected `$` at end of input"));
+                return Err(fail_with(
+                    &mut errors,
+                    syn::Error::new(p.span(), "unexpected `$` at end of input"),
+                ));
             }
 
             let next = &tokens[pos];
@@ -141,6 +144,7 @@ fn tokens_to_format_inner(
                     PrevTokenKind::DollarLiteral
                 };
                 state.prev_specifier_end = None;
+                prev_end_line = Some(next.span().end().line);
                 pos += 1;
                 continue;
             }
@@ -152,6 +156,7 @@ fn tokens_to_format_inner(
                 formatted.push_marker(NoArgMarker::Indent);
                 state.prev = PrevTokenKind::Specifier;
                 state.prev_specifier_end = None;
+                prev_end_line = Some(next.span().end().line);
                 pos += 1;
                 continue;
             }
@@ -163,6 +168,7 @@ fn tokens_to_format_inner(
                 formatted.push_marker(NoArgMarker::Dedent);
                 state.prev = PrevTokenKind::Specifier;
                 state.prev_specifier_end = None;
+                prev_end_line = Some(next.span().end().line);
                 pos += 1;
                 continue;
             }
@@ -172,6 +178,7 @@ fn tokens_to_format_inner(
                 && p2.as_char() == '+'
             {
                 state.prev_specifier_end = None;
+                prev_end_line = Some(next.span().end().line);
                 pos += 1;
                 continue;
             }
@@ -181,6 +188,7 @@ fn tokens_to_format_inner(
                 formatted.push_marker(NoArgMarker::SoftBreak);
                 state.prev = PrevTokenKind::SoftBreak;
                 state.prev_specifier_end = None;
+                prev_end_line = Some(next.span().end().line);
                 pos += 1;
                 continue;
             }
@@ -190,9 +198,9 @@ fn tokens_to_format_inner(
 
             // `$C_each(...)` should have been caught earlier (statement-level).
             if is_ident(next, "C_each") {
-                return Err(syn::Error::new(
-                    next.span(),
-                    "$C_each() must appear at the start of a line",
+                return Err(fail_with(
+                    &mut errors,
+                    syn::Error::new(next.span(), "$C_each() must appear at the start of a line"),
                 ));
             }
 
@@ -200,13 +208,21 @@ fn tokens_to_format_inner(
             if is_ident(next, "for") {
                 pos += 1;
                 if pos >= tokens.len() {
-                    return Err(syn::Error::new(
-                        next.span(),
-                        "$for requires a parenthesized pattern: $for(pat in expr) { ... }",
+                    return Err(fail_with(
+                        &mut errors,
+                        syn::Error::new(
+                            next.span(),
+                            "$for requires a parenthesized pattern: $for(pat in expr) { ... }",
+                        ),
                     ));
                 }
-                let parts = parse_for_raw_components(tokens, pos)?;
+                let parts = match parse_for_raw_components(tokens, pos) {
+                    Ok(parts) => parts,
+                    Err(error) => return Err(fail_with(&mut errors, error)),
+                };
                 let after_for = parts.next_pos;
+                let end = tokens[after_for - 1].span().end();
+                prev_end_line = Some(end.line);
                 let body = tokens_to_format_with_policy(&parts.body_tokens, lang, policy);
                 let (pat, iter_expr, separator, body) = match (parts.header, body) {
                     (Ok((pat, iter_expr, separator)), Ok(body)) => (
@@ -236,7 +252,6 @@ fn tokens_to_format_inner(
                     );
                 }
                 state.prev = PrevTokenKind::ParsedSplice;
-                let end = tokens[after_for - 1].span().end();
                 state.prev_specifier_end = Some((end.line, end.column));
 
                 formatted.push_argument(QuoteArg::ParsedSplice(vec![Statement::InlineFor {
@@ -254,13 +269,21 @@ fn tokens_to_format_inner(
             if is_ident(next, "if") {
                 pos += 1;
                 if pos >= tokens.len() {
-                    return Err(syn::Error::new(
-                        next.span(),
-                        "$if requires a parenthesized condition: $if(condition) { ... }",
+                    return Err(fail_with(
+                        &mut errors,
+                        syn::Error::new(
+                            next.span(),
+                            "$if requires a parenthesized condition: $if(condition) { ... }",
+                        ),
                     ));
                 }
-                let parts = parse_if_components(tokens, pos, lang, policy)?;
+                let parts = match parse_if_components(tokens, pos, lang, policy) {
+                    Ok(parts) => parts,
+                    Err(error) => return Err(fail_with(&mut errors, error)),
+                };
                 let after_if = parts.next_pos;
+                let end = tokens[after_if - 1].span().end();
+                prev_end_line = Some(end.line);
                 let meta_if = match parts.value {
                     Ok(meta_if) => meta_if,
                     Err(error) => {
@@ -279,7 +302,6 @@ fn tokens_to_format_inner(
                     );
                 }
                 state.prev = PrevTokenKind::ParsedSplice;
-                let end = tokens[after_if - 1].span().end();
                 state.prev_specifier_end = Some((end.line, end.column));
 
                 formatted.push_argument(QuoteArg::ParsedSplice(vec![Statement::MetaIf(meta_if)]));
@@ -289,17 +311,20 @@ fn tokens_to_format_inner(
 
             // `$else_if` / `$else` only valid as continuation of `$if`.
             if is_ident(next, "else_if") || is_ident(next, "else") {
-                return Err(syn::Error::new(
-                    next.span(),
-                    "$else_if/$else must immediately follow a $if(condition) { ... } branch",
+                return Err(fail_with(
+                    &mut errors,
+                    syn::Error::new(
+                        next.span(),
+                        "$else_if/$else must immediately follow a $if(condition) { ... } branch",
+                    ),
                 ));
             }
 
             // `$let` is a Rust-level binding, only meaningful at statement level.
             if is_ident(next, "let") {
-                return Err(syn::Error::new(
-                    next.span(),
-                    "$let must appear at the start of a line",
+                return Err(fail_with(
+                    &mut errors,
+                    syn::Error::new(next.span(), "$let must appear at the start of a line"),
                 ));
             }
 
@@ -307,20 +332,28 @@ fn tokens_to_format_inner(
             if is_ident(next, "T_join") {
                 pos += 1;
                 if pos >= tokens.len() {
-                    return Err(syn::Error::new(
-                        next.span(),
-                        "$T_join requires parenthesized arguments: $T_join(sep, iter)",
+                    return Err(fail_with(
+                        &mut errors,
+                        syn::Error::new(
+                            next.span(),
+                            "$T_join requires parenthesized arguments: $T_join(sep, iter)",
+                        ),
                     ));
                 }
                 let group = match &tokens[pos] {
                     TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis => g,
                     _ => {
-                        return Err(syn::Error::new(
-                            tokens[pos].span(),
-                            "$T_join requires parenthesized arguments: $T_join(sep, iter)",
+                        return Err(fail_with(
+                            &mut errors,
+                            syn::Error::new(
+                                tokens[pos].span(),
+                                "$T_join requires parenthesized arguments: $T_join(sep, iter)",
+                            ),
                         ));
                     }
                 };
+                let group_end = group.span().end();
+                prev_end_line = Some(group_end.line);
                 let (sep_expr, iter_expr) = match split_join_args(group) {
                     Ok(args) => args,
                     Err(error) => {
@@ -339,7 +372,6 @@ fn tokens_to_format_inner(
                     );
                 }
                 state.prev = PrevTokenKind::Specifier;
-                let group_end = group.span().end();
                 state.prev_specifier_end = Some((group_end.line, group_end.column));
 
                 formatted.push_argument(QuoteArg::TypeJoin {
@@ -355,20 +387,28 @@ fn tokens_to_format_inner(
             if is_ident(next, "join") {
                 pos += 1;
                 if pos >= tokens.len() {
-                    return Err(syn::Error::new(
-                        next.span(),
-                        "$join requires parenthesized arguments: $join(sep, iter)",
+                    return Err(fail_with(
+                        &mut errors,
+                        syn::Error::new(
+                            next.span(),
+                            "$join requires parenthesized arguments: $join(sep, iter)",
+                        ),
                     ));
                 }
                 let group = match &tokens[pos] {
                     TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis => g,
                     _ => {
-                        return Err(syn::Error::new(
-                            tokens[pos].span(),
-                            "$join requires parenthesized arguments: $join(sep, iter)",
+                        return Err(fail_with(
+                            &mut errors,
+                            syn::Error::new(
+                                tokens[pos].span(),
+                                "$join requires parenthesized arguments: $join(sep, iter)",
+                            ),
                         ));
                     }
                 };
+                let group_end = group.span().end();
+                prev_end_line = Some(group_end.line);
 
                 let (sep_expr, iter_expr) = match split_join_args(group) {
                     Ok(args) => args,
@@ -388,7 +428,6 @@ fn tokens_to_format_inner(
                     );
                 }
                 state.prev = PrevTokenKind::Specifier;
-                let group_end = group.span().end();
                 state.prev_specifier_end = Some((group_end.line, group_end.column));
 
                 formatted.push_argument(QuoteArg::Join {
@@ -426,16 +465,18 @@ fn tokens_to_format_inner(
                         continue;
                     }
 
-                    combine(&mut errors, error);
-                    return Err(errors.expect("the unknown marker error was just recorded"));
+                    return Err(fail_with(&mut errors, error));
                 }
 
                 pos += 1;
                 if pos >= tokens.len() {
-                    return Err(syn::Error::new(
-                        id.span(),
-                        format!(
-                            "${kind_str} requires a parenthesized expression: ${kind_str}(expr)"
+                    return Err(fail_with(
+                        &mut errors,
+                        syn::Error::new(
+                            id.span(),
+                            format!(
+                                "${kind_str} requires a parenthesized expression: ${kind_str}(expr)"
+                            ),
                         ),
                     ));
                 }
@@ -443,14 +484,19 @@ fn tokens_to_format_inner(
                 let group = match &tokens[pos] {
                     TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis => g,
                     _ => {
-                        return Err(syn::Error::new(
-                            tokens[pos].span(),
-                            format!(
-                                "${kind_str} requires a parenthesized expression: ${kind_str}(expr)"
+                        return Err(fail_with(
+                            &mut errors,
+                            syn::Error::new(
+                                tokens[pos].span(),
+                                format!(
+                                    "${kind_str} requires a parenthesized expression: ${kind_str}(expr)"
+                                ),
                             ),
                         ));
                     }
                 };
+                let group_end = group.span().end();
+                prev_end_line = Some(group_end.line);
 
                 let expr_tokens = group.stream();
                 let expr_span = group.span();
@@ -491,7 +537,6 @@ fn tokens_to_format_inner(
                     );
                 }
                 state.prev = PrevTokenKind::Specifier;
-                let group_end = group.span().end();
                 state.prev_specifier_end = Some((group_end.line, group_end.column));
 
                 formatted.push_argument(arg);
@@ -500,9 +545,12 @@ fn tokens_to_format_inner(
                 continue;
             }
 
-            return Err(syn::Error::new(
-                next.span(),
-                "expected interpolation kind after `$`: $T, $N, $S, $V, $L, $C, $W, $T_join, $join, $for, $if, or $$",
+            return Err(fail_with(
+                &mut errors,
+                syn::Error::new(
+                    next.span(),
+                    "expected interpolation kind after `$`: $T, $N, $S, $V, $L, $C, $W, $T_join, $join, $for, $if, or $$",
+                ),
             ));
         }
 
@@ -563,9 +611,21 @@ fn tokens_to_format_inner(
                 if ch == ',' && policy.break_after_comma() && pos + 1 < tokens.len() {
                     formatted.push_marker(NoArgMarker::SoftBreak);
                 }
+                let is_ternary_q = ch == '?'
+                    && annotation == TokenAnnotation::Normal
+                    && lang != MacroLang::Rust
+                    && !matches!(state.prev, PrevTokenKind::Punct('?', Spacing::Joint))
+                    && !(p.spacing() == Spacing::Joint
+                        && pos + 1 < tokens.len()
+                        && matches!(
+                            &tokens[pos + 1],
+                            TokenTree::Punct(next_p) if matches!(next_p.as_char(), '.' | '?' | ':')
+                        ));
                 // Context transitions after emitting the token.
                 match (ch, p.spacing()) {
-                    ('?', Spacing::Alone) => state.colon_ctx = ColonContext::Ternary,
+                    ('?', _) if is_ternary_q => {
+                        state.colon_ctx = ColonContext::Ternary;
+                    }
                     (':', _)
                         if !matches!(
                             state.colon_ctx,
@@ -593,10 +653,16 @@ fn tokens_to_format_inner(
                 // Set prev based on annotation.
                 state.prev = if ch == ',' && policy.break_after_comma() {
                     PrevTokenKind::SoftBreak
+                } else if is_ternary_q {
+                    PrevTokenKind::Punct('?', Spacing::Alone)
                 } else {
                     match annotation {
                         TokenAnnotation::PathSepComplete => PrevTokenKind::PathSep,
                         TokenAnnotation::GenericOpen => PrevTokenKind::GenericOpen,
+                        TokenAnnotation::GenericClose => PrevTokenKind::Punct('>', Spacing::Alone),
+                        TokenAnnotation::PostfixQuestion => {
+                            PrevTokenKind::Punct('?', Spacing::Alone)
+                        }
                         TokenAnnotation::PrefixOp
                         | TokenAnnotation::SymbolColon
                         | TokenAnnotation::SliceColon => PrevTokenKind::PrefixOp(ch),
@@ -671,11 +737,11 @@ fn tokens_to_format_inner(
                     state.prev = PrevTokenKind::GroupOpen;
                 }
 
-                let inner: Vec<TokenTree> = g.stream().into_iter().collect();
                 if let Some(layout_spec) = group_policy.layout_spec(g, &inner, close) {
-                    let inner_formatted =
-                        tokens_to_format_with_policy_and_layout(&inner, lang, group_policy)?;
-                    formatted.push_layout(inner_formatted, layout_spec);
+                    match tokens_to_format_with_policy_and_layout(&inner, lang, group_policy) {
+                        Ok(inner_formatted) => formatted.push_layout(inner_formatted, layout_spec),
+                        Err(error) => combine(&mut errors, error),
+                    }
                     state.colon_ctx = saved_ctx;
                     let group_end = g.span().end();
                     let next_adjacent = if pos + 1 < tokens.len() {
@@ -763,6 +829,16 @@ fn tokens_to_format_inner(
     match errors {
         Some(error) => Err(error),
         None => Ok(()),
+    }
+}
+
+fn fail_with(errors: &mut Option<syn::Error>, error: syn::Error) -> syn::Error {
+    match errors.take() {
+        Some(mut existing) => {
+            existing.combine(error);
+            existing
+        }
+        None => error,
     }
 }
 

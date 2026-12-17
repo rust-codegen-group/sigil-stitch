@@ -105,3 +105,22 @@ fn test_class_inheritance() {
     .unwrap();
     golden::assert_golden("ruby/quote_inheritance.rb", &render(&block));
 }
+
+#[test]
+fn test_if_elsif_else_chain() {
+    let block = sigil_quote!(Ruby {
+        if x > 0 {
+            return 1
+        } elsif x < 0 {
+            return -1
+        } else {
+            return 0
+        }
+    })
+    .unwrap();
+
+    assert_eq!(
+        render(&block),
+        "if x > 0\n  return 1\nelsif x < 0\n  return -1\nelse\n  return 0\nend\n"
+    );
+}

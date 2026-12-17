@@ -466,3 +466,236 @@ fn no_blank_line_for_same_line() {
     let (format, _) = fmt_with_args("(hello world)");
     assert!(!format.contains('\n'), "no newline expected: {format:?}");
 }
+
+#[test]
+fn postfix_question_does_not_switch_following_colon_to_ternary() {
+    assert_eq!(
+        fmt_lang("fun foo(x: Int?, y: String)", MacroLang::Kotlin),
+        "fun foo(x: Int?, y: String)"
+    );
+    assert_eq!(
+        fmt_lang("function foo(?User $$a): string", MacroLang::Php),
+        "function foo(?User $a): string"
+    );
+    assert_eq!(
+        fmt_lang("function f(x = a ?? b, y: string)", MacroLang::TypeScript),
+        "function f(x = a ?? b, y: string)"
+    );
+    assert_eq!(
+        fmt_lang("fn foo<T: ?Sized, U: Clone>()", MacroLang::Rust),
+        "fn foo<T: ? Sized, U: Clone>()"
+    );
+}
+
+#[test]
+fn postfix_decrement_and_generic_arrows_format_cleanly() {
+    assert_eq!(fmt_lang("a-- > 0", MacroLang::JavaScript), "a-- > 0");
+    assert_eq!(fmt_lang("a-- - 1", MacroLang::JavaScript), "a-- - 1");
+    assert_eq!(fmt_lang("self.0? - 1", MacroLang::Rust), "self.0? - 1");
+    assert_eq!(
+        fmt_lang("Box<fn() -> T>", MacroLang::Rust),
+        "Box<fn() -> T>"
+    );
+    assert_eq!(
+        fmt_lang("Record<string, () => boolean>", MacroLang::TypeScript),
+        "Record<string, () => boolean>"
+    );
+    assert_eq!(
+        fmt_lang("EnableIf<N >= 0, int>", MacroLang::Cpp),
+        "EnableIf<N >= 0, int>"
+    );
+    assert_eq!(
+        fmt_lang("type Foo<T>=Bar<T>", MacroLang::TypeScript),
+        "type Foo<T> = Bar<T>"
+    );
+    assert_eq!(
+        fmt_lang("let x: Map<K, Vec<V>>=m", MacroLang::Rust),
+        "let x: Map<K, Vec<V>> = m"
+    );
+    assert_eq!(
+        fmt_lang("std::vector<int>* p", MacroLang::Cpp),
+        "std::vector<int>* p"
+    );
+    assert_eq!(
+        fmt_lang("std::vector<int>& r", MacroLang::Cpp),
+        "std::vector<int>& r"
+    );
+    assert_eq!(fmt_lang("Foo<A >> 1>", MacroLang::Cpp), "Foo<A >> 1>");
+    assert_eq!(fmt_lang("Foo<A >>= 1>", MacroLang::Cpp), "Foo<A >>= 1>");
+    assert_eq!(fmt_lang("a?? - 1", MacroLang::Rust), "a?? - 1");
+    assert_eq!(fmt_lang("x??y", MacroLang::TypeScript), "x ?? y");
+    assert_eq!(fmt_lang("x??=1", MacroLang::TypeScript), "x ??= 1");
+    assert_eq!(fmt_lang("x?-1 : 2", MacroLang::TypeScript), "x ? -1 : 2");
+    assert_eq!(fmt_lang("x?!a : b", MacroLang::TypeScript), "x ? !a : b");
+    assert_eq!(fmt_lang("x ?-1 : 2", MacroLang::TypeScript), "x ? -1 : 2");
+    assert_eq!(
+        fmt_lang("case int? x: break;", MacroLang::CSharp),
+        "case int? x: break;"
+    );
+    assert_eq!(
+        fmt_lang("val x: Int?=a ? b : c", MacroLang::Kotlin),
+        "val x: Int? = a ? b : c"
+    );
+    assert_eq!(
+        fmt_lang("x?a+=1 : b", MacroLang::TypeScript),
+        "x ? a += 1 : b"
+    );
+    assert_eq!(
+        fmt_lang("x?a=1 : b", MacroLang::TypeScript),
+        "x ? a = 1 : b"
+    );
+    assert_eq!(
+        fmt_lang("x?a??=1 : b", MacroLang::TypeScript),
+        "x ? a ??= 1 : b"
+    );
+    assert_eq!(
+        fmt_lang(
+            "type X = Box<T extends Foo?Bar<T> : Baz>",
+            MacroLang::TypeScript
+        ),
+        "type X = Box<T extends Foo ? Bar<T> : Baz>"
+    );
+}
+
+#[test]
+fn python_comprehension_ternary_emits_single_soft_breaks() {
+    let ts: TokenStream = "[a if cond else b for x in xs]".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let formatted = tokens_to_format(&tokens, MacroLang::Python).unwrap();
+    let [QuoteArg::Layout { code, .. }] = formatted.args() else {
+        panic!("expected single layout argument");
+    };
+    assert_eq!(code.format(), "a%Wif cond%Welse b%Wfor x in xs");
+}
+
+#[test]
+fn python_decorator_keyword_args_have_no_spaces_around_equals() {
+    let ts: TokenStream = "@dataclass(frozen=True, slots=True)".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let formatted = tokens_to_format(&tokens, MacroLang::Python).unwrap();
+    let [QuoteArg::Layout { code, .. }] = formatted.args() else {
+        panic!("expected single layout argument");
+    };
+    assert_eq!(code.format(), "frozen=True,%Wslots=True");
+}
+
+#[test]
+fn multiline_interpolations_do_not_insert_spurious_blank_lines() {
+    for src in [
+        "[\n$T(\n    ty\n),\nnext\n]",
+        "[\n$join(\n    \", \",\n    items\n),\nnext\n]",
+        "[\n$T_join(\n    \" | \",\n    types\n),\nnext\n]",
+        "[\n$for(x in items) {\n    $N(x),\n}\nnext\n]",
+        "[\n$if(flag) {\n    a,\n}\nnext\n]",
+    ] {
+        let (format, _) = fmt_with_args(src);
+        assert!(
+            !format.contains('\n'),
+            "unexpected spurious newline in {format:?} for {src:?}"
+        );
+    }
+
+    let (with_blank, _) = fmt_with_args("[\n$T(\n    ty\n),\n\nnext\n]");
+    assert_eq!(
+        with_blank.matches('\n').count(),
+        1,
+        "expected genuine blank line to be preserved: {with_blank:?}"
+    );
+
+    assert_eq!(fmt("a $> b $<"), "a%> b%<");
+    assert_eq!(fmt("[\na $>\nb $<\n]"), "[a%> b%<]");
+}
+
+#[test]
+fn early_return_format_errors_preserve_prior_accumulated_errors() {
+    let cases = [
+        ("$L(let) $", "unexpected `$` at end of input"),
+        (
+            "$L(let) $C_each(xs)",
+            "$C_each() must appear at the start of a line",
+        ),
+        ("$L(let) $for", "$for requires a parenthesized pattern"),
+        ("$L(let) $for(x in xs)", "$for requires a brace body"),
+        ("$L(let) $if", "$if requires a parenthesized condition"),
+        ("$L(let) $if(cond)", "$if requires a brace body"),
+        (
+            "$L(let) $else { a }",
+            "$else_if/$else must immediately follow",
+        ),
+        (
+            "$L(let) $let(x = 1);",
+            "$let must appear at the start of a line",
+        ),
+        (
+            "$L(let) $T_join",
+            "$T_join requires parenthesized arguments",
+        ),
+        (
+            "$L(let) $T_join x",
+            "$T_join requires parenthesized arguments",
+        ),
+        ("$L(let) $join", "$join requires parenthesized arguments"),
+        ("$L(let) $join x", "$join requires parenthesized arguments"),
+        ("$L(let) $N", "$N requires a parenthesized expression"),
+        ("$L(let) $N x", "$N requires a parenthesized expression"),
+        ("$L(let) $Bogus", "unknown interpolation kind"),
+        ("$L(let) $!", "expected interpolation kind after `$`"),
+    ];
+    for (src, second_expected) in cases {
+        let errors = fmt_errors(src);
+        assert_eq!(errors.len(), 2, "for {src:?}, got {errors:?}");
+        assert!(
+            errors[0].contains("invalid $L expression"),
+            "missing prior error for {src:?}: {errors:?}"
+        );
+        assert!(
+            errors[1].contains(second_expected),
+            "missing fatal error {second_expected:?} for {src:?}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn python_layout_group_errors_combine_with_surrounding_errors() {
+    let ts: TokenStream = "$T(let) + call($L(match)) + $N(struct)".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let err = match tokens_to_format(&tokens, MacroLang::Python) {
+        Ok(_) => panic!("expected combined errors"),
+        Err(err) => err,
+    };
+    let errors: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(errors.len(), 3, "{errors:?}");
+    assert!(errors[0].contains("invalid $T expression"), "{errors:?}");
+    assert!(errors[1].contains("invalid $L expression"), "{errors:?}");
+    assert!(errors[2].contains("invalid $N expression"), "{errors:?}");
+}
+
+#[test]
+fn python_expression_branches_combine_multiple_interpolation_errors() {
+    for src in [
+        "x = $L(let) if cond else $N(struct)",
+        "$N(let) = a if cond else $L(struct)",
+        "raise $L(let) if cond else err from $N(struct)",
+        "call($L(let) if cond else a, $N(struct))",
+        "[$L(let) if cond else a for x in $N(struct)]",
+    ] {
+        let ts: TokenStream = src.parse().unwrap();
+        let tokens: Vec<TokenTree> = ts.into_iter().collect();
+        let err = match tokens_to_format(&tokens, MacroLang::Python) {
+            Ok(_) => panic!("expected combined errors for {src}"),
+            Err(err) => err,
+        };
+        let errors: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+        assert_eq!(errors.len(), 2, "for {src:?}, got {errors:?}");
+        assert!(
+            errors[0].contains("invalid $L expression")
+                || errors[0].contains("invalid $N expression"),
+            "for {src:?}, got {errors:?}"
+        );
+        assert!(
+            errors[1].contains("invalid $L expression")
+                || errors[1].contains("invalid $N expression"),
+            "for {src:?}, got {errors:?}"
+        );
+    }
+}

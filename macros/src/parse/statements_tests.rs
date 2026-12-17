@@ -265,6 +265,51 @@ fn control_flow_branches_carry_block_intent() {
 }
 
 #[test]
+fn ruby_elsif_chain_parses_as_single_control_flow() {
+    use crate::ir::BranchIntent;
+
+    let stmt = parse_stmt_lang(
+        "if x > 0 { a } elsif x < 0 { b } else { c }",
+        MacroLang::Ruby,
+    );
+    let Statement::ControlFlow { branches, .. } = stmt else {
+        panic!("expected ControlFlow");
+    };
+    assert_eq!(branches.len(), 3);
+    assert_eq!(branches[0].condition.format(), "if x > 0");
+    assert_eq!(branches[0].intent, BranchIntent::If);
+    assert_eq!(branches[1].condition.format(), "elsif x < 0");
+    assert_eq!(branches[1].intent, BranchIntent::ElseIf);
+    assert_eq!(branches[2].condition.format(), "else");
+    assert_eq!(branches[2].intent, BranchIntent::Else);
+
+    let standalone_elsif = parse_stmt_lang("elsif x < 0 { b }", MacroLang::Ruby);
+    let Statement::ControlFlow { branches, .. } = standalone_elsif else {
+        panic!("expected ControlFlow");
+    };
+    assert_eq!(branches[0].intent, BranchIntent::ElseIf);
+}
+
+#[test]
+fn ruby_elsif_without_brace_reports_error() {
+    let ts: TokenStream = "if x > 0 { a } elsif x < 0".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let Err(err) = parse_one_statement(
+        &tokens,
+        0,
+        MacroLang::Ruby,
+        MacroSpacingPolicy::for_language(MacroLang::Ruby),
+    ) else {
+        panic!("expected error for missing brace after elsif");
+    };
+    assert!(
+        err.error.to_string().contains("elsif"),
+        "got: {}",
+        err.error
+    );
+}
+
+#[test]
 fn go_func_and_cpp_lambda_carry_function_intents() {
     use crate::ir::BranchIntent;
 

@@ -721,3 +721,47 @@ fn python_explicit_trailing_comma_forces_tuple_item_breaks() {
         "value = (\n    first_argument,\n    second_argument,\n)\n"
     );
 }
+
+#[test]
+fn python_comprehension_with_ternary_avoids_double_spaces_and_blank_lines() {
+    let block = sigil_quote!(Python {
+        values = [a if cond else b for x in xs if pred]
+        async_values = [a if cond else b async for x in xs if pred]
+    })
+    .unwrap();
+    assert_eq!(
+        render_width(&block, 88),
+        "values = [a if cond else b for x in xs if pred]\nasync_values = [a if cond else b async for x in xs if pred]\n"
+    );
+    assert_eq!(
+        render_width(&block, 30),
+        "values = [\n    a\n    if cond\n    else b\n    for x in xs\n    if pred\n]\nasync_values = [\n    a\n    if cond\n    else b\n    async for x in xs\n    if pred\n]\n"
+    );
+}
+
+#[test]
+fn python_decorator_keyword_arguments_omit_spaces_around_equals() {
+    let block = sigil_quote!(Python {
+        @dataclass(frozen=True, slots=True)
+        class Item {
+            pass
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        render_width(&block, 88),
+        "@dataclass(frozen=True, slots=True)\nclass Item:\n    pass\n"
+    );
+
+    let conditional = sigil_quote!(Python {
+        @decorator(first_option if should_use_first else second_option, frozen=True)
+        class Item {
+            pass
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        render_width(&conditional, 40),
+        "@decorator(\n    first_option\n    if should_use_first\n    else second_option,\n    frozen=True,\n)\nclass Item:\n    pass\n"
+    );
+}

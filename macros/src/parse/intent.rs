@@ -74,7 +74,7 @@ fn common_intent(tokens: &[TokenTree]) -> BranchIntent {
     };
     match first.as_str() {
         "if" => BranchIntent::If,
-        "elif" | "elseif" => BranchIntent::ElseIf,
+        "elif" | "elseif" | "elsif" => BranchIntent::ElseIf,
         "else" => {
             if second_ident_is(tokens, "if") {
                 BranchIntent::ElseIf

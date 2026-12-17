@@ -270,14 +270,16 @@ fn parse_control_flow(
         let is_else = is_ident(&tokens[pos], "else");
         let is_elseif = is_ident(&tokens[pos], "elseif");
         let is_elif = is_ident(&tokens[pos], "elif");
+        let is_elsif = is_ident(&tokens[pos], "elsif");
+        let is_elif_like = is_elseif || is_elif || is_elsif;
 
-        if is_else || is_elseif || is_elif {
+        if is_else || is_elif_like {
             let kw_span = tokens[pos].span();
             let keyword: String = tokens[pos].to_string();
             pos += 1; // consume keyword
 
             // For bare `else` with no condition tokens, use keyword as-is.
-            // For `elseif`/`elif`, collect tokens until `{` as condition.
+            // For `elseif`/`elif`/`elsif`, collect tokens until `{` as condition.
             let is_bare_else = is_else;
 
             // Collect tokens until we find a brace group.
@@ -292,7 +294,7 @@ fn parse_control_flow(
                     let body = parse_body(&body_toks, lang, policy)?;
 
                     let normalized_condition_tokens = statement_policy
-                        .normalize_branch_condition(&else_condition_tokens, is_elseif || is_elif);
+                        .normalize_branch_condition(&else_condition_tokens, is_elif_like);
                     let mut condition = if normalized_condition_tokens.is_empty() {
                         crate::ir::FormattedCode::new()
                     } else {
@@ -309,7 +311,7 @@ fn parse_control_flow(
                         condition.format_mut().insert_str(0, &format!("{prefix} "));
                     }
 
-                    let branch_intent = if is_elseif || is_elif {
+                    let branch_intent = if is_elif_like {
                         BranchIntent::ElseIf
                     } else if else_condition_tokens.is_empty() {
                         BranchIntent::Else
@@ -336,7 +338,7 @@ fn parse_control_flow(
             if !found_brace {
                 return Err(syn::Error::new(
                     kw_span,
-                    "expected `{` after `else`/`elseif`/`elif`",
+                    "expected `{` after `else`/`elseif`/`elif`/`elsif`",
                 ));
             }
         } else {

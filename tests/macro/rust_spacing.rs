@@ -151,3 +151,17 @@ fn test_arrow_return_type() {
     let output = render_rs(&block);
     assert!(output.contains("-> T"), "got: {output}");
 }
+
+#[test]
+fn test_generic_containing_fn_arrow_and_postfix_try() {
+    let block = sigil_quote!(Rust {
+        let f: Box<fn(i32) -> i32> = make()?;
+        let n = value? - 1;
+    })
+    .unwrap();
+
+    let output = render_rs(&block);
+    assert!(output.contains("Box<fn(i32) -> i32>"), "got: {output}");
+    assert!(output.contains("make()?;"), "got: {output}");
+    assert!(output.contains("value? - 1;"), "got: {output}");
+}

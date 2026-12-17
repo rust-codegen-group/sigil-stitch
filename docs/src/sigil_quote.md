@@ -649,7 +649,7 @@ sigil_quote!(Rust {
 
 ### if / else / else if
 
-The macro detects `else` and `else if` chains after closing braces:
+The macro detects `else`, `else if`, `elif`, `elseif`, and `elsif` chains after closing braces:
 
 ```rust
 # extern crate sigil_stitch;
@@ -1684,7 +1684,8 @@ as Rust tokens, not as the target language's tokens. This creates some edge case
    | Ternary | `x ? y : z` | yes |
    | Walrus assign | `x := 42` | yes |
 
-   The context is set automatically: `?` (standalone) enters ternary mode,
+   The context is set automatically: a ternary `?` (not postfix `?`, nullable prefix `?`,
+   nullish coalescing `??`, or Rust `?`) enters ternary mode,
    `:` and `;` reset to type-annotation mode, `{` enters map-entry mode,
    and `:=` / `::` are detected via one-token lookahead. Path separators
    (`std::mem::size_of`) render tightly with no extra spaces.

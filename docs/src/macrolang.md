@@ -28,14 +28,15 @@ sigil_quote!(Go { val := <-ch; })
 ```
 
 The `MacroLang` enum is extracted from the first identifier in the macro invocation
-(`Bash`, `Zsh`, `Go`, `Haskell`, etc.) and threaded through the entire parse pipeline.
-Languages not in the enum get `MacroLang::Unaware`, which applies only universal heuristics.
+(`Bash`, `Zsh`, `Go`, `Haskell`, `Rust`, etc.) and threaded through the entire parse pipeline.
+All 20 built-in languages have explicit variants; custom external languages not in the enum get
+`MacroLang::Unaware`, which applies only universal heuristics.
 
 ## MacroLang Variants
 
 | Variant | Recognized from | Tokenizer behavior |
 |---------|-----------------|-------------------|
-| `Unaware` | All other languages | Universal heuristics only |
+| `Unaware` | Custom external languages | Universal heuristics only |
 | `Bash` | `sigil_quote!(Bash { ... })` | Shell-specific (see below) |
 | `C` | `sigil_quote!(C { ... })` | No angle generics, postfix `*` pointer |
 | `Cpp` | `sigil_quote!(Cpp { ... })` | Postfix `*` pointer, postfix `&` reference |
@@ -43,11 +44,16 @@ Languages not in the enum get `MacroLang::Unaware`, which applies only universal
 | `Dart` | `sigil_quote!(Dart { ... })` | Postfix `?` nullable |
 | `Go` | `sigil_quote!(Go { ... })` | `<-` prefix receive, paren blocks |
 | `Haskell` | `sigil_quote!(Haskell { ... })` | `$$` dollar operator spacing |
+| `Java` | `sigil_quote!(Java { ... })` | Angle generics |
+| `JavaScript` | `sigil_quote!(JavaScript { ... })` | No angle generics |
 | `Kotlin` | `sigil_quote!(Kotlin { ... })` | Postfix `?` nullable |
+| `Lua` | `sigil_quote!(Lua { ... })` | No angle generics |
 | `OCaml` | `sigil_quote!(OCaml { ... })` | Space before `:`, prefix `?` nullable |
 | `Php` | `sigil_quote!(Php { ... })` | Prefix `?` nullable |
 | `Python` | `sigil_quote!(Python { ... })` | Structured delimiter groups, contextual keyword/default `=` spacing, relative-import dot argument |
 | `Ruby` | `sigil_quote!(Ruby { ... })` | Symbol colon, inheritance angle |
+| `Rust` | `sigil_quote!(Rust { ... })` | Angle generics, postfix `?` try operator |
+| `Scala` | `sigil_quote!(Scala { ... })` | No angle generics |
 | `Swift` | `sigil_quote!(Swift { ... })` | Postfix `?` nullable |
 | `TypeScript` | `sigil_quote!(TypeScript { ... })` | Postfix `?` nullable |
 | `Zsh` | `sigil_quote!(Zsh { ... })` | Shell-specific (same as Bash) |
@@ -60,9 +66,9 @@ These annotations used to fire for ALL languages but are now restricted to langu
 |---|---|---|---|
 | `PostfixStar` | `has_postfix_star()` | C, Cpp, CSharp | `Config*` — no space before `*` |
 | `PostfixAmpersand` | `has_postfix_ampersand()` | Cpp only | `auto&` — no space before `&` |
-| `PostfixQuestion` | `has_postfix_question_type()` | CSharp, Dart, Kotlin, Swift, TypeScript | `int?` — no space before `?` |
+| `PostfixQuestion` | `has_postfix_question()` | CSharp, Dart, Kotlin, Rust, Swift, TypeScript | `int?`, `foo()?` — no space before `?` |
 | `AssignAdjacent` | `is_shell()` | Bash, Zsh | `NAME=val` — no space around `=` |
-| `GenericOpen` (ordinary) | `has_angle_generics()` | Excludes C, Go, Haskell, OCaml, Php, Bash, Zsh, Ruby, Python | `<` as generic opener |
+| `GenericOpen` (ordinary) | `has_angle_generics()` | Excludes Bash, C, Go, Haskell, JavaScript, Lua, OCaml, Php, Python, Ruby, Scala, Zsh | `<` as generic opener |
 | `NullablePrefix` | `nullable_prefix_is_valid()` | Php, OCaml | `?User` — no space before `?` |
 
 ### Python structured groups
@@ -80,7 +86,7 @@ a fixed point at the selected render width. This does not make sigil-stitch a
 general Python formatter: `$L` content, raw annotations, runtime file contents,
 and other opaque fragments are never reparsed or reformatted.
 
-Python spacing remains contextual rather than a global rewrite: call keyword
+Python spacing remains contextual rather than a global rewrite: call and decorator keyword
 arguments use `label=value`, unannotated function/lambda defaults use `name=value`,
 annotated defaults retain `name: Type = value`, ordinary assignments/operators
 retain spaces, and a dot immediately following `from` is a relative-import argument
@@ -97,8 +103,6 @@ than adding another language-specific scope field to the shared spacing state.
 
 These share a common `is_shell()` check and enable:
 
-- **DashFlag**: `-q`, `-avz` — standalone `-` span-adjacent to the next identifier suppresses
-  space after it, so `declare -a` renders correctly.
 - **DashSep downgrade**: `-- file.txt` — the second `-` of `--` is downgraded from `PrefixOp`
   to `Normal` when NOT span-adjacent to the next token, preserving the separator space.
   `--amend` (flag, adjacent) stays tight.
@@ -143,10 +147,10 @@ These share a common `is_shell()` check and enable:
 
 ### C / C++ / C#
 
-- **Postfix pointer (`Config*`)**: `*` span-adjacent to the preceding ident gets `PostfixStar`
-  — no space before: `Config* p`.
-- **Postfix reference (`auto&`)**: C++ only — `&` span-adjacent to the preceding ident gets
-  `PostfixAmpersand` — no space before: `auto& x`.
+- **Postfix pointer (`Config*`)**: `*` span-adjacent to the preceding ident or generic close gets
+  `PostfixStar` — no space before: `Config* p`, `std::vector<int>* p`.
+- **Postfix reference (`auto&`)**: C++ only — `&` span-adjacent to the preceding ident or generic
+  close gets `PostfixAmpersand` — no space before: `auto& x`, `std::vector<int>& r`.
 - **Postfix nullable (`int?`)**: C# only — `?` span-adjacent to the preceding ident gets
   `PostfixQuestion` — no space before: `int? count`.
 - **No angle generics** (C only): C is excluded from `has_angle_generics()`.
@@ -164,23 +168,20 @@ still starts a statement-level meta-loop.
 
 ## Universal Heuristics (all languages)
 
-These annotations fire regardless of `MacroLang`:
+These annotations fire regardless of `MacroLang` (language-gated annotations are listed above):
 
 | Annotation | Pattern | Effect |
 |---|---|---|
 | `PathSepComplete` | `::` span-adjacent to left | Suppress space after (path: `std::fmt`) |
 | `DoubleColonOp` | `::` NOT adjacent to left | Space before (Haskell: `fmap :: Type`) |
 | `MethodCallColon` | `:` adjacent to both sides | Suppress space (Lua: `obj:method()`) |
-| `GenericOpen/Close` | `<`/`>` with type context | Suppress space (generics: `Vec<T>`) |
 | `ArrowOp` | `->` adjacent to left | Suppress space (member: `ptr->field`) |
 | `PrefixOp` | `&`, `*`, `-` as prefix | Suppress space after (`&self`, `*ptr`) |
-| `PostfixStar` | `*`/`&` adjacent to ident | Suppress space before (`Config*`) |
 | `PostfixIncDec` | `++`/`--` after ident | Suppress space before (`i++`) |
-| `PostfixQuestion` | `?` adjacent to ident | Suppress space before (`Int?`) |
 | `SafeCallQ` | `?.` | Suppress space before (`x?.y`) |
 | `MacroBang` | `!` after ident | Suppress space before (`println!()`) |
 | `CallOpen` | `(`/`[` adjacent to ident | Suppress space (call: `f(x)`) |
-| `AssignAdjacent` | `=` adjacent to ident | Suppress space (shell: `NAME=val`) |
+| `DashFlag` | `-` adjacent to following ident/literal | Suppress space after (`-q`, `-avz`) |
 | `DashSep` | `-` adjacent to both sides | Hyphenated word (`from-oci-layout`) |
 | `SlashSep` | `/` adjacent to both sides | Path separator (`linux/amd64`) |
 
@@ -208,12 +209,10 @@ patching. The runtime passes remain as safety nets for the builder API path.
 
 If your language has tokenizer conflicts that universal heuristics can't handle:
 
-1. Add a variant to `MacroLang` in `macros/src/parse/lang.rs`
-2. Map the language identifier in `parse_macro_lang()` in `macros/src/parse/mod.rs`
-3. Add language-guarded annotation logic in `annotate_tokens()` in `macros/src/parse/format.rs`
-4. If the fix is in spacing after a token, you may also need to adjust `state.prev` assignment
-   in `tokens_to_format_inner()`
-5. Add tests in `tests/<lang>/quote_edge_cases.rs`
+1. Add a variant to `MacroLang` and map its identifier in `MacroLang::parse()` in `macros/src/parse/lang.rs`
+2. Add language-guarded annotation logic in `annotate_tokens()` in `macros/src/parse/annotate.rs`
+3. If the fix is in spacing after a token, adjust `state.prev` assignment in `tokens_to_format_inner()` in `macros/src/parse/format.rs`
+4. Add tests in `tests/<lang>/quote_edge_cases.rs`
 
-Only add a `MacroLang` variant when the universal heuristics produce wrong output for your
-language. Most languages work correctly with `Unaware`.
+All built-in languages are enumerated in `MacroLang`, while custom external languages fall back
+to `Unaware` and use the universal heuristics.

@@ -208,6 +208,9 @@ fn generate_delimited_loop(
     let count = context.ident("loop_count");
     let comma = context.ident("loop_comma");
     let children = context.ident("loop_children");
+    let loop_error = context.ident("loop_error");
+    let captured = context.ident("loop_captured_error");
+    let built = context.ident("loop_built");
     let item_code = generate_formatted_result(body, context);
     let request = trailing.as_ref().map_or_else(
         || quote! { false },
@@ -229,32 +232,49 @@ fn generate_delimited_loop(
     };
     let wrap = generate_layout_call(spec, plan.edges, &children, quote! { #comma });
     Some(quote! {
-        (|| -> ::std::result::Result<
-            ::sigil_stitch::code_block::CodeBlock,
-            ::sigil_stitch::error::SigilStitchError,
-        > {
+        {
             let mut #builder = ::sigil_stitch::code_block::CodeBlock::builder();
             let mut #count = 0u8;
+            let mut #loop_error = ::std::option::Option::None;
             for #pat in #iter_expr {
-                let #item = #item_code?;
-                if !#item.is_empty() {
-                    if #count != 0 {
-                        #builder.add(",%W", ());
+                match #item_code {
+                    ::std::result::Result::Ok(#item) => {
+                        if !#item.is_empty() {
+                            if #count != 0 {
+                                #builder.add(",%W", ());
+                            }
+                            #builder.add_code(#item);
+                            #count = (#count + 1).min(2);
+                        }
                     }
-                    #builder.add_code(#item);
-                    #count = (#count + 1).min(2);
+                    ::std::result::Result::Err(#captured) => {
+                        #loop_error = ::std::option::Option::Some(#captured);
+                        break;
+                    }
                 }
             }
-            let #comma = if #request {
-                #requested
-            } else if #count > 1 {
-                #if_broken
-            } else {
-                #never
-            };
-            let #children = #builder.build()?.__sigil_trim_trailing_newline();
-            ::std::result::Result::Ok(#wrap)
-        })()
+            match #loop_error {
+                ::std::option::Option::Some(#captured) => ::std::result::Result::Err(#captured),
+                ::std::option::Option::None => {
+                    let #comma = if #request {
+                        #requested
+                    } else if #count > 1 {
+                        #if_broken
+                    } else {
+                        #never
+                    };
+                    match #builder.build() {
+                        ::std::result::Result::Ok(#built) => {
+                            let #children = #built.__sigil_trim_trailing_newline();
+                            ::std::result::Result::Ok(#wrap)
+                        }
+                        ::std::result::Result::Err(#captured) => {
+                            ::std::result::Result::Err(#captured)
+                        }
+                    }
+                }
+            }
+        }
     })
 }
 
@@ -307,37 +327,45 @@ fn generate_formatted_result(
     context: &mut GenerateContext,
 ) -> TokenStream {
     let format = Literal::string(formatted.format());
+    if !formatted.args().iter().any(argument_is_fallible) {
+        let tuple = inline_tuple(formatted.args(), context);
+        return quote! {
+            ::sigil_stitch::code_block::CodeBlock::of(#format, #tuple)
+        };
+    }
+
     let values: Vec<Ident> = formatted
         .args()
         .iter()
         .map(|_| context.ident("layout_arg"))
         .collect();
-    let bindings = formatted
-        .args()
-        .iter()
-        .zip(values.iter())
-        .map(|(arg, ident)| {
-            let value = generate_arg(arg, context);
-            if argument_is_fallible(arg) {
-                quote! { let #ident = #value?; }
-            } else {
-                quote! { let #ident = #value; }
-            }
-        });
-    let tuple = if values.is_empty() {
-        quote! { () }
-    } else {
-        quote! { (#(#values,)*) }
+    let tuple = tuple_from_idents(&values);
+    let mut lowered = quote! {
+        ::sigil_stitch::code_block::CodeBlock::of(#format, #tuple)
     };
-    quote! {
-        (|| -> ::std::result::Result<
-            ::sigil_stitch::code_block::CodeBlock,
-            ::sigil_stitch::error::SigilStitchError,
-        > {
-            #(#bindings)*
-            ::sigil_stitch::code_block::CodeBlock::of(#format, #tuple)
-        })()
+    for (arg, ident) in formatted.args().iter().zip(values.iter()).rev() {
+        let value = generate_arg(arg, context);
+        if argument_is_fallible(arg) {
+            let captured = context.ident("layout_arg_error");
+            lowered = quote! {
+                match #value {
+                    ::std::result::Result::Ok(#ident) => #lowered,
+                    ::std::result::Result::Err(#captured) => {
+                        ::std::result::Result::Err(#captured)
+                    }
+                }
+            };
+        } else {
+            lowered = quote! {
+                match #value {
+                    #ident => {
+                        #lowered
+                    }
+                }
+            };
+        }
     }
+    quote! { { #lowered } }
 }
 
 enum NestedKind {
