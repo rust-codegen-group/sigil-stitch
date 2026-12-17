@@ -699,3 +699,153 @@ fn python_expression_branches_combine_multiple_interpolation_errors() {
         );
     }
 }
+
+#[test]
+fn generic_close_adjacent_interpolations_keep_tight_spacing_across_languages() {
+    for lang in [
+        MacroLang::TypeScript,
+        MacroLang::Rust,
+        MacroLang::Java,
+        MacroLang::CSharp,
+        MacroLang::Cpp,
+        MacroLang::Kotlin,
+        MacroLang::Swift,
+        MacroLang::Dart,
+        MacroLang::Unaware,
+    ] {
+        assert_eq!(
+            fmt_lang(r#"A<unknown>$L("[]")"#, lang),
+            "A<unknown>%L",
+            "adjacent $L after GenericClose in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("A<unknown>$C(suffix)", lang),
+            "A<unknown>%L",
+            "adjacent $C after GenericClose in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang(r#"A<$T(inner)>$L(" & ")$T(rhs)"#, lang),
+            "A<%T>%L%T",
+            "adjacent generic suffix chain in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang(r#"A<unknown> $L("[]")"#, lang),
+            "A<unknown> %L",
+            "explicit space before $L preserved in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("A<unknown>$+ = B", lang),
+            "A<unknown> = B",
+            "line continuation after GenericClose keeps operator space in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("A<unknown>$for(x in xs) { $N(*x) }", lang),
+            "A<unknown>%L",
+            "adjacent inline $for after GenericClose in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("A<unknown>$if(cond) { [] }", lang),
+            "A<unknown>%L",
+            "adjacent inline $if after GenericClose in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("A<unknown>$$", lang),
+            "A<unknown>$",
+            "adjacent $$ after GenericClose in {lang:?}"
+        );
+    }
+}
+
+#[test]
+fn postfix_question_adjacent_interpolations_and_suffixes_stay_tight() {
+    for lang in [
+        MacroLang::TypeScript,
+        MacroLang::CSharp,
+        MacroLang::Kotlin,
+        MacroLang::Swift,
+        MacroLang::Dart,
+        MacroLang::Rust,
+    ] {
+        assert_eq!(
+            fmt_lang(r#"Int?$L("[]")"#, lang),
+            "Int?%L",
+            "adjacent $L after PostfixQuestion in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("List<Int>?$C(suffix)", lang),
+            "List<Int>?%L",
+            "adjacent $C after generic PostfixQuestion in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang(r#"Int? $L("[]")"#, lang),
+            "Int? %L",
+            "explicit space after PostfixQuestion preserved in {lang:?}"
+        );
+        assert_eq!(
+            fmt_lang("Int?[]", lang),
+            "Int?[]",
+            "adjacent brackets after PostfixQuestion in {lang:?}"
+        );
+    }
+
+    assert_eq!(
+        fmt_lang(r#"foo()?$L(".bar()")"#, MacroLang::Rust),
+        "foo()?%L"
+    );
+    assert_eq!(fmt_lang("foo()?()", MacroLang::Rust), "foo()?()");
+    assert_eq!(fmt_lang("foo()?[0]", MacroLang::Rust), "foo()?[0]");
+    assert_eq!(fmt_lang("x?[0] : y", MacroLang::TypeScript), "x ? [0] : y");
+}
+
+#[test]
+fn nullable_prefix_with_interpolation_in_php_and_ocaml_stays_tight() {
+    assert_eq!(
+        fmt_lang("function foo(?$T(user) $$a): string", MacroLang::Php),
+        "function foo(?%T $a): string"
+    );
+    assert_eq!(
+        fmt_lang("function findUser(int $$id): ?$T(user)", MacroLang::Php),
+        "function findUser(int $id): ?%T"
+    );
+    assert_eq!(
+        fmt_lang("public ?$T(user) $$u;", MacroLang::Php),
+        "public ?%T $u;"
+    );
+    assert_eq!(
+        fmt_lang("foo(a: ?$T(user), b: int)", MacroLang::Php),
+        "foo(a: ?%T, b: int)"
+    );
+    assert_eq!(
+        fmt_lang("let f ?$N(label) x = x", MacroLang::OCaml),
+        "let f ?%N x = x"
+    );
+    assert_eq!(
+        fmt_lang(r#"$$x = $$cond ? $L("a") : $L("b")"#, MacroLang::Php),
+        "$x = $cond ? %L : %L"
+    );
+}
+
+#[test]
+fn binary_operators_after_generic_close_preserve_spaces() {
+    assert_eq!(
+        fmt_lang("type X = A<unknown> & B", MacroLang::TypeScript),
+        "type X = A<unknown> & B"
+    );
+    assert_eq!(
+        fmt_lang("type X = A<$T(inner)> & $T(rhs)", MacroLang::TypeScript),
+        "type X = A<%T> & %T"
+    );
+    assert_eq!(
+        fmt_lang("type X = A<unknown>&B", MacroLang::TypeScript),
+        "type X = A<unknown> & B"
+    );
+    assert_eq!(
+        fmt_lang(
+            "class Foo<T extends Comparable<T> & Serializable>",
+            MacroLang::Java
+        ),
+        "class Foo<T extends Comparable<T> & Serializable>"
+    );
+    assert_eq!(fmt_lang("Foo<T> - 1", MacroLang::Rust), "Foo<T> - 1");
+    assert_eq!(fmt_lang("Foo<T> * 2", MacroLang::Rust), "Foo<T> * 2");
+}

@@ -684,3 +684,57 @@ fn arrows_and_ge_do_not_pop_generic_stack() {
         TokenAnnotation::PostfixAmpersand
     );
 }
+
+#[test]
+fn generic_close_keeps_following_binary_operators_normal() {
+    let ts_intersection = annotate_lang("type X = A<unknown> & B", MacroLang::TypeScript);
+    assert_eq!(ann_at(&ts_intersection, 6), TokenAnnotation::GenericClose);
+    assert_eq!(ann_at(&ts_intersection, 7), TokenAnnotation::Normal);
+
+    let java_bound = annotate_lang(
+        "class Foo<T extends Comparable<T> & Serializable>",
+        MacroLang::Java,
+    );
+    assert_eq!(ann_at(&java_bound, 8), TokenAnnotation::GenericClose);
+    assert_eq!(ann_at(&java_bound, 9), TokenAnnotation::Normal);
+
+    let rust_sub = annotate_lang("Foo<T> - 1", MacroLang::Rust);
+    assert_eq!(ann_at(&rust_sub, 3), TokenAnnotation::GenericClose);
+    assert_eq!(ann_at(&rust_sub, 4), TokenAnnotation::Normal);
+
+    let rust_mul = annotate_lang("Foo<T> * 2", MacroLang::Rust);
+    assert_eq!(ann_at(&rust_mul, 3), TokenAnnotation::GenericClose);
+    assert_eq!(ann_at(&rust_mul, 4), TokenAnnotation::Normal);
+
+    // Non-generic `>` (return arrow or comparison) still allows prefix `&`/`-`.
+    let rust_ret_ref = annotate_lang("fn foo<T>() -> &T", MacroLang::Rust);
+    assert_eq!(ann_at(&rust_ret_ref, 8), TokenAnnotation::PrefixOp);
+
+    let cmp_neg = annotate_lang("x > -1", MacroLang::TypeScript);
+    assert_eq!(ann_at(&cmp_neg, 2), TokenAnnotation::DashFlag);
+}
+
+#[test]
+fn postfix_question_marks_adjacent_call_or_index_as_call_open() {
+    let csharp_nullable_array = annotate_lang("Int?[]", MacroLang::CSharp);
+    assert_eq!(
+        ann_at(&csharp_nullable_array, 1),
+        TokenAnnotation::PostfixQuestion
+    );
+    assert_eq!(ann_at(&csharp_nullable_array, 2), TokenAnnotation::CallOpen);
+
+    let rust_try_index = annotate_lang("foo()?[0]", MacroLang::Rust);
+    assert_eq!(ann_at(&rust_try_index, 2), TokenAnnotation::PostfixQuestion);
+    assert_eq!(ann_at(&rust_try_index, 3), TokenAnnotation::CallOpen);
+
+    let rust_try_call = annotate_lang("foo()?()", MacroLang::Rust);
+    assert_eq!(ann_at(&rust_try_call, 2), TokenAnnotation::PostfixQuestion);
+    assert_eq!(ann_at(&rust_try_call, 3), TokenAnnotation::CallOpen);
+
+    let spaced = annotate_lang("Int? []", MacroLang::CSharp);
+    assert_eq!(ann_at(&spaced, 2), TokenAnnotation::Normal);
+
+    let compact_ternary_array = annotate_lang("x?[0]:y", MacroLang::TypeScript);
+    assert_eq!(ann_at(&compact_ternary_array, 1), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&compact_ternary_array, 2), TokenAnnotation::Normal);
+}

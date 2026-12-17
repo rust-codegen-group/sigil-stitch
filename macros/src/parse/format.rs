@@ -3,6 +3,7 @@ use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use super::MacroLang;
 use super::annotate::{
     CONTROL_FLOW_KEYWORDS, DECLARATION_KEYWORDS, TokenAnnotation, annotate_tokens,
+    has_ternary_colon,
 };
 use super::directives::{parse_for_raw_components, parse_if_components};
 use super::recovery::combine;
@@ -611,6 +612,15 @@ fn tokens_to_format_inner(
                 if ch == ',' && policy.break_after_comma() && pos + 1 < tokens.len() {
                     formatted.push_marker(NoArgMarker::SoftBreak);
                 }
+                let next_is_joint_dollar = p.spacing() == Spacing::Joint
+                    && matches!(
+                        tokens.get(pos + 1),
+                        Some(TokenTree::Punct(next_p)) if next_p.as_char() == '$'
+                    )
+                    && !matches!(
+                        tokens.get(pos + 2),
+                        Some(TokenTree::Punct(after_dollar)) if after_dollar.as_char() == '+'
+                    );
                 let is_ternary_q = ch == '?'
                     && annotation == TokenAnnotation::Normal
                     && lang != MacroLang::Rust
@@ -620,7 +630,10 @@ fn tokens_to_format_inner(
                         && matches!(
                             &tokens[pos + 1],
                             TokenTree::Punct(next_p) if matches!(next_p.as_char(), '.' | '?' | ':')
-                        ));
+                        ))
+                    && !(lang.nullable_prefix_is_valid()
+                        && next_is_joint_dollar
+                        && !has_ternary_colon(tokens, pos, false));
                 // Context transitions after emitting the token.
                 match (ch, p.spacing()) {
                     ('?', _) if is_ternary_q => {
@@ -659,9 +672,19 @@ fn tokens_to_format_inner(
                     match annotation {
                         TokenAnnotation::PathSepComplete => PrevTokenKind::PathSep,
                         TokenAnnotation::GenericOpen => PrevTokenKind::GenericOpen,
-                        TokenAnnotation::GenericClose => PrevTokenKind::Punct('>', Spacing::Alone),
+                        TokenAnnotation::GenericClose => {
+                            if next_is_joint_dollar {
+                                new_kind
+                            } else {
+                                PrevTokenKind::Punct('>', Spacing::Alone)
+                            }
+                        }
                         TokenAnnotation::PostfixQuestion => {
-                            PrevTokenKind::Punct('?', Spacing::Alone)
+                            if next_is_joint_dollar {
+                                new_kind
+                            } else {
+                                PrevTokenKind::Punct('?', Spacing::Alone)
+                            }
                         }
                         TokenAnnotation::PrefixOp
                         | TokenAnnotation::SymbolColon
