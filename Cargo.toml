@@ -3,7 +3,7 @@ members = ["macros"]
 resolver = "3"
 
 [workspace.package]
-version = "0.7.7"
+version = "0.7.8"
 edition = "2024"
 rust-version = "1.88.0"
 license = "MIT OR Apache-2.0"
@@ -34,7 +34,7 @@ exclude = [
 pretty = "0.12"
 ryu-js = "1"
 snafu = "0.9"
-sigil-stitch-macros = { path = "macros", version = "0.7.7" }
+sigil-stitch-macros = { path = "macros", version = "0.7.8" }
 serde = { version = "1", features = ["derive"] }
 unicode-general-category = "1"
 unicode-id-start = "1"
@@ -43,7 +43,7 @@ unicode-normalization = "0.1"
 unicode-width = "0.2"
 
 [dev-dependencies]
-criterion = "=0.5.1"
+criterion = "=0.8.2"
 regex = "1"
 serde_json = "1"
 trybuild = "1"

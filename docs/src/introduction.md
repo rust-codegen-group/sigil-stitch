@@ -60,16 +60,16 @@ rather than type-bearing strings. The renderer and import collector therefore
 remain independent of declaration kinds while retaining structured type
 references.
 
-**Minimal dependencies.** The runtime dependencies are `pretty` (v0.12) for
-Wadler-Lindig formatting, `serde` (v1, with `derive`) for same-version
-round-trips of first-class serializable specs with a caller-provided format such
-as JSON or YAML, and `snafu` for structured errors. `FileSpec::add_spec()`
-extension members are not serializable; a deserialized `FileSpec`, or each file
-inside a deserialized `ProjectSpec`, needs a language configured again before
-rendering. These representations are not a versioned wire protocol. Everything
-else -- parsing
-format strings, collecting imports, resolving conflicts, rendering output -- is
-implemented in sigil-stitch itself.
+**Dependencies.** sigil-stitch uses `pretty` for width-aware layout, `snafu`
+for structured errors and `serde` for serialization. Unicode libraries handle
+identifier checks, normalization and display width. JavaScript and TypeScript
+use `ryu-js` to compare numeric property keys as JavaScript would.
+
+Serializable specs and source values support same-version round-trips in a
+Serde format you choose, such as JSON or YAML. `FileSpec::add_spec()` extension
+members are not serializable. After deserialization, configure a language on
+each `FileSpec` before rendering, including files in a `ProjectSpec`. These
+representations are not a versioned wire protocol.
 
 **Two builder flavours.** Spec builders (`TypeSpec`, `ClosedSumSpec`,
 `ClosedSumCaseSpec`, `FunSpec`, `FieldSpec`,
