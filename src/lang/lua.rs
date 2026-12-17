@@ -92,36 +92,273 @@ impl Lua {
         Self::default()
     }
 
-    /// Rewrite `: ` to `:` for method calls (Lua `obj:method()` syntax).
-    #[allow(clippy::ptr_arg)]
-    fn rewrite_method_colon(nodes: &mut Vec<crate::code_node::CodeNode>) {
+    /// Rewrite `: ` to `:` for method calls (Lua `obj:method()` syntax)
+    /// outside string literals and comments, threading lexical state through
+    /// nested layout groups.
+    fn rewrite_method_colon(nodes: &mut [crate::code_node::CodeNode]) {
         use crate::code_node::CodeNode;
-        for node in nodes.iter_mut() {
-            if let CodeNode::Literal(s) | CodeNode::InlineLiteral(s) = node {
-                let mut result = String::with_capacity(s.len());
-                let chars: Vec<char> = s.chars().collect();
-                let mut i = 0;
-                while i < chars.len() {
-                    if chars[i] == ':'
-                        && i > 0
-                        && i + 1 < chars.len()
-                        && chars[i - 1].is_alphanumeric()
-                        && chars[i + 1] == ' '
-                        && i + 2 < chars.len()
-                        && (chars[i + 2].is_alphanumeric() || chars[i + 2] == '_')
-                        && lua_method_call_follows(&chars, i + 2)
-                    {
-                        // Skip the space after ':'
-                        result.push(':');
-                        i += 2; // skip ':' and ' '
-                    } else {
-                        result.push(chars[i]);
-                        i += 1;
-                    }
-                }
-                *s = result;
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum ShortEscape {
+            None,
+            Backslash,
+            AfterCr,
+            AfterLf,
+            SkipWhitespace,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum LexState {
+            Code,
+            ShortString { quote: char, escape: ShortEscape },
+            LongBracket { eq_count: usize },
+            LineComment,
+        }
+
+        fn long_bracket_open(chars: &[char], start: usize) -> Option<(usize, usize)> {
+            if chars.get(start) != Some(&'[') {
+                return None;
+            }
+            let mut j = start + 1;
+            while j < chars.len() && chars[j] == '=' {
+                j += 1;
+            }
+            if chars.get(j) == Some(&'[') {
+                Some((j - (start + 1), j + 1))
+            } else {
+                None
             }
         }
+
+        fn long_bracket_close(chars: &[char], start: usize, eq_count: usize) -> Option<usize> {
+            if chars.get(start) != Some(&']') {
+                return None;
+            }
+            let end = start + 1 + eq_count;
+            if end < chars.len()
+                && chars[(start + 1)..end].iter().all(|&ch| ch == '=')
+                && chars[end] == ']'
+            {
+                Some(end + 1)
+            } else {
+                None
+            }
+        }
+
+        fn rewrite_slice(nodes: &mut [CodeNode], state: &mut LexState) {
+            for node in nodes.iter_mut() {
+                match node {
+                    CodeNode::Nested(block) => {
+                        rewrite_slice(&mut block.nodes, state);
+                        continue;
+                    }
+                    CodeNode::Layout(layout) => {
+                        rewrite_slice(layout.nodes_mut(), state);
+                        continue;
+                    }
+                    CodeNode::Sequence(children) => {
+                        rewrite_slice(children, state);
+                        continue;
+                    }
+                    CodeNode::Newline => {
+                        *state = match *state {
+                            LexState::ShortString {
+                                quote,
+                                escape: ShortEscape::Backslash,
+                            } => LexState::ShortString {
+                                quote,
+                                escape: ShortEscape::AfterLf,
+                            },
+                            LexState::ShortString {
+                                quote,
+                                escape: ShortEscape::AfterCr,
+                            } => LexState::ShortString {
+                                quote,
+                                escape: ShortEscape::None,
+                            },
+                            LexState::ShortString {
+                                quote,
+                                escape: ShortEscape::SkipWhitespace,
+                            } => LexState::ShortString {
+                                quote,
+                                escape: ShortEscape::SkipWhitespace,
+                            },
+                            LexState::LongBracket { eq_count } => {
+                                LexState::LongBracket { eq_count }
+                            }
+                            LexState::Code
+                            | LexState::LineComment
+                            | LexState::ShortString {
+                                escape: ShortEscape::None | ShortEscape::AfterLf,
+                                ..
+                            } => LexState::Code,
+                        };
+                        continue;
+                    }
+                    other if crate::lang::rewrite::is_statement_or_block_boundary(other) => {
+                        *state = LexState::Code;
+                        continue;
+                    }
+                    CodeNode::Literal(s) | CodeNode::InlineLiteral(s) => {
+                        let chars: Vec<char> = s.chars().collect();
+                        let mut result = String::with_capacity(s.len());
+                        let mut changed = false;
+                        let mut i = 0;
+                        while i < chars.len() {
+                            let ch = chars[i];
+                            match *state {
+                                LexState::ShortString {
+                                    quote,
+                                    escape: ShortEscape::Backslash,
+                                } => {
+                                    result.push(ch);
+                                    let next_escape = match ch {
+                                        '\r' => ShortEscape::AfterCr,
+                                        '\n' => ShortEscape::AfterLf,
+                                        'z' => ShortEscape::SkipWhitespace,
+                                        _ => ShortEscape::None,
+                                    };
+                                    *state = LexState::ShortString {
+                                        quote,
+                                        escape: next_escape,
+                                    };
+                                    i += 1;
+                                }
+                                LexState::ShortString {
+                                    quote,
+                                    escape: ShortEscape::AfterCr,
+                                } => {
+                                    *state = LexState::ShortString {
+                                        quote,
+                                        escape: ShortEscape::None,
+                                    };
+                                    if ch == '\n' {
+                                        result.push(ch);
+                                        i += 1;
+                                    }
+                                }
+                                LexState::ShortString {
+                                    quote,
+                                    escape: ShortEscape::AfterLf,
+                                } => {
+                                    *state = LexState::ShortString {
+                                        quote,
+                                        escape: ShortEscape::None,
+                                    };
+                                    if ch == '\r' {
+                                        result.push(ch);
+                                        i += 1;
+                                    }
+                                }
+                                LexState::ShortString {
+                                    quote,
+                                    escape: ShortEscape::SkipWhitespace,
+                                } => {
+                                    if matches!(ch, ' ' | '\t' | '\n' | '\x0b' | '\x0c' | '\r') {
+                                        result.push(ch);
+                                        i += 1;
+                                    } else {
+                                        *state = LexState::ShortString {
+                                            quote,
+                                            escape: ShortEscape::None,
+                                        };
+                                    }
+                                }
+                                LexState::ShortString {
+                                    quote,
+                                    escape: ShortEscape::None,
+                                } => {
+                                    result.push(ch);
+                                    if ch == '\\' {
+                                        *state = LexState::ShortString {
+                                            quote,
+                                            escape: ShortEscape::Backslash,
+                                        };
+                                    } else if ch == quote || matches!(ch, '\n' | '\r') {
+                                        *state = LexState::Code;
+                                    }
+                                    i += 1;
+                                }
+                                LexState::LongBracket { eq_count } => {
+                                    if let Some(end) = long_bracket_close(&chars, i, eq_count) {
+                                        for &literal_ch in &chars[i..end] {
+                                            result.push(literal_ch);
+                                        }
+                                        *state = LexState::Code;
+                                        i = end;
+                                    } else {
+                                        result.push(ch);
+                                        i += 1;
+                                    }
+                                }
+                                LexState::LineComment => {
+                                    result.push(ch);
+                                    if matches!(ch, '\n' | '\r') {
+                                        *state = LexState::Code;
+                                    }
+                                    i += 1;
+                                }
+                                LexState::Code => {
+                                    if ch == '"' || ch == '\'' {
+                                        result.push(ch);
+                                        *state = LexState::ShortString {
+                                            quote: ch,
+                                            escape: ShortEscape::None,
+                                        };
+                                        i += 1;
+                                    } else if ch == '-' && chars.get(i + 1) == Some(&'-') {
+                                        result.push('-');
+                                        result.push('-');
+                                        i += 2;
+                                        if let Some((eq_count, end)) = long_bracket_open(&chars, i)
+                                        {
+                                            for &literal_ch in &chars[i..end] {
+                                                result.push(literal_ch);
+                                            }
+                                            *state = LexState::LongBracket { eq_count };
+                                            i = end;
+                                        } else {
+                                            *state = LexState::LineComment;
+                                        }
+                                    } else if let Some((eq_count, end)) =
+                                        long_bracket_open(&chars, i)
+                                    {
+                                        for &literal_ch in &chars[i..end] {
+                                            result.push(literal_ch);
+                                        }
+                                        *state = LexState::LongBracket { eq_count };
+                                        i = end;
+                                    } else if ch == ':'
+                                        && i > 0
+                                        && i + 1 < chars.len()
+                                        && (chars[i - 1].is_alphanumeric() || chars[i - 1] == '_')
+                                        && chars[i + 1] == ' '
+                                        && i + 2 < chars.len()
+                                        && (chars[i + 2].is_alphanumeric() || chars[i + 2] == '_')
+                                        && lua_method_call_follows(&chars, i + 2)
+                                    {
+                                        // Skip the space after ':'
+                                        result.push(':');
+                                        changed = true;
+                                        i += 2; // skip ':' and ' '
+                                    } else {
+                                        result.push(ch);
+                                        i += 1;
+                                    }
+                                }
+                            }
+                        }
+                        if changed {
+                            *s = result;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let mut state = LexState::Code;
+        rewrite_slice(nodes, &mut state);
     }
 }
 
@@ -249,7 +486,7 @@ impl RendererLang for Lua {
     }
 
     fn rewrite_nodes(&self, nodes: &mut Vec<crate::code_node::CodeNode>) {
-        crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_method_colon);
+        Self::rewrite_method_colon(nodes);
     }
 }
 
@@ -521,5 +758,171 @@ mod tests {
             matches!(&nodes[2], CodeNode::InlineLiteral(s) if s == "table.key: value"),
             "table-like key text must not be rewritten"
         );
+    }
+
+    #[test]
+    fn method_colon_rewrite_preserves_strings_long_brackets_comments_and_split_nodes() {
+        use crate::code_block::CodeBlock;
+
+        let lua = Lua::new();
+        let render = |block: CodeBlock| block.render_standalone(&lua, 120).unwrap();
+
+        // Double-quoted and single-quoted strings containing call-shaped `: ` stay untouched.
+        assert_eq!(
+            render(CodeBlock::of("print(\"a: b()\")", ()).unwrap()),
+            "print(\"a: b()\")"
+        );
+        assert_eq!(
+            render(CodeBlock::of("print('a: b()')", ()).unwrap()),
+            "print('a: b()')"
+        );
+        assert_eq!(
+            render(CodeBlock::of("print(\"say \\\"a: b()\\\"\") obj: call()", ()).unwrap()),
+            "print(\"say \\\"a: b()\\\"\") obj:call()"
+        );
+        assert_eq!(
+            render(CodeBlock::of("local s = \"path\\\\\" .. obj_: call{}", ()).unwrap()),
+            "local s = \"path\\\\\" .. obj_:call{}"
+        );
+
+        // Long bracket strings (with and without `=` levels).
+        assert_eq!(
+            render(CodeBlock::of("local s = [[a: b()]]", ()).unwrap()),
+            "local s = [[a: b()]]"
+        );
+        assert_eq!(
+            render(CodeBlock::of("local s = [==[a: b()]=] c: d()]==] obj: call()", ()).unwrap()),
+            "local s = [==[a: b()]=] c: d()]==] obj:call()"
+        );
+        // Normal indexing `[1]` is not mistaken for a long bracket string.
+        assert_eq!(
+            render(CodeBlock::of("local x = t[1]; obj: call()", ()).unwrap()),
+            "local x = t[1]; obj:call()"
+        );
+
+        // Line comments and long comments.
+        assert_eq!(
+            render(CodeBlock::of("-- obj: call()\nobj: call()", ()).unwrap()),
+            "-- obj: call()\nobj:call()"
+        );
+        assert_eq!(
+            render(CodeBlock::of("--[[ obj: call() ]] obj: call()", ()).unwrap()),
+            "--[[ obj: call() ]] obj:call()"
+        );
+        assert_eq!(
+            render(CodeBlock::of("--[=[ ]] obj: call() ]=] obj: call()", ()).unwrap()),
+            "--[=[ ]] obj: call() ]=] obj:call()"
+        );
+
+        // Cross-node split string via %L and multiline long bracket across CodeNode::Newline.
+        assert_eq!(
+            render(CodeBlock::of("print(\"%L\")", ("a: b()",)).unwrap()),
+            "print(\"a: b()\")"
+        );
+        let mut block = CodeBlock::builder();
+        block.add("local s = [[line1", ());
+        block.add_line();
+        block.add("a: b()]]", ());
+        assert_eq!(
+            render(block.build().unwrap()),
+            "local s = [[line1\na: b()]]"
+        );
+
+        // Escaped newline continuation inside short string across CodeNode::Newline.
+        let mut escaped_nl = CodeBlock::builder();
+        escaped_nl.add("local s = \"line1\\", ());
+        escaped_nl.add_line();
+        escaped_nl.add("a: b()\" .. obj: call()", ());
+        assert_eq!(
+            render(escaped_nl.build().unwrap()),
+            "local s = \"line1\\\na: b()\" .. obj:call()"
+        );
+
+        // Lua 5.4 `\z` whitespace/newline skipping and CRLF escaped linebreaks.
+        assert_eq!(
+            render(CodeBlock::of("local s = \"hello \\z\n  a: b()\" .. obj: call()", ()).unwrap()),
+            "local s = \"hello \\z\n  a: b()\" .. obj:call()"
+        );
+        let mut z_block = CodeBlock::builder();
+        z_block.add("local s = \"hello \\z", ());
+        z_block.add_line();
+        z_block.add("  a: b()\" .. obj: call()", ());
+        assert_eq!(
+            render(z_block.build().unwrap()),
+            "local s = \"hello \\z\n  a: b()\" .. obj:call()"
+        );
+        assert_eq!(
+            render(CodeBlock::of("local s = \"line1\\\r\na: b()\" .. obj: call()", ()).unwrap()),
+            "local s = \"line1\\\r\na: b()\" .. obj:call()"
+        );
+        assert_eq!(
+            render(CodeBlock::of("local s = \"line1\\\n\ra: b()\" .. obj: call()", ()).unwrap()),
+            "local s = \"line1\\\n\ra: b()\" .. obj:call()"
+        );
+
+        // Nested CodeBlock spliced inside a string stays protected.
+        assert_eq!(
+            render(
+                CodeBlock::of("print(\"%L\")", (CodeBlock::of("a: b()", ()).unwrap(),)).unwrap()
+            ),
+            "print(\"a: b()\")"
+        );
+
+        // Lua 5.4 `\z` skips C `isspace()` including vertical tab `\x0B`, and CR ends line comments.
+        assert_eq!(
+            render(
+                CodeBlock::of("local s = \"hello \\z\x0B\na: b()\" .. obj: call()", ()).unwrap()
+            ),
+            "local s = \"hello \\z\x0B\na: b()\" .. obj:call()"
+        );
+        assert_eq!(
+            render(CodeBlock::of("-- obj: call()\robj: call()", ()).unwrap()),
+            "-- obj: call()\robj:call()"
+        );
+
+        // Escaped CR followed by non-LF or CodeNode::Newline, plus unclosed string/comment resets.
+        assert_eq!(
+            render(CodeBlock::of("local s = \"line1\\\ra: b()\" .. obj: call()", ()).unwrap()),
+            "local s = \"line1\\\ra: b()\" .. obj:call()"
+        );
+        let mut cr_nl = CodeBlock::builder();
+        cr_nl.add("local s = \"line1\\\r", ());
+        cr_nl.add_line();
+        cr_nl.add("a: b()\" .. obj: call()", ());
+        assert_eq!(
+            render(cr_nl.build().unwrap()),
+            "local s = \"line1\\\r\na: b()\" .. obj:call()"
+        );
+        let mut comment_nl = CodeBlock::builder();
+        comment_nl.add("-- obj: call()", ());
+        comment_nl.add_line();
+        comment_nl.add("obj: call()", ());
+        assert_eq!(
+            render(comment_nl.build().unwrap()),
+            "-- obj: call()\nobj:call()"
+        );
+        assert_eq!(
+            render(CodeBlock::of("local s = \"unclosed\nobj: call()", ()).unwrap()),
+            "local s = \"unclosed\nobj:call()"
+        );
+
+        // Lexical state threads cleanly through Layout and Sequence nodes.
+        use crate::code_node::{CodeNode, LayoutBlock, LayoutBreakMode};
+        let mut nodes = vec![
+            CodeNode::Literal("print(\"".to_string()),
+            CodeNode::Sequence(vec![CodeNode::Literal("a: b() ".to_string())]),
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![CodeNode::Literal("c: d()".to_string())],
+            )),
+            CodeNode::Literal("\") obj: call()".to_string()),
+        ];
+        Lua::rewrite_method_colon(&mut nodes);
+        let rendered = CodeBlock { nodes }.render_standalone(&lua, 120).unwrap();
+        assert_eq!(rendered, "print(\"a: b() c: d()\") obj:call()");
     }
 }

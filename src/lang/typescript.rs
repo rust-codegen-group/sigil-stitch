@@ -199,64 +199,11 @@ pub(crate) const TS_RESERVED: &[&str] = &[
     "defer",
 ];
 
-fn is_valid_import_binding(binding: &str) -> bool {
-    let mut characters = binding.chars();
-    characters.next().is_some_and(|character| {
-        character == '_' || character == '$' || unicode_id_start::is_id_start(character)
-    }) && characters.all(|character| {
-        character == '$'
-            || character == '\u{200c}'
-            || character == '\u{200d}'
-            || unicode_id_start::is_id_continue(character)
-    }) && !TS_RESERVED.contains(&binding)
-}
-
-fn module_to_namespace_alias(module: &str) -> String {
-    let last_segment = module
-        .rsplit(['/', ':', '.', '\\'])
-        .find(|segment| !segment.is_empty())
-        .unwrap_or(module);
-
-    let mut characters = last_segment.chars();
-    match characters.next() {
-        None => "Module".to_string(),
-        Some(first) => {
-            let upper: String = first.to_uppercase().collect();
-            format!("{upper}{}", characters.as_str())
-        }
-    }
-}
-
 fn validate_import_bindings(
     lang: &TypeScript,
     imports: &ImportGroup,
 ) -> Result<(), SigilStitchError> {
-    let mut bindings = std::collections::HashSet::new();
-    for entry in imports.entries() {
-        if entry.is_side_effect {
-            continue;
-        }
-        let binding = if entry.is_wildcard {
-            module_to_namespace_alias(&entry.module)
-        } else {
-            entry.resolved_name().to_string()
-        };
-        if !is_valid_import_binding(&binding) {
-            return Err(SigilStitchError::InvalidResolvedImports {
-                language: lang.file_extension().to_string(),
-                reason: format!("TypeScript import binding {binding:?} is not a valid identifier"),
-            });
-        }
-        if !bindings.insert(binding.clone()) {
-            return Err(SigilStitchError::InvalidResolvedImports {
-                language: lang.file_extension().to_string(),
-                reason: format!(
-                    "multiple TypeScript imports produce the local binding {binding:?}"
-                ),
-            });
-        }
-    }
-    Ok(())
+    crate::lang::import_validation::validate_ecmascript_import_bindings(lang, "TypeScript", imports)
 }
 
 #[deny(deprecated)]
@@ -782,7 +729,8 @@ impl CodeLang for TypeScript {
             }
             if entry.is_wildcard {
                 // TS wildcard: import * as Module from "module";
-                let alias = module_to_namespace_alias(&entry.module);
+                let alias =
+                    crate::lang::import_validation::ecmascript_namespace_alias(&entry.module);
                 lines.push(format!(
                     "import * as {} from {}{term}",
                     alias,
@@ -1164,5 +1112,172 @@ mod tests {
     fn test_module_separator() {
         let ts = TypeScript::new();
         assert_eq!(ts.module_separator(), None);
+    }
+
+    #[test]
+    fn import_validation_allows_contextual_keywords_and_rejects_es_module_reserved() {
+        let ts = TypeScript::new();
+
+        for allowed in [
+            "type",
+            "from",
+            "of",
+            "as",
+            "get",
+            "set",
+            "async",
+            "string",
+            "number",
+            "boolean",
+            "any",
+            "unknown",
+            "never",
+            "object",
+            "symbol",
+            "bigint",
+            "assert",
+            "defer",
+            "satisfies",
+            "using",
+            "accessor",
+        ] {
+            let group = ImportGroup::from(vec![ImportEntry {
+                module: "pkg".into(),
+                name: allowed.into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            }]);
+            assert!(
+                ts.validate_resolved_imports(&group).is_ok(),
+                "expected contextual keyword {allowed:?} to be valid TS import binding"
+            );
+        }
+
+        for rejected in [
+            "await",
+            "yield",
+            "let",
+            "static",
+            "implements",
+            "interface",
+            "package",
+            "private",
+            "protected",
+            "public",
+            "eval",
+            "arguments",
+            "class",
+            "default",
+            "if",
+            "import",
+            "export",
+            "return",
+        ] {
+            let group = ImportGroup::from(vec![ImportEntry {
+                module: "pkg".into(),
+                name: "x".into(),
+                alias: Some(rejected.into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            }]);
+            assert!(
+                matches!(
+                    ts.validate_resolved_imports(&group),
+                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                ),
+                "expected ES-module reserved word {rejected:?} to be rejected"
+            );
+        }
+
+        // Importing a reserved export name under a valid local alias is valid ESM.
+        let default_as = ImportGroup::from(vec![ImportEntry {
+            module: "./mod".into(),
+            name: "default".into(),
+            alias: Some("DefaultExport".into()),
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: false,
+        }]);
+        assert!(ts.validate_resolved_imports(&default_as).is_ok());
+
+        // Non-IdentifierName export name is rejected.
+        let bad_export_name = ImportGroup::from(vec![ImportEntry {
+            module: "./mod".into(),
+            name: "bad-name".into(),
+            alias: Some("GoodAlias".into()),
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: false,
+        }]);
+        assert!(matches!(
+            ts.validate_resolved_imports(&bad_export_name),
+            Err(SigilStitchError::InvalidResolvedImports { .. })
+        ));
+
+        // Incoherent direct side-effect and wildcard entries are rejected.
+        for bad_entry in [
+            ImportEntry {
+                module: "./mod".into(),
+                name: "x".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: true,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "./mod".into(),
+                name: String::new(),
+                alias: Some("Alias".into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: true,
+            },
+        ] {
+            assert!(matches!(
+                ts.validate_resolved_imports(&ImportGroup::from(vec![bad_entry])),
+                Err(SigilStitchError::InvalidResolvedImports { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn wildcard_imports_derive_pascal_case_aliases_for_hyphenated_packages() {
+        let ts = TypeScript::new();
+        let imports = ImportGroup::from(vec![
+            ImportEntry {
+                module: "@scope/my-pkg".into(),
+                name: String::new(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: true,
+            },
+            ImportEntry {
+                module: "date-fns".into(),
+                name: String::new(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: true,
+            },
+        ]);
+        assert!(ts.validate_resolved_imports(&imports).is_ok());
+        assert_eq!(
+            ts.render_imports(&imports),
+            "import * as MyPkg from '@scope/my-pkg';\nimport * as DateFns from 'date-fns';"
+        );
+
+        let degenerate = ImportGroup::from(vec![ImportEntry {
+            module: "./---".into(),
+            name: String::new(),
+            alias: None,
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: true,
+        }]);
+        assert!(ts.validate_resolved_imports(&degenerate).is_err());
     }
 }

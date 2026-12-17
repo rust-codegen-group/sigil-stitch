@@ -167,64 +167,11 @@ const JS_RESERVED: &[&str] = &[
     "async", "await",
 ];
 
-fn is_valid_import_binding(binding: &str) -> bool {
-    let mut characters = binding.chars();
-    characters.next().is_some_and(|character| {
-        character == '_' || character == '$' || unicode_id_start::is_id_start(character)
-    }) && characters.all(|character| {
-        character == '$'
-            || character == '\u{200c}'
-            || character == '\u{200d}'
-            || unicode_id_start::is_id_continue(character)
-    }) && !JS_RESERVED.contains(&binding)
-}
-
-fn module_to_namespace_alias(module: &str) -> String {
-    let last_segment = module
-        .rsplit(['/', ':', '.', '\\'])
-        .find(|segment| !segment.is_empty())
-        .unwrap_or(module);
-
-    let mut characters = last_segment.chars();
-    match characters.next() {
-        None => "Module".to_string(),
-        Some(first) => {
-            let upper: String = first.to_uppercase().collect();
-            format!("{upper}{}", characters.as_str())
-        }
-    }
-}
-
 fn validate_import_bindings(
     lang: &JavaScript,
     imports: &ImportGroup,
 ) -> Result<(), SigilStitchError> {
-    let mut bindings = std::collections::HashSet::new();
-    for entry in imports.entries() {
-        if entry.is_side_effect {
-            continue;
-        }
-        let binding = if entry.is_wildcard {
-            module_to_namespace_alias(&entry.module)
-        } else {
-            entry.resolved_name().to_string()
-        };
-        if !is_valid_import_binding(&binding) {
-            return Err(SigilStitchError::InvalidResolvedImports {
-                language: lang.file_extension().to_string(),
-                reason: format!("JavaScript import binding {binding:?} is not a valid identifier"),
-            });
-        }
-        if !bindings.insert(binding.clone()) {
-            return Err(SigilStitchError::InvalidResolvedImports {
-                language: lang.file_extension().to_string(),
-                reason: format!(
-                    "multiple JavaScript imports produce the local binding {binding:?}"
-                ),
-            });
-        }
-    }
-    Ok(())
+    crate::lang::import_validation::validate_ecmascript_import_bindings(lang, "JavaScript", imports)
 }
 
 #[deny(deprecated)]
@@ -625,7 +572,8 @@ impl CodeLang for JavaScript {
                 continue;
             }
             if entry.is_wildcard {
-                let alias = module_to_namespace_alias(&entry.module);
+                let alias =
+                    crate::lang::import_validation::ecmascript_namespace_alias(&entry.module);
                 lines.push(format!(
                     "import * as {} from {}{semi}",
                     alias,
@@ -1043,5 +991,57 @@ mod tests {
     fn test_module_separator() {
         let js = JavaScript::new();
         assert_eq!(js.module_separator(), None);
+    }
+
+    #[test]
+    fn import_validation_allows_async_and_contextual_names_and_handles_hyphenated_wildcards() {
+        let js = JavaScript::new();
+
+        for allowed in ["async", "from", "of", "get", "set", "type", "string"] {
+            let group = ImportGroup::from(vec![ImportEntry {
+                module: "pkg".into(),
+                name: allowed.into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            }]);
+            assert!(
+                js.validate_resolved_imports(&group).is_ok(),
+                "expected {allowed:?} to be a valid JS import binding"
+            );
+        }
+
+        for rejected in ["await", "yield", "let", "eval", "arguments", "default"] {
+            let group = ImportGroup::from(vec![ImportEntry {
+                module: "pkg".into(),
+                name: "x".into(),
+                alias: Some(rejected.into()),
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            }]);
+            assert!(
+                matches!(
+                    js.validate_resolved_imports(&group),
+                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                ),
+                "expected {rejected:?} to be rejected as JS import binding"
+            );
+        }
+
+        let wildcard = ImportGroup::from(vec![ImportEntry {
+            module: "@scope/my-pkg".into(),
+            name: String::new(),
+            alias: None,
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: true,
+        }]);
+        assert!(js.validate_resolved_imports(&wildcard).is_ok());
+        assert_eq!(
+            js.render_imports(&wildcard),
+            "import * as MyPkg from '@scope/my-pkg';"
+        );
     }
 }

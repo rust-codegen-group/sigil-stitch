@@ -15,3 +15,20 @@ pub fn walk_nodes_mut(nodes: &mut Vec<CodeNode>, f: &dyn Fn(&mut Vec<CodeNode>))
         }
     }
 }
+
+/// Returns true for structural statement or block delimiters that reset
+/// cross-node literal lexer state in source-text rewriters.
+#[expect(deprecated, reason = "0.6.8 block-node compatibility bridge")]
+pub(crate) fn is_statement_or_block_boundary(node: &CodeNode) -> bool {
+    matches!(
+        node,
+        CodeNode::StatementBegin
+            | CodeNode::StatementEnd
+            | CodeNode::BlockOpen(_)
+            | CodeNode::BlockOpenIntent { .. }
+            | CodeNode::BlockClose(_)
+            | CodeNode::BlockCloseIntent { .. }
+            | CodeNode::BranchClose(_)
+            | CodeNode::BranchCloseIntent { .. }
+    )
+}

@@ -471,6 +471,17 @@ impl CodeLang for Rust {
         &self,
         imports: &crate::import::ImportGroup,
     ) -> Result<(), crate::error::SigilStitchError> {
+        if let Some(entry) = imports.entries().iter().find(|entry| {
+            entry.is_side_effect && matches!(entry.module.as_str(), "crate" | "super" | "self")
+        }) {
+            return Err(SigilStitchError::InvalidResolvedImports {
+                language: self.file_extension().to_string(),
+                reason: format!(
+                    "Rust does not permit a bare `use {};` side-effect import",
+                    entry.module
+                ),
+            });
+        }
         crate::lang::import_validation::validate_identifier_aliases(
             self,
             imports,
@@ -712,6 +723,9 @@ impl CodeLang for Rust {
             } else if entry.module.starts_with("crate::")
                 || entry.module.starts_with("super::")
                 || entry.module.starts_with("self::")
+                || entry.module == "crate"
+                || entry.module == "super"
+                || entry.module == "self"
             {
                 crate_imports.push(entry);
             } else {
@@ -926,6 +940,95 @@ mod tests {
         assert_eq!(lines[3], "");
         // crate
         assert_eq!(lines[4], "use crate::models::User;");
+    }
+
+    #[test]
+    fn test_render_imports_groups_bare_crate_super_self_with_crate_imports() {
+        let rs = Rust::new();
+        let imports = ImportGroup::from(vec![
+            ImportEntry {
+                module: "std".into(),
+                name: "fmt".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "serde".into(),
+                name: "Serialize".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "crate".into(),
+                name: "Config".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "super".into(),
+                name: "Parent".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "self".into(),
+                name: "Local".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "crate::models".into(),
+                name: "User".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+        ]);
+        assert_eq!(
+            rs.render_imports(&imports),
+            "use std::fmt;\n\nuse serde::Serialize;\n\nuse crate::Config;\nuse crate::models::User;\nuse self::Local;\nuse super::Parent;"
+        );
+
+        // Bare `use crate;`, `use super;`, `use self;` side-effect imports are invalid Rust.
+        for bare_root in ["crate", "super", "self"] {
+            let side_effect = ImportGroup::from(vec![ImportEntry {
+                module: bare_root.into(),
+                name: String::new(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: true,
+                is_wildcard: false,
+            }]);
+            assert!(
+                matches!(
+                    rs.validate_resolved_imports(&side_effect),
+                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                ),
+                "expected bare `use {bare_root};` to be rejected"
+            );
+
+            // Wildcard `use crate::*;` etc. remain valid.
+            let wildcard = ImportGroup::from(vec![ImportEntry {
+                module: bare_root.into(),
+                name: String::new(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: true,
+            }]);
+            assert!(rs.validate_resolved_imports(&wildcard).is_ok());
+        }
     }
 
     #[test]

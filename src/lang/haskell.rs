@@ -189,39 +189,286 @@ impl Haskell {
     /// The `$$` escape in `sigil_quote!` emits a literal `$` with space suppression
     /// (designed for `$1` in shell). In Haskell, `$` is an infix operator needing
     /// a space after it. This pass inserts the missing space when `$` is directly
-    /// followed by a word character.
-    #[allow(clippy::ptr_arg)]
-    fn rewrite_dollar_spacing(nodes: &mut Vec<CodeNode>) {
-        for node in nodes.iter_mut() {
-            let text = match node {
-                CodeNode::Literal(s) => s,
-                CodeNode::InlineLiteral(s) => s,
-                _ => continue,
-            };
-            if !text.contains('$') {
-                continue;
+    /// followed by a word character outside string literals, character literals,
+    /// and comments, threading lexical state through nested layout groups.
+    fn rewrite_dollar_spacing(nodes: &mut [CodeNode]) {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum StringEscape {
+            None,
+            Backslash,
+            ControlCaret,
+            Gap,
+        }
+
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        enum LexState {
+            Code,
+            DoubleQuoted(StringEscape),
+            LineComment,
+            BlockComment(usize),
+        }
+
+        fn is_control_char_escape(ch: char) -> bool {
+            ch.is_ascii_uppercase() || matches!(ch, '@' | '[' | '\\' | ']' | '^' | '_')
+        }
+
+        fn is_symbol_char(ch: char) -> bool {
+            use unicode_general_category::{GeneralCategory, get_general_category};
+
+            if ch.is_ascii() {
+                return "!#$%&*+./<=>?@\\^|-~:".contains(ch);
             }
-            let mut result = String::with_capacity(text.len() + 4);
-            let chars: Vec<char> = text.chars().collect();
-            let mut in_string = false;
-            for (i, &ch) in chars.iter().enumerate() {
-                result.push(ch);
-                if ch == '"' {
-                    in_string = !in_string;
-                    continue;
-                }
-                if in_string || ch != '$' || i + 1 >= chars.len() {
-                    continue;
-                }
-                let after = chars[i + 1];
-                if after.is_alphanumeric() || after == '_' || after == '(' {
-                    result.push(' ');
-                }
+            matches!(
+                get_general_category(ch),
+                GeneralCategory::MathSymbol
+                    | GeneralCategory::CurrencySymbol
+                    | GeneralCategory::ModifierSymbol
+                    | GeneralCategory::OtherSymbol
+                    | GeneralCategory::ConnectorPunctuation
+                    | GeneralCategory::DashPunctuation
+                    | GeneralCategory::OtherPunctuation
+            )
+        }
+
+        fn char_literal_end(chars: &[char], start: usize) -> Option<usize> {
+            let next = *chars.get(start + 1)?;
+            if matches!(next, '\'' | '\n' | '\r') {
+                return None;
             }
-            if result != *text {
-                *text = result;
+            if next == '\\' {
+                let esc = *chars.get(start + 2)?;
+                if matches!(esc, '\n' | '\r') {
+                    return None;
+                }
+                if esc == '^'
+                    && let Some(&ctrl) = chars.get(start + 3)
+                    && is_control_char_escape(ctrl)
+                    && chars.get(start + 4) == Some(&'\'')
+                {
+                    return Some(start + 5);
+                }
+                if chars.get(start + 3) == Some(&'\'') {
+                    return Some(start + 4);
+                }
+                let mut end = start + 2;
+                while end < chars.len() && chars[end].is_ascii_alphanumeric() {
+                    end += 1;
+                }
+                if end > start + 2 && chars.get(end) == Some(&'\'') {
+                    return Some(end + 1);
+                }
+                None
+            } else if chars.get(start + 2) == Some(&'\'') {
+                Some(start + 3)
+            } else {
+                None
             }
         }
+
+        fn rewrite_slice(
+            nodes: &mut [CodeNode],
+            state: &mut LexState,
+            prev_char: &mut Option<char>,
+        ) {
+            for node in nodes.iter_mut() {
+                match node {
+                    CodeNode::Nested(block) => {
+                        rewrite_slice(&mut block.nodes, state, prev_char);
+                        continue;
+                    }
+                    CodeNode::Layout(layout) => {
+                        rewrite_slice(layout.nodes_mut(), state, prev_char);
+                        continue;
+                    }
+                    CodeNode::Sequence(children) => {
+                        rewrite_slice(children, state, prev_char);
+                        continue;
+                    }
+                    CodeNode::Newline => {
+                        *state = match *state {
+                            LexState::DoubleQuoted(StringEscape::Backslash | StringEscape::Gap) => {
+                                LexState::DoubleQuoted(StringEscape::Gap)
+                            }
+                            LexState::BlockComment(depth) => LexState::BlockComment(depth),
+                            LexState::Code
+                            | LexState::LineComment
+                            | LexState::DoubleQuoted(
+                                StringEscape::None | StringEscape::ControlCaret,
+                            ) => LexState::Code,
+                        };
+                        *prev_char = Some('\n');
+                        continue;
+                    }
+                    other if crate::lang::rewrite::is_statement_or_block_boundary(other) => {
+                        *state = LexState::Code;
+                        *prev_char = None;
+                        continue;
+                    }
+                    CodeNode::Literal(text) | CodeNode::InlineLiteral(text) => {
+                        let chars: Vec<char> = text.chars().collect();
+                        let mut result = String::with_capacity(text.len() + 4);
+                        let mut changed = false;
+                        let mut i = 0;
+                        while i < chars.len() {
+                            let ch = chars[i];
+                            let before = if i > 0 {
+                                Some(chars[i - 1])
+                            } else {
+                                *prev_char
+                            };
+                            match *state {
+                                LexState::DoubleQuoted(StringEscape::Backslash) => {
+                                    result.push(ch);
+                                    *state = if ch.is_whitespace() {
+                                        LexState::DoubleQuoted(StringEscape::Gap)
+                                    } else if ch == '^' {
+                                        LexState::DoubleQuoted(StringEscape::ControlCaret)
+                                    } else {
+                                        LexState::DoubleQuoted(StringEscape::None)
+                                    };
+                                    *prev_char = Some(ch);
+                                    i += 1;
+                                }
+                                LexState::DoubleQuoted(StringEscape::ControlCaret) => {
+                                    if is_control_char_escape(ch) {
+                                        result.push(ch);
+                                        *state = LexState::DoubleQuoted(StringEscape::None);
+                                        *prev_char = Some(ch);
+                                        i += 1;
+                                    } else {
+                                        *state = LexState::DoubleQuoted(StringEscape::None);
+                                    }
+                                }
+                                LexState::DoubleQuoted(StringEscape::Gap) => {
+                                    result.push(ch);
+                                    if ch.is_whitespace() {
+                                        // Stay inside Haskell string gap.
+                                    } else if ch == '"' {
+                                        *state = LexState::Code;
+                                    } else {
+                                        // `\` closes the string gap; any other non-whitespace resumes string mode.
+                                        *state = LexState::DoubleQuoted(StringEscape::None);
+                                    }
+                                    *prev_char = Some(ch);
+                                    i += 1;
+                                }
+                                LexState::DoubleQuoted(StringEscape::None) => {
+                                    result.push(ch);
+                                    if ch == '\\' {
+                                        *state = LexState::DoubleQuoted(StringEscape::Backslash);
+                                    } else if ch == '"' || ch == '\n' {
+                                        *state = LexState::Code;
+                                    }
+                                    *prev_char = Some(ch);
+                                    i += 1;
+                                }
+                                LexState::LineComment => {
+                                    result.push(ch);
+                                    if ch == '\n' {
+                                        *state = LexState::Code;
+                                    }
+                                    *prev_char = Some(ch);
+                                    i += 1;
+                                }
+                                LexState::BlockComment(depth) => {
+                                    if ch == '{' && chars.get(i + 1) == Some(&'-') {
+                                        result.push('{');
+                                        result.push('-');
+                                        *state = LexState::BlockComment(depth + 1);
+                                        *prev_char = Some('-');
+                                        i += 2;
+                                    } else if ch == '-' && chars.get(i + 1) == Some(&'}') {
+                                        result.push('-');
+                                        result.push('}');
+                                        *state = if depth == 1 {
+                                            LexState::Code
+                                        } else {
+                                            LexState::BlockComment(depth - 1)
+                                        };
+                                        *prev_char = Some('}');
+                                        i += 2;
+                                    } else {
+                                        result.push(ch);
+                                        *prev_char = Some(ch);
+                                        i += 1;
+                                    }
+                                }
+                                LexState::Code => {
+                                    if ch == '"' {
+                                        result.push(ch);
+                                        *state = LexState::DoubleQuoted(StringEscape::None);
+                                        *prev_char = Some(ch);
+                                        i += 1;
+                                    } else if ch == '{' && chars.get(i + 1) == Some(&'-') {
+                                        result.push('{');
+                                        result.push('-');
+                                        *state = LexState::BlockComment(1);
+                                        *prev_char = Some('-');
+                                        i += 2;
+                                    } else if ch == '-'
+                                        && chars.get(i + 1) == Some(&'-')
+                                        && before.is_none_or(|prev| !is_symbol_char(prev))
+                                    {
+                                        let mut j = i + 2;
+                                        while j < chars.len() && chars[j] == '-' {
+                                            j += 1;
+                                        }
+                                        for &dash in &chars[i..j] {
+                                            result.push(dash);
+                                        }
+                                        if j == chars.len() || !is_symbol_char(chars[j]) {
+                                            *state = LexState::LineComment;
+                                        }
+                                        *prev_char = Some('-');
+                                        i = j;
+                                    } else if ch == '\''
+                                        && before.is_none_or(|prev| {
+                                            !(prev.is_alphanumeric() || prev == '_' || prev == '\'')
+                                        })
+                                        && let Some(end) = char_literal_end(&chars, i)
+                                    {
+                                        for &literal_ch in &chars[i..end] {
+                                            result.push(literal_ch);
+                                        }
+                                        *prev_char = Some('\'');
+                                        i = end;
+                                    } else if ch == '$' {
+                                        result.push('$');
+                                        if before != Some('$')
+                                            && let Some(&after) = chars.get(i + 1)
+                                            && (after.is_alphanumeric()
+                                                || after == '_'
+                                                || after == '(')
+                                        {
+                                            result.push(' ');
+                                            changed = true;
+                                            *prev_char = Some(' ');
+                                        } else {
+                                            *prev_char = Some('$');
+                                        }
+                                        i += 1;
+                                    } else {
+                                        result.push(ch);
+                                        *prev_char = Some(ch);
+                                        i += 1;
+                                    }
+                                }
+                            }
+                        }
+                        if changed {
+                            *text = result;
+                        }
+                    }
+                    CodeNode::Indent | CodeNode::Dedent => {}
+                    CodeNode::SoftBreak => *prev_char = Some(' '),
+                    _ => *prev_char = None,
+                }
+            }
+        }
+
+        let mut state = LexState::Code;
+        let mut prev_char = None;
+        rewrite_slice(nodes, &mut state, &mut prev_char);
     }
 }
 
@@ -458,7 +705,7 @@ impl RendererLang for Haskell {
     }
 
     fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
-        crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_dollar_spacing);
+        Self::rewrite_dollar_spacing(nodes);
     }
 }
 
@@ -1573,6 +1820,191 @@ mod tests {
             matches!(&nodes[1], CodeNode::Literal(s) if s == "name = \"cost: $value\""),
             "dollar signs inside string literals must not be rewritten"
         );
+    }
+
+    #[test]
+    fn dollar_spacing_preserves_escaped_strings_chars_comments_and_split_nodes() {
+        let hs = Haskell::new();
+        let render = |block: CodeBlock| block.render_standalone(&hs, 120).unwrap();
+
+        // Escaped quotes inside string and escaped backslash right before closing quote.
+        assert_eq!(
+            render(CodeBlock::of("putStrLn \"say \\\"$foo\\\"\" $bar", ()).unwrap()),
+            "putStrLn \"say \\\"$foo\\\"\" $ bar"
+        );
+        assert_eq!(
+            render(CodeBlock::of("putStrLn \"path\\\\\" $bar", ()).unwrap()),
+            "putStrLn \"path\\\\\" $ bar"
+        );
+
+        // Haskell string gap across newline keeps string active.
+        assert_eq!(
+            render(CodeBlock::of("s = \"hello \\\n  \\$foo\" $bar", ()).unwrap()),
+            "s = \"hello \\\n  \\$foo\" $ bar"
+        );
+
+        // Character literals (including '"', '$', escapes, mnemonics, control escapes).
+        assert_eq!(
+            render(CodeBlock::of("let q = '\"' in putStrLn \"$foo\" $bar", ()).unwrap()),
+            "let q = '\"' in putStrLn \"$foo\" $ bar"
+        );
+        assert_eq!(
+            render(
+                CodeBlock::of(
+                    "let c = '$' in let e = '\\'' in let n = '\\NUL' in let k = '\\^A' in f $x",
+                    ()
+                )
+                .unwrap()
+            ),
+            "let c = '$' in let e = '\\'' in let n = '\\NUL' in let k = '\\^A' in f $ x"
+        );
+
+        // Identifier primes and Template Haskell ticks do not start char literals.
+        assert_eq!(render(CodeBlock::of("f' $x", ()).unwrap()), "f' $ x");
+        assert_eq!(
+            render(CodeBlock::of("g 'Just $x", ()).unwrap()),
+            "g 'Just $ x"
+        );
+        assert_eq!(
+            render(CodeBlock::of("g ''Type $x", ()).unwrap()),
+            "g ''Type $ x"
+        );
+        assert_eq!(
+            render(CodeBlock::of("splice $$typed", ()).unwrap()),
+            "splice $$typed"
+        );
+
+        // Line comments, symbolic `--` operators, and nested block comments.
+        assert_eq!(
+            render(CodeBlock::of("-- $ignored \"unclosed\nf $x", ()).unwrap()),
+            "-- $ignored \"unclosed\nf $ x"
+        );
+        assert_eq!(render(CodeBlock::of("a --> $x", ()).unwrap()), "a --> $ x");
+        assert_eq!(
+            render(CodeBlock::of("{- $a {- $b -} $c -} f $(g x)", ()).unwrap()),
+            "{- $a {- $b -} $c -} f $ (g x)"
+        );
+
+        // Cross-node split string via %L is protected.
+        assert_eq!(
+            render(CodeBlock::of("putStrLn \"%L\"", ("$foo",)).unwrap()),
+            "putStrLn \"$foo\""
+        );
+
+        // Cross-node multiline block comment and string gap across CodeNode::Newline.
+        let mut block = CodeBlock::builder();
+        block.add("{- start", ());
+        block.add_line();
+        block.add("$inside -} f $outside", ());
+        assert_eq!(
+            render(block.build().unwrap()),
+            "{- start\n$inside -} f $ outside"
+        );
+
+        let mut gap_block = CodeBlock::builder();
+        gap_block.add("s = \"a \\", ());
+        gap_block.add_line();
+        gap_block.add("\\$inside\" $outside", ());
+        assert_eq!(
+            render(gap_block.build().unwrap()),
+            "s = \"a \\\n\\$inside\" $ outside"
+        );
+
+        // Haskell 2010 control-character escape `\^\` closes properly before `"`.
+        assert_eq!(
+            render(CodeBlock::of("putStrLn (\"\\^\\\" ++ \"$foo\") $bar", ()).unwrap()),
+            "putStrLn (\"\\^\\\" ++ \"$foo\") $ bar"
+        );
+
+        // Unicode symbol operators containing `--` are not comments.
+        assert_eq!(render(CodeBlock::of("a --→ $x", ()).unwrap()), "a --→ $ x");
+        assert_eq!(render(CodeBlock::of("a →-- $x", ()).unwrap()), "a →-- $ x");
+
+        // Nested CodeBlock spliced inside a string stays protected.
+        assert_eq!(
+            render(
+                CodeBlock::of("putStrLn \"%L\"", (CodeBlock::of("$foo", ()).unwrap(),)).unwrap()
+            ),
+            "putStrLn \"$foo\""
+        );
+
+        // Cross-node lookbehind protects split `$$` splices and `!--` operators.
+        assert_eq!(
+            render(CodeBlock::of("splice $%L", ("$typed",)).unwrap()),
+            "splice $$typed"
+        );
+        assert_eq!(
+            render(CodeBlock::of("a !%L", ("-- f $x",)).unwrap()),
+            "a !-- f $ x"
+        );
+
+        // Multi-dash comments/operators, non-ASCII non-symbol comments, and malformed escapes/gaps.
+        assert_eq!(
+            render(CodeBlock::of("--- $ignored\nf $x", ()).unwrap()),
+            "--- $ignored\nf $ x"
+        );
+        assert_eq!(
+            render(CodeBlock::of("a ---> $x", ()).unwrap()),
+            "a ---> $ x"
+        );
+        assert_eq!(
+            render(CodeBlock::of("--α $ignored\nf $x", ()).unwrap()),
+            "--α $ignored\nf $ x"
+        );
+        assert_eq!(
+            render(CodeBlock::of("s = \"\\^a\" $x", ()).unwrap()),
+            "s = \"\\^a\" $ x"
+        );
+        assert_eq!(
+            render(CodeBlock::of("s = \"a \\\n  \" $x", ()).unwrap()),
+            "s = \"a \\\n  \" $ x"
+        );
+        assert_eq!(
+            render(CodeBlock::of("s = \"unterminated\nf $x", ()).unwrap()),
+            "s = \"unterminated\nf $ x"
+        );
+        assert_eq!(
+            render(CodeBlock::of("'\\\nf $x", ()).unwrap()),
+            "'\\\nf $ x"
+        );
+        assert_eq!(render(CodeBlock::of("'\\x $x", ()).unwrap()), "'\\x $ x");
+        assert_eq!(render(CodeBlock::of("f '", ()).unwrap()), "f '");
+        assert_eq!(render(CodeBlock::of("f '\\", ()).unwrap()), "f '\\");
+
+        // Multi-node CodeNode::Newline resets single-line comments and strings while keeping gaps.
+        let mut comment_nl = CodeBlock::builder();
+        comment_nl.add("-- $ignored", ());
+        comment_nl.add_line();
+        comment_nl.add("f $x", ());
+        assert_eq!(render(comment_nl.build().unwrap()), "-- $ignored\nf $ x");
+
+        let mut unclosed_nl = CodeBlock::builder();
+        unclosed_nl.add("s = \"unclosed", ());
+        unclosed_nl.add_line();
+        unclosed_nl.add("f $x", ());
+        assert_eq!(
+            render(unclosed_nl.build().unwrap()),
+            "s = \"unclosed\nf $ x"
+        );
+
+        // Lexical state threads cleanly through Layout and Sequence nodes.
+        use crate::code_node::{LayoutBlock, LayoutBreakMode};
+        let mut nodes = vec![
+            CodeNode::Literal("putStrLn \"".to_string()),
+            CodeNode::Sequence(vec![CodeNode::Literal("$in_seq".to_string())]),
+            CodeNode::Layout(LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![CodeNode::Literal("$in_layout".to_string())],
+            )),
+            CodeNode::Literal("\" $outside".to_string()),
+        ];
+        Haskell::rewrite_dollar_spacing(&mut nodes);
+        let rendered = CodeBlock { nodes }.render_standalone(&hs, 120).unwrap();
+        assert_eq!(rendered, "putStrLn \"$in_seq$in_layout\" $ outside");
     }
 
     #[test]

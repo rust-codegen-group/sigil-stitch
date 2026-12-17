@@ -433,3 +433,107 @@ fn test_no_duplicate_when_explicit_matches_auto() {
         "User should appear in import and code: {output}"
     );
 }
+
+#[test]
+fn test_ts_and_js_hyphenated_package_conflict_and_wildcard_and_contextual_names() {
+    let ts_output = FileSpec::builder("app.ts")
+        .add_import(ImportSpec::wildcard("@scope/my-utils"))
+        .add_import(ImportSpec::named("rxjs", "from"))
+        .add_import(ImportSpec::named("rxjs", "of"))
+        .add_import(ImportSpec::named("zod", "string"))
+        .add_import(ImportSpec::named("lodash", "get"))
+        .add_import(ImportSpec::named_as("./legacy", "default", "LegacyDefault"))
+        .add_code(
+            CodeBlock::of(
+                "const a: %T = %T",
+                (
+                    TypeName::importable("./models", "User"),
+                    TypeName::importable("@scope/my-pkg", "User"),
+                ),
+            )
+            .unwrap(),
+        )
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+
+    assert!(
+        ts_output.contains("import * as MyUtils from '@scope/my-utils';"),
+        "{ts_output}"
+    );
+    assert!(
+        ts_output.contains("import { from, of } from 'rxjs';"),
+        "{ts_output}"
+    );
+    assert!(
+        ts_output.contains("import { string } from 'zod';"),
+        "{ts_output}"
+    );
+    assert!(
+        ts_output.contains("import { get } from 'lodash';"),
+        "{ts_output}"
+    );
+    assert!(
+        ts_output.contains("import { default as LegacyDefault } from './legacy';"),
+        "{ts_output}"
+    );
+    assert!(
+        ts_output.contains("import { User as MyPkgUser } from '@scope/my-pkg';"),
+        "{ts_output}"
+    );
+
+    let js_output = FileSpec::builder_with("app.js", JavaScript::new())
+        .add_import(ImportSpec::wildcard("date-fns"))
+        .add_import(ImportSpec::named("async-lib", "async"))
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+    assert!(
+        js_output.contains("import * as DateFns from 'date-fns';"),
+        "{js_output}"
+    );
+    assert!(
+        js_output.contains("import { async } from 'async-lib';"),
+        "{js_output}"
+    );
+}
+
+#[test]
+fn test_rust_bare_crate_super_self_import_grouping_in_file_spec() {
+    let output = FileSpec::builder_with("lib.rs", Rust::new())
+        .add_import(ImportSpec::named("std::collections", "HashMap"))
+        .add_import(ImportSpec::named("serde", "Serialize"))
+        .add_import(ImportSpec::named("crate", "Config"))
+        .add_import(ImportSpec::named("super", "Parent"))
+        .add_import(ImportSpec::named("self", "Local"))
+        .add_code(CodeBlock::of("// body", ()).unwrap())
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+
+    let expected_header = "use std::collections::HashMap;\n\nuse serde::Serialize;\n\nuse crate::Config;\nuse self::Local;\nuse super::Parent;";
+    assert!(
+        output.starts_with(expected_header),
+        "expected bare crate/super/self in crate group, got:\n{output}"
+    );
+}
+
+#[test]
+fn test_python_file_spec_rejects_debug_and_nfkc_keyword_aliases() {
+    for bad_alias in ["__debug__", "__ｄebug__", "ｉｍｐｏｒｔ", "Ｆａｌｓｅ"] {
+        let error = FileSpec::builder_with("app.py", Python::new())
+            .add_import(ImportSpec::named_as("math", "sin", bad_alias))
+            .add_code(CodeBlock::of("pass", ()).unwrap())
+            .build()
+            .unwrap()
+            .render(80)
+            .unwrap_err();
+        assert!(
+            matches!(error, SigilStitchError::InvalidResolvedImports { .. }),
+            "expected {bad_alias:?} to fail, got {error:?}"
+        );
+    }
+}

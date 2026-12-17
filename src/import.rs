@@ -440,7 +440,11 @@ fn resolve_fallible(
             order += 1;
             continue;
         }
-        let historical_reservation = entry.alias.as_ref().map(|_| entry.name.clone());
+        let historical_reservation = entry
+            .alias
+            .as_deref()
+            .filter(|alias| *alias != entry.name)
+            .map(|_| entry.name.clone());
         let pending_index = pending.len();
         pending.push(PendingImport {
             order,
@@ -456,24 +460,47 @@ fn resolve_fallible(
     for import_ref in refs {
         validate_module_path(&import_ref.module)?;
         validate_import_text(&import_ref.name, "imported name")?;
+        if let Some(alias) = &import_ref.alias {
+            validate_import_text(alias, "preferred import alias")?;
+        }
         let identity = (import_ref.module.clone(), import_ref.name.clone());
         request_summaries
             .entry(identity.clone())
             .or_default()
             .record(import_ref.is_type_only, false);
         if let Some(existing_index) = pending_by_identity.get(&identity).copied() {
-            pending[existing_index].entry.is_type_only &= import_ref.is_type_only;
+            let existing = &mut pending[existing_index];
+            existing.entry.is_type_only &= import_ref.is_type_only;
+            if let Some(alias) = &import_ref.alias {
+                match existing.request_kind {
+                    ImportAliasRequestKind::Exact => {}
+                    ImportAliasRequestKind::Natural => {
+                        existing.requested_name = alias.clone();
+                        existing.request_kind = ImportAliasRequestKind::Preferred;
+                        existing.entry.alias = Some(alias.clone());
+                        existing.historical_reservation =
+                            (alias != &import_ref.name).then(|| import_ref.name.clone());
+                    }
+                    ImportAliasRequestKind::Preferred => {
+                        if existing.requested_name != *alias {
+                            return Err(SigilStitchError::ImportAliasConflict {
+                                requested_name: import_ref.name.clone(),
+                                reason:
+                                    "one semantic import requests multiple preferred local aliases"
+                                        .to_string(),
+                            });
+                        }
+                    }
+                }
+            }
             continue;
         }
         let (requested_name, request_kind, historical_reservation) = match &import_ref.alias {
-            Some(alias) => {
-                validate_import_text(alias, "preferred import alias")?;
-                (
-                    alias.clone(),
-                    ImportAliasRequestKind::Preferred,
-                    Some(import_ref.name.clone()),
-                )
-            }
+            Some(alias) => (
+                alias.clone(),
+                ImportAliasRequestKind::Preferred,
+                (alias != &import_ref.name).then(|| import_ref.name.clone()),
+            ),
             None => (
                 import_ref.name.clone(),
                 ImportAliasRequestKind::Natural,
@@ -663,21 +690,21 @@ fn validate_import_text(value: &str, subject: &str) -> Result<(), SigilStitchErr
 
 /// Convert a module path to a CamelCase prefix for aliasing.
 /// "./models" -> "Models", "std::collections" -> "Collections",
-/// "github.com/foo/bar" -> "Bar"
+/// "github.com/foo/bar" -> "Bar", "@scope/my-pkg" -> "MyPkg"
 pub(crate) fn module_to_prefix(module: &str) -> String {
-    let last_segment = module
-        .rsplit(['/', ':', '.'])
-        .find(|s| !s.is_empty())
-        .unwrap_or(module);
+    let Some(last_segment) = module.rsplit(['/', ':', '.', '\\']).find(|s| !s.is_empty()) else {
+        return String::new();
+    };
 
-    let mut chars = last_segment.chars();
-    match chars.next() {
-        None => String::new(),
-        Some(first) => {
-            let upper: String = first.to_uppercase().collect();
-            format!("{upper}{}", chars.as_str())
+    let mut prefix = String::with_capacity(last_segment.len());
+    for part in last_segment.split('-').filter(|part| !part.is_empty()) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            prefix.extend(first.to_uppercase());
+            prefix.push_str(chars.as_str());
         }
     }
+    prefix
 }
 
 /// Validate that a module path doesn't contain injection-prone characters.
@@ -1208,6 +1235,154 @@ mod tests {
             legacy
                 .request_summary(&refs[0].module, &refs[0].name)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn duplicate_import_refs_validate_aliases_and_reject_conflicting_preferences() {
+        // Invalid alias on duplicate ref after natural ref must be rejected.
+        let invalid_after_natural = [
+            import_ref("./models", "User", None),
+            import_ref("./models", "User", Some("   ")),
+        ];
+        assert!(matches!(
+            ImportGroup::try_resolve(&invalid_after_natural, vec![]),
+            Err(SigilStitchError::InvalidImportAliasAssignments { .. })
+        ));
+
+        // Control / line-separator alias on duplicate ref after explicit entry must be rejected.
+        let invalid_after_explicit = [import_ref("./models", "User", Some("Bad\u{2028}Alias"))];
+        assert!(matches!(
+            ImportGroup::try_resolve(
+                &invalid_after_explicit,
+                vec![explicit("./models", "User", Some("GoodAlias"))],
+            ),
+            Err(SigilStitchError::InvalidImportAliasAssignments { .. })
+        ));
+
+        // Conflicting preferred aliases for the same semantic import must fail closed.
+        let conflicting_preferred = [
+            import_ref("./models", "User", Some("AliasA")),
+            import_ref("./models", "User", Some("AliasB")),
+        ];
+        assert!(matches!(
+            ImportGroup::try_resolve(&conflicting_preferred, vec![]),
+            Err(SigilStitchError::ImportAliasConflict { requested_name, reason })
+                if requested_name == "User" && reason.contains("multiple preferred local aliases")
+        ));
+
+        // Matching preferred aliases deduplicate cleanly.
+        let matching_preferred = [
+            import_ref("./models", "User", Some("AliasA")),
+            import_ref("./models", "User", Some("AliasA")),
+        ];
+        let matched = ImportGroup::try_resolve(&matching_preferred, vec![]).unwrap();
+        assert_eq!(matched.resolved_name("./models", "User"), Some("AliasA"));
+
+        // Natural followed by preferred promotes symmetrically to preferred followed by natural.
+        let natural_then_preferred = [
+            import_ref("./models", "User", None),
+            import_ref("./models", "User", Some("ModelUser")),
+            import_ref("./other", "User", None),
+        ];
+        let promoted = ImportGroup::try_resolve(&natural_then_preferred, vec![]).unwrap();
+        assert_eq!(
+            promoted.resolved_name("./models", "User"),
+            Some("ModelUser")
+        );
+        assert_eq!(promoted.resolved_name("./other", "User"), Some("OtherUser"));
+
+        // Explicit exact binding still takes precedence over a valid preferred alias on a ref.
+        let explicit_wins = ImportGroup::try_resolve(
+            &[import_ref("./models", "User", Some("PreferredUser"))],
+            vec![explicit("./models", "User", Some("ExplicitUser"))],
+        )
+        .unwrap();
+        assert_eq!(
+            explicit_wins.resolved_name("./models", "User"),
+            Some("ExplicitUser")
+        );
+
+        // Same-name preferred alias (`alias == Some(name)`) must not reserve `name` against itself.
+        let same_name_preferred = ImportGroup::try_resolve(
+            &[
+                import_ref("./models", "User", Some("User")),
+                import_ref("./other", "User", None),
+            ],
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(
+            same_name_preferred.resolved_name("./models", "User"),
+            Some("User")
+        );
+        assert_eq!(
+            same_name_preferred.resolved_name("./other", "User"),
+            Some("OtherUser")
+        );
+
+        // Same-name preferred alias via duplicate-ref promotion must also keep `name`.
+        let promoted_same_name = ImportGroup::try_resolve(
+            &[
+                import_ref("./models", "User", None),
+                import_ref("./other", "User", None),
+                import_ref("./models", "User", Some("User")),
+            ],
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(
+            promoted_same_name.resolved_name("./models", "User"),
+            Some("User")
+        );
+        assert_eq!(
+            promoted_same_name.resolved_name("./other", "User"),
+            Some("OtherUser")
+        );
+
+        // Explicit entry with `alias == Some(name)` also avoids reserving `name` against itself.
+        let explicit_same_name = ImportGroup::try_resolve(
+            &[import_ref("./other", "User", None)],
+            vec![explicit("./models", "User", Some("User"))],
+        )
+        .unwrap();
+        assert_eq!(
+            explicit_same_name.resolved_name("./models", "User"),
+            Some("User")
+        );
+        assert_eq!(
+            explicit_same_name.resolved_name("./other", "User"),
+            Some("OtherUser")
+        );
+    }
+
+    #[test]
+    fn module_to_prefix_handles_hyphenated_scoped_backslash_and_degenerate_paths() {
+        assert_eq!(module_to_prefix("@scope/my-pkg"), "MyPkg");
+        assert_eq!(module_to_prefix("my-lib/models"), "Models");
+        assert_eq!(module_to_prefix("my-lib/user-models"), "UserModels");
+        assert_eq!(module_to_prefix("my-pkg"), "MyPkg");
+        assert_eq!(module_to_prefix("my--pkg"), "MyPkg");
+        assert_eq!(module_to_prefix("App\\Models"), "Models");
+        assert_eq!(module_to_prefix("App\\My-Models"), "MyModels");
+        assert_eq!(module_to_prefix("./foo_bar"), "Foo_bar");
+        assert_eq!(module_to_prefix("./123-utils"), "123Utils");
+        assert_eq!(module_to_prefix("./---"), "");
+        assert_eq!(module_to_prefix("./"), "");
+        assert_eq!(module_to_prefix(""), "");
+
+        let group = ImportGroup::try_resolve(
+            &[
+                import_ref("./models", "User", None),
+                import_ref("@scope/my-pkg", "User", None),
+            ],
+            vec![],
+        )
+        .unwrap();
+        assert_eq!(group.resolved_name("./models", "User"), Some("User"));
+        assert_eq!(
+            group.resolved_name("@scope/my-pkg", "User"),
+            Some("MyPkgUser")
         );
     }
 }
