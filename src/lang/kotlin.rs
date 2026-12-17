@@ -106,6 +106,10 @@ impl Default for Kotlin {
 }
 
 impl Kotlin {
+    pub(super) fn inherited_enum_property(name: &str) -> bool {
+        matches!(name, "name" | "ordinal")
+    }
+
     /// Create a new Kotlin language instance.
     pub fn new() -> Self {
         Self::default()
@@ -178,7 +182,24 @@ impl RendererLang for Kotlin {
     fn escape_reserved(&self, name: &str) -> String {
         // A single `_` can discard a value, but longer runs require backticks.
         let repeated_underscores = name.len() > 1 && name.bytes().all(|b| b == b'_');
-        if repeated_underscores || self.reserved_words().contains(&name) {
+        // The accepted XID alphabet also includes combining marks and
+        // joiners, which Kotlin only accepts inside a delimited identifier.
+        let needs_quotes = !name.is_ascii()
+            && crate::lang::field_lowering::kotlin::is_valid_identifier(name)
+            && name.chars().any(|c| {
+                use unicode_general_category::{GeneralCategory::*, get_general_category};
+                c != '_'
+                    && !matches!(
+                        get_general_category(c),
+                        UppercaseLetter
+                            | LowercaseLetter
+                            | TitlecaseLetter
+                            | ModifierLetter
+                            | OtherLetter
+                            | DecimalNumber
+                    )
+            });
+        if needs_quotes || repeated_underscores || self.reserved_words().contains(&name) {
             format!("`{name}`")
         } else {
             name.to_string()

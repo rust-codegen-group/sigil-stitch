@@ -6,6 +6,7 @@ use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::kotlin::Kotlin;
+use crate::lang::type_members_validation::kotlin::Accessors;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -55,7 +56,21 @@ pub(crate) fn collect_validation_errors(
 ) {
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
     collect_escaped_name_collisions(lang, fields, errors);
+    let mut accessors = Accessors::default();
     for field in fields.fields() {
+        if fields.fields().len() > 1
+            && let Some(reason) = accessors.field(
+                field,
+                fields.context() == FieldContext::ClosedSumRecordPayload,
+            )
+        {
+            errors.push(SigilStitchError::InvalidField {
+                language: lang.file_extension().to_string(),
+                field_name: field.name().to_string(),
+                context: fields.context(),
+                reason,
+            });
+        }
         if fields.context() == FieldContext::ClosedSumRecordPayload
             && (!field.doc().is_empty() || field.modifiers().visibility != Visibility::Inherited)
         {
@@ -65,6 +80,16 @@ pub(crate) fn collect_validation_errors(
                 context: fields.context(),
                 reason: "Kotlin data-case properties require undocumented inherited visibility"
                     .to_string(),
+            });
+        }
+        if fields.context() == FieldContext::TypeMember(TypeKind::Enum)
+            && Kotlin::inherited_enum_property(field.name())
+        {
+            errors.push(SigilStitchError::InvalidField {
+                language: lang.file_extension().to_string(),
+                field_name: field.name().to_string(),
+                context: fields.context(),
+                reason: "Kotlin enums already inherit this property from Enum".to_string(),
             });
         }
         if field.name() == "_" {

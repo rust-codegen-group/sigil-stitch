@@ -32,6 +32,7 @@ exclude = [
 
 [dependencies]
 pretty = "0.12"
+ryu-js = "1"
 snafu = "0.9"
 sigil-stitch-macros = { path = "macros", version = "0.7.7" }
 serde = { version = "1", features = ["derive"] }

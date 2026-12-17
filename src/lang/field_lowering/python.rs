@@ -40,8 +40,14 @@ fn is_valid_identifier(name: &str) -> bool {
         && chars.all(unicode_ident::is_xid_continue)
 }
 
-fn collision_identifier(lang: &Python, name: &str) -> String {
-    lang.escape_field_name(name).nfkc().collect()
+fn collision_identifier(lang: &Python, name: &str, owner: &str) -> String {
+    let key: String = lang.escape_field_name(name).nfkc().collect();
+    // Python mangles private names only inside a class, after NFKC.
+    if !owner.is_empty() && key.starts_with("__") && !key.ends_with("__") {
+        format!("_{owner}{key}")
+    } else {
+        key
+    }
 }
 
 pub(crate) fn validate(
@@ -57,10 +63,16 @@ pub(crate) fn collect_validation_errors(
     errors: &mut Vec<SigilStitchError>,
 ) {
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
+    let owner: String = fields
+        .owner_name()
+        .unwrap_or_default()
+        .nfkc()
+        .skip_while(|&c| c == '_')
+        .collect();
     collect_name_collisions_by(
         lang,
         fields,
-        |name| collision_identifier(lang, name),
+        |name| collision_identifier(lang, name, &owner),
         errors,
     );
     for field in fields.fields() {

@@ -10,9 +10,7 @@ use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
-use super::{
-    collect_escaped_name_collisions, collect_invalid_identifiers, emit_annotations, emit_doc,
-};
+use super::{collect_invalid_identifiers, collect_name_collisions_by, emit_annotations, emit_doc};
 
 const CAPABILITIES: &[FieldCapability] = &[
     FieldCapability::ExplicitType,
@@ -71,6 +69,16 @@ fn is_valid_identifier(name: &str) -> bool {
         && chars.all(|ch| ch == '$' || is_continue(ch))
 }
 
+fn identifier_key(lang: &Java, name: &str) -> String {
+    use unicode_general_category::{GeneralCategory, get_general_category};
+
+    // JLS §3.8 ignores format characters when comparing identifiers. The
+    // other ignorable characters (ISO controls) already fail the grammar.
+    let mut key = lang.escape_field_name(name);
+    key.retain(|c| get_general_category(c) != GeneralCategory::Format);
+    key
+}
+
 pub(crate) fn validate(
     lang: &Java,
     fields: FieldSequenceIntent<'_>,
@@ -84,11 +92,23 @@ pub(crate) fn collect_validation_errors(
     errors: &mut Vec<SigilStitchError>,
 ) {
     collect_invalid_identifiers(lang, fields, is_valid_identifier, errors);
-    collect_escaped_name_collisions(lang, fields, errors);
+    collect_name_collisions_by(lang, fields, |name| identifier_key(lang, name), errors);
     for field in fields.fields() {
+        let key = identifier_key(lang, field.name());
+        // Raw keywords have already been suffixed. A keyword exposed only
+        // after stripping format characters would still reach javac bare.
+        if !matches!(key.as_str(), "var" | "yield") && lang.reserved_words().contains(&key.as_str())
+        {
+            errors.push(SigilStitchError::InvalidField {
+                language: lang.file_extension().to_string(),
+                field_name: field.name().to_string(),
+                context: fields.context(),
+                reason: format!("Java ignores format characters and treats this name as {key:?}"),
+            });
+        }
         if fields.context() == FieldContext::ClosedSumRecordPayload
             && matches!(
-                field.name(),
+                key.as_str(),
                 "clone"
                     | "finalize"
                     | "getClass"
@@ -117,7 +137,7 @@ pub(crate) fn collect_validation_errors(
                     .to_string(),
             });
         }
-        if field.name() == "_" {
+        if key == "_" {
             errors.push(SigilStitchError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),

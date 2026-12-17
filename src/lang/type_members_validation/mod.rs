@@ -1,10 +1,10 @@
 //! Owner-wide validation across semantic member families.
 
+pub(crate) mod ecmascript;
 pub(crate) mod kotlin;
 pub(crate) mod php;
 pub(crate) mod scala;
 pub(crate) mod swift;
-pub(crate) mod typescript;
 
 use crate::error::SigilStitchError;
 

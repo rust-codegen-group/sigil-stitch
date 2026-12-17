@@ -5,7 +5,7 @@
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::SigilStitchError;
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
-use crate::lang::field_lowering::javascript::{is_valid_property_name, property_key};
+use crate::lang::field_lowering::ecmascript::{Syntax, has_key, text_key};
 use crate::lang::javascript::JavaScript;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -58,7 +58,8 @@ pub(crate) fn collect_validation_errors(
             reason: reason.to_string(),
         });
     };
-    if !is_valid_property_name(property.name()) {
+    let key = text_key(property.name());
+    if !Syntax::JavaScript.is_valid_property_name(property.name()) {
         invalid(
             "property name is not a valid JavaScript property name",
             errors,
@@ -77,13 +78,10 @@ pub(crate) fn collect_validation_errors(
             errors,
         );
     }
-    if property_key(property.name()).as_deref() == Some("constructor") {
+    if has_key(&key, "constructor") {
         invalid("JavaScript accessors cannot be named constructor", errors);
     }
-    if property.modifiers().is_static
-        && !private_name
-        && property_key(property.name()).as_deref() == Some("prototype")
-    {
+    if property.modifiers().is_static && !private_name && has_key(&key, "prototype") {
         invalid(
             "JavaScript static accessors cannot be named prototype",
             errors,
@@ -109,7 +107,7 @@ pub(crate) fn lower(
         let mut block = CodeBlock::builder();
         emit_preamble(&mut block, lang, property)?;
         emit_prefix(&mut block, property);
-        block.add("get %L()", property.name());
+        block.add("get %L()", lang.escape_field_name(property.name()));
         emit_body(&mut block, body);
         blocks.push(block.build()?);
     }
@@ -121,7 +119,10 @@ pub(crate) fn lower(
         emit_prefix(&mut block, property);
         block.add(
             "set %L(%L)",
-            (property.name(), lang.escape_reserved(setter.param_name())),
+            (
+                lang.escape_field_name(property.name()),
+                lang.escape_reserved(setter.param_name()),
+            ),
         );
         emit_body(&mut block, setter.body());
         blocks.push(block.build()?);

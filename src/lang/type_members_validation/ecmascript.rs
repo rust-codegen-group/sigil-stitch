@@ -1,11 +1,10 @@
-//! TypeScript owner-wide member validation.
+//! ECMAScript owner-wide member validation.
 
 use std::collections::{HashMap, HashSet};
 
 use crate::error::{SigilStitchError, TypeMemberNameOrigin};
 use crate::lang::RendererLang;
-use crate::lang::field_lowering::typescript::property_key;
-use crate::lang::typescript::TypeScript;
+use crate::lang::field_lowering::ecmascript::{MemberKey, Syntax};
 use crate::spec::type_members_intent::TypeMembersIntent;
 
 #[derive(Debug, Clone)]
@@ -14,20 +13,31 @@ struct SeenMember {
     origin: TypeMemberNameOrigin,
 }
 
-type MemberKey = (bool, bool, String);
-
 pub(crate) fn validate(
-    lang: &TypeScript,
+    lang: &dyn RendererLang,
+    syntax: Syntax,
     members: TypeMembersIntent<'_>,
 ) -> Result<(), SigilStitchError> {
-    super::validation_result(|errors| collect_validation_errors(lang, members, errors))
+    super::validation_result(|errors| collect_validation_errors(lang, syntax, members, errors))
 }
 
 pub(crate) fn collect_validation_errors(
-    lang: &TypeScript,
+    lang: &dyn RendererLang,
+    syntax: Syntax,
     members: TypeMembersIntent<'_>,
     errors: &mut Vec<SigilStitchError>,
 ) {
+    if members.properties().is_empty() && members.methods().is_empty() {
+        return;
+    }
+    // JavaScript allows public fields to shadow prototype members, but
+    // private names are always unique across storage and accessors.
+    let member_key = |name: &str, is_static| {
+        if syntax == Syntax::JavaScript && !name.starts_with('#') {
+            return None;
+        }
+        syntax.member_key(name, is_static)
+    };
     let mut seen = HashMap::new();
     for field in members.fields() {
         let Some(key) = member_key(field.name(), field.modifiers().is_static) else {
@@ -79,7 +89,7 @@ pub(crate) fn collect_validation_errors(
 }
 
 fn insert_or_report(
-    lang: &TypeScript,
+    lang: &dyn RendererLang,
     members: TypeMembersIntent<'_>,
     seen: &mut HashMap<MemberKey, SeenMember>,
     key: MemberKey,
@@ -101,7 +111,7 @@ fn insert_or_report(
 }
 
 fn report(
-    lang: &TypeScript,
+    lang: &dyn RendererLang,
     members: TypeMembersIntent<'_>,
     first: &SeenMember,
     second: TypeMemberNameOrigin,
@@ -116,10 +126,6 @@ fn report(
     });
 }
 
-fn member_key(name: &str, is_static: bool) -> Option<MemberKey> {
-    property_key(name).map(|key| (is_static, name.starts_with('#'), key))
-}
-
 fn property_origin(property: &crate::spec::property_spec::PropertySpec) -> TypeMemberNameOrigin {
     if property.getter().is_some() {
         TypeMemberNameOrigin::PropertyReadAccessor {
@@ -128,6 +134,34 @@ fn property_origin(property: &crate::spec::property_spec::PropertySpec) -> TypeM
     } else {
         TypeMemberNameOrigin::PropertyWriteAccessor {
             property_name: property.name().to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::javascript::JavaScript;
+    use crate::prelude::*;
+
+    #[test]
+    fn javascript_hook_rejects_shared_private_names_but_allows_public_shadowing() {
+        let js = JavaScript::new();
+        for name in ["x", "#x"] {
+            let fields = [FieldSpec::of(name, TypeName::primitive(""))];
+            let properties = [PropertySpec::builder(name, TypeName::primitive(""))
+                .getter(CodeBlock::of("return 1", ()).unwrap())
+                .build()
+                .unwrap()];
+            let members = TypeMembersIntent::new("Row", TypeKind::Class, &fields, &properties, &[]);
+            let result = js.validate_type_members(members);
+            if name == "x" {
+                result.unwrap();
+            } else {
+                assert!(
+                    matches!(result, Err(SigilStitchError::TypeMemberNameCollision { member_name, .. }) if member_name == "#x")
+                );
+            }
         }
     }
 }
