@@ -3,7 +3,7 @@ use proc_macro2::{Delimiter, Spacing, TokenStream, TokenTree};
 use super::MacroLang;
 use super::annotate::{
     CONTROL_FLOW_KEYWORDS, DECLARATION_KEYWORDS, TokenAnnotation, annotate_tokens,
-    is_ternary_question,
+    is_go_type_bracket, is_ternary_question,
 };
 use super::directives::{parse_for_raw_components, parse_if_components};
 use super::recovery::combine;
@@ -560,8 +560,9 @@ fn tokens_to_format_inner(
 
         let mut annotation = annotations[pos];
 
-        // Regular (non-interpolation) token — clear specifier adjacency tracking.
-        state.prev_specifier_end = None;
+        // Capture specifier adjacency before clearing it for regular tokens
+        // so `TokenTree::Group` only suppresses space when span-adjacent.
+        let prev_specifier_end = state.prev_specifier_end.take();
 
         // Regular tokens.
         match tt {
@@ -648,6 +649,7 @@ fn tokens_to_format_inner(
                     formatted.push_marker(NoArgMarker::SoftBreak);
                 }
                 let next_is_joint_dollar = p.spacing() == Spacing::Joint
+                    && next_is_adjacent(tokens, pos, p)
                     && matches!(
                         tokens.get(pos + 1),
                         Some(TokenTree::Punct(next_p)) if next_p.as_char() == '$'
@@ -727,6 +729,13 @@ fn tokens_to_format_inner(
                             }
                         }
                         TokenAnnotation::Normal
+                            if pos > 0
+                                && annotations[pos - 1] == TokenAnnotation::PostfixIncDec
+                                && !next_is_joint_dollar =>
+                        {
+                            PrevTokenKind::Punct(ch, Spacing::Alone)
+                        }
+                        TokenAnnotation::Normal
                             if ch == '!'
                                 && lang.is_shell()
                                 && !next_is_adjacent(tokens, pos, p) =>
@@ -768,8 +777,19 @@ fn tokens_to_format_inner(
                             && matches!(&inner_tokens[0], TokenTree::Group(ig) if ig.delimiter() == Delimiter::Bracket)
                     };
                 let add_bracket_spaces = shell_bracket && !is_double_bracket_outer;
+                let group_start = g.span().start();
+                let adjacent_to_prev_specifier = prev_specifier_end.is_some_and(|(line, col)| {
+                    group_start.line == line && group_start.column == col
+                });
                 let new_kind = PrevTokenKind::GroupOpen;
-                maybe_space(formatted.format_mut(), state, new_kind, annotation);
+                if !(adjacent_to_prev_specifier
+                    && matches!(
+                        state.prev,
+                        PrevTokenKind::Specifier | PrevTokenKind::ParsedSplice
+                    ))
+                {
+                    maybe_space(formatted.format_mut(), state, new_kind, annotation);
+                }
                 formatted.format_mut().push_str(open);
 
                 let saved_ctx = state.colon_ctx;
@@ -799,18 +819,7 @@ fn tokens_to_format_inner(
                     }
                     state.colon_ctx = saved_ctx;
                     state.ternary_depth = saved_ternary_depth;
-                    let group_end = g.span().end();
-                    let next_adjacent = if pos + 1 < tokens.len() {
-                        let next_start = tokens[pos + 1].span().start();
-                        group_end.line == next_start.line && group_end.column == next_start.column
-                    } else {
-                        false
-                    };
-                    state.prev = if next_adjacent {
-                        PrevTokenKind::GroupOpen
-                    } else {
-                        PrevTokenKind::Literal
-                    };
+                    state.prev = prev_after_group_close(tokens, annotations, pos, g, lang);
                     state.prev_specifier_end = None;
                     pos += 1;
                     continue;
@@ -863,21 +872,13 @@ fn tokens_to_format_inner(
                 }
                 formatted.format_mut().push_str(close);
 
-                // After a bracket group, check if the next token is span-adjacent.
-                // If so, suppress space (e.g., `[]byte` in Go — the ident is directly
-                // after `]`). Also handles `)(` when non-adjacent getting a space.
-                let group_end = g.span().end();
-                let next_adjacent = if pos + 1 < tokens.len() {
-                    let next_start = tokens[pos + 1].span().start();
-                    group_end.line == next_start.line && group_end.column == next_start.column
-                } else {
-                    false
-                };
-                if next_adjacent {
-                    state.prev = PrevTokenKind::GroupOpen;
-                } else {
-                    state.prev = PrevTokenKind::Literal;
-                }
+                // Suppress space after a closing delimiter only when the next
+                // span-adjacent token is a legitimate tight follower (e.g. Go
+                // `[]byte`, `[]*T`, `[]<-chan T`, casts `(int)x`/`(bool)!x`,
+                // chained calls, or non-`$+` interpolations), not a compact
+                // binary operator (`arr[0]=1`, `(a+b)*c`, `foo()==bar()`).
+                state.prev = prev_after_group_close(tokens, annotations, pos, g, lang);
+                state.prev_specifier_end = None;
             }
         }
         pos += 1;
@@ -887,6 +888,91 @@ fn tokens_to_format_inner(
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+fn prev_after_group_close(
+    tokens: &[TokenTree],
+    annotations: &[TokenAnnotation],
+    pos: usize,
+    g: &proc_macro2::Group,
+    lang: MacroLang,
+) -> PrevTokenKind {
+    let Some(next) = tokens.get(pos + 1) else {
+        return PrevTokenKind::Literal;
+    };
+    let group_end = g.span().end();
+    let next_start = next.span().start();
+    if group_end.line != next_start.line || group_end.column != next_start.column {
+        return PrevTokenKind::Literal;
+    }
+    let is_tight_follower = match next {
+        TokenTree::Ident(_) | TokenTree::Literal(_) | TokenTree::Group(_) => true,
+        TokenTree::Punct(p) => match p.as_char() {
+            '$' => !matches!(
+                tokens.get(pos + 2),
+                Some(TokenTree::Punct(after)) if after.as_char() == '+'
+            ),
+            '!' => {
+                !(p.spacing() == Spacing::Joint
+                    && matches!(
+                        tokens.get(pos + 2),
+                        Some(TokenTree::Punct(np)) if matches!(np.as_char(), '=' | '~')
+                    ))
+            }
+            '~' => {
+                !(p.spacing() == Spacing::Joint
+                    && matches!(
+                        tokens.get(pos + 2),
+                        Some(TokenTree::Punct(np)) if np.as_char() == '='
+                    ))
+            }
+            '*' if lang == MacroLang::Go && is_go_type_bracket(tokens, annotations, pos, g) => {
+                tokens.get(pos + 2).is_some_and(|after| {
+                    let star_end = p.span().end();
+                    let after_start = after.span().start();
+                    star_end.line == after_start.line
+                        && star_end.column == after_start.column
+                        && match after {
+                            TokenTree::Ident(_) => true,
+                            TokenTree::Group(ag) => ag.delimiter() == Delimiter::Bracket,
+                            TokenTree::Punct(ap) if ap.as_char() == '*' => true,
+                            TokenTree::Punct(ap) if ap.as_char() == '$' => !matches!(
+                                tokens.get(pos + 3),
+                                Some(TokenTree::Punct(after_dollar))
+                                    if after_dollar.as_char() == '+'
+                            ),
+                            _ => false,
+                        }
+                })
+            }
+            '<' if lang == MacroLang::Go && is_go_type_bracket(tokens, annotations, pos, g) => {
+                p.spacing() == Spacing::Joint
+                    && matches!(
+                        tokens.get(pos + 2),
+                        Some(TokenTree::Punct(dash))
+                            if dash.as_char() == '-' && dash.spacing() == Spacing::Alone
+                    )
+                    && tokens.get(pos + 3).is_some_and(|t| is_ident(t, "chan"))
+            }
+            '/' | ':' if lang.is_shell() && is_shell_expansion_group(tokens, pos, g) => true,
+            _ => false,
+        },
+    };
+    if is_tight_follower {
+        PrevTokenKind::GroupOpen
+    } else {
+        PrevTokenKind::Literal
+    }
+}
+
+fn is_shell_expansion_group(tokens: &[TokenTree], pos: usize, g: &proc_macro2::Group) -> bool {
+    g.delimiter() == Delimiter::Brace
+        || (g.delimiter() == Delimiter::Parenthesis
+            && pos > 0
+            && matches!(
+                &tokens[pos - 1],
+                TokenTree::Punct(pp) if pp.as_char() == '$'
+            ))
 }
 
 fn next_is_adjacent(tokens: &[TokenTree], pos: usize, p: &proc_macro2::Punct) -> bool {

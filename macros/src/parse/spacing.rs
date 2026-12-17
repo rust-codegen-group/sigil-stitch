@@ -681,14 +681,6 @@ pub(super) fn maybe_space_with_colon(
         return;
     }
 
-    // No space before a group when preceded by a specifier ($T, $N, etc.)
-    // — handles `$T(x){}` struct literals and `$T(x)()` calls.
-    if let PrevTokenKind::GroupOpen = current
-        && matches!(prev, PrevTokenKind::Specifier | PrevTokenKind::ParsedSplice)
-    {
-        return;
-    }
-
     // Default: add a space between tokens.
     format.push(' ');
 }

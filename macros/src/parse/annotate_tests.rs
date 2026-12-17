@@ -1016,3 +1016,456 @@ fn non_ternary_questions_in_ocaml_haskell_php_java_and_ruby() {
         TokenAnnotation::SymbolColon
     );
 }
+
+#[test]
+fn name_and_type_interpolation_generics_and_comparisons() {
+    // Span-adjacent `$N(...)<` opens generics in angle-generic languages,
+    // matching `$T(...)<` while excluding `<=` and `<<`.
+    for lang in [
+        MacroLang::TypeScript,
+        MacroLang::Rust,
+        MacroLang::Java,
+        MacroLang::Cpp,
+        MacroLang::CSharp,
+        MacroLang::Kotlin,
+        MacroLang::Swift,
+        MacroLang::Dart,
+    ] {
+        // "$" "N" "(name)" "<" "T" ">"
+        let a = annotate_lang("$N(name)<T>", lang);
+        assert_eq!(ann_at(&a, 3), TokenAnnotation::GenericOpen, "{lang:?}");
+        assert_eq!(ann_at(&a, 5), TokenAnnotation::GenericClose, "{lang:?}");
+
+        // "class" "$" "N" "(name)" "<" "$" "T" "(t)" ">"
+        let cls = annotate_lang("class $N(name)<$T(t)>", lang);
+        assert_eq!(ann_at(&cls, 4), TokenAnnotation::GenericOpen, "{lang:?}");
+        assert_eq!(ann_at(&cls, 8), TokenAnnotation::GenericClose, "{lang:?}");
+
+        // "$" "T" "(ty)" "<" "$" "T" "(inner)" ">"
+        let ty = annotate_lang("$T(ty)<$T(inner)>", lang);
+        assert_eq!(ann_at(&ty, 3), TokenAnnotation::GenericOpen, "{lang:?}");
+        assert_eq!(ann_at(&ty, 7), TokenAnnotation::GenericClose, "{lang:?}");
+
+        // Spaced `$T(ty) <T>` keeps GenericOpen (type interpolation always produces a type).
+        let ty_spaced = annotate_lang("$T(ty) <T>", lang);
+        assert_eq!(
+            ann_at(&ty_spaced, 3),
+            TokenAnnotation::GenericOpen,
+            "{lang:?}"
+        );
+        assert_eq!(
+            ann_at(&ty_spaced, 5),
+            TokenAnnotation::GenericClose,
+            "{lang:?}"
+        );
+
+        // Nested `$N(a)<$T(b)<C>>` opens and closes both generic layers cleanly.
+        // "$" "N" "(a)" "<" "$" "T" "(b)" "<" "C" ">" ">"
+        let nested = annotate_lang("$N(a)<$T(b)<C>>", lang);
+        assert_eq!(ann_at(&nested, 3), TokenAnnotation::GenericOpen, "{lang:?}");
+        assert_eq!(ann_at(&nested, 7), TokenAnnotation::GenericOpen, "{lang:?}");
+        assert_eq!(
+            ann_at(&nested, 9),
+            TokenAnnotation::GenericClose,
+            "{lang:?}"
+        );
+        assert_eq!(
+            ann_at(&nested, 10),
+            TokenAnnotation::GenericClose,
+            "{lang:?}"
+        );
+
+        // `$L(a)<b` stays a comparison rather than opening a generic list.
+        let lit_cmp = annotate_lang("$L(a)<b", lang);
+        assert_eq!(ann_at(&lit_cmp, 3), TokenAnnotation::Normal, "{lang:?}");
+
+        // Spaced `$N(a) < $N(b)` stays a comparison, not a generic opener.
+        let cmp = annotate_lang("$N(a) < $N(b)", lang);
+        assert_eq!(ann_at(&cmp, 3), TokenAnnotation::Normal, "{lang:?}");
+
+        // `<=` and `<<` after `$N(...)` or `$T(...)` never open a generic list.
+        for src in [
+            "$N(a)<=$N(b)",
+            "$N(a)<=b",
+            "$N(a)<<1",
+            "$T(a)<=$T(b)",
+            "$T(a) <= $T(b)",
+            "$T(a)<<1",
+        ] {
+            let op = annotate_lang(src, lang);
+            assert_eq!(ann_at(&op, 3), TokenAnnotation::Normal, "{src} in {lang:?}");
+        }
+    }
+
+    // Non-angle-generic languages keep `<` Normal after `$N(...)` and `$T(...)`.
+    for lang in [
+        MacroLang::JavaScript,
+        MacroLang::Go,
+        MacroLang::Ruby,
+        MacroLang::Python,
+    ] {
+        let a = annotate_lang("$N(a)<$N(b)>", lang);
+        assert_eq!(ann_at(&a, 3), TokenAnnotation::Normal, "{lang:?}");
+        assert_eq!(ann_at(&a, 7), TokenAnnotation::Normal, "{lang:?}");
+    }
+}
+
+#[test]
+fn postfix_star_and_ampersand_type_interp_and_compound_assign() {
+    // `$T(ty)*` is PostfixStar in C, C++, and C#; `const $T(ty)&` is PostfixAmpersand in C++.
+    for lang in [MacroLang::C, MacroLang::Cpp, MacroLang::CSharp] {
+        // "$" "T" "(ty)" "*" "p"
+        let ptr = annotate_lang("$T(ty)* p", lang);
+        assert_eq!(ann_at(&ptr, 3), TokenAnnotation::PostfixStar, "{lang:?}");
+
+        // "$" "T" "(ty)" "*" "*" "pp"
+        let double_ptr = annotate_lang("$T(ty)** pp", lang);
+        assert_eq!(
+            ann_at(&double_ptr, 3),
+            TokenAnnotation::PostfixStar,
+            "{lang:?}"
+        );
+        assert_eq!(ann_at(&double_ptr, 4), TokenAnnotation::Normal, "{lang:?}");
+
+        // Literal `$` + `$T(ty)*` (odd `$` count).
+        let literal_plus_type = annotate_lang("$$$T(ty)* p", lang);
+        assert_eq!(
+            ann_at(&literal_plus_type, 5),
+            TokenAnnotation::PostfixStar,
+            "{lang:?}"
+        );
+
+        // Escaped `$$T(ty)*2` (even `$` count), calls `T(x)*2`, groups `(a+b)*c`,
+        // `$N(x)*2`, and spaced `$T(ty) * b` stay Normal.
+        for (src, idx) in [
+            ("$$T(ty)*2", 4),
+            ("T(x)*2", 2),
+            ("(a + b)*c", 1),
+            ("x + (a + b)*c", 3),
+            ("$N(x)*2", 3),
+            ("$T(ty) * b", 3),
+            ("x*2", 1),
+        ] {
+            let a = annotate_lang(src, lang);
+            if src == "x*2" {
+                assert_eq!(ann_at(&a, idx), TokenAnnotation::PostfixStar, "{src}");
+            } else {
+                assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "{src} {lang:?}");
+            }
+        }
+
+        // Compound assignment `a*=2`, `$T(ty)*=2`, `std::vector<int>*=2` stay Normal,
+        // while spaced default pointer param `int* = nullptr` remains PostfixStar.
+        for (src, idx) in [("a*=2", 1), ("$T(ty)*=2", 3)] {
+            let a = annotate_lang(src, lang);
+            assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "{src} {lang:?}");
+        }
+        let default_ptr = annotate_lang("int* = nullptr", lang);
+        assert_eq!(
+            ann_at(&default_ptr, 1),
+            TokenAnnotation::PostfixStar,
+            "default pointer parameter in {lang:?}"
+        );
+    }
+
+    // C++ reference types and compound `&=`.
+    let cpp_ref = annotate_lang("const $T(ty)& x", MacroLang::Cpp);
+    assert_eq!(ann_at(&cpp_ref, 4), TokenAnnotation::PostfixAmpersand);
+
+    let cpp_rref = annotate_lang("const $T(ty)&& x", MacroLang::Cpp);
+    assert_eq!(ann_at(&cpp_rref, 4), TokenAnnotation::PostfixAmpersand);
+    assert_eq!(ann_at(&cpp_rref, 5), TokenAnnotation::Normal);
+
+    let cpp_gen_star_assign = annotate_lang("std::vector<int>*=2", MacroLang::Cpp);
+    // "std" ":" ":" "vector" "<" "int" ">" "*" "=" "2"
+    assert_eq!(ann_at(&cpp_gen_star_assign, 7), TokenAnnotation::Normal);
+
+    for (src, idx) in [
+        ("a&=mask", 1),
+        ("$T(ty)&=mask", 3),
+        ("(a)&b", 1),
+        ("$$T(ty)&b", 4),
+    ] {
+        let a = annotate_lang(src, MacroLang::Cpp);
+        assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "{src}");
+    }
+
+    // Non-C-family languages do not annotate `$T(ty)*` as PostfixStar.
+    let rust_star = annotate_lang("$T(ty)*p", MacroLang::Rust);
+    assert_eq!(ann_at(&rust_star, 3), TokenAnnotation::Normal);
+}
+
+#[test]
+fn go_pointer_prefix_vs_group_multiplication() {
+    // Go pointer type brackets keep `*` as PrefixOp.
+    for (src, idx) in [
+        ("[]*T", 1),
+        ("[3]*int", 1),
+        ("[][3]*int", 2),
+        ("map[string]*T", 2),
+        ("map[string][3]*int", 3),
+        ("var m [2][3]*int", 4),
+        ("x:=[2][3]*int{}", 5),
+        // Synthetic brace-group predecessor to exercise the non-paren/non-bracket delimiter arm.
+        ("struct{}*T", 2),
+    ] {
+        let a = annotate_lang(src, MacroLang::Go);
+        assert_eq!(ann_at(&a, idx), TokenAnnotation::PrefixOp, "for {src}");
+    }
+
+    // Multiplication after a paren, index bracket, or literal stays Normal.
+    for (src, idx) in [
+        ("(a+b)*c", 1),
+        ("foo()*b", 2),
+        ("arr[0]*b", 2),
+        ("arr[0][1]*b", 3),
+        ("get()[0]*b", 3),
+        ("arr[0]*2", 2),
+        ("2*x", 1),
+    ] {
+        let a = annotate_lang(src, MacroLang::Go);
+        assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "for {src}");
+    }
+}
+
+#[test]
+fn group_binary_minus_slash_and_shell_separators() {
+    // Non-shell subtraction and division after groups stay Normal (not DashFlag or SlashSep).
+    for (src, idx) in [
+        ("(a+b)-c", 1),
+        ("arr[0]-1", 2),
+        ("foo()-bar()", 2),
+        ("(a+b)/c", 1),
+        ("arr[0]/2", 2),
+    ] {
+        let a = annotate_lang(src, MacroLang::TypeScript);
+        assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "for {src}");
+    }
+
+    // Spaced unary minus after a group still gets DashFlag.
+    let spaced_neg = annotate_lang("foo() -1", MacroLang::TypeScript);
+    assert_eq!(ann_at(&spaced_neg, 2), TokenAnnotation::DashFlag);
+
+    // Shell DashSep and SlashSep cover `${...}`, `$(...)`, and non-`$+` interpolations.
+    for lang in [MacroLang::Bash, MacroLang::Zsh] {
+        // "$" "$" "{name}" "-" "suffix"
+        let brace_dash = annotate_lang("$${name}-suffix", lang);
+        assert_eq!(ann_at(&brace_dash, 3), TokenAnnotation::DashSep, "{lang:?}");
+
+        // "$" "$" "{name}" "-" "$" "L" "(\"a\")"
+        let brace_dash_interp = annotate_lang("$${name}-$L(\"a\")", lang);
+        assert_eq!(
+            ann_at(&brace_dash_interp, 3),
+            TokenAnnotation::DashSep,
+            "{lang:?}"
+        );
+
+        // "$" "$" "(cmd)" "-" "suffix"
+        let cmd_dash = annotate_lang("$$(cmd)-suffix", lang);
+        assert_eq!(ann_at(&cmd_dash, 3), TokenAnnotation::DashSep, "{lang:?}");
+
+        // Value-producing `$N(...)`/`$L(...)` interpolations before `-` join as DashSep,
+        // while escaped `$$N(...)` and spaced `$N(pkg) -suffix` do not.
+        for (src, idx) in [
+            ("echo $N(pkg)-suffix", 4),
+            ("echo $L(\"foo\")-bar", 4),
+            ("echo $L(\"foo\")-$L(\"bar\")", 4),
+        ] {
+            let a = annotate_lang(src, lang);
+            assert_eq!(
+                ann_at(&a, idx),
+                TokenAnnotation::DashSep,
+                "{src} in {lang:?}"
+            );
+        }
+        let escaped_interp_dash = annotate_lang("echo $$N(pkg)-suffix", lang);
+        assert_eq!(
+            ann_at(&escaped_interp_dash, 5),
+            TokenAnnotation::Normal,
+            "{lang:?}"
+        );
+        let spaced_flag_after_interp = annotate_lang("echo $N(pkg) -suffix", lang);
+        assert_eq!(
+            ann_at(&spaced_flag_after_interp, 4),
+            TokenAnnotation::DashFlag,
+            "{lang:?}"
+        );
+
+        // Plain `(a+b)-c` in shell is not a `$(...)` command substitution.
+        let plain_paren_dash = annotate_lang("(a+b)-c", lang);
+        assert_eq!(
+            ann_at(&plain_paren_dash, 1),
+            TokenAnnotation::Normal,
+            "{lang:?}"
+        );
+
+        // `$+` continuation after `-` or `/` is excluded from shell separators.
+        let cont_dash = annotate_lang("$${name}-$+ a", lang);
+        assert_ne!(ann_at(&cont_dash, 3), TokenAnnotation::DashSep, "{lang:?}");
+        let cont_slash = annotate_lang("$${dir}/$+ a", lang);
+        assert_eq!(ann_at(&cont_slash, 3), TokenAnnotation::Normal, "{lang:?}");
+
+        // Shell `/` paths with `${dir}`, `$(pwd)`, globs/dots, and interpolations.
+        for (src, idx) in [
+            ("$${dir}/sub", 3),
+            ("$${dir}/$L(\"a\")", 3),
+            ("rm -rf $${dir}/?", 6),
+            ("ls $${dir}/?.txt", 4),
+            ("cd $${dir}/..", 4),
+            ("rm $${dir}/.env", 4),
+            ("ls $${dir}/-file", 4),
+            ("ls $$(pwd)/?.rs", 4),
+            ("ls $N(dir)/?.txt", 4),
+            ("$$(pwd)/bin", 3),
+            ("$L(\"reg\")/$N(img)", 3),
+        ] {
+            let a = annotate_lang(src, lang);
+            assert_eq!(
+                ann_at(&a, idx),
+                TokenAnnotation::SlashSep,
+                "{src} in {lang:?}"
+            );
+        }
+
+        // Non-adjacent shell leading `/` before `$`, `?`, or `.` stays Normal (never fuses onto command).
+        for (src, idx) in [
+            ("ls /$$dir", 1),
+            ("ls /$N(dir)", 1),
+            ("cd /$L(\"tmp\")", 1),
+            ("ls /?", 1),
+            ("ls /.env", 1),
+            ("a /= 2", 1),
+        ] {
+            let a = annotate_lang(src, lang);
+            assert_eq!(
+                ann_at(&a, idx),
+                TokenAnnotation::Normal,
+                "{src} in {lang:?}"
+            );
+        }
+
+        // Shell `:` before `$` joins as MethodCallColon without hijacking `::`, `:=`, `:-`, `:+`, or `$+`.
+        for (src, idx) in [
+            ("PATH=$${DIR}:$$PATH", 5),
+            ("docker pull $${img}:$$tag", 5),
+            ("docker pull $${img}:$N(tag)", 5),
+            ("chown $${USER}:$$GROUP file", 4),
+            ("PATH=$$HOME/bin:$$PATH", 7),
+            ("myapp:$N(tag)", 1),
+            ("$$(cmd):$$tag", 3),
+        ] {
+            let a = annotate_lang(src, lang);
+            assert_eq!(
+                ann_at(&a, idx),
+                TokenAnnotation::MethodCallColon,
+                "{src} in {lang:?}"
+            );
+        }
+        for (src, idx) in [
+            ("foo:=bar", 1),
+            ("foo:-bar", 1),
+            ("foo:+alt", 1),
+            ("myapp:$+ tag", 1),
+        ] {
+            let a = annotate_lang(src, lang);
+            assert_eq!(
+                ann_at(&a, idx),
+                TokenAnnotation::Normal,
+                "{src} in {lang:?}"
+            );
+        }
+        let shell_double_colon = annotate_lang("foo::bar", lang);
+        assert_eq!(
+            ann_at(&shell_double_colon, 2),
+            TokenAnnotation::PathSepComplete,
+            "{lang:?}"
+        );
+    }
+}
+
+#[test]
+fn postfix_inc_dec_span_adjacency_and_interpolation_lookahead() {
+    // Span-adjacent `++`/`--` before `$L(";")` stays PostfixIncDec in non-binary-`++` languages.
+    for lang in [
+        MacroLang::C,
+        MacroLang::Cpp,
+        MacroLang::CSharp,
+        MacroLang::Java,
+        MacroLang::JavaScript,
+        MacroLang::TypeScript,
+        MacroLang::Kotlin,
+        MacroLang::Dart,
+        MacroLang::Go,
+        MacroLang::Php,
+        MacroLang::Unaware,
+    ] {
+        for src in [
+            "a++$L(\";\")",
+            "a--$L(\";\")",
+            "arr[0]++$L(\";\")",
+            "1++$L(\";\")",
+        ] {
+            let a = annotate_lang(src, lang);
+            let op_idx = if src.starts_with("arr") { 2 } else { 1 };
+            assert_eq!(
+                ann_at(&a, op_idx),
+                TokenAnnotation::PostfixIncDec,
+                "{src} in {lang:?}"
+            );
+        }
+
+        // `$+` continuation is never treated as a binary operand.
+        let cont = annotate_lang("a++$+ + 1", lang);
+        assert_eq!(
+            ann_at(&cont, 1),
+            TokenAnnotation::PostfixIncDec,
+            "continuation in {lang:?}"
+        );
+    }
+
+    // Spaced `a ++ ;`, keyword `return++;`, and adjacent punct `=++a` are never PostfixIncDec.
+    for (src, idx) in [("a ++ ;", 1), ("a -- ;", 1), ("return++;", 1), ("=++a", 1)] {
+        let a = annotate_lang(src, MacroLang::TypeScript);
+        assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "for {src}");
+    }
+
+    // Haskell and Scala treat `++`/`--` before operands or `$N(ys)` as binary operators.
+    for lang in [MacroLang::Haskell, MacroLang::Scala] {
+        for src in [
+            "xs ++ $N(ys)",
+            "xs -- $N(ys)",
+            "xs++$N(ys)",
+            "xs--$N(ys)",
+            "xs++ys",
+        ] {
+            let a = annotate_lang(src, lang);
+            assert_eq!(ann_at(&a, 1), TokenAnnotation::Normal, "{src} in {lang:?}");
+        }
+    }
+
+    // Unaware treats non-adjacent `++ $N(ys)` as binary, while `$W`, `$comment`,
+    // and adjacent `a++$L(";")` remain postfix.
+    let unaware_binary = annotate_lang("xs++ $N(ys)", MacroLang::Unaware);
+    assert_eq!(ann_at(&unaware_binary, 1), TokenAnnotation::Normal);
+    for src in ["a++ $W", "a++ $comment(\"inc\")"] {
+        let a = annotate_lang(src, MacroLang::Unaware);
+        assert_eq!(ann_at(&a, 1), TokenAnnotation::PostfixIncDec, "for {src}");
+    }
+
+    // Shell treats `--` before flags or interpolations as Normal (not PostfixIncDec).
+    for lang in [MacroLang::Bash, MacroLang::Zsh] {
+        for src in [
+            "cmd --$L(\"flag\")",
+            "cmd--$L(\"flag\")",
+            "git checkout -- file.txt",
+        ] {
+            let a = annotate_lang(src, lang);
+            let idx = if src.starts_with("git") { 2 } else { 1 };
+            assert_eq!(
+                ann_at(&a, idx),
+                TokenAnnotation::Normal,
+                "{src} in {lang:?}"
+            );
+        }
+    }
+}

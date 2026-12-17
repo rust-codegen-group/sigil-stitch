@@ -1190,3 +1190,305 @@ fn test_cross_language_bang_and_non_ternary_question_boundaries_end_to_end() {
         foo(x.is_a?(String) && status == :ok, limit: 10)
     }, "foo(x.empty ?, y.nil ?, a: 1, b: 2)\nfoo(status: items.empty ? ? :none : :some, limit: 10)\nfoo(status: items.empty ? ? :none : :some, limit: 10)\nfoo(x.empty ? or status == :ok, limit: 10)\nfoo(status: items.include ? (x) ? :none : :some, limit: 10)\nfoo(status: items.include ? (x) ? :none : :some, limit: 10)\nfoo(x.is_a ? (String) && status == :ok, limit: 10)\n");
 }
+
+#[test]
+fn quote_specifier_group_explicit_space_preservation() {
+    use sigil_stitch::lang::bash::Bash;
+    use sigil_stitch::lang::dart::Dart;
+    use sigil_stitch::lang::go::Go;
+    use sigil_stitch::lang::haskell::Haskell;
+    use sigil_stitch::lang::ocaml::OCaml;
+    use sigil_stitch::lang::python::Python;
+    use sigil_stitch::lang::rust::Rust;
+    use sigil_stitch::lang::zsh::Zsh;
+
+    assert_quote!(Bash, {
+        if $L("test") [ -f foo ]; then
+            echo ok
+        fi
+    }, "if test [ -f foo ]; then\necho ok\nfi\n");
+
+    assert_quote!(Zsh, {
+        if $L("test") [ -f foo ]; then
+            echo ok
+        fi
+    }, "if test [ -f foo ]; then\necho ok\nfi\n");
+
+    let user = TypeName::primitive("User");
+    assert_quote!(Rust, {
+        let u = $T(user) { id: 1 };
+    }, "let u = User {id: 1};\n");
+
+    let srv = TypeName::primitive("Server");
+    assert_quote!(Go, {
+        start($T(srv){})
+    }, "start(Server{})\n");
+
+    let f_name = "apply";
+    assert_quote!(Haskell, {
+        let y = $N(f_name) (a + b)
+    }, "let y = apply (a + b)\n");
+
+    assert_quote!(OCaml, {
+        let y = $N(f_name) (a + b)
+    }, "let y = apply (a + b)\n");
+
+    let mixins = vec![
+        TypeName::primitive("Printable"),
+        TypeName::primitive("Comparable"),
+    ];
+    assert_quote!(Dart, {
+        class User extends BaseModel with $T_join(", ", &mixins) {}
+    }, "class User extends BaseModel with Printable, Comparable {\n}\n");
+
+    let callable = TypeName::primitive("Builder");
+    assert_quote!(Python, {
+        $T(callable.clone())(a, b)
+        $T(callable) (a, b)
+        $N(f_name)(a, b)
+        $N(f_name) (a, b)
+    }, "Builder(a, b)\nBuilder (a, b)\napply(a, b)\napply (a, b)\n");
+}
+
+#[test]
+fn quote_name_interpolation_generics_and_comparisons() {
+    use sigil_stitch::lang::rust::Rust;
+    use sigil_stitch::lang::typescript::TypeScript;
+
+    let fn_name = "identity";
+    let cls_name = "Box";
+    let a = "lhs";
+    let b = "rhs";
+    let elem = TypeName::primitive("Item");
+    let wrapper = TypeName::primitive("Vec");
+
+    // Note: `$N(a)<=$N(b)` emits `lhs <=rhs` because `=` carries `Spacing::Joint`
+    // before the span-adjacent `$`; `$N(a)<=10` and `$N(a) <= $N(b)` emit spaces on both sides.
+    assert_quote!(TypeScript, {
+        function $N(fn_name)<T>(x: T): T {
+            return x;
+        }
+        class $N(cls_name)<$T(elem)> {}
+        type Nested = $N(cls_name)<$T(wrapper)<Item>>;
+        const lt = $N(a) < $N(b);
+        const lit_lt = $L("lhs")<rhs;
+        const le = $N(a)<=$N(b);
+        const le_val = $N(a)<=10;
+        const shl = $N(a)<<1;
+    }, "function identity<T>(x: T): T {\n  return x;\n}\nclass Box<Item> {\n}\ntype Nested = Box<Vec<Item>>;\nconst lt = lhs < rhs;\nconst lit_lt = lhs < rhs;\nconst le = lhs <=rhs;\nconst le_val = lhs <= 10;\nconst shl = lhs << 1;\n");
+
+    assert_quote!(Rust, {
+        fn $N(fn_name)<T>(x: T) -> T {
+            x
+        }
+        let le = $N(a) <= $N(b);
+        let shl = $N(a)<<1;
+    }, "fn identity<T>(x: T) -> T {\n    x\n}\nlet le = lhs <= rhs;\nlet shl = lhs << 1;\n");
+}
+
+#[test]
+fn quote_type_pointers_references_and_compound_assignments() {
+    use sigil_stitch::lang::c::C;
+    use sigil_stitch::lang::cpp::Cpp;
+    use sigil_stitch::lang::csharp::CSharp;
+
+    let ty = TypeName::primitive("Config");
+
+    assert_quote!(C, {
+        $T(ty.clone())* cfg = NULL;
+        $T(ty.clone())** pp = &cfg;
+        a*=2;
+        arr[0]*=2;
+    }, "Config* cfg = NULL;\nConfig** pp = &cfg;\na *= 2;\narr[0] *= 2;\n");
+
+    assert_quote!(Cpp, {
+        $T(ty.clone())* ptr = nullptr;
+        const $T(ty.clone())& ref = item;
+        const $T(ty.clone())&& rref = move(item);
+        a*=2;
+        a&=mask;
+        arr[0]*=2;
+        arr[0]&=mask;
+    }, "Config* ptr = nullptr;\nconst Config& ref = item;\nconst Config&& rref = move(item);\na *= 2;\na &= mask;\narr[0] *= 2;\narr[0] &= mask;\n");
+
+    assert_quote!(CSharp, {
+        $T(ty)* ptr = null;
+        a*=2;
+    }, "Config* ptr = null;\na *= 2;\n");
+}
+
+#[test]
+fn quote_group_close_compact_operators_and_tight_followers() {
+    use sigil_stitch::lang::bash::Bash;
+    use sigil_stitch::lang::c::C;
+    use sigil_stitch::lang::cpp::Cpp;
+    use sigil_stitch::lang::go::Go;
+    use sigil_stitch::lang::kotlin::Kotlin;
+    use sigil_stitch::lang::lua::Lua;
+    use sigil_stitch::lang::python::Python;
+    use sigil_stitch::lang::typescript::TypeScript;
+    use sigil_stitch::lang::zsh::Zsh;
+
+    assert_quote!(TypeScript, {
+        arr[0]=1;
+        arr[0]+=1;
+        const sum = (a+b)+c;
+        const prod = (a+b)*c;
+        const diff = (a+b)-c;
+        const quot = (a+b)/c;
+        const eq = foo()==bar();
+        const ne = foo()!=bar();
+        const sne = foo()!==bar();
+        const both = foo()&&bar();
+        const either = foo()||bar();
+        const non_null = foo()!.bar;
+        const cont = (a + b)$+
+            = c;
+    }, "arr[0] = 1;\narr[0] += 1;\nconst sum = (a + b) + c;\nconst prod = (a + b) * c;\nconst diff = (a + b) - c;\nconst quot = (a + b) / c;\nconst eq = foo() == bar();\nconst ne = foo() != bar();\nconst sne = foo() !== bar();\nconst both = foo() && bar();\nconst either = foo() || bar();\nconst non_null = foo()!.bar;\nconst cont = (a + b) = c;\n");
+
+    assert_quote!(Python, {
+        arr[0]=1
+        prod = (a+b)*c
+        diff = (a+b)-c
+        eq = foo()==bar()
+    }, "arr[0] = 1\nprod = (a + b) * c\ndiff = (a + b) - c\neq = foo() == bar()\n");
+
+    assert_quote!(C, {
+        int x = (int)~bits;
+        int y = (int)0;
+        int b = (bool)!flag;
+    }, "int x = (int)~bits;\nint y = (int)0;\nint b = (bool)!flag;\n");
+
+    assert_quote!(Cpp, {
+        int masked = (a)&b;
+    }, "int masked = (a) & b;\n");
+
+    assert_quote!(Kotlin, {
+        val x = foo()!!.bar
+    }, "val x = foo()!!.bar\n");
+
+    assert_quote!(Lua, {
+        local ne = (a)~=b
+    }, "local ne = (a) ~= b\n");
+
+    let item = TypeName::primitive("Item");
+    assert_quote!(Go, {
+        var s []*$T(item.clone())
+        var m map[string]*$T(item.clone())
+        var a [3]*int
+        var g [][3]*int
+        var ch []<-chan $T(item)
+        p := arr[0]*2
+        q := arr[0]*b
+        r := (a+b)*c
+        arr[0]*=2
+    }, "var s []*Item\nvar m map[string]*Item\nvar a [3]*int\nvar g [][3]*int\nvar ch []<-chan Item\np := arr[0] * 2\nq := arr[0] * b\nr := (a + b) * c\narr[0] *= 2\n");
+
+    let pkg = "sigil";
+    let dir = "build";
+    let tag = "latest";
+    let suffix = "v1";
+    assert_quote!(Bash, {
+        arr[0]=val
+        echo $N(pkg)-suffix
+        echo $L("foo")-bar
+        echo $L("foo")-$L(suffix)
+        echo $N(pkg) -flag
+        echo $$(cmd)-suffix
+        echo $$(pwd)/$L(suffix)
+        echo $L("${dir}")/$L(suffix)
+        ls /$$dir
+        ls /$N(dir)
+        cd /$L("tmp")
+        ls /?
+        ls /.env
+        ls $$(pwd)/?.rs
+        ls $N(dir)/?.txt
+        ls $N(dir)/$L("*.txt")
+        rsync $$(pwd)/ $$dst
+        PATH=$$HOME/bin:$$PATH
+        docker pull myapp:$N(tag)
+        docker pull $$(cmd):$$tag
+        (rm -rf $${dir}/?)
+        (ls $${dir}/?.txt)
+        (cd $${dir}/..)
+        (rm $${dir}/.env)
+        (ls $${dir}/-file)
+        (rsync $${src}/ $${dst}/)
+        (PATH=$${DIR}:$$PATH)
+        (docker pull $${img}:$$tag)
+        (docker pull $${img}:$N(tag))
+        (chown $${USER}:$$GROUP file)
+        (export PATH=$${DIR}:)
+    }, "arr[0]=val\necho sigil-suffix\necho foo-bar\necho foo-v1\necho sigil -flag\necho $(cmd)-suffix\necho $(pwd)/v1\necho ${dir}/v1\nls /$dir\nls /build\ncd /tmp\nls /?\nls /.env\nls $(pwd)/?.rs\nls build/?.txt\nls build/*.txt\nrsync $(pwd)/ $dst\nPATH=$HOME/bin:$PATH\ndocker pull myapp:latest\ndocker pull $(cmd):$tag\n(rm -rf ${dir}/?)\n(ls ${dir}/?.txt)\n(cd ${dir}/..)\n(rm ${dir}/.env)\n(ls ${dir}/-file)\n(rsync ${src}/ ${dst}/)\n(PATH=${DIR}:$PATH)\n(docker pull ${img}:$tag)\n(docker pull ${img}:latest)\n(chown ${USER}:$GROUP file)\n(export PATH=${DIR}:)\n");
+
+    assert_quote!(Zsh, {
+        arr[0]=val
+        echo $N(pkg)-suffix
+        echo $L("foo")-bar
+        echo $L("foo")-$L(suffix)
+        echo $$(cmd)-suffix
+        echo $L("${dir}")/$L(suffix)
+        ls /$$dir
+        ls /$N(dir)
+        cd /$L("tmp")
+        ls $$(pwd)/?.rs
+        ls $N(dir)/?.txt
+        PATH=$$HOME/bin:$$PATH
+        docker pull myapp:$N(tag)
+        (rm -rf $${dir}/?)
+        (cd $${dir}/..)
+        (rm $${dir}/.env)
+        (rsync $${src}/ $${dst}/)
+        (PATH=$${DIR}:$$PATH)
+        (export PATH=$${DIR}:)
+    }, "arr[0]=val\necho sigil-suffix\necho foo-bar\necho foo-v1\necho $(cmd)-suffix\necho ${dir}/v1\nls /$dir\nls /build\ncd /tmp\nls $(pwd)/?.rs\nls build/?.txt\nPATH=$HOME/bin:$PATH\ndocker pull myapp:latest\n(rm -rf ${dir}/?)\n(cd ${dir}/..)\n(rm ${dir}/.env)\n(rsync ${src}/ ${dst}/)\n(PATH=${DIR}:$PATH)\n(export PATH=${DIR}:)\n");
+}
+
+#[test]
+fn quote_postfix_inc_dec_and_binary_concat_spacing() {
+    use sigil_stitch::lang::bash::Bash;
+    use sigil_stitch::lang::haskell::Haskell;
+    use sigil_stitch::lang::scala::Scala;
+    use sigil_stitch::lang::typescript::TypeScript;
+    use sigil_stitch::lang::zsh::Zsh;
+
+    assert_quote!(TypeScript, {
+        a++$L(";")
+        a++ $L(";")
+        a--$L(";")
+        arr[0]++$L(";")
+        const sub = a++ - 1;
+        const cmp = a-- > 0;
+        const sum = a++$+
+            + 1;
+        const diff = a--$+
+            - 1;
+    }, "a++;\na++ ;\na--;\narr[0]++;\nconst sub = a++ - 1;\nconst cmp = a-- > 0;\nconst sum = a++ + 1;\nconst diff = a-- - 1;\n");
+
+    let ys = "ys";
+    assert_quote!(Haskell, {
+        zs = xs ++ $N(ys)
+        ws = xs -- $N(ys)
+    }, "zs = xs ++ ys\nws = xs -- ys\n");
+
+    assert_quote!(Scala, {
+        val zs = xs ++ $N(ys)
+        val ws = xs -- $N(ys)
+    }, "val zs = xs ++ ys\nval ws = xs -- ys\n");
+
+    let file = "main.rs";
+    assert_quote!(Bash, {
+        cmd --$L("verbose")
+        git commit --amend
+        git checkout -- file.txt
+        git checkout -- $N(file)
+    }, "cmd --verbose\ngit commit --amend\ngit checkout -- file.txt\ngit checkout -- main.rs\n");
+
+    assert_quote!(Zsh, {
+        cmd --$L("verbose")
+        git commit --amend
+        git checkout -- file.txt
+        git checkout -- $N(file)
+    }, "cmd --verbose\ngit commit --amend\ngit checkout -- file.txt\ngit checkout -- main.rs\n");
+}
