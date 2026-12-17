@@ -19,18 +19,6 @@ use crate::spec::where_spec::WhereClauseStyle;
 #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
 use crate::type_name::{FunctionPresentation, TypePresentation, WildcardPresentation};
 
-/// How Rust can represent a candidate field name, as determined by [`Rust::classify_field_name`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum FieldNameDisposition {
-    /// The name can be written as supplied.
-    Unchanged,
-    /// Keep the name. Rust emits it as a raw identifier, e.g. `box` becomes `r#box`.
-    RequiresEscape,
-    /// The caller must choose another name. Escaping cannot make this one usable.
-    RequiresRename,
-}
-
 /// Rust language implementation.
 #[derive(Debug, Clone)]
 pub struct Rust {
@@ -67,38 +55,26 @@ impl Rust {
         self
     }
 
-    /// Classify a single field name before constructing a declaration.
+    /// Returns whether Rust can use `name` as a field name, including as a raw identifier.
     ///
-    /// Supply the unescaped name you would pass to [`FieldSpec`](crate::spec::field_spec::FieldSpec)
-    /// or `$N`. For both `Unchanged` and `RequiresEscape`, pass that same name to
-    /// declarations and references. Unlike [`CodeLang::escape_field_name`], this
-    /// checks whether the name is usable in field position at all.
+    /// Supply the unescaped name. If this returns `true`, pass that same name to
+    /// [`FieldSpec`](crate::spec::field_spec::FieldSpec) and `$N` or `%N`.
+    /// They add `r#` when needed. For example, pass `box`, not `r#box`.
     ///
-    /// This does not check for collisions with other fields or validate the
-    /// rest of the declaration.
+    /// This checks only the name, not collisions or the rest of the declaration.
     ///
     /// ```
-    /// use sigil_stitch::lang::rust::{FieldNameDisposition, Rust};
+    /// use sigil_stitch::lang::rust::Rust;
     ///
     /// let lang = Rust::new();
-    /// assert_eq!(lang.classify_field_name("value"), FieldNameDisposition::Unchanged);
-    /// assert_eq!(lang.classify_field_name("box"), FieldNameDisposition::RequiresEscape);
-    /// assert_eq!(lang.classify_field_name("self"), FieldNameDisposition::RequiresRename);
-    /// assert_eq!(lang.classify_field_name("r#box"), FieldNameDisposition::RequiresRename);
+    /// assert!(lang.is_usable_field_name("value"));
+    /// assert!(lang.is_usable_field_name("box"));
+    /// assert!(!lang.is_usable_field_name("self"));
+    /// assert!(!lang.is_usable_field_name("r#box"));
     /// ```
     #[must_use]
-    pub fn classify_field_name(&self, name: &str) -> FieldNameDisposition {
-        if !crate::lang::field_lowering::rust::is_usable_field_name(name) {
-            FieldNameDisposition::RequiresRename
-        } else if self.is_reserved_word(name) {
-            FieldNameDisposition::RequiresEscape
-        } else {
-            FieldNameDisposition::Unchanged
-        }
-    }
-
-    fn is_reserved_word(&self, name: &str) -> bool {
-        self.reserved_words().contains(&name)
+    pub fn is_usable_field_name(&self, name: &str) -> bool {
+        crate::lang::field_lowering::rust::is_usable_field_name(name)
     }
 }
 
@@ -233,7 +209,7 @@ impl RendererLang for Rust {
     }
 
     fn escape_reserved(&self, name: &str) -> String {
-        if self.is_reserved_word(name) {
+        if self.reserved_words().contains(&name) {
             format!("r#{name}")
         } else {
             name.to_string()

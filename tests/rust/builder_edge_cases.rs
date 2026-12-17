@@ -2,7 +2,6 @@ use super::golden;
 
 use sigil_stitch::code_block::{CodeBlock, NameArg};
 use sigil_stitch::error::SigilStitchError;
-use sigil_stitch::lang::rust::FieldNameDisposition::{RequiresEscape, RequiresRename, Unchanged};
 use sigil_stitch::lang::rust::Rust;
 use sigil_stitch::prelude::sigil_quote;
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
@@ -71,17 +70,17 @@ fn test_derive_annotation() {
 }
 
 #[test]
-fn field_name_classification_agrees_with_field_emission() {
+fn field_name_usability_agrees_with_field_emission() {
     let lang = Rust::new();
-    for (name, disposition, spelling) in [
-        ("value", Unchanged, "value"),
-        ("self_", Unchanged, "self_"),
-        ("e\u{301}", Unchanged, "e\u{301}"),
-        ("box", RequiresEscape, "r#box"),
-        ("try", RequiresEscape, "r#try"),
-        ("gen", RequiresEscape, "r#gen"),
+    for (name, spelling) in [
+        ("value", "value"),
+        ("self_", "self_"),
+        ("e\u{301}", "e\u{301}"),
+        ("box", "r#box"),
+        ("try", "r#try"),
+        ("gen", "r#gen"),
     ] {
-        assert_eq!(lang.classify_field_name(name), disposition, "{name:?}");
+        assert!(lang.is_usable_field_name(name), "{name:?}");
         let output = FieldSpec::new(name, TypeName::primitive("u8"))
             .unwrap()
             .emit(&lang, DeclarationContext::Member)
@@ -92,7 +91,7 @@ fn field_name_classification_agrees_with_field_emission() {
     }
 
     for name in ["self", "Self", "super", "crate", "_", "a-b", "r#box"] {
-        assert_eq!(lang.classify_field_name(name), RequiresRename, "{name:?}");
+        assert!(!lang.is_usable_field_name(name), "{name:?}");
         let field = FieldSpec::new(name, TypeName::primitive("u8")).unwrap();
         assert!(matches!(
             field.emit(&lang, DeclarationContext::Member),
@@ -100,7 +99,7 @@ fn field_name_classification_agrees_with_field_emission() {
         ));
     }
 
-    assert_eq!(lang.classify_field_name(""), RequiresRename);
+    assert!(!lang.is_usable_field_name(""));
     assert!(matches!(
         FieldSpec::new("", TypeName::primitive("u8")),
         Err(SigilStitchError::EmptyName { .. })
@@ -134,7 +133,7 @@ fn planned_field_names_match_in_structs_variants_and_references() -> Result<(), 
     for (candidate, spelling) in [("box", "r#box"), ("self", "self_")] {
         let name = [candidate, "self_"]
             .into_iter()
-            .find(|name| matches!(lang.classify_field_name(name), Unchanged | RequiresEscape))
+            .find(|name| lang.is_usable_field_name(name))
             .unwrap();
         let [record, choice] = declarations(name)?;
         let read = sigil_quote!(Rust { fn read(item: Data) -> u8 { item.$N(name) } })?;

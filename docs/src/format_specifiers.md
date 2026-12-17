@@ -97,9 +97,9 @@ let output = file.render(80).unwrap();
 ```
 
 `%N` and `$N` escape keywords without checking where the name appears. For a
-Rust field, use [`Rust::classify_field_name`](cookbook_rust.md#choose-a-field-name-before-building-a-declaration)
-first to distinguish names that can be escaped (`box`) from names that must be
-changed (`self`).
+Rust field, use [`Rust::is_usable_field_name`](cookbook_rust.md#choose-a-field-name-before-building-a-declaration)
+to check the unescaped name first. Keep `box` (rendered as `r#box`), but choose
+another name for `self`.
 
 ### Reading a property by key
 
