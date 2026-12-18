@@ -2,12 +2,11 @@ use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::import::{ImportAliasConflictResolver, ImportGroup};
 use crate::lang::CodeLang;
-use crate::spec::closed_sum_spec::ClosedSumSpec;
+use crate::spec::closed_sum_spec::{ClosedSumSpec, ValidatedClosedSum};
 use crate::spec::emittable::Emittable;
-use crate::spec::fun_spec::FunSpec;
+use crate::spec::fun_spec::{FunSpec, ValidatedFunction};
 use crate::spec::import_spec::ImportSpec;
-use crate::spec::modifiers::DeclarationContext;
-use crate::spec::type_spec::TypeSpec;
+use crate::spec::type_spec::{TypeSpec, ValidatedType};
 use crate::type_name::TypeName;
 
 mod file_render_plan;
@@ -243,6 +242,10 @@ impl FileSpec {
     /// [`SigilStitchError::FileSpecValidation`]. A missing language is
     /// returned immediately as [`SigilStitchError::MissingLang`].
     pub fn validate(&self) -> Result<(), SigilStitchError> {
+        self.validate_file().map(|_| ())
+    }
+
+    pub(crate) fn validate_file(&self) -> Result<ValidatedFile<'_>, SigilStitchError> {
         let lang: &dyn CodeLang =
             self.lang
                 .as_deref()
@@ -251,26 +254,46 @@ impl FileSpec {
                 })?;
 
         let mut errors = Vec::new();
+        let mut members = Vec::with_capacity(self.members.len());
         for member in &self.members {
             match member {
-                StoredFileMember::Type(spec) => spec.collect_validation_errors(lang, &mut errors),
-                StoredFileMember::ClosedSum(spec) => {
-                    spec.collect_validation_errors(lang, &mut errors)
+                StoredFileMember::Code(block) => members.push(ValidatedMember::Code(block)),
+                StoredFileMember::RawContent(content) => {
+                    members.push(ValidatedMember::RawContent(content));
                 }
-                StoredFileMember::Fun(spec) => {
-                    if let Err(error) = spec.validate(lang, DeclarationContext::TopLevel) {
-                        errors.push(error);
+                StoredFileMember::RawContentWithImports { content, types } => {
+                    members.push(ValidatedMember::RawContentWithImports { content, types });
+                }
+                StoredFileMember::Type(spec) => {
+                    if let Some(validated) = spec.validate_and_collect(lang, &mut errors) {
+                        members.push(ValidatedMember::Type { spec, validated });
                     }
                 }
-                StoredFileMember::Spec(spec) => spec.collect_validation_errors(lang, &mut errors),
-                StoredFileMember::Code(_)
-                | StoredFileMember::RawContent(_)
-                | StoredFileMember::RawContentWithImports { .. } => {}
+                StoredFileMember::ClosedSum(spec) => {
+                    if let Some(validated) = spec.validate_and_collect(lang, &mut errors) {
+                        members.push(ValidatedMember::ClosedSum { spec, validated });
+                    }
+                }
+                StoredFileMember::Fun(spec) => match spec.validate_top_level(lang) {
+                    Ok(validated) => members.push(ValidatedMember::Fun(validated)),
+                    Err(error) => errors.push(error),
+                },
+                StoredFileMember::Spec(spec) => {
+                    crate::lang::validation::append_isolated(&mut errors, |hook_errors| {
+                        spec.collect_validation_errors(lang, hook_errors);
+                    });
+                    members.push(ValidatedMember::Spec(spec.as_ref()));
+                }
             }
         }
 
         if errors.is_empty() {
-            Ok(())
+            debug_assert_eq!(members.len(), self.members.len());
+            Ok(ValidatedFile {
+                file: self,
+                lang,
+                members,
+            })
         } else {
             let error_count = errors.len();
             Err(SigilStitchError::FileSpecValidation {
@@ -303,27 +326,61 @@ impl FileSpec {
         width: usize,
         resolver: Option<&dyn ImportAliasConflictResolver>,
     ) -> Result<String, SigilStitchError> {
-        self.validate()?;
+        self.validate_file()?.render_with_resolver(width, resolver)
+    }
+}
 
-        self.render_validated_with_resolver(width, resolver)
+pub(crate) struct ValidatedFile<'a> {
+    file: &'a FileSpec,
+    lang: &'a dyn CodeLang,
+    members: Vec<ValidatedMember<'a>>,
+}
+
+pub(crate) enum ValidatedMember<'a> {
+    Code(&'a CodeBlock),
+    RawContent(&'a str),
+    RawContentWithImports {
+        content: &'a str,
+        types: &'a [TypeName],
+    },
+    Type {
+        spec: &'a TypeSpec,
+        validated: ValidatedType<'a>,
+    },
+    ClosedSum {
+        spec: &'a ClosedSumSpec,
+        validated: ValidatedClosedSum<'a>,
+    },
+    Fun(ValidatedFunction<'a>),
+    Spec(&'a dyn Emittable),
+}
+
+impl<'a> ValidatedFile<'a> {
+    pub(crate) fn filename(&self) -> &'a str {
+        self.file.filename()
     }
 
-    pub(crate) fn render_validated_with_resolver(
-        &self,
+    pub(super) fn into_parts(
+        self,
+    ) -> (
+        Option<&'a CodeBlock>,
+        &'a dyn CodeLang,
+        Vec<ValidatedMember<'a>>,
+    ) {
+        (self.file.header.as_ref(), self.lang, self.members)
+    }
+
+    pub(crate) fn render_with_resolver(
+        self,
         width: usize,
         resolver: Option<&dyn ImportAliasConflictResolver>,
     ) -> Result<String, SigilStitchError> {
-        let lang: &dyn CodeLang =
-            self.lang
-                .as_deref()
-                .ok_or_else(|| SigilStitchError::MissingLang {
-                    filename: self.filename.clone(),
-                })?;
-
-        let plan = file_render_plan::FileRenderPlan::prepare(self, lang)?;
+        let file = self.file;
+        let lang = self.lang;
+        let plan = file_render_plan::FileRenderPlan::prepare(self)?;
         let import_refs = plan.collect_imports();
 
-        let explicit_entries: Vec<_> = self
+        let explicit_entries: Vec<_> = file
             .explicit_imports
             .iter()
             .cloned()

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::SigilStitchError;
 use crate::import::ImportAliasConflictResolver;
-use crate::spec::file_spec::FileSpec;
+use crate::spec::file_spec::{FileSpec, ValidatedFile};
 
 /// A rendered file produced by [`ProjectSpec::render()`]: path and content pair.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -70,14 +70,21 @@ impl ProjectSpec {
     /// [`FileSpec::validate()`] failure to one
     /// [`SigilStitchError::ProjectSpecValidation`].
     pub fn validate(&self) -> Result<(), SigilStitchError> {
-        let errors = self
-            .files
-            .iter()
-            .filter_map(|file| file.validate().err())
-            .collect::<Vec<_>>();
+        self.validate_files().map(|_| ())
+    }
+
+    fn validate_files(&self) -> Result<Vec<ValidatedFile<'_>>, SigilStitchError> {
+        let mut validated = Vec::with_capacity(self.files.len());
+        let mut errors = Vec::new();
+        for file in &self.files {
+            match file.validate_file() {
+                Ok(file) => validated.push(file),
+                Err(error) => errors.push(error),
+            }
+        }
 
         if errors.is_empty() {
-            Ok(())
+            Ok(validated)
         } else {
             let invalid_file_count = errors.len();
             Err(SigilStitchError::ProjectSpecValidation {
@@ -110,15 +117,13 @@ impl ProjectSpec {
         width: usize,
         resolver: Option<&dyn ImportAliasConflictResolver>,
     ) -> Result<Vec<RenderedFile>, SigilStitchError> {
-        self.validate()?;
+        let validated_files = self.validate_files()?;
 
-        let mut rendered = Vec::with_capacity(self.files.len());
-        for file in &self.files {
-            let content = file.render_validated_with_resolver(width, resolver)?;
-            rendered.push(RenderedFile {
-                path: file.filename().to_string(),
-                content,
-            });
+        let mut rendered = Vec::with_capacity(validated_files.len());
+        for file in validated_files {
+            let path = file.filename().to_string();
+            let content = file.render_with_resolver(width, resolver)?;
+            rendered.push(RenderedFile { path, content });
         }
         Ok(rendered)
     }

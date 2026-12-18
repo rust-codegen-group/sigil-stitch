@@ -14,11 +14,22 @@ pub(crate) fn first_error(
     }
 }
 
+/// Collect validation errors from an external hook without exposing existing
+/// errors to clearing or mutation.
+pub(crate) fn append_isolated(
+    errors: &mut Vec<SigilStitchError>,
+    collect: impl FnOnce(&mut Vec<SigilStitchError>),
+) {
+    let mut hook_errors = Vec::new();
+    collect(&mut hook_errors);
+    errors.extend(hook_errors);
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
 
-    use super::first_error;
+    use super::{append_isolated, first_error};
     use crate::error::SigilStitchError;
 
     #[test]
@@ -48,5 +59,25 @@ mod tests {
 
         assert_eq!(calls.get(), 1);
         assert!(err.to_string().contains("first"), "got: {err}");
+    }
+
+    #[test]
+    fn append_isolated_preserves_existing_errors_and_appends_new_ones() {
+        let mut errors = vec![SigilStitchError::InvalidEnum {
+            type_name: "Demo".to_string(),
+            reason: "existing".to_string(),
+        }];
+
+        append_isolated(&mut errors, |hook_errors| {
+            hook_errors.clear();
+            hook_errors.push(SigilStitchError::InvalidEnum {
+                type_name: "Demo".to_string(),
+                reason: "appended".to_string(),
+            });
+        });
+
+        assert_eq!(errors.len(), 2);
+        assert!(errors[0].to_string().contains("existing"));
+        assert!(errors[1].to_string().contains("appended"));
     }
 }

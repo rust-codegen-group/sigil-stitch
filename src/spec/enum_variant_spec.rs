@@ -5,7 +5,7 @@ use crate::error::SigilStitchError;
 use crate::lang::CodeLang;
 use crate::lang::capability::VariantCapability;
 use crate::spec::annotation_spec::{AnnotationNameRef, AnnotationSpec};
-use crate::spec::field_spec::{FieldSequenceIntent, FieldSpec};
+use crate::spec::field_spec::{FieldSequenceIntent, FieldSpec, ValidatedFields};
 use crate::spec::modifiers::TypeKind;
 use crate::spec::parameter_spec::ParameterSpec;
 use crate::type_name::TypeName;
@@ -164,11 +164,22 @@ impl<'a> VariantIntent<'a> {
 #[derive(Debug, Clone)]
 pub struct ValidatedVariants<'a> {
     intent: VariantIntent<'a>,
+    record_payloads: Vec<Option<ValidatedFields<'a>>>,
 }
 
 impl<'a> ValidatedVariants<'a> {
-    pub(crate) fn new(intent: VariantIntent<'a>) -> Self {
-        Self { intent }
+    pub(crate) fn new(
+        intent: VariantIntent<'a>,
+        record_payloads: Vec<Option<ValidatedFields<'a>>>,
+    ) -> Self {
+        Self {
+            intent,
+            record_payloads,
+        }
+    }
+
+    pub(crate) fn record_payload_fields(&self, index: usize) -> Option<&ValidatedFields<'a>> {
+        self.record_payloads.get(index).and_then(Option::as_ref)
     }
 }
 
@@ -371,41 +382,15 @@ impl EnumVariantSpec {
         crate::lang::variant_lowering::lower_legacy_into(lang, self, ctx, cb)
     }
 
-    pub(crate) fn validate_sequence<'a>(
+    pub(crate) fn validate_and_collect<'a>(
         owner_name: &'a str,
         owner_kind: TypeKind,
         variants: &'a [Self],
         owner_context: VariantOwnerContext,
         lang: &dyn CodeLang,
-    ) -> Result<ValidatedVariants<'a>, SigilStitchError> {
-        let mut errors = Vec::new();
-        Self::collect_sequence_validation_errors(
-            owner_name,
-            owner_kind,
-            variants,
-            owner_context.clone(),
-            lang,
-            &mut errors,
-        );
-        if let Some(error) = errors.into_iter().next() {
-            return Err(error);
-        }
-        Ok(ValidatedVariants::new(VariantIntent::new(
-            owner_name,
-            owner_kind,
-            variants,
-            owner_context,
-        )))
-    }
-
-    pub(crate) fn collect_sequence_validation_errors(
-        owner_name: &str,
-        owner_kind: TypeKind,
-        variants: &[Self],
-        owner_context: VariantOwnerContext,
-        lang: &dyn CodeLang,
         errors: &mut Vec<SigilStitchError>,
-    ) {
+    ) -> Option<ValidatedVariants<'a>> {
+        let initial_errors = errors.len();
         let intent = VariantIntent::new(owner_name, owner_kind, variants, owner_context);
         let mut seen_variant_names = std::collections::HashSet::new();
         let mut reported_variant_names = std::collections::HashSet::new();
@@ -431,9 +416,10 @@ impl EnumVariantSpec {
                 type_name: owner_name.to_string(),
                 owner_kind,
             });
-            return;
+            return None;
         }
 
+        let mut record_payloads = Vec::with_capacity(variants.len());
         for variant in variants {
             let unsupported: Vec<_> = variant
                 .requested_capabilities()
@@ -452,7 +438,7 @@ impl EnumVariantSpec {
                 });
             }
 
-            if !variant.record_payload().is_empty() {
+            let record_fields = if !variant.record_payload().is_empty() {
                 let field_intent = FieldSequenceIntent::variant_record_payload(
                     variant.record_payload(),
                     owner_name,
@@ -462,14 +448,35 @@ impl EnumVariantSpec {
                 if capabilities
                     .supports_variant_capability(owner_kind, VariantCapability::RecordPayload)
                 {
-                    FieldSpec::collect_sequence_validation_errors(field_intent, lang, errors);
+                    FieldSpec::validate_and_collect(field_intent, lang, errors)
                 } else {
                     FieldSpec::collect_sequence_intrinsic_validation_errors(field_intent, errors);
+                    None
                 }
-            }
+            } else {
+                None
+            };
+            record_payloads.push(record_fields);
         }
 
-        lang.collect_variant_validation_errors(intent, errors);
+        crate::lang::validation::append_isolated(errors, |hook_errors| {
+            lang.collect_variant_validation_errors(intent.clone(), hook_errors);
+        });
+
+        if errors.len() == initial_errors {
+            debug_assert_eq!(record_payloads.len(), variants.len());
+            debug_assert!(
+                variants
+                    .iter()
+                    .zip(&record_payloads)
+                    .all(|(variant, fields)| {
+                        fields.is_some() == !variant.record_payload().is_empty()
+                    })
+            );
+            Some(ValidatedVariants::new(intent, record_payloads))
+        } else {
+            None
+        }
     }
 
     fn requested_capabilities(&self) -> Vec<VariantCapability> {
@@ -952,5 +959,251 @@ mod tests {
             rust.validate_variants(VariantIntent::new("Owner", TypeKind::Enum, &plain, context))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn validated_variants_captures_record_payload_fields_and_lowers_once() {
+        use crate::lang::RendererLang;
+        use crate::lang::capability::{
+            FieldCapability, FieldCapabilityProfile, FieldContext, LanguageCapabilities,
+            TypeCapability, TypeKindCapabilityProfile, VariantCapabilityProfile,
+        };
+        use crate::spec::file_spec::FileSpec;
+        use crate::spec::project_spec::ProjectSpec;
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        #[derive(Debug)]
+        struct VariantRecordSpy {
+            variant_validations: Rc<Cell<usize>>,
+            record_field_validations: Rc<Cell<usize>>,
+            record_field_lowerings: Rc<Cell<usize>>,
+        }
+
+        const VARIANT_CAPS: &[VariantCapability] = &[
+            VariantCapability::PositionalPayload,
+            VariantCapability::RecordPayload,
+        ];
+        const FIELD_CAPS: &[FieldCapability] = &[FieldCapability::ExplicitType];
+        const TYPE_CAPS: &[TypeCapability] = &[TypeCapability::Variants];
+        const TYPE_PROFILES: &[TypeKindCapabilityProfile] = &[TypeKindCapabilityProfile::new(
+            TypeKind::Enum,
+            &[],
+            TYPE_CAPS,
+        )];
+        const VARIANT_PROFILES: &[VariantCapabilityProfile] =
+            &[VariantCapabilityProfile::new(TypeKind::Enum, VARIANT_CAPS)];
+        const FIELD_PROFILES: &[FieldCapabilityProfile] = &[FieldCapabilityProfile::new(
+            FieldContext::VariantRecordPayload(TypeKind::Enum),
+            FIELD_CAPS,
+        )];
+
+        impl RendererLang for VariantRecordSpy {
+            fn file_extension(&self) -> &str {
+                "vspy"
+            }
+
+            fn line_comment_prefix(&self) -> &str {
+                "//"
+            }
+
+            fn lower_type_name(&self, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+                CodeBlock::of("%T", (type_name.clone(),))
+            }
+        }
+
+        impl CodeLang for VariantRecordSpy {
+            fn capabilities(&self) -> LanguageCapabilities<'_> {
+                LanguageCapabilities::strict()
+                    .with_types(TYPE_PROFILES)
+                    .with_variants(VARIANT_PROFILES)
+                    .with_fields(FIELD_PROFILES)
+            }
+
+            fn collect_variant_validation_errors(
+                &self,
+                _variants: VariantIntent<'_>,
+                _errors: &mut Vec<SigilStitchError>,
+            ) {
+                self.variant_validations
+                    .set(self.variant_validations.get() + 1);
+            }
+
+            fn collect_field_validation_errors(
+                &self,
+                fields: FieldSequenceIntent<'_>,
+                _errors: &mut Vec<SigilStitchError>,
+            ) {
+                if matches!(fields.context(), FieldContext::VariantRecordPayload(_)) {
+                    self.record_field_validations
+                        .set(self.record_field_validations.get() + 1);
+                }
+            }
+
+            fn lower_fields(
+                &self,
+                fields: ValidatedFields<'_>,
+            ) -> Result<CodeBlock, SigilStitchError> {
+                self.record_field_lowerings
+                    .set(self.record_field_lowerings.get() + 1);
+                let mut cb = CodeBlock::builder();
+                for (index, field) in fields.fields().iter().enumerate() {
+                    if index > 0 {
+                        cb.add(", ", ());
+                    }
+                    cb.add("%L: %T", (field.name(), field.field_type().clone()));
+                }
+                cb.build()
+            }
+
+            fn lower_variants(
+                &self,
+                variants: ValidatedVariants<'_>,
+            ) -> Result<CodeBlock, SigilStitchError> {
+                assert!(variants.record_payload_fields(0).is_none());
+                assert!(variants.record_payload_fields(1).is_none());
+                let record = variants
+                    .record_payload_fields(2)
+                    .expect("record payload variant must retain validated fields");
+                let mut cb = CodeBlock::builder();
+                cb.add("Move { ", ());
+                cb.add_code(self.lower_fields(record.clone())?);
+                cb.add(" }", ());
+                cb.build()
+            }
+
+            fn lower_type(
+                &self,
+                type_: crate::spec::type_spec::ValidatedType<'_>,
+            ) -> Result<Vec<CodeBlock>, SigilStitchError> {
+                let variants = type_.variants().expect("validated enum variants").clone();
+                Ok(vec![self.lower_variants(variants)?])
+            }
+        }
+
+        let make_enum = |name: &str| {
+            TypeSpec::builder(name, TypeKind::Enum)
+                .add_variant(EnumVariantSpec::new("Quit").unwrap())
+                .add_variant(
+                    EnumVariantSpec::builder("Code")
+                        .positional_payload(TypeName::primitive("Int"))
+                        .build()
+                        .unwrap(),
+                )
+                .add_variant(
+                    EnumVariantSpec::builder("Move")
+                        .record_payload_field(FieldSpec::of("x", TypeName::primitive("Int")))
+                        .record_payload_field(FieldSpec::of("y", TypeName::primitive("Int")))
+                        .build()
+                        .unwrap(),
+                )
+                .build()
+                .unwrap()
+        };
+
+        let make_spy = || {
+            let v = Rc::new(Cell::new(0));
+            let fv = Rc::new(Cell::new(0));
+            let fl = Rc::new(Cell::new(0));
+            let spy = VariantRecordSpy {
+                variant_validations: v.clone(),
+                record_field_validations: fv.clone(),
+                record_field_lowerings: fl.clone(),
+            };
+            (spy, v, fv, fl)
+        };
+
+        // Direct TypeSpec::emit validates variant record fields exactly once.
+        let (spy, v, fv, fl) = make_spy();
+        let blocks = make_enum("Action").emit(&spy).unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!((v.get(), fv.get(), fl.get()), (1, 1, 1));
+
+        // FileSpec::render validates variant record fields exactly once.
+        let (spy, v, fv, fl) = make_spy();
+        let file_out = FileSpec::builder_with("action.vspy", spy)
+            .add_type(make_enum("Action"))
+            .build()
+            .unwrap()
+            .render(80)
+            .unwrap();
+        assert!(file_out.contains("Move { x: Int, y: Int }"), "{file_out}");
+        assert_eq!((v.get(), fv.get(), fl.get()), (1, 1, 1));
+
+        // ProjectSpec::render validates variant record fields exactly once.
+        let (spy, v, fv, fl) = make_spy();
+        let project_out = ProjectSpec::builder()
+            .add_file(
+                FileSpec::builder_with("action.vspy", spy)
+                    .add_type(make_enum("Action"))
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap()
+            .render(80)
+            .unwrap();
+        assert!(
+            project_out[0].content.contains("Move { x: Int, y: Int }"),
+            "{}",
+            project_out[0].content
+        );
+        assert_eq!((v.get(), fv.get(), fl.get()), (1, 1, 1));
+
+        // All 3 built-in ordinary-enum record-payload adapters render cleanly via
+        // TypeSpec::emit, FileSpec::render, and ProjectSpec::render.
+        let cases: Vec<(&str, &str, Box<dyn CodeLang>, &str)> = vec![
+            ("action.rs", "Action", Box::new(Rust::new()), "x: Int,"),
+            (
+                "action.hs",
+                "Action",
+                Box::new(crate::lang::haskell::Haskell::new()),
+                "Move { x :: Int, y :: Int }",
+            ),
+            (
+                "action.ml",
+                "action",
+                Box::new(crate::lang::ocaml::OCaml::new()),
+                "Move of { x : Int; y : Int }",
+            ),
+        ];
+        for (filename, type_name, lang, expected_snippet) in cases {
+            let spec = make_enum(type_name);
+            let direct = spec.emit(lang.as_ref()).unwrap();
+            assert!(!direct.is_empty(), "{filename}: direct emit returned empty");
+            let rendered_file = FileSpec::builder(filename)
+                .add_type(spec.clone())
+                .build()
+                .unwrap()
+                .render(80)
+                .unwrap();
+            assert!(
+                rendered_file.contains(expected_snippet),
+                "{filename}: expected {expected_snippet:?} in {rendered_file:?}"
+            );
+            let rendered_project = ProjectSpec::builder()
+                .add_file(FileSpec::builder(filename).add_type(spec).build().unwrap())
+                .build()
+                .unwrap()
+                .render(80)
+                .unwrap();
+            assert_eq!(rendered_project[0].content, rendered_file);
+        }
+
+        // Swift and Scala reject record payloads on ordinary TypeKind::Enum during validation
+        // (they support record payloads on ClosedSumSpec instead).
+        for (lang, label) in [
+            (Box::new(Swift::new()) as Box<dyn CodeLang>, "swift"),
+            (
+                Box::new(crate::lang::scala::Scala::new()) as Box<dyn CodeLang>,
+                "scala",
+            ),
+        ] {
+            let err = make_enum("Action").emit(lang.as_ref()).unwrap_err();
+            assert!(
+                matches!(err, SigilStitchError::UnsupportedVariantCapabilities { .. }),
+                "{label}: expected UnsupportedVariantCapabilities, got {err:?}"
+            );
+        }
     }
 }

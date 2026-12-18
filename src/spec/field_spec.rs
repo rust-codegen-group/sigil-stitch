@@ -239,6 +239,16 @@ impl FieldSpec {
         Self::lower_sequence(FieldSequenceIntent::direct(fields, ctx), lang)
     }
 
+    pub(crate) fn validate_and_collect<'a>(
+        intent: FieldSequenceIntent<'a>,
+        lang: &dyn CodeLang,
+        errors: &mut Vec<SigilStitchError>,
+    ) -> Option<ValidatedFields<'a>> {
+        let initial_errors = errors.len();
+        Self::collect_sequence_validation_errors(intent, lang, errors);
+        (errors.len() == initial_errors).then(|| ValidatedFields::new(intent))
+    }
+
     pub(crate) fn collect_sequence_validation_errors(
         intent: FieldSequenceIntent<'_>,
         lang: &dyn CodeLang,
@@ -318,7 +328,9 @@ impl FieldSpec {
             }
         }
 
-        lang.collect_field_validation_errors(intent, errors);
+        crate::lang::validation::append_isolated(errors, |hook_errors| {
+            lang.collect_field_validation_errors(intent, hook_errors);
+        });
     }
 
     pub(crate) fn collect_intrinsic_validation_errors(

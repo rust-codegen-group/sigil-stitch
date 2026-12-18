@@ -5,8 +5,8 @@ use crate::import::{ImportGroup, ImportRef};
 use crate::import_collector;
 use crate::lang::CodeLang;
 use crate::source_preparation::SourcePreparer;
-use crate::spec::file_spec::{FileSpec, StoredFileMember};
-use crate::spec::modifiers::DeclarationContext;
+use crate::spec::file_spec::{ValidatedFile, ValidatedMember};
+use crate::spec::fun_spec::FunSpec;
 use crate::type_name::TypeName;
 use crate::type_name_lowering::DiagnosticPath;
 
@@ -34,20 +34,22 @@ enum PreparedMember {
 }
 
 impl FileRenderPlan {
-    pub(super) fn prepare(file: &FileSpec, lang: &dyn CodeLang) -> Result<Self, SigilStitchError> {
-        let emitted = materialize_members(&file.members, lang)?;
+    pub(super) fn prepare(validated: ValidatedFile<'_>) -> Result<Self, SigilStitchError> {
+        let (header, lang, members) = validated.into_parts();
+        let emitted = materialize_members(members, lang)?;
         let preparer = SourcePreparer::new(lang);
-        let header = file
-            .header
-            .as_ref()
+        let header = header
             .map(|header| preparer.prepare_source_block(header, DiagnosticPath::root("header")))
             .transpose()?;
-        let mut members = Vec::with_capacity(emitted.len());
+        let mut prepared_members = Vec::with_capacity(emitted.len());
         for (member_index, member) in emitted.into_iter().enumerate() {
-            members.push(prepare_member(member, member_index, &preparer)?);
+            prepared_members.push(prepare_member(member, member_index, &preparer)?);
         }
 
-        Ok(Self { header, members })
+        Ok(Self {
+            header,
+            members: prepared_members,
+        })
     }
 
     pub(super) fn collect_imports(&self) -> Vec<ImportRef> {
@@ -151,26 +153,30 @@ fn append_member_output(output: &mut String, content: &str, trim_trailing_blank_
 }
 
 fn materialize_members(
-    members: &[StoredFileMember],
+    members: Vec<ValidatedMember<'_>>,
     lang: &dyn CodeLang,
 ) -> Result<Vec<EmittedMember>, SigilStitchError> {
     let mut emitted = Vec::with_capacity(members.len());
     for member in members {
         emitted.push(match member {
-            StoredFileMember::Code(block) => EmittedMember::Blocks(vec![block.clone()]),
-            StoredFileMember::RawContent(content) => EmittedMember::Raw(content.clone()),
-            StoredFileMember::RawContentWithImports { content, types } => {
+            ValidatedMember::Code(block) => EmittedMember::Blocks(vec![block.clone()]),
+            ValidatedMember::RawContent(content) => EmittedMember::Raw(content.to_string()),
+            ValidatedMember::RawContentWithImports { content, types } => {
                 EmittedMember::RawWithImports {
-                    content: content.clone(),
-                    types: types.clone(),
+                    content: content.to_string(),
+                    types: types.to_vec(),
                 }
             }
-            StoredFileMember::Type(spec) => EmittedMember::Blocks(spec.emit(lang)?),
-            StoredFileMember::ClosedSum(spec) => EmittedMember::Blocks(spec.emit(lang)?),
-            StoredFileMember::Fun(spec) => {
-                EmittedMember::Blocks(vec![spec.emit(lang, DeclarationContext::TopLevel)?])
+            ValidatedMember::Type { spec, validated } => {
+                EmittedMember::Blocks(spec.emit_validated(lang, validated)?)
             }
-            StoredFileMember::Spec(spec) => EmittedMember::Blocks(spec.emit_members(lang)?),
+            ValidatedMember::ClosedSum { spec, validated } => {
+                EmittedMember::Blocks(spec.emit_validated(lang, validated)?)
+            }
+            ValidatedMember::Fun(validated) => {
+                EmittedMember::Blocks(vec![FunSpec::emit_validated(lang, validated)?])
+            }
+            ValidatedMember::Spec(spec) => EmittedMember::Blocks(spec.emit_members(lang)?),
         });
     }
     Ok(emitted)

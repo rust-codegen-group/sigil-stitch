@@ -2399,3 +2399,1466 @@ fn multi_block_file_checked_rewrite_failures_preserve_order_immutability_and_ski
     assert!(rendered.contains("MEMBER_1"));
     assert!(rendered.contains("MEMBER_2"));
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SinglePassEvent {
+    ValidateType(String),
+    ValidateVariants(String),
+    ValidateFields(&'static str),
+    ValidateProperty(String),
+    ValidateFunction(&'static str, String),
+    ValidateTypeMembers(String),
+    ValidateClosedSum(String),
+    ValidateEmittable(String),
+    LowerType(String),
+    LowerVariants(String),
+    LowerFields(&'static str),
+    LowerProperty(String),
+    LowerFunction(&'static str, String),
+    LowerClosedSum(String),
+    EmitEmittable(String),
+    Rewrite,
+    LowerTypeName,
+    LowerFloat,
+    RenderImports,
+    RenderStatement,
+}
+
+#[derive(Debug)]
+struct SinglePassSpyLang {
+    events: Rc<RefCell<Vec<SinglePassEvent>>>,
+    fail_type_validation: bool,
+    fail_variant_validation: bool,
+    fail_field_validation: bool,
+    fail_property_validation: bool,
+    fail_function_validation: bool,
+    fail_type_members_validation: bool,
+    fail_closed_sum_validation: bool,
+}
+
+impl SinglePassSpyLang {
+    fn new(events: Rc<RefCell<Vec<SinglePassEvent>>>) -> Self {
+        Self {
+            events,
+            fail_type_validation: false,
+            fail_variant_validation: false,
+            fail_field_validation: false,
+            fail_property_validation: false,
+            fail_function_validation: false,
+            fail_type_members_validation: false,
+            fail_closed_sum_validation: false,
+        }
+    }
+}
+
+const SPY_TYPE_CAPS: &[sigil_stitch::lang::capability::TypeCapability] = &[
+    sigil_stitch::lang::capability::TypeCapability::RecordFields,
+    sigil_stitch::lang::capability::TypeCapability::AccessorMethods,
+    sigil_stitch::lang::capability::TypeCapability::Methods,
+    sigil_stitch::lang::capability::TypeCapability::Variants,
+];
+const SPY_TYPES: &[sigil_stitch::lang::capability::TypeKindCapabilityProfile] = &[
+    sigil_stitch::lang::capability::TypeKindCapabilityProfile::new(
+        TypeKind::Enum,
+        &[],
+        SPY_TYPE_CAPS,
+    ),
+];
+const SPY_VARIANT_CAPS: &[sigil_stitch::lang::capability::VariantCapability] =
+    &[sigil_stitch::lang::capability::VariantCapability::RecordPayload];
+const SPY_VARIANTS: &[sigil_stitch::lang::capability::VariantCapabilityProfile] = &[
+    sigil_stitch::lang::capability::VariantCapabilityProfile::new(TypeKind::Enum, SPY_VARIANT_CAPS),
+];
+const SPY_FIELD_CAPS: &[sigil_stitch::lang::capability::FieldCapability] =
+    &[sigil_stitch::lang::capability::FieldCapability::ExplicitType];
+const SPY_FIELDS: &[sigil_stitch::lang::capability::FieldCapabilityProfile] = &[
+    sigil_stitch::lang::capability::FieldCapabilityProfile::new(
+        sigil_stitch::lang::capability::FieldContext::TypeMember(TypeKind::Enum),
+        SPY_FIELD_CAPS,
+    ),
+    sigil_stitch::lang::capability::FieldCapabilityProfile::new(
+        sigil_stitch::lang::capability::FieldContext::VariantRecordPayload(TypeKind::Enum),
+        SPY_FIELD_CAPS,
+    ),
+    sigil_stitch::lang::capability::FieldCapabilityProfile::new(
+        sigil_stitch::lang::capability::FieldContext::ClosedSumRecordPayload,
+        SPY_FIELD_CAPS,
+    ),
+];
+const SPY_PROPERTY_CAPS: &[sigil_stitch::lang::capability::PropertyCapability] = &[
+    sigil_stitch::lang::capability::PropertyCapability::ExplicitType,
+    sigil_stitch::lang::capability::PropertyCapability::ReadAccessor,
+];
+const SPY_PROPERTIES: &[sigil_stitch::lang::capability::PropertyCapabilityProfile] = &[
+    sigil_stitch::lang::capability::PropertyCapabilityProfile::new(
+        sigil_stitch::lang::capability::PropertyContext::TypeMember(TypeKind::Enum),
+        SPY_PROPERTY_CAPS,
+    ),
+];
+const SPY_FUNCTIONS: &[sigil_stitch::lang::capability::FunctionCapabilityProfile] = &[
+    sigil_stitch::lang::capability::FunctionCapabilityProfile::new(
+        sigil_stitch::lang::capability::FunctionContext::TopLevel,
+        sigil_stitch::lang::capability::FunctionForm::Function,
+        &[],
+    ),
+    sigil_stitch::lang::capability::FunctionCapabilityProfile::new(
+        sigil_stitch::lang::capability::FunctionContext::Member,
+        sigil_stitch::lang::capability::FunctionForm::Function,
+        &[],
+    ),
+];
+const SPY_CLOSED_SUM_FORMS: &[sigil_stitch::lang::capability::ClosedSumCaseForm] = &[
+    sigil_stitch::lang::capability::ClosedSumCaseForm::Unit,
+    sigil_stitch::lang::capability::ClosedSumCaseForm::RecordPayload,
+];
+
+impl RendererLang for SinglePassSpyLang {
+    fn file_extension(&self) -> &str {
+        "spy"
+    }
+
+    fn line_comment_prefix(&self) -> &str {
+        "//"
+    }
+
+    fn try_rewrite_nodes(&self, _nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
+        self.events.borrow_mut().push(SinglePassEvent::Rewrite);
+        Ok(())
+    }
+
+    fn lower_type_name(&self, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::LowerTypeName);
+        CodeBlock::of("%T", (type_name.clone(),))
+    }
+
+    fn lower_float_value(
+        &self,
+        _value: &sigil_stitch::float_value::FloatValue,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        self.events.borrow_mut().push(SinglePassEvent::LowerFloat);
+        CodeBlock::of("0.0f32", ())
+    }
+
+    fn render_statement_end(&self) -> Result<&str, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::RenderStatement);
+        Ok(";")
+    }
+}
+
+impl CodeLang for SinglePassSpyLang {
+    fn capabilities(&self) -> sigil_stitch::lang::capability::LanguageCapabilities<'_> {
+        sigil_stitch::lang::capability::LanguageCapabilities::strict()
+            .with_types(SPY_TYPES)
+            .with_variants(SPY_VARIANTS)
+            .with_fields(SPY_FIELDS)
+            .with_properties(SPY_PROPERTIES)
+            .with_functions(SPY_FUNCTIONS)
+            .with_closed_sum(
+                sigil_stitch::lang::capability::ClosedSumCapabilityProfile::new(
+                    &[],
+                    SPY_CLOSED_SUM_FORMS,
+                    false,
+                )
+                .with_record_fields(
+                    sigil_stitch::lang::capability::FieldCapabilityProfile::new(
+                        sigil_stitch::lang::capability::FieldContext::ClosedSumRecordPayload,
+                        SPY_FIELD_CAPS,
+                    ),
+                ),
+            )
+    }
+
+    fn collect_type_validation_errors(
+        &self,
+        type_: sigil_stitch::lang::TypeIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::ValidateType(type_.name().to_string()));
+        if self.fail_type_validation {
+            errors.push(SigilStitchError::InvalidTypeDeclaration {
+                type_name: type_.name().to_string(),
+                reason: "spy type error".to_string(),
+            });
+        }
+    }
+
+    fn collect_variant_validation_errors(
+        &self,
+        variants: sigil_stitch::spec::enum_variant_spec::VariantIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::ValidateVariants(
+                variants.owner_name().to_string(),
+            ));
+        if self.fail_variant_validation {
+            errors.push(SigilStitchError::InvalidTypeDeclaration {
+                type_name: variants.owner_name().to_string(),
+                reason: "spy variant error".to_string(),
+            });
+        }
+    }
+
+    fn collect_field_validation_errors(
+        &self,
+        fields: sigil_stitch::spec::field_spec::FieldSequenceIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        let tag = match fields.context() {
+            sigil_stitch::lang::capability::FieldContext::TypeMember(_) => "type-fields",
+            sigil_stitch::lang::capability::FieldContext::VariantRecordPayload(_) => {
+                "variant-record"
+            }
+            sigil_stitch::lang::capability::FieldContext::ClosedSumRecordPayload => {
+                "closed-sum-record"
+            }
+            _ => "other",
+        };
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::ValidateFields(tag));
+        if self.fail_field_validation {
+            errors.push(SigilStitchError::Render {
+                context: format!("validate-fields:{tag}"),
+                message: "spy field error".to_string(),
+            });
+        }
+    }
+
+    fn collect_property_validation_errors(
+        &self,
+        property: sigil_stitch::spec::property_spec::PropertyIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::ValidateProperty(
+                property.property().name().to_string(),
+            ));
+        if self.fail_property_validation {
+            errors.push(SigilStitchError::Render {
+                context: format!("validate-property:{}", property.property().name()),
+                message: "spy property error".to_string(),
+            });
+        }
+    }
+
+    fn validate_function(
+        &self,
+        function: sigil_stitch::lang::FunctionIntent<'_>,
+    ) -> Result<(), SigilStitchError> {
+        let scope = match function.function_context() {
+            sigil_stitch::lang::capability::FunctionContext::TopLevel => "top-level",
+            sigil_stitch::lang::capability::FunctionContext::Member => "member",
+            _ => "other",
+        };
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::ValidateFunction(
+                scope,
+                function.name().to_string(),
+            ));
+        if self.fail_function_validation {
+            return Err(SigilStitchError::Render {
+                context: format!("validate-function:{scope}:{}", function.name()),
+                message: "spy function error".to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    fn collect_type_members_validation_errors(
+        &self,
+        members: sigil_stitch::lang::TypeMembersIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::ValidateTypeMembers(
+                members.owner_name().to_string(),
+            ));
+        if self.fail_type_members_validation {
+            errors.push(SigilStitchError::InvalidTypeDeclaration {
+                type_name: members.owner_name().to_string(),
+                reason: "spy type members error".to_string(),
+            });
+        }
+    }
+
+    fn collect_closed_sum_validation_errors(
+        &self,
+        sum: sigil_stitch::lang::ClosedSumIntent<'_>,
+        errors: &mut Vec<SigilStitchError>,
+    ) {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::ValidateClosedSum(sum.name().to_string()));
+        if self.fail_closed_sum_validation {
+            errors.push(SigilStitchError::InvalidTypeDeclaration {
+                type_name: sum.name().to_string(),
+                reason: "spy closed sum error".to_string(),
+            });
+        }
+    }
+
+    fn lower_variants(
+        &self,
+        variants: sigil_stitch::spec::enum_variant_spec::ValidatedVariants<'_>,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::LowerVariants(
+                variants.owner_name().to_string(),
+            ));
+        CodeBlock::of("variants", ())
+    }
+
+    fn lower_fields(
+        &self,
+        fields: sigil_stitch::spec::field_spec::ValidatedFields<'_>,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        let tag = match fields.context() {
+            sigil_stitch::lang::capability::FieldContext::TypeMember(_) => "type-fields",
+            sigil_stitch::lang::capability::FieldContext::VariantRecordPayload(_) => {
+                "variant-record"
+            }
+            sigil_stitch::lang::capability::FieldContext::ClosedSumRecordPayload => {
+                "closed-sum-record"
+            }
+            _ => "other",
+        };
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::LowerFields(tag));
+        CodeBlock::of("fields", ())
+    }
+
+    fn lower_property(
+        &self,
+        property: sigil_stitch::spec::property_spec::ValidatedProperty<'_>,
+    ) -> Result<Vec<CodeBlock>, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::LowerProperty(
+                property.property().name().to_string(),
+            ));
+        Ok(vec![CodeBlock::of("prop", ())?])
+    }
+
+    fn lower_function(
+        &self,
+        function: sigil_stitch::lang::ValidatedFunction<'_>,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        let scope = match function.function_context() {
+            sigil_stitch::lang::capability::FunctionContext::TopLevel => "top-level",
+            sigil_stitch::lang::capability::FunctionContext::Member => "member",
+            _ => "other",
+        };
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::LowerFunction(
+                scope,
+                function.name().to_string(),
+            ));
+        CodeBlock::of(&format!("fn {}()", function.name()), ())
+    }
+
+    fn lower_type(
+        &self,
+        type_: sigil_stitch::lang::ValidatedType<'_>,
+    ) -> Result<Vec<CodeBlock>, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::LowerType(type_.name().to_string()));
+        let mut cb = CodeBlock::builder();
+        if let Some(variants) = type_.variants() {
+            cb.add_code(self.lower_variants(variants.clone())?);
+        }
+        if let Some(fields) = type_.fields() {
+            cb.add_code(self.lower_fields(fields.clone())?);
+        }
+        for property in type_.properties() {
+            for block in self.lower_property(property.clone())? {
+                cb.add_code(block);
+            }
+        }
+        for method in type_.methods() {
+            cb.add_code(self.lower_function(*method)?);
+        }
+        Ok(vec![cb.build()?])
+    }
+
+    fn lower_closed_sum(
+        &self,
+        sum: sigil_stitch::lang::ValidatedClosedSum<'_>,
+    ) -> Result<Vec<CodeBlock>, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::LowerClosedSum(sum.name().to_string()));
+        let mut cb = CodeBlock::builder();
+        cb.add(&format!("sum {}", sum.name()), ());
+        for case in sum.cases() {
+            if let Some(fields) = case.record_payload() {
+                cb.add_code(self.lower_fields(fields.clone())?);
+            }
+        }
+        Ok(vec![cb.build()?])
+    }
+
+    fn render_imports(&self, imports: &ImportGroup) -> String {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::RenderImports);
+        imports
+            .entries()
+            .iter()
+            .map(|entry| format!("import {} from {}", entry.name, entry.module))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+#[derive(Debug)]
+struct SpyEmittable {
+    name: &'static str,
+    events: Rc<RefCell<Vec<SinglePassEvent>>>,
+    fail_validate: bool,
+    fail_emit: bool,
+}
+
+impl Emittable for SpyEmittable {
+    fn collect_validation_errors(&self, _lang: &dyn CodeLang, errors: &mut Vec<SigilStitchError>) {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::ValidateEmittable(self.name.to_string()));
+        if self.fail_validate {
+            errors.push(SigilStitchError::Render {
+                context: format!("validate-emittable:{}", self.name),
+                message: "spy emittable validation error".to_string(),
+            });
+        }
+    }
+
+    fn emit_members(&self, _lang: &dyn CodeLang) -> Result<Vec<CodeBlock>, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(SinglePassEvent::EmitEmittable(self.name.to_string()));
+        if self.fail_emit {
+            return Err(SigilStitchError::Render {
+                context: format!("emit-emittable:{}", self.name),
+                message: "spy emittable emission error".to_string(),
+            });
+        }
+        let mut cb = CodeBlock::builder();
+        cb.add_statement("emitted_%L", (self.name,));
+        Ok(vec![cb.build()?])
+    }
+}
+
+fn rich_spy_type() -> TypeSpec {
+    use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
+    use sigil_stitch::spec::field_spec::FieldSpec;
+    use sigil_stitch::spec::property_spec::PropertySpec;
+
+    TypeSpec::builder("Entity", TypeKind::Enum)
+        .add_variant(
+            EnumVariantSpec::builder("RecordCase")
+                .record_payload_field(FieldSpec::of("payload", TypeName::primitive("Int")))
+                .build()
+                .unwrap(),
+        )
+        .add_field(FieldSpec::of("id", TypeName::primitive("Int")))
+        .add_property(
+            PropertySpec::builder("label", TypeName::primitive("String"))
+                .getter(CodeBlock::of("return \"entity\"", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_method(FunSpec::builder("run").build().unwrap())
+        .build()
+        .unwrap()
+}
+
+fn rich_spy_closed_sum() -> sigil_stitch::spec::closed_sum_spec::ClosedSumSpec {
+    use sigil_stitch::spec::closed_sum_case_spec::ClosedSumCaseSpec;
+    use sigil_stitch::spec::closed_sum_spec::ClosedSumSpec;
+    use sigil_stitch::spec::field_spec::FieldSpec;
+
+    ClosedSumSpec::builder("ResultSum")
+        .add_case(ClosedSumCaseSpec::new("Empty").unwrap())
+        .add_case(
+            ClosedSumCaseSpec::builder("Loaded")
+                .record_field(FieldSpec::of("count", TypeName::primitive("Int")))
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn single_pass_validation_runs_each_hook_once_across_type_emit_and_file_render() {
+    // 1. Direct TypeSpec::emit validates each family once and lowers each family once.
+    let direct_events = Rc::new(RefCell::new(Vec::new()));
+    let direct_lang = SinglePassSpyLang::new(direct_events.clone());
+    rich_spy_type().emit(&direct_lang).unwrap();
+    assert_eq!(
+        direct_events.borrow().as_slice(),
+        &[
+            SinglePassEvent::ValidateType("Entity".into()),
+            SinglePassEvent::ValidateFields("variant-record"),
+            SinglePassEvent::ValidateVariants("Entity".into()),
+            SinglePassEvent::ValidateFields("type-fields"),
+            SinglePassEvent::ValidateProperty("label".into()),
+            SinglePassEvent::ValidateFunction("member", "run".into()),
+            SinglePassEvent::ValidateTypeMembers("Entity".into()),
+            SinglePassEvent::LowerType("Entity".into()),
+            SinglePassEvent::LowerVariants("Entity".into()),
+            SinglePassEvent::LowerFields("type-fields"),
+            SinglePassEvent::LowerProperty("label".into()),
+            SinglePassEvent::LowerFunction("member", "run".into()),
+        ]
+    );
+
+    // 2. FileSpec::validate() runs each validator once and performs zero emission,
+    // rewrite, lowering, or rendering.
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut code = CodeBlock::builder();
+    code.add_statement(
+        "const x: %T = %L",
+        (
+            TypeName::importable_type("./dep", "Dep"),
+            sigil_stitch::float_value::FloatValue::Binary32(0),
+        ),
+    );
+    let file = FileSpec::builder_with("single-pass.spy", SinglePassSpyLang::new(events.clone()))
+        .add_type(rich_spy_type())
+        .add_closed_sum(rich_spy_closed_sum())
+        .add_function(FunSpec::builder("top").build().unwrap())
+        .add_spec(SpyEmittable {
+            name: "custom",
+            events: events.clone(),
+            fail_validate: false,
+            fail_emit: false,
+        })
+        .add_code(code.build().unwrap())
+        .add_raw_with_imports("raw()", vec![TypeName::importable_type("./raw", "RawDep")])
+        .build()
+        .unwrap();
+
+    let expected_validation_prefix = [
+        SinglePassEvent::ValidateType("Entity".into()),
+        SinglePassEvent::ValidateFields("variant-record"),
+        SinglePassEvent::ValidateVariants("Entity".into()),
+        SinglePassEvent::ValidateFields("type-fields"),
+        SinglePassEvent::ValidateProperty("label".into()),
+        SinglePassEvent::ValidateFunction("member", "run".into()),
+        SinglePassEvent::ValidateTypeMembers("Entity".into()),
+        SinglePassEvent::ValidateFields("closed-sum-record"),
+        SinglePassEvent::ValidateClosedSum("ResultSum".into()),
+        SinglePassEvent::ValidateFunction("top-level", "top".into()),
+        SinglePassEvent::ValidateEmittable("custom".into()),
+    ];
+
+    file.validate().unwrap();
+    assert_eq!(events.borrow().as_slice(), &expected_validation_prefix);
+
+    // 3. FileSpec::render() validates every member once before any lowering/emission
+    // and never re-validates during lowering.
+    events.borrow_mut().clear();
+    let output = file.render(80).unwrap();
+    assert!(output.contains("import Dep from ./dep"), "{output}");
+    assert!(output.contains("import RawDep from ./raw"), "{output}");
+    assert!(output.contains("emitted_custom;"), "{output}");
+
+    let trace = events.borrow();
+    assert_eq!(
+        &trace[..expected_validation_prefix.len()],
+        &expected_validation_prefix
+    );
+    let after_validation = &trace[expected_validation_prefix.len()..];
+    assert!(
+        !after_validation.iter().any(|event| matches!(
+            event,
+            SinglePassEvent::ValidateType(_)
+                | SinglePassEvent::ValidateVariants(_)
+                | SinglePassEvent::ValidateFields(_)
+                | SinglePassEvent::ValidateProperty(_)
+                | SinglePassEvent::ValidateFunction(_, _)
+                | SinglePassEvent::ValidateTypeMembers(_)
+                | SinglePassEvent::ValidateClosedSum(_)
+                | SinglePassEvent::ValidateEmittable(_)
+        )),
+        "no validation hook may re-run during emission/rendering: {after_validation:?}"
+    );
+    assert_eq!(
+        after_validation,
+        &[
+            SinglePassEvent::LowerType("Entity".into()),
+            SinglePassEvent::LowerVariants("Entity".into()),
+            SinglePassEvent::LowerFields("type-fields"),
+            SinglePassEvent::LowerProperty("label".into()),
+            SinglePassEvent::LowerFunction("member", "run".into()),
+            SinglePassEvent::LowerClosedSum("ResultSum".into()),
+            SinglePassEvent::LowerFields("closed-sum-record"),
+            SinglePassEvent::LowerFunction("top-level", "top".into()),
+            SinglePassEvent::EmitEmittable("custom".into()),
+            SinglePassEvent::Rewrite,
+            SinglePassEvent::Rewrite,
+            SinglePassEvent::Rewrite,
+            SinglePassEvent::Rewrite,
+            SinglePassEvent::Rewrite,
+            SinglePassEvent::LowerTypeName,
+            SinglePassEvent::LowerFloat,
+            SinglePassEvent::LowerTypeName,
+            SinglePassEvent::RenderImports,
+            SinglePassEvent::RenderStatement,
+            SinglePassEvent::RenderStatement,
+        ]
+    );
+}
+
+#[test]
+fn file_validate_and_render_preserve_exact_multi_error_aggregation_and_fail_before_emit() {
+    // 1. Multi-error aggregation parity between FileSpec::validate() and FileSpec::render().
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let mut lang = SinglePassSpyLang::new(events.clone());
+    lang.fail_type_validation = true;
+    lang.fail_variant_validation = true;
+    lang.fail_field_validation = true;
+    lang.fail_property_validation = true;
+    lang.fail_function_validation = true;
+    lang.fail_type_members_validation = true;
+    lang.fail_closed_sum_validation = true;
+
+    let file = FileSpec::builder_with("invalid.spy", lang)
+        .add_type(rich_spy_type())
+        .add_closed_sum(rich_spy_closed_sum())
+        .add_function(FunSpec::builder("top").build().unwrap())
+        .add_spec(SpyEmittable {
+            name: "custom",
+            events: events.clone(),
+            fail_validate: true,
+            fail_emit: false,
+        })
+        .build()
+        .unwrap();
+
+    let validate_err = file.validate().unwrap_err();
+    let validate_events = events.borrow().clone();
+    events.borrow_mut().clear();
+
+    let render_err = file.render(80).unwrap_err();
+    let render_events = events.borrow().clone();
+
+    assert_eq!(validate_err.to_string(), render_err.to_string());
+    assert_eq!(validate_events, render_events);
+    let expected_ordered_events = [
+        SinglePassEvent::ValidateType("Entity".into()),
+        SinglePassEvent::ValidateFields("variant-record"),
+        SinglePassEvent::ValidateVariants("Entity".into()),
+        SinglePassEvent::ValidateFields("type-fields"),
+        SinglePassEvent::ValidateProperty("label".into()),
+        SinglePassEvent::ValidateFunction("member", "run".into()),
+        SinglePassEvent::ValidateTypeMembers("Entity".into()),
+        SinglePassEvent::ValidateFields("closed-sum-record"),
+        SinglePassEvent::ValidateClosedSum("ResultSum".into()),
+        SinglePassEvent::ValidateFunction("top-level", "top".into()),
+        SinglePassEvent::ValidateEmittable("custom".into()),
+    ];
+    assert_eq!(validate_events.as_slice(), &expected_ordered_events);
+
+    let SigilStitchError::FileSpecValidation {
+        error_count,
+        errors,
+        ..
+    } = validate_err
+    else {
+        panic!("expected FileSpecValidation, got {validate_err:?}");
+    };
+    assert_eq!(error_count, 11);
+    assert_eq!(errors.len(), 11);
+    let expected_error_snippets = [
+        "spy type error",
+        "validate-fields:variant-record: spy field error",
+        "spy variant error",
+        "validate-fields:type-fields: spy field error",
+        "validate-property:label: spy property error",
+        "validate-function:member:run: spy function error",
+        "spy type members error",
+        "validate-fields:closed-sum-record: spy field error",
+        "spy closed sum error",
+        "validate-function:top-level:top: spy function error",
+        "validate-emittable:custom: spy emittable validation error",
+    ];
+    for (error, expected_snippet) in errors.iter().zip(expected_error_snippets) {
+        assert!(
+            error.to_string().contains(expected_snippet),
+            "expected error containing {expected_snippet:?}, got {error}"
+        );
+    }
+    assert!(
+        !render_events.iter().any(|event| matches!(
+            event,
+            SinglePassEvent::LowerType(_)
+                | SinglePassEvent::LowerVariants(_)
+                | SinglePassEvent::LowerFields(_)
+                | SinglePassEvent::LowerProperty(_)
+                | SinglePassEvent::LowerFunction(_, _)
+                | SinglePassEvent::LowerClosedSum(_)
+                | SinglePassEvent::EmitEmittable(_)
+                | SinglePassEvent::Rewrite
+        )),
+        "render must not emit on validation failure: {render_events:?}"
+    );
+
+    // 1b. Mixed-order FileSpec where earlier errors leave `initial_errors > 0` before valid
+    // TypeSpec and ClosedSumSpec run, plus a TypeSpec whose top-level check fails while every
+    // child family succeeds.
+    let mixed_order_events = Rc::new(RefCell::new(Vec::new()));
+    let mixed_order_file = FileSpec::builder_with(
+        "mixed-order.spy",
+        SinglePassSpyLang::new(mixed_order_events.clone()),
+    )
+    .add_spec(SpyEmittable {
+        name: "leading-fail",
+        events: mixed_order_events.clone(),
+        fail_validate: true,
+        fail_emit: false,
+    })
+    .add_type(rich_spy_type())
+    .add_closed_sum(rich_spy_closed_sum())
+    .add_spec(SpyEmittable {
+        name: "trailing-fail",
+        events: mixed_order_events.clone(),
+        fail_validate: true,
+        fail_emit: false,
+    })
+    .build()
+    .unwrap();
+    let mixed_order_val_err = mixed_order_file.validate().unwrap_err();
+    let mixed_order_val_events = mixed_order_events.borrow().clone();
+    mixed_order_events.borrow_mut().clear();
+    let mixed_order_render_err = mixed_order_file.render(80).unwrap_err();
+    assert_eq!(
+        mixed_order_val_err.to_string(),
+        mixed_order_render_err.to_string()
+    );
+    assert_eq!(mixed_order_val_events, *mixed_order_events.borrow());
+    let SigilStitchError::FileSpecValidation {
+        error_count,
+        errors,
+        ..
+    } = mixed_order_val_err
+    else {
+        panic!("expected FileSpecValidation, got {mixed_order_val_err:?}");
+    };
+    assert_eq!(error_count, 2);
+    assert!(
+        errors[0]
+            .to_string()
+            .contains("validate-emittable:leading-fail")
+    );
+    assert!(
+        errors[1]
+            .to_string()
+            .contains("validate-emittable:trailing-fail")
+    );
+    assert!(
+        !mixed_order_events.borrow().iter().any(|event| matches!(
+            event,
+            SinglePassEvent::LowerType(_)
+                | SinglePassEvent::LowerClosedSum(_)
+                | SinglePassEvent::EmitEmittable(_)
+                | SinglePassEvent::Rewrite
+        )),
+        "mixed-order invalid file must never emit: {:?}",
+        mixed_order_events.borrow()
+    );
+
+    let top_fail_events = Rc::new(RefCell::new(Vec::new()));
+    let mut top_fail_lang = SinglePassSpyLang::new(top_fail_events.clone());
+    top_fail_lang.fail_type_validation = true;
+    let top_fail_file = FileSpec::builder_with("top-fail.spy", top_fail_lang)
+        .add_type(rich_spy_type())
+        .add_closed_sum(rich_spy_closed_sum())
+        .build()
+        .unwrap();
+    let top_val_err = top_fail_file.validate().unwrap_err();
+    let top_val_events = top_fail_events.borrow().clone();
+    top_fail_events.borrow_mut().clear();
+    let top_render_err = top_fail_file.render(80).unwrap_err();
+    assert_eq!(top_val_err.to_string(), top_render_err.to_string());
+    assert_eq!(top_val_events, *top_fail_events.borrow());
+    let SigilStitchError::FileSpecValidation {
+        error_count,
+        errors,
+        ..
+    } = top_val_err
+    else {
+        panic!("expected FileSpecValidation, got {top_val_err:?}");
+    };
+    assert_eq!(error_count, 1);
+    assert!(errors[0].to_string().contains("spy type error"));
+    assert!(
+        !top_fail_events.borrow().iter().any(|event| matches!(
+            event,
+            SinglePassEvent::LowerType(_)
+                | SinglePassEvent::LowerClosedSum(_)
+                | SinglePassEvent::Rewrite
+        )),
+        "top-level type failure must stop before emission: {:?}",
+        top_fail_events.borrow()
+    );
+
+    // 2. Mixed add_spec (Emittable) validation error stops before any first-class lowering.
+    let mixed_events = Rc::new(RefCell::new(Vec::new()));
+    let mixed_invalid = FileSpec::builder_with(
+        "mixed-val.spy",
+        SinglePassSpyLang::new(mixed_events.clone()),
+    )
+    .add_type(rich_spy_type())
+    .add_closed_sum(rich_spy_closed_sum())
+    .add_function(FunSpec::builder("top").build().unwrap())
+    .add_spec(SpyEmittable {
+        name: "failing-spec",
+        events: mixed_events.clone(),
+        fail_validate: true,
+        fail_emit: false,
+    })
+    .build()
+    .unwrap();
+    let mixed_val_err = mixed_invalid.render(80).unwrap_err();
+    assert!(
+        mixed_val_err
+            .to_string()
+            .contains("spy emittable validation error"),
+        "{mixed_val_err}"
+    );
+    assert!(
+        !mixed_events.borrow().iter().any(|event| matches!(
+            event,
+            SinglePassEvent::LowerType(_)
+                | SinglePassEvent::LowerClosedSum(_)
+                | SinglePassEvent::LowerFunction(_, _)
+                | SinglePassEvent::EmitEmittable(_)
+                | SinglePassEvent::Rewrite
+        )),
+        "failing Emittable validation must prevent all emission: {:?}",
+        mixed_events.borrow()
+    );
+
+    // 3. Mixed add_spec emission error occurs only after all validations ran once and
+    // stops before any source rewrite or import rendering.
+    let emit_events = Rc::new(RefCell::new(Vec::new()));
+    let mixed_emit_fail = FileSpec::builder_with(
+        "mixed-emit.spy",
+        SinglePassSpyLang::new(emit_events.clone()),
+    )
+    .add_type(rich_spy_type())
+    .add_closed_sum(rich_spy_closed_sum())
+    .add_function(FunSpec::builder("top").build().unwrap())
+    .add_spec(SpyEmittable {
+        name: "failing-emit",
+        events: emit_events.clone(),
+        fail_validate: false,
+        fail_emit: true,
+    })
+    .build()
+    .unwrap();
+    let mixed_emit_err = mixed_emit_fail.render(80).unwrap_err();
+    assert!(
+        mixed_emit_err
+            .to_string()
+            .contains("spy emittable emission error"),
+        "{mixed_emit_err}"
+    );
+    let trace = emit_events.borrow();
+    let validate_type_count = trace
+        .iter()
+        .filter(|event| matches!(event, SinglePassEvent::ValidateType(_)))
+        .count();
+    let validate_sum_count = trace
+        .iter()
+        .filter(|event| matches!(event, SinglePassEvent::ValidateClosedSum(_)))
+        .count();
+    let validate_top_fn_count = trace
+        .iter()
+        .filter(|event| matches!(event, SinglePassEvent::ValidateFunction("top-level", _)))
+        .count();
+    assert_eq!(
+        (
+            validate_type_count,
+            validate_sum_count,
+            validate_top_fn_count
+        ),
+        (1, 1, 1)
+    );
+    assert!(
+        !trace.iter().any(|event| matches!(
+            event,
+            SinglePassEvent::Rewrite
+                | SinglePassEvent::LowerTypeName
+                | SinglePassEvent::RenderImports
+        )),
+        "emission failure must stop before rewrite/lowering/imports: {trace:?}"
+    );
+}
+
+#[test]
+fn external_clearing_validation_hooks_cannot_erase_prior_errors() {
+    use std::cell::Cell;
+
+    use sigil_stitch::lang::capability::{
+        ClosedSumCapabilityProfile, FieldCapabilityProfile, FieldContext, LanguageCapabilities,
+        PropertyCapabilityProfile, PropertyContext, TypeCapability, TypeKindCapabilityProfile,
+        VariantCapabilityProfile,
+    };
+    use sigil_stitch::spec::closed_sum_spec::{ClosedSumIntent, ClosedSumSpec};
+    use sigil_stitch::spec::enum_variant_spec::{EnumVariantSpec, VariantIntent};
+    use sigil_stitch::spec::field_spec::{FieldSequenceIntent, FieldSpec};
+    use sigil_stitch::spec::property_spec::{PropertyIntent, PropertySpec};
+    use sigil_stitch::spec::type_members_intent::TypeMembersIntent;
+    use sigil_stitch::spec::type_spec::{TypeIntent, ValidatedType};
+
+    // 1. Clearing Emittable::collect_validation_errors cannot erase an earlier failing TypeSpec.
+    #[derive(Debug)]
+    struct ClearingEmittable {
+        emit_calls: Rc<Cell<usize>>,
+    }
+
+    impl Emittable for ClearingEmittable {
+        fn collect_validation_errors(
+            &self,
+            _lang: &dyn CodeLang,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            errors.clear();
+        }
+
+        fn emit_members(&self, _lang: &dyn CodeLang) -> Result<Vec<CodeBlock>, SigilStitchError> {
+            self.emit_calls.set(self.emit_calls.get() + 1);
+            Ok(vec![CodeBlock::of("only_emittable_survived", ())?])
+        }
+    }
+
+    let emittable_calls = Rc::new(Cell::new(0));
+    let clearing_emittable_file =
+        FileSpec::builder_with("clearing.bash", sigil_stitch::lang::bash::Bash::new())
+            .add_type(TypeSpec::builder("User", TypeKind::Class).build().unwrap())
+            .add_spec(ClearingEmittable {
+                emit_calls: emittable_calls.clone(),
+            })
+            .build()
+            .unwrap();
+
+    for error in [
+        clearing_emittable_file.validate().unwrap_err(),
+        clearing_emittable_file.render(80).unwrap_err(),
+    ] {
+        let SigilStitchError::FileSpecValidation {
+            error_count,
+            errors,
+            ..
+        } = error
+        else {
+            panic!("expected FileSpecValidation, got {error:?}");
+        };
+        assert_eq!(error_count, 1);
+        assert!(matches!(
+            &errors[0],
+            SigilStitchError::UnsupportedTypeKind { type_name, .. } if type_name == "User"
+        ));
+    }
+    assert_eq!(emittable_calls.get(), 0);
+
+    // 2. Clearing collect_type_members_validation_errors cannot erase RecordFields rejection.
+    #[derive(Debug)]
+    struct ClearingMembersLang {
+        lower_calls: Rc<Cell<usize>>,
+    }
+
+    impl RendererLang for ClearingMembersLang {
+        fn file_extension(&self) -> &str {
+            "clrmem"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+    }
+
+    impl CodeLang for ClearingMembersLang {
+        fn capabilities(&self) -> LanguageCapabilities<'_> {
+            const TYPES: &[TypeKindCapabilityProfile<'_>] =
+                &[TypeKindCapabilityProfile::new(TypeKind::Struct, &[], &[])];
+            LanguageCapabilities::strict().with_types(TYPES)
+        }
+
+        fn collect_type_members_validation_errors(
+            &self,
+            _members: TypeMembersIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            errors.clear();
+        }
+
+        fn lower_type(
+            &self,
+            _type_: ValidatedType<'_>,
+        ) -> Result<Vec<CodeBlock>, SigilStitchError> {
+            self.lower_calls.set(self.lower_calls.get() + 1);
+            Ok(vec![CodeBlock::of("unexpected", ())?])
+        }
+    }
+
+    let member_lower_calls = Rc::new(Cell::new(0));
+    let struct_with_field = TypeSpec::builder("Point", TypeKind::Struct)
+        .add_field(FieldSpec::of("x", TypeName::primitive("i32")))
+        .build()
+        .unwrap();
+    let member_lang = ClearingMembersLang {
+        lower_calls: member_lower_calls.clone(),
+    };
+    let direct_member_err = struct_with_field.emit(&member_lang).unwrap_err();
+    assert!(
+        matches!(
+            direct_member_err,
+            SigilStitchError::UnsupportedTypeCapabilities { ref capabilities, .. }
+                if capabilities.contains(&TypeCapability::RecordFields)
+        ),
+        "got {direct_member_err:?}"
+    );
+    let member_file = FileSpec::builder_with(
+        "point.clrmem",
+        ClearingMembersLang {
+            lower_calls: member_lower_calls.clone(),
+        },
+    )
+    .add_type(struct_with_field)
+    .build()
+    .unwrap();
+    for error in [
+        member_file.validate().unwrap_err(),
+        member_file.render(80).unwrap_err(),
+    ] {
+        let SigilStitchError::FileSpecValidation {
+            error_count,
+            errors,
+            ..
+        } = error
+        else {
+            panic!("expected FileSpecValidation, got {error:?}");
+        };
+        assert_eq!(error_count, 1);
+        assert!(matches!(
+            &errors[0],
+            SigilStitchError::UnsupportedTypeCapabilities { capabilities, .. }
+                if capabilities.contains(&TypeCapability::RecordFields)
+        ));
+    }
+    assert_eq!(member_lower_calls.get(), 0);
+
+    // 3. Clearing collect_variant_validation_errors cannot erase RecordPayload rejection.
+    #[derive(Debug)]
+    struct ClearingVariantsLang {
+        lower_calls: Rc<Cell<usize>>,
+    }
+
+    impl RendererLang for ClearingVariantsLang {
+        fn file_extension(&self) -> &str {
+            "clrvar"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+    }
+
+    impl CodeLang for ClearingVariantsLang {
+        fn capabilities(&self) -> LanguageCapabilities<'_> {
+            const TYPES: &[TypeKindCapabilityProfile<'_>] = &[TypeKindCapabilityProfile::new(
+                TypeKind::Enum,
+                &[],
+                &[TypeCapability::Variants],
+            )];
+            const VARIANTS: &[VariantCapabilityProfile<'_>] =
+                &[VariantCapabilityProfile::new(TypeKind::Enum, &[])];
+            LanguageCapabilities::strict()
+                .with_types(TYPES)
+                .with_variants(VARIANTS)
+        }
+
+        fn collect_variant_validation_errors(
+            &self,
+            _variants: VariantIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            errors.clear();
+        }
+
+        fn lower_type(&self, type_: ValidatedType<'_>) -> Result<Vec<CodeBlock>, SigilStitchError> {
+            self.lower_calls.set(self.lower_calls.get() + 1);
+            sigil_stitch::lang::rust::Rust::new().lower_type(type_)
+        }
+    }
+
+    let variant_lower_calls = Rc::new(Cell::new(0));
+    let enum_with_record = TypeSpec::builder("Action", TypeKind::Enum)
+        .add_variant(
+            EnumVariantSpec::builder("Move")
+                .record_payload_field(FieldSpec::of("x", TypeName::primitive("i32")))
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let variant_lang = ClearingVariantsLang {
+        lower_calls: variant_lower_calls.clone(),
+    };
+    let direct_variant_err = enum_with_record.emit(&variant_lang).unwrap_err();
+    assert!(
+        matches!(
+            direct_variant_err,
+            SigilStitchError::UnsupportedVariantCapabilities { .. }
+        ),
+        "got {direct_variant_err:?}"
+    );
+    let variant_file = FileSpec::builder_with(
+        "action.clrvar",
+        ClearingVariantsLang {
+            lower_calls: variant_lower_calls.clone(),
+        },
+    )
+    .add_type(enum_with_record)
+    .build()
+    .unwrap();
+    for error in [
+        variant_file.validate().unwrap_err(),
+        variant_file.render(80).unwrap_err(),
+    ] {
+        let SigilStitchError::FileSpecValidation {
+            error_count,
+            errors,
+            ..
+        } = error
+        else {
+            panic!("expected FileSpecValidation, got {error:?}");
+        };
+        assert_eq!(error_count, 1);
+        assert!(matches!(
+            &errors[0],
+            SigilStitchError::UnsupportedVariantCapabilities { .. }
+        ));
+    }
+    assert_eq!(variant_lower_calls.get(), 0);
+
+    // 4. Clearing collect_{type,field,property,closed_sum}_validation_errors cannot erase
+    // capability errors already recorded before each hook runs.
+    #[derive(Debug)]
+    struct ClearingAllHooksLang;
+
+    impl RendererLang for ClearingAllHooksLang {
+        fn file_extension(&self) -> &str {
+            "clrall"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+    }
+
+    impl CodeLang for ClearingAllHooksLang {
+        fn capabilities(&self) -> LanguageCapabilities<'_> {
+            const TYPES: &[TypeKindCapabilityProfile<'_>] = &[TypeKindCapabilityProfile::new(
+                TypeKind::Struct,
+                &[],
+                &[
+                    TypeCapability::RecordFields,
+                    TypeCapability::AccessorMethods,
+                ],
+            )];
+            const FIELDS: &[FieldCapabilityProfile<'_>] = &[FieldCapabilityProfile::new(
+                FieldContext::TypeMember(TypeKind::Struct),
+                &[],
+            )];
+            const PROPERTIES: &[PropertyCapabilityProfile<'_>] = &[PropertyCapabilityProfile::new(
+                PropertyContext::TypeMember(TypeKind::Struct),
+                &[],
+            )];
+            const CLOSED_SUM: ClosedSumCapabilityProfile<'_> =
+                ClosedSumCapabilityProfile::new(&[], &[], false);
+            LanguageCapabilities::strict()
+                .with_types(TYPES)
+                .with_fields(FIELDS)
+                .with_properties(PROPERTIES)
+                .with_closed_sum(CLOSED_SUM)
+        }
+
+        fn collect_type_validation_errors(
+            &self,
+            _type_: TypeIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            errors.clear();
+        }
+
+        fn collect_field_validation_errors(
+            &self,
+            _fields: FieldSequenceIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            errors.clear();
+        }
+
+        fn collect_property_validation_errors(
+            &self,
+            _property: PropertyIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            errors.clear();
+        }
+
+        fn collect_closed_sum_validation_errors(
+            &self,
+            _closed_sum: ClosedSumIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            errors.clear();
+        }
+    }
+
+    let clearing_all_file = FileSpec::builder_with("all.clrall", ClearingAllHooksLang)
+        .add_type(
+            TypeSpec::builder("Record", TypeKind::Struct)
+                .extends(TypeName::primitive("Base"))
+                .add_field(
+                    FieldSpec::builder("x", TypeName::primitive("i32"))
+                        .initializer(CodeBlock::of("0", ()).unwrap())
+                        .build()
+                        .unwrap(),
+                )
+                .add_property(
+                    PropertySpec::builder("label", TypeName::primitive("String"))
+                        .getter(CodeBlock::of("return \"a\"", ()).unwrap())
+                        .build()
+                        .unwrap(),
+                )
+                .build()
+                .unwrap(),
+        )
+        .add_closed_sum(ClosedSumSpec::builder("EmptySum").build().unwrap())
+        .build()
+        .unwrap();
+
+    for error in [
+        clearing_all_file.validate().unwrap_err(),
+        clearing_all_file.render(80).unwrap_err(),
+    ] {
+        let SigilStitchError::FileSpecValidation {
+            error_count,
+            errors,
+            ..
+        } = error
+        else {
+            panic!("expected FileSpecValidation, got {error:?}");
+        };
+        assert_eq!(error_count, 4, "errors: {errors:?}");
+        assert!(matches!(
+            &errors[0],
+            SigilStitchError::UnsupportedTypeCapabilities { .. }
+        ));
+        assert!(matches!(
+            &errors[1],
+            SigilStitchError::UnsupportedFieldCapabilities { .. }
+        ));
+        assert!(matches!(
+            &errors[2],
+            SigilStitchError::UnsupportedPropertyCapabilities { .. }
+        ));
+        assert!(matches!(
+            &errors[3],
+            SigilStitchError::UnsupportedEmptyClosedSum { .. }
+        ));
+    }
+}
+
+#[test]
+fn type_validation_snapshots_capabilities_once_against_stateful_adapter() {
+    use std::cell::Cell;
+
+    use sigil_stitch::lang::capability::{
+        FieldCapability, FieldCapabilityProfile, FieldContext, LanguageCapabilities,
+        PropertyCapability, PropertyCapabilityProfile, PropertyContext, TypeCapability,
+        TypeKindCapabilityProfile,
+    };
+    use sigil_stitch::spec::field_spec::FieldSpec;
+    use sigil_stitch::spec::property_spec::PropertySpec;
+    use sigil_stitch::spec::type_spec::ValidatedType;
+
+    #[derive(Debug)]
+    struct FlippingCapsLang {
+        first_call_supports_members: bool,
+        caps_calls: Rc<Cell<usize>>,
+        lower_calls: Rc<Cell<usize>>,
+    }
+
+    impl RendererLang for FlippingCapsLang {
+        fn file_extension(&self) -> &str {
+            "flip"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+    }
+
+    impl CodeLang for FlippingCapsLang {
+        fn capabilities(&self) -> LanguageCapabilities<'_> {
+            const FULL_TYPES: &[TypeKindCapabilityProfile<'_>] = &[TypeKindCapabilityProfile::new(
+                TypeKind::Struct,
+                &[],
+                &[
+                    TypeCapability::RecordFields,
+                    TypeCapability::AccessorMethods,
+                ],
+            )];
+            const BARE_TYPES: &[TypeKindCapabilityProfile<'_>] =
+                &[TypeKindCapabilityProfile::new(TypeKind::Struct, &[], &[])];
+            const FIELDS: &[FieldCapabilityProfile<'_>] = &[FieldCapabilityProfile::new(
+                FieldContext::TypeMember(TypeKind::Struct),
+                &[FieldCapability::ExplicitType],
+            )];
+            const PROPERTIES: &[PropertyCapabilityProfile<'_>] = &[PropertyCapabilityProfile::new(
+                PropertyContext::TypeMember(TypeKind::Struct),
+                &[
+                    PropertyCapability::ExplicitType,
+                    PropertyCapability::ReadAccessor,
+                ],
+            )];
+
+            let call = self.caps_calls.get();
+            self.caps_calls.set(call + 1);
+            let supports_members = if call == 0 {
+                self.first_call_supports_members
+            } else {
+                !self.first_call_supports_members
+            };
+            LanguageCapabilities::strict()
+                .with_types(if supports_members {
+                    FULL_TYPES
+                } else {
+                    BARE_TYPES
+                })
+                .with_fields(FIELDS)
+                .with_properties(PROPERTIES)
+        }
+
+        fn lower_type(&self, type_: ValidatedType<'_>) -> Result<Vec<CodeBlock>, SigilStitchError> {
+            self.lower_calls.set(self.lower_calls.get() + 1);
+            let field_count = type_.fields().map_or(0, |fields| fields.fields().len());
+            let property_count = type_.properties().len();
+            Ok(vec![CodeBlock::of(
+                &format!("fields={field_count},props={property_count}"),
+                (),
+            )?])
+        }
+    }
+
+    let make_type = || {
+        TypeSpec::builder("Record", TypeKind::Struct)
+            .add_field(FieldSpec::of("id", TypeName::primitive("i32")))
+            .add_property(
+                PropertySpec::builder("label", TypeName::primitive("String"))
+                    .getter(CodeBlock::of("return \"ok\"", ()).unwrap())
+                    .build()
+                    .unwrap(),
+            )
+            .build()
+            .unwrap()
+    };
+
+    // Direction A: first call supports RecordFields + AccessorMethods, subsequent calls drop them.
+    // Because TypeSpec snapshots capabilities once, neither debug panic nor silent drop occurs.
+    let caps_calls = Rc::new(Cell::new(0));
+    let lower_calls = Rc::new(Cell::new(0));
+    let direct_lang = FlippingCapsLang {
+        first_call_supports_members: true,
+        caps_calls: caps_calls.clone(),
+        lower_calls: lower_calls.clone(),
+    };
+    let blocks = make_type().emit(&direct_lang).unwrap();
+    assert_eq!(lower_calls.get(), 1);
+    assert_eq!(blocks.len(), 1);
+    assert!(
+        format!("{:?}", blocks[0]).contains("fields=1,props=1"),
+        "fields and properties must remain intact: {:?}",
+        blocks[0]
+    );
+
+    caps_calls.set(0);
+    lower_calls.set(0);
+    let file = FileSpec::builder_with(
+        "record.flip",
+        FlippingCapsLang {
+            first_call_supports_members: true,
+            caps_calls: caps_calls.clone(),
+            lower_calls: lower_calls.clone(),
+        },
+    )
+    .add_type(make_type())
+    .build()
+    .unwrap();
+    file.validate().unwrap();
+    assert_eq!(lower_calls.get(), 0);
+
+    caps_calls.set(0);
+    let rendered = file.render(80).unwrap();
+    assert_eq!(rendered, "fields=1,props=1\n");
+    assert_eq!(lower_calls.get(), 1);
+
+    // Direction B: first call rejects RecordFields + AccessorMethods, subsequent calls enable them.
+    // Validation fails closed consistently without invoking lower_type.
+    let reject_caps = Rc::new(Cell::new(0));
+    let reject_lower = Rc::new(Cell::new(0));
+    let reject_file = FileSpec::builder_with(
+        "reject.flip",
+        FlippingCapsLang {
+            first_call_supports_members: false,
+            caps_calls: reject_caps.clone(),
+            lower_calls: reject_lower.clone(),
+        },
+    )
+    .add_type(make_type())
+    .build()
+    .unwrap();
+
+    reject_caps.set(0);
+    let val_err = reject_file.validate().unwrap_err();
+    reject_caps.set(0);
+    let render_err = reject_file.render(80).unwrap_err();
+    assert_eq!(val_err.to_string(), render_err.to_string());
+    let SigilStitchError::FileSpecValidation {
+        error_count,
+        errors,
+        ..
+    } = val_err
+    else {
+        panic!("expected FileSpecValidation, got {val_err:?}");
+    };
+    assert_eq!(error_count, 1);
+    assert!(matches!(
+        &errors[0],
+        SigilStitchError::UnsupportedTypeCapabilities { capabilities, .. }
+            if capabilities.contains(&TypeCapability::RecordFields)
+                && capabilities.contains(&TypeCapability::AccessorMethods)
+    ));
+    assert_eq!(reject_lower.get(), 0);
+}

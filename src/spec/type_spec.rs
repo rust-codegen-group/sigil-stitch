@@ -3,7 +3,9 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::CodeLang;
-use crate::lang::capability::{FunctionCapability, FunctionForm, TypeCapability};
+use crate::lang::capability::{
+    FunctionCapability, FunctionForm, LanguageCapabilities, TypeCapability,
+};
 use crate::spec::annotation_spec::{AnnotationNameRef, AnnotationSpec};
 use crate::spec::enum_variant_spec::{
     ConstructorArity, EnumVariantSpec, ValidatedVariants, VariantOwnerContext,
@@ -387,56 +389,72 @@ impl TypeSpec {
         lang: &dyn CodeLang,
         errors: &mut Vec<SigilStitchError>,
     ) {
-        let intent = TypeIntent::new(self);
-        self.collect_intrinsic_type_validation_errors(errors);
-        self.collect_type_capability_errors(lang, errors);
-        lang.collect_type_validation_errors(intent, errors);
+        let _ = self.validate_and_collect(lang, errors);
+    }
 
-        if !self.variants.is_empty() {
+    pub(crate) fn validate_and_collect<'a>(
+        &'a self,
+        lang: &dyn CodeLang,
+        errors: &mut Vec<SigilStitchError>,
+    ) -> Option<ValidatedType<'a>> {
+        let initial_errors = errors.len();
+        let intent = TypeIntent::new(self);
+        let capabilities = lang.capabilities();
+        self.collect_intrinsic_type_validation_errors(errors);
+        self.collect_type_capability_errors(lang, capabilities, errors);
+        crate::lang::validation::append_isolated(errors, |hook_errors| {
+            lang.collect_type_validation_errors(intent, hook_errors);
+        });
+
+        let variants = if !self.variants.is_empty() {
             let has_non_variant_members = !self.fields.is_empty()
                 || !self.properties.is_empty()
                 || !self.methods.is_empty()
                 || !self.embedded_types.is_empty()
                 || !self.extra_members.is_empty();
-            EnumVariantSpec::collect_sequence_validation_errors(
+            EnumVariantSpec::validate_and_collect(
                 &self.name,
                 self.kind,
                 &self.variants,
                 self.variant_owner_context(lang, has_non_variant_members),
                 lang,
                 errors,
-            );
-        }
+            )
+        } else {
+            None
+        };
 
-        if !self.fields.is_empty() {
-            let intent = self.field_intent();
-            if lang
-                .capabilities()
-                .supports_type_capability(self.kind, TypeCapability::RecordFields)
-            {
-                FieldSpec::collect_sequence_validation_errors(intent, lang, errors);
+        let fields = if !self.fields.is_empty() {
+            let field_intent = self.field_intent();
+            if capabilities.supports_type_capability(self.kind, TypeCapability::RecordFields) {
+                FieldSpec::validate_and_collect(field_intent, lang, errors)
             } else {
-                FieldSpec::collect_sequence_intrinsic_validation_errors(intent, errors);
+                FieldSpec::collect_sequence_intrinsic_validation_errors(field_intent, errors);
+                None
             }
-        }
+        } else {
+            None
+        };
 
+        let mut properties = Vec::with_capacity(self.properties.len());
         for property in &self.properties {
-            let intent = self.property_intent(property);
-            if lang
-                .capabilities()
-                .supports_type_capability(self.kind, TypeCapability::AccessorMethods)
-            {
-                PropertySpec::collect_validation_errors(intent, lang, errors);
+            let property_intent = self.property_intent(property);
+            if capabilities.supports_type_capability(self.kind, TypeCapability::AccessorMethods) {
+                if let Some(validated) =
+                    PropertySpec::validate_and_collect(property_intent, lang, errors)
+                {
+                    properties.push(validated);
+                }
             } else {
-                property.collect_intrinsic_validation_errors(intent.context(), errors);
+                property.collect_intrinsic_validation_errors(property_intent.context(), errors);
             }
         }
 
         let declaration_context = lang.type_member_declaration_context(self.kind);
+        let mut methods = Vec::with_capacity(self.methods.len());
         for method in &self.methods {
             match method.validate_in_type(lang, declaration_context, &self.name) {
                 Ok(method) => {
-                    let capabilities = lang.capabilities();
                     let form = method.form();
                     if !capabilities.function_validation_is_permissive()
                         && !matches!(self.kind, TypeKind::Interface | TypeKind::Trait)
@@ -454,6 +472,8 @@ impl TypeSpec {
                             type_name: self.name.clone(),
                             function_name: method.name().to_string(),
                         });
+                    } else {
+                        methods.push(method);
                     }
                 }
                 Err(error) => errors.push(error),
@@ -462,7 +482,21 @@ impl TypeSpec {
 
         let members = self.type_members_intent();
         members.collect_intrinsic_validation_errors(errors);
-        lang.collect_type_members_validation_errors(members, errors);
+        crate::lang::validation::append_isolated(errors, |hook_errors| {
+            lang.collect_type_members_validation_errors(members, hook_errors);
+        });
+
+        if errors.len() == initial_errors {
+            debug_assert_eq!(variants.is_some(), !self.variants.is_empty());
+            debug_assert_eq!(fields.is_some(), !self.fields.is_empty());
+            debug_assert_eq!(properties.len(), self.properties.len());
+            debug_assert_eq!(methods.len(), self.methods.len());
+            Some(ValidatedType::new(
+                intent, fields, properties, methods, variants,
+            ))
+        } else {
+            None
+        }
     }
 
     pub(crate) fn validate_complete<'a>(
@@ -470,49 +504,13 @@ impl TypeSpec {
         lang: &dyn CodeLang,
     ) -> Result<ValidatedType<'a>, SigilStitchError> {
         let mut errors = Vec::new();
-        self.collect_validation_errors(lang, &mut errors);
-        if let Some(error) = errors.into_iter().next() {
-            return Err(error);
+        match self.validate_and_collect(lang, &mut errors) {
+            Some(validated) => Ok(validated),
+            None => Err(errors
+                .into_iter()
+                .next()
+                .expect("validate_and_collect returns None only when errors were pushed")),
         }
-
-        let fields = (!self.fields.is_empty())
-            .then(|| FieldSpec::validate_sequence(self.field_intent(), lang))
-            .transpose()?;
-        let properties = self
-            .properties
-            .iter()
-            .map(|property| PropertySpec::validate_intent(self.property_intent(property), lang))
-            .collect::<Result<Vec<_>, _>>()?;
-        let declaration_context = lang.type_member_declaration_context(self.kind);
-        let methods = self
-            .methods
-            .iter()
-            .map(|method| method.validate_in_type(lang, declaration_context, &self.name))
-            .collect::<Result<Vec<_>, _>>()?;
-        let has_non_variant_members = !self.fields.is_empty()
-            || !self.properties.is_empty()
-            || !self.methods.is_empty()
-            || !self.embedded_types.is_empty()
-            || !self.extra_members.is_empty();
-        let variants = (!self.variants.is_empty())
-            .then(|| {
-                EnumVariantSpec::validate_sequence(
-                    &self.name,
-                    self.kind,
-                    &self.variants,
-                    self.variant_owner_context(lang, has_non_variant_members),
-                    lang,
-                )
-            })
-            .transpose()?;
-
-        Ok(ValidatedType::new(
-            TypeIntent::new(self),
-            fields,
-            properties,
-            methods,
-            variants,
-        ))
     }
 
     /// Structured constructor arities that enum-entry lowering may rely on.
@@ -802,9 +800,9 @@ impl TypeSpec {
     fn collect_type_capability_errors(
         &self,
         lang: &dyn CodeLang,
+        capabilities: LanguageCapabilities<'_>,
         errors: &mut Vec<SigilStitchError>,
     ) {
-        let capabilities = lang.capabilities();
         let language = lang.file_extension().to_string();
 
         if !capabilities.supports_type_kind(self.kind) {
@@ -916,13 +914,12 @@ impl TypeSpec {
         }
     }
 
-    /// Emit this type through the selected language's complete type lowerer.
-    pub fn emit(
+    pub(crate) fn emit_validated(
         &self,
         lang: &dyn CodeLang,
+        validated: ValidatedType<'_>,
     ) -> Result<Vec<CodeBlock>, crate::error::SigilStitchError> {
-        let type_ = self.validate_complete(lang)?;
-        let blocks = lang.lower_type(type_)?;
+        let blocks = lang.lower_type(validated)?;
         if blocks.is_empty() || blocks.iter().any(CodeBlock::is_empty) {
             return Err(SigilStitchError::EmptyTypeLowering {
                 language: lang.file_extension().to_string(),
@@ -931,6 +928,15 @@ impl TypeSpec {
             });
         }
         Ok(blocks)
+    }
+
+    /// Emit this type through the selected language's complete type lowerer.
+    pub fn emit(
+        &self,
+        lang: &dyn CodeLang,
+    ) -> Result<Vec<CodeBlock>, crate::error::SigilStitchError> {
+        let type_ = self.validate_complete(lang)?;
+        self.emit_validated(lang, type_)
     }
 }
 

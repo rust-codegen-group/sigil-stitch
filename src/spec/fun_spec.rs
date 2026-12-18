@@ -297,6 +297,13 @@ impl FunSpec {
             .map(|_| ())
     }
 
+    pub(crate) fn validate_top_level<'a>(
+        &'a self,
+        lang: &dyn CodeLang,
+    ) -> Result<ValidatedFunction<'a>, SigilStitchError> {
+        self.validate_classified(lang, DeclarationContext::TopLevel, None, true)
+    }
+
     pub(crate) fn validate_in_type<'a>(
         &'a self,
         lang: &dyn CodeLang,
@@ -913,6 +920,13 @@ impl FunSpec {
         self.emit_classified(lang, ctx, None, true)
     }
 
+    pub(crate) fn emit_validated(
+        lang: &dyn CodeLang,
+        function: ValidatedFunction<'_>,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        lang.lower_function(function)
+    }
+
     fn emit_classified<'a>(
         &'a self,
         lang: &dyn CodeLang,
@@ -926,7 +940,7 @@ impl FunSpec {
             owner_name,
             allow_legacy_constructor,
         )?;
-        lang.lower_function(function)
+        Self::emit_validated(lang, function)
     }
 }
 /// Builder for [`FunSpec`].
