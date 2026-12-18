@@ -1,7 +1,8 @@
 # Error architecture for agents
 
 Implementation and review reference for `sigil-stitch`'s value-typed error
-model. Normative crate rules live in [CONTRIBUTING.md](../CONTRIBUTING.md#error-handling);
+model. Normative crate rules live in the
+[Rust coding standards](../contributing/rust-coding-standards.md#error-handling);
 this document maps where each failure lives, how foreign errors convert at
 crate boundaries, which legacy shapes are frozen on `0.7.x` versus retiring on
 the next breaking line, and what reviewers must verify.

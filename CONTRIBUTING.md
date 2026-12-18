@@ -2,6 +2,9 @@
 
 Thank you for your interest in contributing!
 
+Read the [Rust coding standards](contributing/rust-coding-standards.md) before
+writing or reviewing Rust code.
+
 ## Project Overview
 
 sigil-stitch is a structured, language-aware Rust code generation toolkit. It
@@ -91,87 +94,13 @@ CI runs formatting, clippy, documentation, mdBook, semver, example-smoke,
 nextest, MSRV, and coverage jobs on every PR. The local equivalents are the
 recipes listed above; the test and coverage jobs use `cargo-nextest`.
 
-## Code Style
+## Code Style and Error Handling
 
-- **Formatting:** `cargo fmt` with default rustfmt settings. CI enforces `cargo fmt --check`.
-- **Linting:** `cargo clippy -- -D warnings`. All warnings are errors in CI (`RUSTFLAGS=-Dwarnings`).
-- **No comments by default.** Only add a comment when the _why_ is non-obvious — a hidden constraint, a workaround, a surprising invariant. Don't explain what the code does; well-named identifiers do that.
-- **No unnecessary abstractions.** Three similar lines are better than a premature helper. Don't add features, refactoring, or error handling beyond what the task requires.
-- **Builder pattern:** Spec builders (`TypeSpec`, `ClosedSumSpec`, `ClosedSumCaseSpec`, `FunSpec`, `FieldSpec`, `FileSpec`, etc.) take `mut self` and return `Self` for every setter -- chain them fluently: `FunSpec::builder("f").returns(vec![t]).body(b).build()`. `CodeBlockBuilder` takes `&mut self` -- use a `let mut` binding and call methods on it.
-- **Trait objects for language:** Public types no longer carry a language generic. The language enters at render time as `&dyn CodeLang`. `FileSpec` stores the language internally. `CodeBlock`, `TypeName`, and all specs have language-agnostic Rust types, but literal `CodeBlock` content is target-associated rather than automatically portable.
-- **`BoxDoc` never appears in a language hook:** Current complete declaration
-  lowerers and the accepted type-name seam return structured `CodeBlock`
-  values. `type_name_render.rs` is being retired to the frozen 0.6.8 bridge;
-  only the final renderer interprets prepared blocks into `BoxDoc` values.
-
-## Error Handling
-
-- **Choose the return type by caller contract.** Return `Option<T>` for
-  expected absence when no reason is needed, `T` directly when an operation is
-  infallible by construction, and `Result<T, SigilStitchError>` for fallible
-  public library operations. Documented boundary exceptions stay confined to
-  their seams: `ImportAliasConflictResolver::resolve` returns
-  `Result<Vec<ImportAliasAssignment>, ImportAliasRejection>` (translated into
-  `SigilStitchError` at the import-resolution boundary), `std::fmt::Display`
-  returns `std::fmt::Result`, and the `sigil-stitch-macros` proc-macro crate
-  uses `syn::Error` / `syn::Result` at compile time while emitted runtime code
-  returns `Result<CodeBlock, SigilStitchError>`.
-- **Spell `Result<T, Error>` directly.** Never define or re-export a crate-local
-  `Result` alias (inside `sigil-stitch-macros`, spell `syn::Result<T>`
-  directly).
-- **Keep `SigilStitchError` value-typed (`Clone + Debug + PartialEq + Eq`).**
-  Every public error type in `sigil-stitch` (`SigilStitchError` and any public
-  payload sub-enum) targets `Debug`, `Clone`, `PartialEq`, `Eq`, and
-  `snafu::Snafu` with `#[non_exhaustive]` and `#[snafu(visibility(pub(crate)))]`.
-  Represent failures with owned structured payloads rather than overloaded
-  string buckets (`Render { context, message }`), catch-all `Other` variants,
-  erased `Box<dyn std::error::Error>` wrappers, or `Arc` wrappers added solely
-  to imitate `Clone`; callers avoiding clones borrow `&SigilStitchError`. Use
-  `PartialEq` to keep the taxonomy honest: if two semantically distinct failures
-  compare equal, refine the structured taxonomy.
-- **Extract foreign errors at crate boundaries.** Convert dependency and
-  standard-library errors (`std::io::Error`, `pretty::BoxDoc::render`,
-  `FromUtf8Error`, `ParseIntError`) into crate-owned value-typed payloads where
-  they enter `sigil-stitch` so third-party error types stay out of public error
-  signatures and callers never rely on `downcast_ref`. Use explicit structured
-  variants for pre-write path/symlink/collision validation instead of
-  synthesizing `std::io::Error::new(...)`.
-- **Keep public subsystem sub-enums rare, self-contained, and payload-only.**
-  Introduce `pub enum <Subsystem>Error` only when a subsystem (1) owns a
-  self-contained language-lowering or rendering domain, (2) requires 5 or more
-  distinct structured variants (1–4 variant failures live directly on
-  `SigilStitchError`), and (3) stays strictly payload-only—reachable through a
-  `SigilStitchError` variant and accessor, never as a standalone `pub fn` return
-  type—while following the same value-typed contract. Small structured payload
-  helpers (like `TypeMemberNameOrigin`) derive `Debug`, `Clone`, `PartialEq`,
-  `Eq`, and `#[non_exhaustive]` without implementing `std::error::Error`.
-- **Use the same error hierarchy internally, and separate control-flow
-  outcomes.** Internal fallible functions in `sigil-stitch` return
-  `Result<T, SigilStitchError>` (or `Result<T, <PublicSubEnum>>` within a
-  subsystem) rather than primitive `Result<_, &'static str>`, `Result<_, String>`,
-  or `Result<_, ()>` carriers. Name module-private rewrite, recovery, or
-  classification control-flow results `*Outcome`, `*Disposition`, or
-  `*Rejection`—never `*Error` and never `impl std::error::Error`. Only when a
-  foreign trait signature requires `std::error::Error`, keep a minimal
-  file-private adapter and convert it to a structured `SigilStitchError` before
-  leaving that file.
-- **Use `snafu` consistently across non-test library code.** Derive
-  `snafu::Snafu` for error types instead of hand-writing `Display` and
-  `std::error::Error`.
-- **Fail closed without panicking in library code.** Invalid specs, type-name
-  lowering errors, import conflicts, and rendering failures propagate as
-  `SigilStitchError`. Reserve panics strictly for tests and violated programmer
-  invariants, documented under `# Panics`.
-
-*Transitional note:* While `0.7.x` preserves patch-level semver compatibility
-enforced by `just semver-check`, `SigilStitchError::Io { source: std::io::Error, context }`
-(the sole field currently blocking `Clone + PartialEq + Eq` on
-`SigilStitchError`), the flat 104-variant layout, and legacy `Render` /
-`Template` / `InvalidModulePath` call sites remain in `src/error.rs` until the
-next breaking line (`0.8+`). Every newly added variant, payload enum, and call
-site on `0.7.x` must keep its payloads strictly value-typed (`Clone + PartialEq + Eq`)
-without embedding new foreign error types, expanding catch-all `Render` reuse,
-or introducing primitive internal `Result` carriers.
+Follow the [Rust coding standards](contributing/rust-coding-standards.md) for
+module layout, ownership, builder receivers, `BoxDoc` exclusion from language
+hooks, `#![deny(deprecated)]` compatibility firewalls, value-typed
+[error handling](contributing/rust-coding-standards.md#error-handling), and
+verification gates.
 
 ## Testing
 

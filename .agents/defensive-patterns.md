@@ -1,0 +1,133 @@
+# Defensive patterns for agents
+
+High-signal failure modes encountered in `sigil-stitch` that `rustc` alone does
+not prevent. Check the sections relevant to your change before implementing or
+reviewing a PR. For general Rust rules, see the
+[Rust coding standards](../contributing/rust-coding-standards.md).
+
+## `sigil_quote!` tokenization, spacing, and macro codegen
+
+- **Gate tight spacing on span adjacency, not token kind alone.** Suppress
+  space before `GroupOpen` only when span-adjacent to `prev_specifier_end` so
+  explicit spaces like `$T(t) (x)` survive. Require span adjacency for
+  `MacroBang` (Swift `try!`/`as!`, TypeScript `ref!.`/`foo()!`),
+  `PostfixIncDec`, `$N(...)<` generics (excluding `<=`/`<<`), and odd-`$`-parity
+  `$T(...)*` / `$T(...)&` (excluding `*=`/`&=`). Keep binary operator spacing
+  after group closes (`(a+b)*c`, `arr[0]=1`, Lua `~=`, Ruby `!~`) without
+  breaking Go type brackets (`[]*T`, `map[K]*T`), casts, or shell paths and
+  globs. See [annotate.rs](../macros/src/parse/annotate.rs),
+  [spacing.rs](../macros/src/parse/spacing.rs), and
+  [spacing tests](../tests/macro/spacing.rs).
+- **Keep `MacroLang` synchronized with all 20 built-in languages.** Check
+  angle-generic languages, postfix `?` (Rust), prefix nullable `?` (PHP/OCaml),
+  postfix `*`/`&`, shell/OCaml colons, and non-brace control-flow chains such
+  as Ruby `elsif` in [lang.rs](../macros/src/parse/lang.rs) and
+  [statements.rs](../macros/src/parse/statements.rs).
+- **Never wrap generated macro bodies or `$for` loops in IIFE closures.**
+  [arguments.rs](../macros/src/codegen/arguments.rs) lowers delimited groups
+  and `$for` loops as plain blocks with `match`-based error short-circuiting so
+  caller `.await`, `?`, `return`, `break`, `continue`, and borrowed temporaries
+  remain valid.
+- **Preserve span hygiene, accumulated `syn::Error`s, and UTF-8 boundaries.**
+  Use `Span::call_site().located_at(expr.span())` so type errors point at user
+  expressions while `::sigil_stitch::...` paths stay hygienic. Never drop
+  accumulated `syn::Error` diagnostics across early returns or layout groups,
+  update `prev_end_line` after multiline interpolations, and scan raw-string
+  closing hashes on raw bytes in
+  [rust_interpolation.rs](../macros/src/parse/rust_interpolation.rs) so
+  multi-byte UTF-8 characters adjacent to quotes never panic.
+
+## Renderer parity (`DirectAdapter` vs `PrettyAdapter`)
+
+- **Route every non-trivial `LayoutBlock` to `PrettyAdapter` regardless of
+  `SoftBreak` presence.** `requires_pretty_adapter` in
+  [code_renderer.rs](../src/code_renderer.rs) must route any `LayoutBlock` with
+  `force_break`, `prefers_inner_breaks`, `trailing_comma != Never`, or
+  asymmetric `flat_* != broken_*` delimiters to `PrettyAdapter`, searching
+  recursively through `Nested` and `Sequence`.
+- **Keep direct and pretty adapter invariants symmetric.** Scope layout-local
+  `conditional_indent` separately from block indentation, verify matched
+  group/layout nesting, propagate errors from `finish()`, and keep
+  `structured_text` (re-indents newlines) distinct from `opaque_text`
+  (preserves multiline string/verbatim interiors). Cover both adapters across
+  all 20 built-in languages in
+  [renderer_parity_tests.rs](../tests/renderer_parity_tests.rs).
+
+## Source rewriting, `TypeName` lowering, and `%` parsing
+
+- **Override `RendererLang::try_rewrite_nodes` (not deprecated `rewrite_nodes`)
+  and walk every container.** `SourcePreparer::prepare_source_block` runs
+  `CodeBlock::rewrite_source` once per owned block; errors short-circuit before
+  post-rewrite validation. Always walk `Nested`, `Layout`, and `Sequence` via
+  [rewrite.rs](../src/lang/rewrite.rs) (`try_walk_nodes_mut`), and keep
+  source-text rewriters lexically aware (skipping strings, raw/long-bracket
+  strings, escapes, and comments, and resetting state on statement/block
+  boundaries).
+- **Never route target identifiers, operators, or suffixes through format
+  parsing.** A literal `%` in an operator name or suffix triggers specifier
+  parsing or false `UnresolvedIndentMarker` errors; push `CodeNode` directly
+  via `SignatureBuilder` ([function_lowering/mod.rs](../src/lang/function_lowering/mod.rs))
+  and iterate `CodeTemplate` by UTF-8 `char`s ([code_template.rs](../src/code_template.rs)).
+- **Keep lowered `TypeName` trees strictly terminal.** Only `Primitive`, `Raw`,
+  and unqualified `Importable` `TypeRef`s may survive `lower_type_name`—no
+  `FloatValue`, statements, newlines, or block delimiters. Update
+  [validation.rs](../src/type_name_lowering/validation.rs) whenever adding a
+  `CodeNode` variant.
+
+## Imports, identifiers, Python layout, and escaping
+
+- **Validate and promote `ImportRef`s before deduplication.** In
+  [import.rs](../src/import.rs), validate preferred aliases before
+  deduplicating, promote `Natural`↔`Preferred` symmetrically, reject
+  conflicting preferred aliases without rejecting a self-alias, and keep
+  frozen 0.6.8 first-claim behavior isolated inside
+  [import_compatibility.rs](../src/import_compatibility.rs).
+- **Enforce target-specific import and identifier rules.** Keep ECMAScript
+  strict-mode `BindingIdentifier` validation, Python leading `from __future__`
+  ordering and NFKC/`__debug__` rules, Rust bare `crate`/`super`/`self`
+  grouping, and per-language canonical member collision checks (JS/TS UTF-16
+  keys, Java ignorable chars, Python name mangling, Kotlin repeated underscores
+  and JVM accessor clashes, Scala trailing `_` before `:`, Swift `Type`/`Protocol`)
+  tested in [import_spec_tests.rs](../tests/import_spec_tests.rs) and
+  [field_identifier_rules.rs](../tests/field_identifier_rules.rs).
+- **Use unambiguous target string escapes and verify Python layouts with
+  Ruff.** Avoid ambiguous octal `\0` escapes before digits or invalid `\0`
+  escapes per target language. In [python_layout.rs](../src/lang/python_layout.rs),
+  propagate trailing-close state across `Nested`, `Sequence`, and
+  semicolon-closed suites without swallowing blank lines, and run
+  `just ruff-python`.
+
+## Path validation, semver, and error architecture
+
+- **Extract extensions from the final path segment and validate everything
+  before disk I/O.** Ignore dots in parent directory names in
+  [file_spec.rs](../src/spec/file_spec.rs). Validate relative paths, traversal,
+  collisions, and pre-existing symlinks in memory before creating `base_dir` or
+  writing files in [project_spec.rs](../src/spec/project_spec.rs).
+- **Preserve `0.7.x` semver and `#![deny(deprecated)]` firewalls.** Never drop
+  `#![deny(deprecated)]` on modern lowering modules or mutate existing enum
+  discriminants on `0.7.x`; verify with `just semver-check` and
+  [compatibility_0_6_8.rs](../tests/compatibility_0_6_8.rs).
+- **Route every library failure through value-typed `SigilStitchError`
+  payloads.** Avoid expanding catch-all `Render { context, message }`,
+  synthesized `io::Error::new(...)`, or primitive internal `Result` carriers,
+  and keep control flow in `*Outcome` / `*Disposition` / `*Rejection` types.
+  Check [error-architecture.md](error-architecture.md) for the taxonomy map,
+  `0.8+` sub-enum plan, and review checklist.
+
+## Test harness, coverage, goldens, and mdBook pitfalls
+
+- **Wire new integration tests into `tests/integration.rs`.** `Cargo.toml` sets
+  `autotests = false`, so an unregistered `tests/*.rs` file silently never
+  compiles or runs.
+- **Keep `docs/book_tests.rs` synced with `docs/src/SUMMARY.md` and run
+  `just book-test`.** Do not run `mdbook test -L target/debug/deps` (duplicate
+  rlib/proc-macro artifacts break it). Remember `cargo nextest` skips doctests,
+  so run `just test` plus `just book-test`.
+- **Pool and clean `llvm-cov` profiles via `just coverage*`.** Running raw
+  `cargo llvm-cov nextest` without `LLVM_PROFILE_FILE_NAME` pooling and
+  `.profraw`/`.profdata` cleanup leaves gigabytes of coverage artifacts and can
+  confuse mdBook rustdoc linking.
+- **Keep `tests/shared/languages.rs` and `test-goldens/` honest.** Update
+  `BUILT_IN_LANGUAGES` on language changes, inspect `git diff test-goldens/`
+  after `just bless`, and pair goldens with semantic assertions.
