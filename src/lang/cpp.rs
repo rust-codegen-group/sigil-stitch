@@ -305,6 +305,14 @@ impl RendererLang for Cpp {
     fn rewrite_nodes(&self, nodes: &mut Vec<crate::code_node::CodeNode>) {
         crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_lambda_semicolon);
     }
+
+    fn try_rewrite_nodes(
+        &self,
+        nodes: &mut Vec<crate::code_node::CodeNode>,
+    ) -> Result<(), crate::error::SigilStitchError> {
+        crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_lambda_semicolon);
+        Ok(())
+    }
 }
 
 const CPP_CLASS_DECLARATION_CAPABILITIES: &[TypeDeclarationCapability] = &[

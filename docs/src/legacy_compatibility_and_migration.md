@@ -72,11 +72,14 @@ The compatibility bridge retains the 0.6.8 source signatures except for the
 explicit return-setter change above, and marks shared grammar deprecated. A checked
 external-adapter fixture overrides the complete old trait surface, the finite
 documented `TypeName` JSON set is checked as `serde_json::Value`, and
-`cargo-semver-checks 0.50.0` currently reports only the approved `TypeName`
-non-exhaustive change from tag `0.6.8`. It does not report the setter's argument
-type change or the removed default grammar; compile-failure and rendering tests
-cover those explicit exceptions. The compatibility manifest and fixtures live under
-`tests/compatibility/`.
+`scripts/check-semver.sh` runs `cargo-semver-checks 0.50.0` against the active
+`0.7.7` patch boundary, where `semver-0.7.7-allowlist.txt` approves only the
+`trait_method_marked_deprecated` entries for `RendererLang::rewrite_nodes`
+(while `0.6.8` remains the historical compatibility manifest and fixture
+boundary, including its approved `TypeName` non-exhaustive change). Semver
+checks do not report the setter's argument type change or the removed default
+grammar; compile-failure and rendering tests cover those explicit exceptions.
+The compatibility manifest and fixtures live under `tests/compatibility/`.
 
 Type expressions now use complete fallible
 `RendererLang::lower_type_name()` implementations for every built-in adapter
@@ -91,6 +94,13 @@ also implemented. Built-in declaration-generic grammar has moved out of
 operations. Their provided defaults are the only renderer path that interprets
 legacy block configuration and hooks for an unchanged 0.6.8 external adapter.
 The source-read inventory below names each retained compatibility reader.
+
+Source preparation now calls fallible `RendererLang::try_rewrite_nodes()` once
+per owned source block. Built-in adapters that perform source rewrites (`Go`,
+`Cpp`, `Haskell`, and `Lua`) implement `try_rewrite_nodes()` directly while
+preserving their deprecated `rewrite_nodes()` shims for direct callers; the
+provided `try_rewrite_nodes()` default delegates once to `rewrite_nodes()` for
+unchanged 0.6.8 external adapters.
 
 The provided external-adapter lowerers remain private implementation details.
 They freeze 0.6.8 behavior; they are not examples for new adapters.
@@ -145,6 +155,7 @@ corresponding compatibility surface can be removed in a future major version.
 | Variants | `VariantContext`, `.value()`, `VariantValueFormat`, `variants_before_fields` | Only permissive external adapters retain ownerless positional lowering; strict built-ins require an owner and complete sequence | Add variants to `TypeSpec`; use `.discriminant()` or `.constructor_argument()` |
 | Variant payload builders | `.associated_type()`, `.add_field()` | Deprecated aliases remain available | `.positional_payload()`, `.record_payload_field()` |
 | Renderer events and block nodes | `block_syntax()`, `BlockSyntaxConfig`, `block_open_for()`, `block_close_for()`, intent-aware bridge hooks, and legacy string-only block nodes | Provided event defaults interpret old config and hooks; old nodes remain source-constructible and renderable, unchanged external adapters remain compatible, and no versioned Serde representation is promised | `BlockIntent`, `indent_unit()`, `render_statement_end()`, `render_block_open()`, `render_block_close()`, and `render_branch_transition()` |
+| Source-tree rewrite | `RendererLang::rewrite_nodes()` | Deprecated infallible 0.6.8 hook; the provided `try_rewrite_nodes()` default delegates to it once when `try_rewrite_nodes()` is not overridden, and built-in shims keep direct calls working | Implement `RendererLang::try_rewrite_nodes()` and traverse `Nested`, `Layout`, and `Sequence` children with `lang::rewrite::try_walk_nodes_mut()` |
 
 Direct `FieldSpec::emit()` and `PropertySpec::emit()` remain public facades. Their
 `DeclarationContext` input is retained only as a compatibility payload. Prefer

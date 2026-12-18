@@ -117,12 +117,17 @@ Each supported language implements both traits in its own module
 `render_block_open()`, `render_block_close()`, and
 `render_branch_transition()`. The renderer calls those complete events
 directly. Intent-aware and legacy block hooks remain only behind the provided
-0.6.8 compatibility defaults. Languages can
-implement `rewrite_nodes()` for structural or literal fixups such as Go IIFE
-`}()` fusion or C++ lambda `};` semicolons. The core invokes this existing
+0.6.8 compatibility defaults. Languages can implement `try_rewrite_nodes()` for
+structural or literal fixups such as Go IIFE `}()` fusion or C++ lambda `};`
+semicolons, returning a `SigilStitchError` when target-local normalization
+cannot complete. The deprecated `rewrite_nodes()` hook remains only behind the
+provided 0.6.8 compatibility default; overriding `try_rewrite_nodes()`
+supersedes it so each block is rewritten once. The core invokes this
 source-tree seam once per source block after declaration lowering and before
-type-name lowering. It validates the rewritten structure before continuing.
-Type-name-lowering results and raw import metadata are not rewritten.
+floating-value and type-name lowering. If the hook returns an error, preparation
+aborts before post-rewrite structural validation; otherwise the core validates
+the rewritten structure before continuing. Floating-value-lowering results,
+type-name-lowering results, and raw import metadata are not rewritten.
 
 Deprecated grammar and type-presentation accessors remain only at
 compatibility boundaries for external adapters and direct compatibility
@@ -282,11 +287,14 @@ remains an unchecked compatibility escape hatch, not the internal source
 preparation interface. Ordinary source construction should use the builder.
 
 `CodeBlock` owns the private source-tree rewrite operation: clone the source,
-call the adapter hook once, and validate the complete rewritten copy. The
-language rewrite module owns recursive traversal; adapters own target-local
-corrections. Validation waits until the complete hook returns because indent
-scopes can span nested blocks and sequences. Source preparation leaves the
-caller's original block unchanged on success and failure.
+call the fallible adapter hook once, abort immediately if the hook returns an
+error, and otherwise validate the complete rewritten copy. The language rewrite
+module owns recursive traversal (`try_walk_nodes_mut()` and `walk_nodes_mut()`);
+adapters own target-local corrections. Validation waits until the complete hook
+succeeds because indent scopes can span nested blocks, layout capsules, and
+sequences, and hook failures must not be masked by partial-mutation validation
+errors. Source preparation leaves the caller's original block unchanged on
+success and failure.
 
 ## Declaration Specs
 
@@ -400,7 +408,7 @@ CodeLang complete declaration lowering
 CodeBlock with TypeRef nodes
         |
         v
-source rewrite -> validate rewritten tree -> lower TypeRefs
+source rewrite -> validate rewritten tree -> lower FloatValues and TypeRefs
         |
         v
 collect imports -> resolve aliases -> final CodeRenderer -> source text
@@ -505,17 +513,23 @@ or explicitly raw content.
 ### Rewrite and Lower Source Blocks
 
 The shared preparer in `src/source_preparation.rs` serves file and standalone
-rendering. It calls `RendererLang::rewrite_nodes()` exactly once for every owned
-source block: the header, each direct caller block, and each block returned by a
-declaration lowerer. The adapter may recurse through `Nested` and `Sequence`
-with the standard rewrite walker; the core does not call the hook again for
-those children. The complete rewritten tree is then checked for structural
-errors.
+rendering. It calls `RendererLang::try_rewrite_nodes()` exactly once for every
+owned source block: the header, each direct caller block, and each block
+returned by a declaration lowerer. The provided default delegates once to the
+deprecated `RendererLang::rewrite_nodes()` hook for unchanged 0.6.8 external
+adapters; overriding `try_rewrite_nodes()` supersedes `rewrite_nodes()` so a
+block is never rewritten twice. The adapter may recurse through `Nested`,
+`Layout`, and `Sequence` with `lang::rewrite::try_walk_nodes_mut()` (or
+`walk_nodes_mut()`); the core does not call the hook again for those children.
+If the hook returns `Err(...)`, preparation stops immediately before
+post-rewrite structural validation, lowering, import collection, and rendering,
+leaving the caller's original `CodeBlock` untouched. On `Ok(())`, the complete
+rewritten tree is checked for structural errors.
 
 Rewrite sees semantic, unaliased `TypeRef` and deferred `FloatValue` nodes. It
 is a target source correction seam, not declaration grammar, value construction,
-or type grammar. The existing public hook can
-change those nodes, so the next step always observes the rewritten result.
+or type grammar. The hook can change those nodes, so the next step always
+observes the rewritten result.
 
 The preparer then walks every rewritten source tree. Floating-value nodes become
 validated target expression blocks; their newly introduced type references are
@@ -532,7 +546,7 @@ are not rewritten again.
 Opaque raw content is neither rewritten nor type-lowered. The separate types
 listed by `RawContentWithImports` are import metadata rather than source trees:
 the core lowers and validates them to discover imports but never passes them
-through `rewrite_nodes()` or substitutes their spelling into the raw text.
+through `try_rewrite_nodes()` or substitutes their spelling into the raw text.
 
 `FileSpec::validate()` checks stored declaration and type intent but does not
 invoke source rewrite, floating-value construction, or emit dynamic blocks.

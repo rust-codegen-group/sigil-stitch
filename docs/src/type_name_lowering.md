@@ -76,13 +76,13 @@ The method belongs to `RendererLang`, not only `CodeLang`, because a direct
 ## Preparation Pipeline
 
 Declaration lowering first produces source `CodeBlock`s. The selected adapter
-then rewrites each source block exactly once before type names are lowered and
-imports are collected:
+then rewrites each source block exactly once before floating values and type
+names are lowered and imports are collected:
 
 ```text
 declaration lowerers and caller CodeBlocks
     -> CodeBlock tree containing TypeRef(TypeName) and optional FloatValue nodes
-    -> RendererLang::rewrite_nodes exactly once
+    -> RendererLang::try_rewrite_nodes exactly once (default delegates once to deprecated rewrite_nodes)
     -> validate the rewritten source tree
     -> recursively prepare source nodes
        FloatValue -> lower and validate expression -> prepare introduced types
@@ -92,20 +92,23 @@ declaration lowerers and caller CodeBlocks
     -> render through one layout adapter with no further rewrite or lowering
 ```
 
-No source text is emitted until every type name in every prepared file
-member has succeeded. A failure in a direct, nested, or sequenced block aborts
-the complete file just like a declaration-lowering failure.
+No source text is emitted until source rewrite and every floating value and
+type name in every prepared file member have succeeded. A rewrite or lowering
+failure in a direct, nested, layout, or sequenced block aborts the complete
+file just like a declaration-lowering failure.
 
 Declaration lowerers continue to place semantic `TypeName` values in `%T`
 slots. They do not call `lower_type_name`, render a type early, or duplicate
 type grammar.
 
-`rewrite_nodes()` is a source-tree correction seam, not a type-lowering hook.
-It runs for headers, direct caller blocks, and declaration-lowered blocks. It
-does not run for blocks returned by `lower_type_name()`, opaque raw content, or
-the type metadata attached to `RawContentWithImports`. Floating-value lowering
-results are likewise completed target expressions, not source-rewrite inputs;
-their introduced `TypeName` references still follow ordinary lowering. Listed
+`try_rewrite_nodes()` is a fallible source-tree correction seam, not a
+type-lowering hook. It runs for headers, direct caller blocks, and
+declaration-lowered blocks; overriding it supersedes the deprecated
+`rewrite_nodes()` bridge so a block is never rewritten twice. It does not run
+for blocks returned by `lower_type_name()`, opaque raw content, or the type
+metadata attached to `RawContentWithImports`. Floating-value lowering results
+are likewise completed target expressions, not source-rewrite inputs; their
+introduced `TypeName` references still follow ordinary lowering. Listed
 raw-import types are lowered and validated only so their derived imports can be
 collected.
 

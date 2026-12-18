@@ -494,6 +494,11 @@ impl Go {
         };
         rewrite_slice(nodes, &mut ctx);
     }
+
+    fn apply_source_rewrites(nodes: &mut Vec<CodeNode>) {
+        crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_iife);
+        Self::rewrite_receive_op(nodes);
+    }
 }
 
 #[deny(deprecated)]
@@ -629,8 +634,15 @@ impl RendererLang for Go {
     }
 
     fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
-        crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_iife);
-        Self::rewrite_receive_op(nodes);
+        Self::apply_source_rewrites(nodes);
+    }
+
+    fn try_rewrite_nodes(
+        &self,
+        nodes: &mut Vec<CodeNode>,
+    ) -> Result<(), crate::error::SigilStitchError> {
+        Self::apply_source_rewrites(nodes);
+        Ok(())
     }
 }
 
