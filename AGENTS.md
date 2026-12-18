@@ -5,8 +5,12 @@
 
 ## Standards and guardrails
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) before writing, planning, or reviewing
-  Rust changes.
+- Read and follow the
+  [Rust coding standards](contributing/rust-coding-standards.md) before
+  writing, planning, or reviewing Rust changes.
+- Before editing code or reviewing a PR, check
+  [.agents/defensive-patterns.md](.agents/defensive-patterns.md) for the change
+  surface you touch.
 - Before adding, changing, or reviewing error types, foreign-error boundary
   conversions, or failure-recovery control flow, read
   [.agents/error-architecture.md](.agents/error-architecture.md).
@@ -31,6 +35,21 @@ same PR when observable behavior changes:
 | `sigil_quote!` tokenizer and `MacroLang` | [docs/src/macrolang.md](docs/src/macrolang.md) |
 | Adding or updating a language adapter | [docs/src/adding_a_language.md](docs/src/adding_a_language.md) |
 | 0.6.8 compatibility bridge | [docs/src/legacy_compatibility_and_migration.md](docs/src/legacy_compatibility_and_migration.md) |
+
+## Workspace layout
+
+```text
+src/               Core library crate (specs, lowering, imports, renderer, 20 languages)
+macros/            `sigil_quote!` proc-macro crate (`sigil-stitch-macros`)
+tests/             Consolidated integration harness (`tests/integration.rs`) and compatibility suites
+test-goldens/      Per-language golden output fixtures
+examples/          Runnable examples and multi-compiler acceptance harnesses
+benches/           Criterion benchmarks
+CONTRIBUTING.md    Contributor guide
+contributing/      Workspace coding standards
+docs/              mdBook documentation (`docs/src/`) and isolated doctest crate (`docs/Cargo.toml`)
+.agents/           Agent-only checklists and workflow references
+```
 
 ## Verification gates
 
