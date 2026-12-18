@@ -7,7 +7,6 @@ use crate::error::SigilStitchError;
 use crate::lang::CodeLang;
 use crate::lang::haskell::Haskell;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
-use crate::spec::field_spec::{FieldSequenceIntent, FieldSpec};
 
 use super::{collect_legacy_value_errors, emit_doc};
 
@@ -68,17 +67,9 @@ pub(crate) fn lower(
                     block.add(" %T", payload.clone());
                 }
             }
-        } else if !variant.record_payload().is_empty() {
+        } else if let Some(fields) = variants.record_payload_fields(index) {
             block.add(" { ", ());
-            block.add_code(FieldSpec::lower_sequence(
-                FieldSequenceIntent::variant_record_payload(
-                    variant.record_payload(),
-                    variants.owner_name(),
-                    variants.owner_kind(),
-                    variant.name(),
-                ),
-                lang,
-            )?);
+            block.add_code(lang.lower_fields(fields.clone())?);
             block.add(" }", ());
         }
         block.add_line();

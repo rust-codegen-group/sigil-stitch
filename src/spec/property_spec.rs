@@ -67,7 +67,7 @@ pub struct ValidatedProperty<'a> {
 }
 
 impl<'a> ValidatedProperty<'a> {
-    fn new(intent: PropertyIntent<'a>) -> Self {
+    pub(crate) fn new(intent: PropertyIntent<'a>) -> Self {
         Self { intent }
     }
 }
@@ -257,6 +257,16 @@ impl PropertySpec {
         }
     }
 
+    pub(crate) fn validate_and_collect<'a>(
+        intent: PropertyIntent<'a>,
+        lang: &dyn CodeLang,
+        errors: &mut Vec<SigilStitchError>,
+    ) -> Option<ValidatedProperty<'a>> {
+        let initial_errors = errors.len();
+        Self::collect_validation_errors(intent, lang, errors);
+        (errors.len() == initial_errors).then(|| ValidatedProperty::new(intent))
+    }
+
     pub(crate) fn collect_validation_errors(
         intent: PropertyIntent<'_>,
         lang: &dyn CodeLang,
@@ -308,7 +318,9 @@ impl PropertySpec {
             });
         }
 
-        lang.collect_property_validation_errors(intent, errors);
+        crate::lang::validation::append_isolated(errors, |hook_errors| {
+            lang.collect_property_validation_errors(intent, hook_errors);
+        });
     }
 
     pub(crate) fn validate_intent<'a>(

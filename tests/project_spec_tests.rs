@@ -874,3 +874,526 @@ fn project_validate_skips_source_rewrite_and_write_performs_no_writes_on_rewrite
         "ProjectSpec::write_to must write zero files when source rewrite fails"
     );
 }
+
+#[test]
+fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_fails_before_write()
+{
+    use sigil_stitch::lang::capability::{
+        ClosedSumCapabilityProfile, ClosedSumCaseForm, FieldCapability, FieldCapabilityProfile,
+        FieldContext, FunctionCapabilityProfile, FunctionContext, FunctionForm,
+        LanguageCapabilities, TypeCapability, TypeKindCapabilityProfile,
+    };
+    use sigil_stitch::lang::{
+        ClosedSumIntent, FunctionIntent, RendererLang, TypeIntent, TypeMembersIntent,
+        ValidatedClosedSum, ValidatedFunction, ValidatedType,
+    };
+    use sigil_stitch::spec::closed_sum_case_spec::ClosedSumCaseSpec;
+    use sigil_stitch::spec::closed_sum_spec::ClosedSumSpec;
+    use sigil_stitch::spec::field_spec::{FieldSequenceIntent, FieldSpec, ValidatedFields};
+    use sigil_stitch::spec::modifiers::TypeKind;
+    use sigil_stitch::spec::type_spec::TypeSpec;
+
+    const TYPE_CAPS: &[TypeCapability] = &[TypeCapability::RecordFields, TypeCapability::Methods];
+    const TYPES: &[TypeKindCapabilityProfile] = &[TypeKindCapabilityProfile::new(
+        TypeKind::Struct,
+        &[],
+        TYPE_CAPS,
+    )];
+    const FIELD_CAPS: &[FieldCapability] = &[FieldCapability::ExplicitType];
+    const FIELDS: &[FieldCapabilityProfile] = &[
+        FieldCapabilityProfile::new(FieldContext::TypeMember(TypeKind::Struct), FIELD_CAPS),
+        FieldCapabilityProfile::new(FieldContext::ClosedSumRecordPayload, FIELD_CAPS),
+    ];
+    const FUNCTIONS: &[FunctionCapabilityProfile] = &[
+        FunctionCapabilityProfile::new(FunctionContext::TopLevel, FunctionForm::Function, &[]),
+        FunctionCapabilityProfile::new(FunctionContext::Member, FunctionForm::Function, &[]),
+    ];
+    const SUM_FORMS: &[ClosedSumCaseForm] =
+        &[ClosedSumCaseForm::Unit, ClosedSumCaseForm::RecordPayload];
+
+    #[derive(Debug)]
+    struct ProjectSpyLang {
+        label: &'static str,
+        events: Rc<RefCell<Vec<String>>>,
+        fail_validate: bool,
+        fail_emit_sum: bool,
+    }
+
+    impl ProjectSpyLang {
+        fn record(&self, event: &str) {
+            self.events
+                .borrow_mut()
+                .push(format!("{}:{event}", self.label));
+        }
+    }
+
+    impl RendererLang for ProjectSpyLang {
+        fn file_extension(&self) -> &str {
+            "pspy"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn try_rewrite_nodes(
+            &self,
+            _nodes: &mut Vec<sigil_stitch::code_node::CodeNode>,
+        ) -> Result<(), SigilStitchError> {
+            self.record("rewrite");
+            Ok(())
+        }
+
+        fn lower_type_name(&self, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+            self.record("lower-type-name");
+            CodeBlock::of("%T", (type_name.clone(),))
+        }
+    }
+
+    impl CodeLang for ProjectSpyLang {
+        fn capabilities(&self) -> LanguageCapabilities<'_> {
+            LanguageCapabilities::strict()
+                .with_types(TYPES)
+                .with_fields(FIELDS)
+                .with_functions(FUNCTIONS)
+                .with_closed_sum(
+                    ClosedSumCapabilityProfile::new(&[], SUM_FORMS, false).with_record_fields(
+                        FieldCapabilityProfile::new(
+                            FieldContext::ClosedSumRecordPayload,
+                            FIELD_CAPS,
+                        ),
+                    ),
+                )
+        }
+
+        fn collect_type_validation_errors(
+            &self,
+            type_: TypeIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            self.record("validate-type");
+            if self.fail_validate {
+                errors.push(SigilStitchError::InvalidTypeDeclaration {
+                    type_name: type_.name().to_string(),
+                    reason: format!("{} invalid type", self.label),
+                });
+            }
+        }
+
+        fn collect_field_validation_errors(
+            &self,
+            fields: FieldSequenceIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            let kind = match fields.context() {
+                FieldContext::TypeMember(_) => "validate-type-fields",
+                FieldContext::ClosedSumRecordPayload => "validate-sum-fields",
+                _ => "validate-other-fields",
+            };
+            self.record(kind);
+            if self.fail_validate {
+                errors.push(SigilStitchError::Render {
+                    context: format!("{}:{kind}", self.label),
+                    message: "invalid field".to_string(),
+                });
+            }
+        }
+
+        fn validate_function(&self, function: FunctionIntent<'_>) -> Result<(), SigilStitchError> {
+            self.record(&format!("validate-fn:{}", function.name()));
+            if self.fail_validate {
+                return Err(SigilStitchError::Render {
+                    context: format!("{}:fn:{}", self.label, function.name()),
+                    message: "invalid fn".to_string(),
+                });
+            }
+            Ok(())
+        }
+
+        fn collect_type_members_validation_errors(
+            &self,
+            _members: TypeMembersIntent<'_>,
+            _errors: &mut Vec<SigilStitchError>,
+        ) {
+            self.record("validate-type-members");
+        }
+
+        fn collect_closed_sum_validation_errors(
+            &self,
+            sum: ClosedSumIntent<'_>,
+            errors: &mut Vec<SigilStitchError>,
+        ) {
+            self.record("validate-sum");
+            if self.fail_validate {
+                errors.push(SigilStitchError::InvalidTypeDeclaration {
+                    type_name: sum.name().to_string(),
+                    reason: format!("{} invalid sum", self.label),
+                });
+            }
+        }
+
+        fn lower_fields(
+            &self,
+            _fields: ValidatedFields<'_>,
+        ) -> Result<CodeBlock, SigilStitchError> {
+            self.record("lower-fields");
+            CodeBlock::of("fields", ())
+        }
+
+        fn lower_function(
+            &self,
+            function: ValidatedFunction<'_>,
+        ) -> Result<CodeBlock, SigilStitchError> {
+            self.record(&format!("lower-fn:{}", function.name()));
+            CodeBlock::of(&format!("fn {}()", function.name()), ())
+        }
+
+        fn lower_type(&self, type_: ValidatedType<'_>) -> Result<Vec<CodeBlock>, SigilStitchError> {
+            self.record("lower-type");
+            let mut cb = CodeBlock::builder();
+            if let Some(fields) = type_.fields() {
+                cb.add_code(self.lower_fields(fields.clone())?);
+            }
+            for method in type_.methods() {
+                cb.add_code(self.lower_function(*method)?);
+            }
+            Ok(vec![cb.build()?])
+        }
+
+        fn lower_closed_sum(
+            &self,
+            sum: ValidatedClosedSum<'_>,
+        ) -> Result<Vec<CodeBlock>, SigilStitchError> {
+            self.record("lower-sum");
+            if self.fail_emit_sum {
+                return Err(SigilStitchError::InvalidTypeDeclaration {
+                    type_name: sum.name().to_string(),
+                    reason: format!("{} sum emit failed", self.label),
+                });
+            }
+            let mut cb = CodeBlock::builder();
+            cb.add(&format!("sum {}", sum.name()), ());
+            for case in sum.cases() {
+                if let Some(fields) = case.record_payload() {
+                    cb.add_code(self.lower_fields(fields.clone())?);
+                }
+            }
+            Ok(vec![cb.build()?])
+        }
+    }
+
+    let make_file = |filename: &str,
+                     label: &'static str,
+                     events: Rc<RefCell<Vec<String>>>,
+                     fail_validate: bool,
+                     fail_emit_sum: bool| {
+        FileSpec::builder_with(
+            filename,
+            ProjectSpyLang {
+                label,
+                events,
+                fail_validate,
+                fail_emit_sum,
+            },
+        )
+        .add_type(
+            TypeSpec::builder("Model", TypeKind::Struct)
+                .add_field(FieldSpec::of("id", TypeName::primitive("Int")))
+                .add_method(FunSpec::builder("check").build().unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_closed_sum(
+            ClosedSumSpec::builder("State")
+                .add_case(ClosedSumCaseSpec::new("Idle").unwrap())
+                .add_case(
+                    ClosedSumCaseSpec::builder("Active")
+                        .record_field(FieldSpec::of("n", TypeName::primitive("Int")))
+                        .build()
+                        .unwrap(),
+                )
+                .build()
+                .unwrap(),
+        )
+        .add_function(FunSpec::builder("entry").build().unwrap())
+        .build()
+        .unwrap()
+    };
+
+    // 1. Valid two-file project: validate() is pure and render() validates every file once
+    // before emitting any file, never re-validating during lowering.
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let project = ProjectSpec::builder()
+        .add_file(make_file("first.pspy", "f1", events.clone(), false, false))
+        .add_file(make_file("second.pspy", "f2", events.clone(), false, false))
+        .build()
+        .unwrap();
+
+    let expected_validations = [
+        "f1:validate-type",
+        "f1:validate-type-fields",
+        "f1:validate-fn:check",
+        "f1:validate-type-members",
+        "f1:validate-sum-fields",
+        "f1:validate-sum",
+        "f1:validate-fn:entry",
+        "f2:validate-type",
+        "f2:validate-type-fields",
+        "f2:validate-fn:check",
+        "f2:validate-type-members",
+        "f2:validate-sum-fields",
+        "f2:validate-sum",
+        "f2:validate-fn:entry",
+    ];
+
+    project.validate().unwrap();
+    assert_eq!(events.borrow().as_slice(), &expected_validations);
+
+    events.borrow_mut().clear();
+    let rendered = project.render(80).unwrap();
+    assert_eq!(rendered.len(), 2);
+    {
+        let trace = events.borrow();
+        assert_eq!(&trace[..expected_validations.len()], &expected_validations);
+        let after = &trace[expected_validations.len()..];
+        assert!(
+            !after.iter().any(|event| event.contains(":validate-")),
+            "project render must never re-validate during lowering: {after:?}"
+        );
+        assert!(after.iter().any(|event| event == "f1:lower-type"));
+        assert!(after.iter().any(|event| event == "f2:lower-type"));
+    }
+
+    // 2. Invalid multi-file project: validate() and render() report identical aggregated
+    // errors in project order (continuing through a trailing valid file), and write_to()
+    // writes zero files.
+    let invalid_events = Rc::new(RefCell::new(Vec::new()));
+    let invalid_project = ProjectSpec::builder()
+        .add_file(make_file(
+            "ok.pspy",
+            "ok",
+            invalid_events.clone(),
+            false,
+            false,
+        ))
+        .add_file(make_file(
+            "bad_a.pspy",
+            "bad_a",
+            invalid_events.clone(),
+            true,
+            false,
+        ))
+        .add_file(make_file(
+            "bad_b.pspy",
+            "bad_b",
+            invalid_events.clone(),
+            true,
+            false,
+        ))
+        .add_file(make_file(
+            "tail_ok.pspy",
+            "tail_ok",
+            invalid_events.clone(),
+            false,
+            false,
+        ))
+        .build()
+        .unwrap();
+
+    let validate_err = invalid_project.validate().unwrap_err();
+    let validate_trace = invalid_events.borrow().clone();
+    invalid_events.borrow_mut().clear();
+
+    let render_err = invalid_project.render(80).unwrap_err();
+    assert_eq!(validate_err.to_string(), render_err.to_string());
+    assert_eq!(validate_trace, *invalid_events.borrow());
+    assert_eq!(
+        validate_trace
+            .iter()
+            .filter(|event| event.as_str() == "tail_ok:validate-type")
+            .count(),
+        1,
+        "trailing valid file after invalid files must still be validated once"
+    );
+    assert!(
+        !invalid_events
+            .borrow()
+            .iter()
+            .any(|event| event.contains(":lower-") || event.contains(":rewrite")),
+        "invalid project must never emit: {:?}",
+        invalid_events.borrow()
+    );
+
+    let SigilStitchError::ProjectSpecValidation {
+        invalid_file_count,
+        errors,
+    } = &validate_err
+    else {
+        panic!("expected ProjectSpecValidation, got {validate_err:?}");
+    };
+    assert_eq!(*invalid_file_count, 2);
+    assert_eq!(errors.len(), 2);
+    let ordered_file_summaries: Vec<(&str, usize)> = errors
+        .iter()
+        .map(|error| match error {
+            SigilStitchError::FileSpecValidation {
+                filename,
+                error_count,
+                errors,
+            } => {
+                assert_eq!(*error_count, errors.len());
+                (filename.as_str(), *error_count)
+            }
+            other => panic!("expected FileSpecValidation, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        ordered_file_summaries,
+        vec![("bad_a.pspy", 6), ("bad_b.pspy", 6)]
+    );
+
+    let val_guard = TempDirGuard(std::env::temp_dir().join(format!(
+        "sigil_stitch_project_single_pass_val_{}",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_dir_all(&val_guard.0);
+    let write_val_err = invalid_project.write_to(&val_guard.0, 80).unwrap_err();
+    assert_eq!(write_val_err.to_string(), validate_err.to_string());
+    assert!(!val_guard.0.exists());
+
+    // 3. Post-validation emission error in file 2 writes zero files to disk and validates
+    // every file exactly once before file 1 emits.
+    let emit_events = Rc::new(RefCell::new(Vec::new()));
+    let emit_fail_project = ProjectSpec::builder()
+        .add_file(make_file(
+            "ok.pspy",
+            "ok",
+            emit_events.clone(),
+            false,
+            false,
+        ))
+        .add_file(make_file(
+            "fail_emit.pspy",
+            "fail",
+            emit_events.clone(),
+            false,
+            true,
+        ))
+        .build()
+        .unwrap();
+    let emit_guard = TempDirGuard(std::env::temp_dir().join(format!(
+        "sigil_stitch_project_single_pass_emit_{}",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_dir_all(&emit_guard.0);
+    let emit_err = emit_fail_project.write_to(&emit_guard.0, 80).unwrap_err();
+    assert!(
+        emit_err.to_string().contains("fail sum emit failed"),
+        "{emit_err}"
+    );
+    assert!(!emit_guard.0.exists());
+    let trace = emit_events.borrow();
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|event| event.as_str() == "ok:validate-type")
+            .count(),
+        1
+    );
+    assert_eq!(
+        trace
+            .iter()
+            .filter(|event| event.as_str() == "fail:validate-sum")
+            .count(),
+        1
+    );
+    let last_validate = trace
+        .iter()
+        .rposition(|event| event.contains(":validate-"))
+        .unwrap();
+    let first_lower = trace
+        .iter()
+        .position(|event| event.contains(":lower-"))
+        .unwrap();
+    assert!(
+        last_validate < first_lower,
+        "all validations must finish before any lowering starts: {trace:?}"
+    );
+}
+
+#[test]
+fn project_missing_lang_parity_across_validate_render_and_write_with_resolver() {
+    use sigil_stitch::spec::modifiers::TypeKind;
+    use sigil_stitch::spec::type_spec::TypeSpec;
+
+    let missing_lang_json =
+        serde_json::to_string(&FileSpec::builder("missing_lang.ts").build().unwrap()).unwrap();
+    let missing_lang_file: FileSpec = serde_json::from_str(&missing_lang_json).unwrap();
+
+    let project = ProjectSpec::builder()
+        .add_file(
+            FileSpec::builder("valid.ts")
+                .add_code(CodeBlock::of("export const ok = 1", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_file(missing_lang_file)
+        .add_file(
+            FileSpec::builder_with("bad.bash", sigil_stitch::lang::bash::Bash::new())
+                .add_type(TypeSpec::builder("User", TypeKind::Class).build().unwrap())
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+
+    let guard = TempDirGuard(std::env::temp_dir().join(format!(
+        "sigil_stitch_project_missing_lang_{}",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_dir_all(&guard.0);
+
+    let resolver = RejectSecondFileResolver {
+        calls: Cell::new(0),
+    };
+    let validate_err = project.validate().unwrap_err();
+    let render_err = project.render(80).unwrap_err();
+    let write_err = project.write_to(&guard.0, 80).unwrap_err();
+    let write_resolver_err = project
+        .write_to_with_import_alias_resolver(&guard.0, 80, &resolver)
+        .unwrap_err();
+
+    assert!(!guard.0.exists());
+    assert_eq!(resolver.calls.get(), 0);
+
+    let expected_display = validate_err.to_string();
+    for error in [validate_err, render_err, write_err, write_resolver_err] {
+        assert_eq!(error.to_string(), expected_display);
+        let SigilStitchError::ProjectSpecValidation {
+            invalid_file_count,
+            errors,
+        } = error
+        else {
+            panic!("expected ProjectSpecValidation, got {error:?}");
+        };
+        assert_eq!(invalid_file_count, 2);
+        assert_eq!(errors.len(), 2);
+        assert!(matches!(
+            &errors[0],
+            SigilStitchError::MissingLang { filename } if filename == "missing_lang.ts"
+        ));
+        assert!(matches!(
+            &errors[1],
+            SigilStitchError::FileSpecValidation {
+                filename,
+                error_count: 1,
+                errors: file_errors,
+            } if filename == "bad.bash"
+                && matches!(
+                    file_errors.as_slice(),
+                    [SigilStitchError::UnsupportedTypeKind { type_name, .. }]
+                        if type_name == "User"
+                )
+        ));
+    }
+}

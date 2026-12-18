@@ -430,17 +430,20 @@ impl ClosedSumSpec {
                 );
             }
         }
-        lang.collect_closed_sum_validation_errors(self.intent(), errors);
+        crate::lang::validation::append_isolated(errors, |hook_errors| {
+            lang.collect_closed_sum_validation_errors(self.intent(), hook_errors);
+        });
     }
 
-    pub(crate) fn validate_complete<'a>(
+    pub(crate) fn validate_and_collect<'a>(
         &'a self,
         lang: &dyn CodeLang,
-    ) -> Result<ValidatedClosedSum<'a>, SigilStitchError> {
-        let mut errors = Vec::new();
-        self.collect_validation_errors(lang, &mut errors);
-        if let Some(error) = errors.into_iter().next() {
-            return Err(error);
+        errors: &mut Vec<SigilStitchError>,
+    ) -> Option<ValidatedClosedSum<'a>> {
+        let initial_errors = errors.len();
+        self.collect_validation_errors(lang, errors);
+        if errors.len() != initial_errors {
+            return None;
         }
         let cases = self
             .cases
@@ -461,10 +464,24 @@ impl ClosedSumSpec {
                 }
             })
             .collect();
-        Ok(ValidatedClosedSum {
+        Some(ValidatedClosedSum {
             intent: self.intent(),
             cases,
         })
+    }
+
+    pub(crate) fn validate_complete<'a>(
+        &'a self,
+        lang: &dyn CodeLang,
+    ) -> Result<ValidatedClosedSum<'a>, SigilStitchError> {
+        let mut errors = Vec::new();
+        match self.validate_and_collect(lang, &mut errors) {
+            Some(validated) => Ok(validated),
+            None => Err(errors
+                .into_iter()
+                .next()
+                .expect("validate_and_collect returns None only when errors were pushed")),
+        }
     }
 
     /// Validate this declaration against a language adapter.
@@ -474,9 +491,11 @@ impl ClosedSumSpec {
         errors.into_iter().next().map_or(Ok(()), Err)
     }
 
-    /// Emit this declaration through the complete ClosedSum lowering seam.
-    pub fn emit(&self, lang: &dyn CodeLang) -> Result<Vec<CodeBlock>, SigilStitchError> {
-        let validated = self.validate_complete(lang)?;
+    pub(crate) fn emit_validated(
+        &self,
+        lang: &dyn CodeLang,
+        validated: ValidatedClosedSum<'_>,
+    ) -> Result<Vec<CodeBlock>, SigilStitchError> {
         let blocks = lang.lower_closed_sum(validated)?;
         if blocks.is_empty() {
             return Err(SigilStitchError::EmptyClosedSumLowering {
@@ -497,6 +516,12 @@ impl ClosedSumSpec {
             });
         }
         Ok(blocks)
+    }
+
+    /// Emit this declaration through the complete ClosedSum lowering seam.
+    pub fn emit(&self, lang: &dyn CodeLang) -> Result<Vec<CodeBlock>, SigilStitchError> {
+        let validated = self.validate_complete(lang)?;
+        self.emit_validated(lang, validated)
     }
 }
 

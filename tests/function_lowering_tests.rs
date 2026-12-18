@@ -822,7 +822,7 @@ fn language_override_dispatches_through_every_function_facade() {
         .unwrap();
 
     assert_eq!(lang.calls.load(Ordering::SeqCst), 4);
-    assert_eq!(lang.validation_calls.load(Ordering::SeqCst), 6);
+    assert_eq!(lang.validation_calls.load(Ordering::SeqCst), 4);
 }
 
 #[test]

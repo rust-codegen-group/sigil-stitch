@@ -432,8 +432,10 @@ and import resolution have all succeeded.
 Declaration validation checks every `TypeSpec` against the type, function,
 field, property, and enum-variant profiles returned by
 `CodeLang::capabilities()`. Public `FileSpec::validate()` exposes the stored
-intent checks; render preparation performs the same declaration checks without
-calling the public method and retains successful lowered output.
+intent checks; render preparation runs the same single-pass declaration checks
+and retains the resulting validated views for lowering without validating
+stored declarations a second time. `ProjectSpec::render()` validates every file
+in project order into validated views before lowering any file.
 After those per-family checks, one owner-wide type-members pass rejects
 intrinsic duplicate property names and lets the adapter report target-derived
 cross-member collisions.
