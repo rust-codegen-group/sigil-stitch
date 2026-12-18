@@ -60,8 +60,9 @@ impl RendererLang for TraceLang {
     fn line_comment_prefix(&self) -> &str {
         "//"
     }
-    fn rewrite_nodes(&self, _: &mut Vec<CodeNode>) {
+    fn try_rewrite_nodes(&self, _: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
         self.event("rewrite");
+        Ok(())
     }
     fn lower_type_name(&self, ty: &TypeName) -> Result<CodeBlock, SigilStitchError> {
         self.event("type");

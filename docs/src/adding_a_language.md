@@ -59,6 +59,7 @@ Only two methods have no default:
 | `render_block_open()` | Delegates to legacy block hooks | Complete opener suffix for one `BlockIntent` |
 | `render_block_close()` | Delegates to legacy block hooks | Complete final closer |
 | `render_branch_transition()` | Delegates to legacy block hooks | Outgoing closer plus connector whitespace |
+| `try_rewrite_nodes()` | Delegates once to legacy `rewrite_nodes()` | Fallible language-local source-tree fixups before lowering |
 | `lower_type_name()` | Frozen pre-0.6.8 compatibility lowering | Validate and lower one complete type expression |
 | `lower_float_value()` | Returns `UnsupportedFloatValue` | Construct one exact floating value as a structured expression |
 | `comment_layout()` | `WidthAware` | Whether a target-specific comment participates in width-aware layout |
@@ -72,19 +73,28 @@ several arms may deliberately return the same bytes. The legacy
 bridge hooks remain supported only for old nodes and external adapters. A new
 adapter does not assemble current renderer behavior from that shared config.
 
-`rewrite_nodes()` is the language-local source-tree correction seam for cases
-that require a tree-level view after macro expansion or declaration lowering.
-The core calls it exactly once for each source `CodeBlock`, then validates the
-rewritten tree, lowers every `TypeRef`, collects imports, resolves aliases, and
-renders without rewriting again. The hook sees semantic, unaliased type
-references and must not depend on resolved imports or rendered type text.
+`try_rewrite_nodes()` is the fallible language-local source-tree correction
+seam for cases that require a tree-level view after macro expansion or
+declaration lowering. The core calls it exactly once for each source
+`CodeBlock`; if it returns `Err(...)`, preparation aborts immediately before
+post-rewrite structural validation, lowering, import collection, and rendering
+without mutating the caller's block. On `Ok(())`, the core validates the
+rewritten tree, lowers floating values and every `TypeRef`, collects imports,
+resolves aliases, and renders without rewriting again. The hook sees semantic,
+unaliased type references and must not depend on resolved imports or rendered
+type text. The deprecated `rewrite_nodes()` hook remains only behind the
+provided 0.6.8 compatibility default; overriding `try_rewrite_nodes()`
+supersedes it so a block is never rewritten twice.
 
-Use the existing recursive walker when a rule must visit `Nested` or `Sequence`
-children; the core does not call the hook separately for them. The hook does
-not run for type-name-lowering results, raw content, raw import metadata, or a
-public `FileSpec::validate()` call. Semantic rejection belongs in the
-applicable validation or lowering hook; structural errors left by rewrite fail
-during the core's post-rewrite validation.
+Use `lang::rewrite::try_walk_nodes_mut()` (or `walk_nodes_mut()`) when a rule
+must visit `Nested`, `Layout`, or `Sequence` children; the core does not call
+the hook separately for them. The hook does not run for floating-value-lowering
+results, type-name-lowering results, raw content, raw import metadata, or a
+public `FileSpec::validate()` call. Declaration and type representability
+checks still belong in the applicable validation or lowering hook;
+`try_rewrite_nodes()` returns `SigilStitchError` only when target-local
+source-tree normalization itself cannot complete, and structural errors left by
+a successful rewrite fail during the core's post-rewrite validation.
 
 Prefer intent-keyed structural rewrites for blocks. Declaration grammar belongs
 to language-local declaration lowering, and type grammar belongs to

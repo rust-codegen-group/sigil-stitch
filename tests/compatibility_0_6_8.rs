@@ -282,6 +282,8 @@ fn exact_0_6_8_signatures_remain_callable() {
         sigil_stitch::lang::python::Python,
         QuoteStyle,
     ) -> sigil_stitch::lang::python::Python = sigil_stitch::lang::python::Python::with_quote_style;
+    let _: fn(&Legacy068Adapter, &mut Vec<sigil_stitch::code_node::CodeNode>) =
+        <Legacy068Adapter as RendererLang>::rewrite_nodes;
     let _: fn(&Legacy068Adapter, &str, &str) -> String =
         <Legacy068Adapter as RendererLang>::qualify_import_name;
     let _: fn(&Legacy068Adapter, &str, &str, &str) -> String =
@@ -842,4 +844,106 @@ fn public_compatibility_manifest_is_bounded_and_well_formed() {
             "wrong 0.6.8 signature for {surface}"
         );
     }
+}
+
+#[test]
+fn legacy_0_6_8_rewrite_nodes_runs_once_via_default_bridge_and_builtin_shims_work() {
+    use sigil_stitch::code_node::{BlockIntent, CodeNode};
+    use sigil_stitch::lang::cpp::Cpp;
+    use sigil_stitch::lang::go::Go;
+    use sigil_stitch::lang::haskell::Haskell;
+    use sigil_stitch::lang::lua::Lua;
+    use sigil_stitch::spec::file_spec::FileSpec;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[derive(Debug)]
+    struct Legacy068RewriteAdapter {
+        calls: Rc<Cell<usize>>,
+    }
+
+    impl RendererLang for Legacy068RewriteAdapter {
+        fn file_extension(&self) -> &str {
+            "legacy"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
+            self.calls.set(self.calls.get() + 1);
+            sigil_stitch::lang::rewrite::walk_nodes_mut(nodes, &|slice| {
+                for node in slice {
+                    if let CodeNode::Literal(text) = node {
+                        text.push_str("_068");
+                    }
+                }
+            });
+        }
+    }
+
+    impl CodeLang for Legacy068RewriteAdapter {}
+
+    let calls = Rc::new(Cell::new(0));
+    let adapter = Legacy068RewriteAdapter {
+        calls: calls.clone(),
+    };
+    let block = CodeBlock::of("root %L", (CodeBlock::of("nested", ()).unwrap(),)).unwrap();
+    let imports = ImportGroup::new();
+    let rendered = CodeRenderer::new(&adapter, &imports, 80)
+        .render(&block)
+        .unwrap();
+    assert_eq!(rendered, "root _068nested_068");
+    assert_eq!(calls.get(), 1);
+
+    calls.set(0);
+    let file = FileSpec::builder_with(
+        "legacy.legacy",
+        Legacy068RewriteAdapter {
+            calls: calls.clone(),
+        },
+    )
+    .header(CodeBlock::of("hdr", ()).unwrap())
+    .add_code(CodeBlock::of("body", ()).unwrap())
+    .build()
+    .unwrap();
+    let file_rendered = file.render(80).unwrap();
+    assert!(file_rendered.contains("hdr_068"));
+    assert!(file_rendered.contains("body_068"));
+    assert_eq!(calls.get(), 2);
+
+    // Direct callers of built-in `rewrite_nodes` shims keep existing behavior.
+    let mut go_block = CodeBlock::of("v := <- ch", ()).unwrap();
+    Go::new().rewrite_nodes(go_block.nodes_mut());
+    assert!(matches!(
+        go_block.nodes_mut().as_slice(),
+        [CodeNode::Literal(text)] if text == "v := <-ch"
+    ));
+
+    let mut cpp_builder = CodeBlock::builder();
+    cpp_builder.begin_control_flow_with_intent(BlockIntent::Lambda, "auto f = []()", ());
+    cpp_builder.end_control_flow();
+    let mut cpp_block = cpp_builder.build().unwrap();
+    Cpp::new().rewrite_nodes(cpp_block.nodes_mut());
+    assert!(
+        cpp_block
+            .nodes_mut()
+            .iter()
+            .any(|node| matches!(node, CodeNode::Literal(text) if text == "};"))
+    );
+
+    let mut hs_block = CodeBlock::of("f $x", ()).unwrap();
+    Haskell::new().rewrite_nodes(hs_block.nodes_mut());
+    assert!(matches!(
+        hs_block.nodes_mut().as_slice(),
+        [CodeNode::Literal(text)] if text == "f $ x"
+    ));
+
+    let mut lua_block = CodeBlock::of("obj: foo()", ()).unwrap();
+    Lua::new().rewrite_nodes(lua_block.nodes_mut());
+    assert!(matches!(
+        lua_block.nodes_mut().as_slice(),
+        [CodeNode::Literal(text)] if text == "obj:foo()"
+    ));
 }

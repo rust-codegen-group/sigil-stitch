@@ -20,7 +20,8 @@ impl<'a> SourcePreparer<'a> {
         block: &CodeBlock,
         path: DiagnosticPath,
     ) -> Result<CodeBlock, SigilStitchError> {
-        let mut rewritten = block.rewrite_source(&path, |nodes| self.lang.rewrite_nodes(nodes))?;
+        let mut rewritten =
+            block.rewrite_source(&path, |nodes| self.lang.try_rewrite_nodes(nodes))?;
         rewritten.nodes = self.prepare_nodes(rewritten.nodes, &path)?;
         Ok(rewritten)
     }

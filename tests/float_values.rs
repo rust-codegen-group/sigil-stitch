@@ -422,14 +422,15 @@ fn source_rewrite_observes_float_intent_before_target_construction() {
         fn line_comment_prefix(&self) -> &str {
             "//"
         }
-        fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
-            sigil_stitch::lang::rewrite::walk_nodes_mut(nodes, &|nodes| {
+        fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
+            sigil_stitch::lang::rewrite::try_walk_nodes_mut(nodes, |nodes| {
                 for node in nodes {
                     if let CodeNode::FloatValue(value) = node {
                         *value = FloatValue::Binary64(0x8000_0000_0000_0000);
                     }
                 }
-            });
+                Ok(())
+            })
         }
         fn lower_float_value(&self, value: &FloatValue) -> Result<CodeBlock, SigilStitchError> {
             Rust::new().lower_float_value(value)

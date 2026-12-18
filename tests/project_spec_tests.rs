@@ -796,3 +796,81 @@ fn project_write_rejects_symlink_inside_base_dir_before_writing_anything() {
     assert!(!base_dir.join("safe.ts").exists());
     assert!(!outside_dir.join("dangling.ts").exists());
 }
+
+#[test]
+fn project_validate_skips_source_rewrite_and_write_performs_no_writes_on_rewrite_error() {
+    #[derive(Debug)]
+    struct FailingRewriteLang {
+        rewrite_calls: Rc<Cell<usize>>,
+    }
+
+    impl sigil_stitch::lang::RendererLang for FailingRewriteLang {
+        fn file_extension(&self) -> &str {
+            "checked"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn try_rewrite_nodes(
+            &self,
+            _nodes: &mut Vec<sigil_stitch::code_node::CodeNode>,
+        ) -> Result<(), SigilStitchError> {
+            self.rewrite_calls.set(self.rewrite_calls.get() + 1);
+            Err(SigilStitchError::Render {
+                context: "project-source-rewrite".to_string(),
+                message: "second file rewrite rejected".to_string(),
+            })
+        }
+    }
+
+    impl CodeLang for FailingRewriteLang {}
+
+    let rewrite_calls = Rc::new(Cell::new(0));
+    let project = ProjectSpec::builder()
+        .add_file(
+            FileSpec::builder("nested/valid.ts")
+                .add_code(CodeBlock::of("export const ok = 1", ()).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_file(
+            FileSpec::builder_with(
+                "nested/failing.checked",
+                FailingRewriteLang {
+                    rewrite_calls: rewrite_calls.clone(),
+                },
+            )
+            .add_code(CodeBlock::of("failing body", ()).unwrap())
+            .build()
+            .unwrap(),
+        )
+        .build()
+        .unwrap();
+
+    project.validate().unwrap();
+    assert_eq!(
+        rewrite_calls.get(),
+        0,
+        "ProjectSpec::validate must not invoke try_rewrite_nodes"
+    );
+
+    let guard = TempDirGuard(std::env::temp_dir().join(format!(
+        "sigil_stitch_project_rewrite_error_{}",
+        std::process::id()
+    )));
+    let _ = std::fs::remove_dir_all(&guard.0);
+
+    let error = project.write_to(&guard.0, 80).unwrap_err();
+    assert!(matches!(
+        error,
+        SigilStitchError::Render { ref context, ref message }
+            if context == "project-source-rewrite" && message == "second file rewrite rejected"
+    ));
+    assert_eq!(rewrite_calls.get(), 1);
+    assert!(
+        !guard.0.exists(),
+        "ProjectSpec::write_to must write zero files when source rewrite fails"
+    );
+}

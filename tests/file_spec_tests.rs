@@ -262,12 +262,13 @@ impl RendererLang for PipelineLang {
         "//"
     }
 
-    fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
+    fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
         let location = take_source_location(nodes).unwrap_or(SourceLocation::Unlabelled);
         self.events
             .borrow_mut()
             .push(PipelineEvent::Rewrite(location));
         rewrite_pipeline_nodes(nodes);
+        Ok(())
     }
 
     #[allow(
@@ -1659,4 +1660,742 @@ fn file_spec_builder_detects_extension_from_path_component_only() {
             "expected TypeScript rendering for {valid}, got: {rendered}"
         );
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckedRewriteEvent {
+    TryRewrite,
+    LegacyRewrite,
+    LowerFloat,
+    LowerType,
+    RenderImports,
+    RenderStatement,
+    RenderOpen,
+    RenderClose,
+    RenderTransition,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RewriteFailPosition {
+    Root,
+    Nested,
+    Sequence,
+    Layout,
+}
+
+impl RewriteFailPosition {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Root => "root",
+            Self::Nested => "nested",
+            Self::Sequence => "sequence",
+            Self::Layout => "layout",
+        }
+    }
+}
+
+#[derive(Debug)]
+struct CheckedRewriteTraceLang {
+    events: Rc<RefCell<Vec<CheckedRewriteEvent>>>,
+    fail_on_marker: Rc<std::cell::Cell<bool>>,
+}
+
+impl RendererLang for CheckedRewriteTraceLang {
+    fn file_extension(&self) -> &str {
+        "checked"
+    }
+
+    fn line_comment_prefix(&self) -> &str {
+        "//"
+    }
+
+    fn indent_unit(&self) -> &str {
+        "  "
+    }
+
+    fn rewrite_nodes(&self, _nodes: &mut Vec<CodeNode>) {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::LegacyRewrite);
+    }
+
+    fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::TryRewrite);
+        if !self.fail_on_marker.get() {
+            return Ok(());
+        }
+        sigil_stitch::lang::rewrite::try_walk_nodes_mut(nodes, |slice| {
+            if slice.iter().any(
+                |node| matches!(node, CodeNode::Literal(text) if text.contains("FAIL_REWRITE")),
+            ) {
+                // Intentionally leave unbalanced structure before returning Err to ensure
+                // post-rewrite validation does not mask the adapter error.
+                slice.push(CodeNode::Dedent);
+                return Err(SigilStitchError::Render {
+                    context: "checked-source-rewrite".to_string(),
+                    message: "adapter rewrite rejected source node".to_string(),
+                });
+            }
+            Ok(())
+        })
+    }
+
+    fn lower_float_value(
+        &self,
+        _value: &sigil_stitch::float_value::FloatValue,
+    ) -> Result<CodeBlock, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::LowerFloat);
+        CodeBlock::of("0.0f32", ())
+    }
+
+    fn lower_type_name(&self, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::LowerType);
+        CodeBlock::of("%T", (type_name.clone(),))
+    }
+
+    fn render_statement_end(&self) -> Result<&str, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::RenderStatement);
+        Ok(";")
+    }
+
+    fn render_block_open(
+        &self,
+        _intent: BlockIntent,
+        _condition: &str,
+    ) -> Result<&str, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::RenderOpen);
+        Ok(" {")
+    }
+
+    fn render_block_close(
+        &self,
+        _intent: BlockIntent,
+        _condition: &str,
+    ) -> Result<&str, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::RenderClose);
+        Ok("}")
+    }
+
+    fn render_branch_transition(
+        &self,
+        _intent: BlockIntent,
+        _condition: &str,
+    ) -> Result<String, SigilStitchError> {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::RenderTransition);
+        Ok("} ".to_string())
+    }
+}
+
+impl CodeLang for CheckedRewriteTraceLang {
+    fn render_imports(&self, imports: &ImportGroup) -> String {
+        self.events
+            .borrow_mut()
+            .push(CheckedRewriteEvent::RenderImports);
+        imports
+            .entries()
+            .iter()
+            .map(|entry| format!("import {} from {}", entry.name, entry.module))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+fn positioned_checked_rewrite_block(position: RewriteFailPosition, pretty: bool) -> CodeBlock {
+    let mut marker = if pretty {
+        CodeBlock::of("FAIL_REWRITE%Wtail", ()).unwrap()
+    } else {
+        CodeBlock::of("FAIL_REWRITE tail", ()).unwrap()
+    };
+
+    let mut builder = CodeBlock::builder();
+    builder.begin_control_flow_with_intent(BlockIntent::If, "if ready", ());
+    builder.add_statement(
+        "%T %L",
+        (
+            TypeName::importable_type("./never-lowered", "NeverLowered"),
+            sigil_stitch::float_value::FloatValue::Binary32(0),
+        ),
+    );
+    builder.next_control_flow_with_intent(BlockIntent::Else, "else", ());
+    builder.add_statement("fallback", ());
+    builder.end_control_flow();
+    let mut block = builder.build().unwrap();
+
+    match position {
+        RewriteFailPosition::Root => {
+            let marker_nodes = std::mem::take(marker.nodes_mut());
+            block.nodes_mut().splice(0..0, marker_nodes);
+            assert!(block.nodes_mut().iter().any(
+                |node| matches!(node, CodeNode::Literal(text) if text.contains("FAIL_REWRITE"))
+            ));
+        }
+        RewriteFailPosition::Nested => {
+            block.nodes_mut().insert(0, CodeNode::Nested(marker));
+            assert!(matches!(
+                block.nodes_mut().first(),
+                Some(CodeNode::Nested(_))
+            ));
+        }
+        RewriteFailPosition::Sequence => {
+            let marker_nodes = std::mem::take(marker.nodes_mut());
+            block
+                .nodes_mut()
+                .insert(0, CodeNode::Sequence(marker_nodes));
+            assert!(matches!(
+                block.nodes_mut().first(),
+                Some(CodeNode::Sequence(_))
+            ));
+        }
+        RewriteFailPosition::Layout => {
+            let mut layout = CodeBlock::__sigil_layout(marker, true, false, "(", ")", "(", ")");
+            let layout_nodes = std::mem::take(layout.nodes_mut());
+            block.nodes_mut().splice(0..0, layout_nodes);
+            assert!(matches!(
+                block.nodes_mut().first(),
+                Some(CodeNode::Layout(_))
+            ));
+        }
+    }
+
+    block
+}
+
+#[test]
+fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_position() {
+    let expected_standalone_success = [
+        CheckedRewriteEvent::TryRewrite,
+        CheckedRewriteEvent::LowerType,
+        CheckedRewriteEvent::LowerFloat,
+        CheckedRewriteEvent::RenderOpen,
+        CheckedRewriteEvent::RenderStatement,
+        CheckedRewriteEvent::RenderTransition,
+        CheckedRewriteEvent::RenderOpen,
+        CheckedRewriteEvent::RenderStatement,
+        CheckedRewriteEvent::RenderClose,
+    ];
+    let expected_file_success = [
+        CheckedRewriteEvent::TryRewrite,
+        CheckedRewriteEvent::LowerType,
+        CheckedRewriteEvent::LowerFloat,
+        CheckedRewriteEvent::RenderImports,
+        CheckedRewriteEvent::RenderOpen,
+        CheckedRewriteEvent::RenderStatement,
+        CheckedRewriteEvent::RenderTransition,
+        CheckedRewriteEvent::RenderOpen,
+        CheckedRewriteEvent::RenderStatement,
+        CheckedRewriteEvent::RenderClose,
+    ];
+
+    for position in [
+        RewriteFailPosition::Root,
+        RewriteFailPosition::Nested,
+        RewriteFailPosition::Sequence,
+        RewriteFailPosition::Layout,
+    ] {
+        for pretty in [false, true] {
+            let block = positioned_checked_rewrite_block(position, pretty);
+
+            // Standalone rendering fails closed with zero later events and untouched block.
+            let standalone_events = Rc::new(RefCell::new(Vec::new()));
+            let standalone_fail = Rc::new(std::cell::Cell::new(true));
+            let standalone_lang = CheckedRewriteTraceLang {
+                events: standalone_events.clone(),
+                fail_on_marker: standalone_fail.clone(),
+            };
+            let standalone_err = block.render_standalone(&standalone_lang, 80).unwrap_err();
+            assert!(
+                matches!(
+                    standalone_err,
+                    SigilStitchError::Render { ref context, ref message }
+                        if context == "checked-source-rewrite"
+                            && message == "adapter rewrite rejected source node"
+                ),
+                "position={}, pretty={pretty}: unexpected standalone error {standalone_err:?}",
+                position.label()
+            );
+            assert_eq!(
+                standalone_events.borrow().as_slice(),
+                &[CheckedRewriteEvent::TryRewrite],
+                "position={}, pretty={pretty}: unexpected standalone events",
+                position.label()
+            );
+
+            // Re-rendering the same standalone block after disabling failure proves the
+            // original block stayed untouched and exercises every downstream hook.
+            standalone_events.borrow_mut().clear();
+            standalone_fail.set(false);
+            let standalone_ok = block.render_standalone(&standalone_lang, 80).unwrap();
+            assert!(standalone_ok.contains("NeverLowered 0.0f32;"));
+            assert_eq!(
+                standalone_events.borrow().as_slice(),
+                &expected_standalone_success,
+                "position={}, pretty={pretty}: unexpected standalone recovery events",
+                position.label()
+            );
+
+            // FileSpec rendering fails closed with zero later events and leaves its stored
+            // block untouched.
+            let file_events = Rc::new(RefCell::new(Vec::new()));
+            let file_fail = Rc::new(std::cell::Cell::new(true));
+            let file = FileSpec::builder_with(
+                "rewrite.checked",
+                CheckedRewriteTraceLang {
+                    events: file_events.clone(),
+                    fail_on_marker: file_fail.clone(),
+                },
+            )
+            .add_code(block)
+            .build()
+            .unwrap();
+
+            // FileSpec::validate() must never invoke try_rewrite_nodes.
+            file.validate().unwrap();
+            assert!(
+                file_events.borrow().is_empty(),
+                "position={}, pretty={pretty}: FileSpec::validate must not call try_rewrite_nodes",
+                position.label()
+            );
+
+            let file_err = file.render(80).unwrap_err();
+            assert!(
+                matches!(
+                    file_err,
+                    SigilStitchError::Render { ref context, ref message }
+                        if context == "checked-source-rewrite"
+                            && message == "adapter rewrite rejected source node"
+                ),
+                "position={}, pretty={pretty}: unexpected file error {file_err:?}",
+                position.label()
+            );
+            assert_eq!(
+                file_events.borrow().as_slice(),
+                &[CheckedRewriteEvent::TryRewrite],
+                "position={}, pretty={pretty}: unexpected file events",
+                position.label()
+            );
+
+            // Re-rendering the same FileSpec after disabling failure proves the file's
+            // stored CodeBlock was not corrupted by the pushed Dedent and confirms the
+            // fixture exercises lowering, imports, and every terminal renderer hook.
+            file_events.borrow_mut().clear();
+            file_fail.set(false);
+            let file_ok = file.render(80).unwrap();
+            assert!(file_ok.contains("import NeverLowered from ./never-lowered"));
+            assert!(file_ok.contains(&standalone_ok));
+            assert_eq!(
+                file_events.borrow().as_slice(),
+                &expected_file_success,
+                "position={}, pretty={pretty}: unexpected file recovery events",
+                position.label()
+            );
+        }
+    }
+}
+
+#[test]
+fn dual_override_adapter_invokes_only_try_rewrite_nodes_once_per_source_block() {
+    #[derive(Debug)]
+    struct DualRewriteLang {
+        try_calls: Rc<std::cell::Cell<usize>>,
+        legacy_calls: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl RendererLang for DualRewriteLang {
+        fn file_extension(&self) -> &str {
+            "dual"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
+            self.legacy_calls.set(self.legacy_calls.get() + 1);
+            for node in nodes {
+                if let CodeNode::Literal(text) = node {
+                    text.push_str("_LEGACY");
+                }
+            }
+        }
+
+        fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
+            self.try_calls.set(self.try_calls.get() + 1);
+            sigil_stitch::lang::rewrite::try_walk_nodes_mut(nodes, |slice| {
+                for node in slice {
+                    if let CodeNode::Literal(text) = node {
+                        text.push_str("_CHECKED");
+                    }
+                }
+                Ok(())
+            })
+        }
+    }
+
+    impl CodeLang for DualRewriteLang {}
+
+    let try_calls = Rc::new(std::cell::Cell::new(0));
+    let legacy_calls = Rc::new(std::cell::Cell::new(0));
+    let standalone_lang = DualRewriteLang {
+        try_calls: try_calls.clone(),
+        legacy_calls: legacy_calls.clone(),
+    };
+
+    let block = CodeBlock::of("root %L", (CodeBlock::of("child", ()).unwrap(),)).unwrap();
+    let rendered = block.render_standalone(&standalone_lang, 80).unwrap();
+    assert_eq!(rendered, "root _CHECKEDchild_CHECKED");
+    assert_eq!(try_calls.get(), 1);
+    assert_eq!(legacy_calls.get(), 0);
+
+    try_calls.set(0);
+    let file = FileSpec::builder_with(
+        "dual.dual",
+        DualRewriteLang {
+            try_calls: try_calls.clone(),
+            legacy_calls: legacy_calls.clone(),
+        },
+    )
+    .header(CodeBlock::of("hdr", ()).unwrap())
+    .add_code(CodeBlock::of("body", ()).unwrap())
+    .build()
+    .unwrap();
+
+    file.validate().unwrap();
+    assert_eq!(try_calls.get(), 0);
+    assert_eq!(legacy_calls.get(), 0);
+
+    let file_rendered = file.render(80).unwrap();
+    assert!(file_rendered.contains("hdr_CHECKED"));
+    assert!(file_rendered.contains("body_CHECKED"));
+    assert!(!file_rendered.contains("_LEGACY"));
+    assert_eq!(try_calls.get(), 2);
+    assert_eq!(legacy_calls.get(), 0);
+}
+
+#[test]
+fn legacy_rewrite_nodes_adapter_runs_once_per_source_block_through_default_bridge() {
+    #[derive(Debug)]
+    struct LegacyRewriteOnlyLang {
+        legacy_calls: Rc<std::cell::Cell<usize>>,
+    }
+
+    impl RendererLang for LegacyRewriteOnlyLang {
+        fn file_extension(&self) -> &str {
+            "legacyrw"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
+            self.legacy_calls.set(self.legacy_calls.get() + 1);
+            sigil_stitch::lang::rewrite::walk_nodes_mut(nodes, &|slice| {
+                for node in slice {
+                    if let CodeNode::Literal(text) = node {
+                        text.push_str("_LEGACY");
+                    }
+                }
+            });
+        }
+    }
+
+    impl CodeLang for LegacyRewriteOnlyLang {}
+
+    let legacy_calls = Rc::new(std::cell::Cell::new(0));
+    let standalone_lang = LegacyRewriteOnlyLang {
+        legacy_calls: legacy_calls.clone(),
+    };
+    let block = CodeBlock::of("root %L", (CodeBlock::of("child", ()).unwrap(),)).unwrap();
+    assert_eq!(
+        block.render_standalone(&standalone_lang, 80).unwrap(),
+        "root _LEGACYchild_LEGACY"
+    );
+    assert_eq!(legacy_calls.get(), 1);
+
+    legacy_calls.set(0);
+    let file = FileSpec::builder_with(
+        "legacy.legacyrw",
+        LegacyRewriteOnlyLang {
+            legacy_calls: legacy_calls.clone(),
+        },
+    )
+    .header(CodeBlock::of("hdr", ()).unwrap())
+    .add_code(CodeBlock::of("body", ()).unwrap())
+    .build()
+    .unwrap();
+    let rendered = file.render(80).unwrap();
+    assert!(rendered.contains("hdr_LEGACY"));
+    assert!(rendered.contains("body_LEGACY"));
+    assert_eq!(legacy_calls.get(), 2);
+}
+
+#[test]
+fn multi_block_file_checked_rewrite_failures_preserve_order_immutability_and_skip_non_source_inputs()
+ {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum MultiBlockEvent {
+        TryRewrite(&'static str),
+        LowerType(String),
+        LowerFloat,
+        ResolveImports,
+        ValidateImports,
+        RenderImports,
+        RenderStatement,
+    }
+
+    #[derive(Debug)]
+    struct MultiBlockCheckedLang {
+        events: Rc<RefCell<Vec<MultiBlockEvent>>>,
+        fail_target: Rc<RefCell<Option<&'static str>>>,
+    }
+
+    impl RendererLang for MultiBlockCheckedLang {
+        fn file_extension(&self) -> &str {
+            "multichecked"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
+            let label = nodes
+                .iter()
+                .find_map(|node| match node {
+                    CodeNode::Literal(text) => ["HEADER_BLOCK", "MEMBER_0", "MEMBER_1", "MEMBER_2"]
+                        .into_iter()
+                        .find(|marker| text.contains(marker)),
+                    _ => None,
+                })
+                .unwrap_or("UNEXPECTED");
+            self.events
+                .borrow_mut()
+                .push(MultiBlockEvent::TryRewrite(label));
+            if *self.fail_target.borrow() == Some(label) {
+                nodes.push(CodeNode::Dedent);
+                return Err(SigilStitchError::Render {
+                    context: label.to_string(),
+                    message: "multi-block rewrite rejected".to_string(),
+                });
+            }
+            Ok(())
+        }
+
+        fn lower_float_value(
+            &self,
+            _value: &sigil_stitch::float_value::FloatValue,
+        ) -> Result<CodeBlock, SigilStitchError> {
+            self.events.borrow_mut().push(MultiBlockEvent::LowerFloat);
+            // Include a failure marker to prove lowering output never re-enters try_rewrite_nodes.
+            CodeBlock::of("FLOAT_MEMBER_1", ())
+        }
+
+        fn lower_type_name(&self, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+            let label = match type_name {
+                TypeName::Importable { name, .. }
+                | TypeName::Primitive(name)
+                | TypeName::Raw(name) => name.clone(),
+                _ => "other".to_string(),
+            };
+            self.events
+                .borrow_mut()
+                .push(MultiBlockEvent::LowerType(label));
+            CodeBlock::of("%T", (type_name.clone(),))
+        }
+
+        fn render_statement_end(&self) -> Result<&str, SigilStitchError> {
+            self.events
+                .borrow_mut()
+                .push(MultiBlockEvent::RenderStatement);
+            Ok(";")
+        }
+    }
+
+    impl CodeLang for MultiBlockCheckedLang {
+        fn validate_resolved_imports(
+            &self,
+            _imports: &ImportGroup,
+        ) -> Result<(), SigilStitchError> {
+            self.events
+                .borrow_mut()
+                .push(MultiBlockEvent::ValidateImports);
+            Ok(())
+        }
+
+        fn render_imports(&self, imports: &ImportGroup) -> String {
+            self.events
+                .borrow_mut()
+                .push(MultiBlockEvent::RenderImports);
+            imports
+                .entries()
+                .iter()
+                .map(|entry| {
+                    format!(
+                        "import {} as {} from {}",
+                        entry.name,
+                        entry.resolved_name(),
+                        entry.module
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    }
+
+    struct SpyConflictResolver {
+        events: Rc<RefCell<Vec<MultiBlockEvent>>>,
+    }
+
+    impl ImportAliasConflictResolver for SpyConflictResolver {
+        fn resolve(
+            &self,
+            conflicts: &ImportAliasConflicts<'_>,
+        ) -> Result<Vec<ImportAliasAssignment>, ImportAliasRejection> {
+            self.events
+                .borrow_mut()
+                .push(MultiBlockEvent::ResolveImports);
+            Ok(conflicts
+                .conflicts()
+                .iter()
+                .flat_map(|conflict| conflict.claims())
+                .map(|claim| {
+                    let alias = if claim.module() == "./a" {
+                        "ADup"
+                    } else {
+                        "BDup"
+                    };
+                    ImportAliasAssignment::new(claim.id(), alias)
+                })
+                .collect())
+        }
+    }
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let fail_target = Rc::new(RefCell::new(Some("HEADER_BLOCK")));
+    let resolver = SpyConflictResolver {
+        events: events.clone(),
+    };
+
+    let mut member0 = CodeBlock::builder();
+    member0.add_statement(
+        "MEMBER_0 %T %T %L",
+        (
+            TypeName::importable_type("./a", "Dup"),
+            TypeName::importable_type("./b", "Dup"),
+            sigil_stitch::float_value::FloatValue::Binary32(0),
+        ),
+    );
+
+    let file = FileSpec::builder_with(
+        "multi.multichecked",
+        MultiBlockCheckedLang {
+            events: events.clone(),
+            fail_target: fail_target.clone(),
+        },
+    )
+    .header(CodeBlock::of("HEADER_BLOCK", ()).unwrap())
+    .add_code(member0.build().unwrap())
+    .add_raw("RAW_CONTENT_HEADER_BLOCK_MEMBER_1")
+    .add_raw_with_imports(
+        "RAW_WITH_IMPORTS_MEMBER_1",
+        vec![TypeName::importable_type("./raw-meta", "RawMeta")],
+    )
+    .add_code(CodeBlock::of("MEMBER_1", ()).unwrap())
+    .add_code(CodeBlock::of("MEMBER_2", ()).unwrap())
+    .build()
+    .unwrap();
+
+    // (a) Failing header stops immediately after header rewrite with zero later events.
+    let header_err = file
+        .render_with_import_alias_resolver(80, &resolver)
+        .unwrap_err();
+    assert!(matches!(
+        header_err,
+        SigilStitchError::Render { ref context, ref message }
+            if context == "HEADER_BLOCK" && message == "multi-block rewrite rejected"
+    ));
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[MultiBlockEvent::TryRewrite("HEADER_BLOCK")]
+    );
+
+    // (b) Passing header + member[0] + raw metadata, failing member[1] aborts before
+    // member[2], import alias resolution, import validation, import rendering, and rendering.
+    events.borrow_mut().clear();
+    *fail_target.borrow_mut() = Some("MEMBER_1");
+    let member1_err = file
+        .render_with_import_alias_resolver(80, &resolver)
+        .unwrap_err();
+    assert!(matches!(
+        member1_err,
+        SigilStitchError::Render { ref context, ref message }
+            if context == "MEMBER_1" && message == "multi-block rewrite rejected"
+    ));
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[
+            MultiBlockEvent::TryRewrite("HEADER_BLOCK"),
+            MultiBlockEvent::TryRewrite("MEMBER_0"),
+            MultiBlockEvent::LowerType("Dup".to_string()),
+            MultiBlockEvent::LowerType("Dup".to_string()),
+            MultiBlockEvent::LowerFloat,
+            MultiBlockEvent::LowerType("RawMeta".to_string()),
+            MultiBlockEvent::TryRewrite("MEMBER_1"),
+        ]
+    );
+
+    // (c) Disabling failure and re-rendering the same FileSpec proves header and member
+    // blocks stayed untouched and rewrites ran exactly once for each of the 4 owned blocks
+    // (never for RawContent, RawContentWithImports, or float/type lowering outputs).
+    events.borrow_mut().clear();
+    *fail_target.borrow_mut() = None;
+    let rendered = file
+        .render_with_import_alias_resolver(80, &resolver)
+        .unwrap();
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[
+            MultiBlockEvent::TryRewrite("HEADER_BLOCK"),
+            MultiBlockEvent::TryRewrite("MEMBER_0"),
+            MultiBlockEvent::LowerType("Dup".to_string()),
+            MultiBlockEvent::LowerType("Dup".to_string()),
+            MultiBlockEvent::LowerFloat,
+            MultiBlockEvent::LowerType("RawMeta".to_string()),
+            MultiBlockEvent::TryRewrite("MEMBER_1"),
+            MultiBlockEvent::TryRewrite("MEMBER_2"),
+            MultiBlockEvent::ResolveImports,
+            MultiBlockEvent::ValidateImports,
+            MultiBlockEvent::RenderImports,
+            MultiBlockEvent::RenderStatement,
+        ]
+    );
+    let rewrite_count = events
+        .borrow()
+        .iter()
+        .filter(|event| matches!(event, MultiBlockEvent::TryRewrite(_)))
+        .count();
+    assert_eq!(rewrite_count, 4);
+    assert!(rendered.contains("HEADER_BLOCK"));
+    assert!(rendered.contains("import Dup as ADup from ./a"));
+    assert!(rendered.contains("import Dup as BDup from ./b"));
+    assert!(rendered.contains("import RawMeta as RawMeta from ./raw-meta"));
+    assert!(rendered.contains("MEMBER_0 ADup BDup FLOAT_MEMBER_1;"));
+    assert!(rendered.contains("RAW_CONTENT_HEADER_BLOCK_MEMBER_1"));
+    assert!(rendered.contains("RAW_WITH_IMPORTS_MEMBER_1"));
+    assert!(rendered.contains("MEMBER_1"));
+    assert!(rendered.contains("MEMBER_2"));
 }

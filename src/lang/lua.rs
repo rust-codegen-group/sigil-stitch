@@ -488,6 +488,14 @@ impl RendererLang for Lua {
     fn rewrite_nodes(&self, nodes: &mut Vec<crate::code_node::CodeNode>) {
         Self::rewrite_method_colon(nodes);
     }
+
+    fn try_rewrite_nodes(
+        &self,
+        nodes: &mut Vec<crate::code_node::CodeNode>,
+    ) -> Result<(), crate::error::SigilStitchError> {
+        Self::rewrite_method_colon(nodes);
+        Ok(())
+    }
 }
 
 const LUA_FUNCTIONS: &[FunctionCapabilityProfile] =

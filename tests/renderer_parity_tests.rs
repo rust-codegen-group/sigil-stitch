@@ -1866,3 +1866,201 @@ fn every_builtin_preserves_layout_indentation_parity_across_direct_and_pretty() 
         }
     }
 }
+
+#[test]
+fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_renderer_reusable() {
+    #[derive(Debug)]
+    struct CheckedParityLang {
+        try_rewrite_calls: Rc<std::cell::Cell<usize>>,
+        legacy_rewrite_calls: Rc<std::cell::Cell<usize>>,
+        downstream_events: Rc<RefCell<Vec<&'static str>>>,
+    }
+
+    impl sigil_stitch::lang::RendererLang for CheckedParityLang {
+        fn file_extension(&self) -> &str {
+            "parity"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn indent_unit(&self) -> &str {
+            "  "
+        }
+
+        fn rewrite_nodes(&self, _nodes: &mut Vec<CodeNode>) {
+            self.legacy_rewrite_calls
+                .set(self.legacy_rewrite_calls.get() + 1);
+        }
+
+        fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
+            self.try_rewrite_calls.set(self.try_rewrite_calls.get() + 1);
+            sigil_stitch::lang::rewrite::try_walk_nodes_mut(nodes, |slice| {
+                if slice
+                    .iter()
+                    .any(|node| matches!(node, CodeNode::Literal(text) if text.contains("FAIL")))
+                {
+                    slice.push(CodeNode::Dedent);
+                    return Err(SigilStitchError::Render {
+                        context: "parity-rewrite".to_string(),
+                        message: "intentional checked rewrite error".to_string(),
+                    });
+                }
+                Ok(())
+            })
+        }
+
+        fn lower_float_value(
+            &self,
+            _value: &sigil_stitch::float_value::FloatValue,
+        ) -> Result<CodeBlock, SigilStitchError> {
+            self.downstream_events.borrow_mut().push("lower_float");
+            CodeBlock::of("0.0", ())
+        }
+
+        fn lower_type_name(&self, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+            self.downstream_events.borrow_mut().push("lower_type");
+            CodeBlock::of("%T", (type_name.clone(),))
+        }
+
+        fn render_statement_end(&self) -> Result<&str, SigilStitchError> {
+            self.downstream_events.borrow_mut().push("statement");
+            Ok(";")
+        }
+
+        fn render_block_open(
+            &self,
+            _intent: BlockIntent,
+            _condition: &str,
+        ) -> Result<&str, SigilStitchError> {
+            self.downstream_events.borrow_mut().push("open");
+            Ok(" {")
+        }
+
+        fn render_block_close(
+            &self,
+            _intent: BlockIntent,
+            _condition: &str,
+        ) -> Result<&str, SigilStitchError> {
+            self.downstream_events.borrow_mut().push("close");
+            Ok("}")
+        }
+
+        fn render_branch_transition(
+            &self,
+            _intent: BlockIntent,
+            _condition: &str,
+        ) -> Result<String, SigilStitchError> {
+            self.downstream_events.borrow_mut().push("transition");
+            Ok("} ".to_string())
+        }
+    }
+
+    let make_case = |position: &str, pretty: bool| -> CodeBlock {
+        let mut leaf = if pretty {
+            CodeBlock::of("FAIL%Wtail", ()).unwrap()
+        } else {
+            CodeBlock::of("FAIL tail", ()).unwrap()
+        };
+        let mut builder = CodeBlock::builder();
+        builder.add_statement(
+            "%T %L",
+            (
+                TypeName::primitive("Unreached"),
+                sigil_stitch::float_value::FloatValue::Binary32(0),
+            ),
+        );
+        let mut block = builder.build().unwrap();
+        match position {
+            "root" => {
+                let leaf_nodes = std::mem::take(leaf.nodes_mut());
+                block.nodes_mut().splice(0..0, leaf_nodes);
+                assert!(
+                    block.nodes_mut().iter().any(
+                        |node| matches!(node, CodeNode::Literal(text) if text.contains("FAIL"))
+                    )
+                );
+            }
+            "nested" => {
+                block.nodes_mut().insert(0, CodeNode::Nested(leaf));
+                assert!(matches!(
+                    block.nodes_mut().first(),
+                    Some(CodeNode::Nested(_))
+                ));
+            }
+            "sequence" => {
+                let leaf_nodes = std::mem::take(leaf.nodes_mut());
+                block.nodes_mut().insert(0, CodeNode::Sequence(leaf_nodes));
+                assert!(matches!(
+                    block.nodes_mut().first(),
+                    Some(CodeNode::Sequence(_))
+                ));
+            }
+            "layout" => {
+                let mut layout = CodeBlock::__sigil_layout(leaf, true, false, "(", ")", "(", ")");
+                let layout_nodes = std::mem::take(layout.nodes_mut());
+                block.nodes_mut().splice(0..0, layout_nodes);
+                assert!(matches!(
+                    block.nodes_mut().first(),
+                    Some(CodeNode::Layout(_))
+                ));
+            }
+            _ => unreachable!(),
+        }
+        block
+    };
+
+    let try_rewrite_calls = Rc::new(std::cell::Cell::new(0));
+    let legacy_rewrite_calls = Rc::new(std::cell::Cell::new(0));
+    let downstream_events = Rc::new(RefCell::new(Vec::new()));
+    let lang = CheckedParityLang {
+        try_rewrite_calls: try_rewrite_calls.clone(),
+        legacy_rewrite_calls: legacy_rewrite_calls.clone(),
+        downstream_events: downstream_events.clone(),
+    };
+    let imports = ImportGroup::new();
+    let renderer = sigil_stitch::code_renderer::CodeRenderer::new(&lang, &imports, 8);
+
+    for position in ["root", "nested", "sequence", "layout"] {
+        for pretty in [false, true] {
+            try_rewrite_calls.set(0);
+            downstream_events.borrow_mut().clear();
+
+            let failing = make_case(position, pretty);
+            let before_json = serde_json::to_value(&failing).unwrap();
+
+            let err = renderer.render(&failing).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    SigilStitchError::Render { ref context, ref message }
+                        if context == "parity-rewrite"
+                            && message == "intentional checked rewrite error"
+                ),
+                "position={position}, pretty={pretty}: unexpected error {err:?}"
+            );
+            assert_eq!(try_rewrite_calls.get(), 1);
+            assert_eq!(legacy_rewrite_calls.get(), 0);
+            assert!(
+                downstream_events.borrow().is_empty(),
+                "position={position}, pretty={pretty}: unexpected downstream events {:?}",
+                downstream_events.borrow()
+            );
+            assert_eq!(
+                serde_json::to_value(&failing).unwrap(),
+                before_json,
+                "position={position}, pretty={pretty}: original CodeBlock was mutated"
+            );
+
+            // Same CodeRenderer instance stays clean and reusable for both direct and pretty blocks.
+            let direct_ok = CodeBlock::of("ok direct", ()).unwrap();
+            assert_eq!(renderer.render(&direct_ok).unwrap(), "ok direct");
+            let pretty_ok = CodeBlock::of("list(%>%Walpha,%Wbeta%<)", ()).unwrap();
+            assert_eq!(
+                renderer.render(&pretty_ok).unwrap(),
+                "list(\n  alpha,\n  beta)"
+            );
+        }
+    }
+}

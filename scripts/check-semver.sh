@@ -62,6 +62,9 @@ parse_output() {
       if (record ~ /^method [A-Za-z_][A-Za-z0-9_]* of trait [A-Za-z_][A-Za-z0-9_]*,/) {
         split(record, fields, /[ ,]+/)
         item = fields[5] "::" fields[2]
+      } else if (record ~ /^method [A-Za-z_][A-Za-z0-9_]* in trait [A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+ in ([A-Za-z]:(\/|\\))?([^[:space:]:[:cntrl:]\/\\]|[^[:space:]:[:cntrl:]][^:[:cntrl:]]*[^[:space:]:[:cntrl:]\/\\]):[1-9][0-9]*$/) {
+        split(record, fields, /[ ]+/)
+        item = fields[5] "::" fields[2]
       } else if (record ~ /^enum [A-Za-z_][A-Za-z0-9_]* in /) {
         split(record, fields, /[ ]+/)
         item = fields[2]

@@ -925,6 +925,56 @@ fn renderer_state_is_local_after_post_rewrite_validation_error() {
 }
 
 #[test]
+fn renderer_state_is_local_after_checked_rewrite_error() {
+    #[derive(Debug)]
+    struct CheckedRewriteLang;
+
+    impl RendererLang for CheckedRewriteLang {
+        fn file_extension(&self) -> &str {
+            "checked"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
+            crate::lang::rewrite::try_walk_nodes_mut(nodes, |slice| {
+                if slice
+                    .iter()
+                    .any(|node| matches!(node, CodeNode::Literal(text) if text.contains("fail")))
+                {
+                    slice.push(CodeNode::Dedent);
+                    return Err(SigilStitchError::Render {
+                        context: "checked-rewrite".to_string(),
+                        message: "rejected by checked rewrite".to_string(),
+                    });
+                }
+                Ok(())
+            })
+        }
+    }
+
+    let lang = CheckedRewriteLang;
+    let imports = ImportGroup::new();
+    let renderer = CodeRenderer::new(&lang, &imports, 8);
+
+    for bad in [
+        CodeBlock::of("fail direct", ()).unwrap(),
+        CodeBlock::of("fail%Wpretty", ()).unwrap(),
+    ] {
+        assert!(matches!(
+            renderer.render(&bad),
+            Err(SigilStitchError::Render { context, message })
+                if context == "checked-rewrite" && message == "rejected by checked rewrite"
+        ));
+    }
+
+    let good = CodeBlock::of("list(%>%Walpha,%Wbeta%<)", ()).unwrap();
+    assert_eq!(renderer.render(&good).unwrap(), "list(\n  alpha,\n  beta)");
+}
+
+#[test]
 fn renderer_state_is_local_between_successful_calls() {
     let lang = test_lang("  ");
     let imports = ImportGroup::new();

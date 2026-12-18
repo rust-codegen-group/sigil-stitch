@@ -1,0 +1,9 @@
+    Checking sigil-stitch v0.7.7 -> v0.7.8 (assume patch change)
+
+--- failure trait_method_marked_deprecated: trait method #[deprecated] added ---
+
+Failed in:
+  method rewrite_nodes in trait sigil_stitch::lang::RendererLang in /tmp/current/src/lang/mod.rs:not-a-line
+
+     Summary semver requires new minor version: 0 major and 1 minor checks failed
+    Finished [   1.000s] sigil-stitch

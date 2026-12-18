@@ -707,6 +707,11 @@ impl RendererLang for Haskell {
     fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
         Self::rewrite_dollar_spacing(nodes);
     }
+
+    fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
+        Self::rewrite_dollar_spacing(nodes);
+        Ok(())
+    }
 }
 
 const HASKELL_DATA_DECLARATION_CAPABILITIES: &[TypeDeclarationCapability] = &[

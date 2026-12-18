@@ -348,15 +348,53 @@ pub trait RendererLang: std::fmt::Debug + 'static {
         self.block_close_for(condition)
     }
 
-    /// Rewrite one source tree before type-name lowering and rendering.
+    /// Rewrite one source tree before floating-value lowering, type-name
+    /// lowering, and rendering.
+    ///
+    /// Retained for unchanged 0.6.8 external adapters. Source preparation
+    /// invokes [`RendererLang::try_rewrite_nodes`] once on a copy of each
+    /// owned source block; the provided default delegates once to this hook.
+    /// Overriding [`RendererLang::try_rewrite_nodes`] supersedes this method so
+    /// a block is never rewritten twice.
+    ///
+    /// Use [`rewrite::walk_nodes_mut`] to recurse through nested blocks,
+    /// layout capsules, and sequences when needed; the core does not call this
+    /// hook again for those children. The complete rewritten tree is validated
+    /// after the hook returns. Floating-value-lowering output,
+    /// type-name-lowering output, and raw import metadata are not rewritten.
+    /// The default is a no-op.
+    #[deprecated(note = "legacy 0.6.8 hook; use try_rewrite_nodes")]
+    fn rewrite_nodes(&self, _nodes: &mut Vec<crate::code_node::CodeNode>) {}
+
+    /// Rewrite one source tree before floating-value lowering, type-name
+    /// lowering, and rendering, failing closed if normalization cannot
+    /// complete.
     ///
     /// Source preparation calls this hook once on a copy of each owned source
-    /// block. Use [`rewrite::walk_nodes_mut`] to recurse through nested blocks
-    /// and sequences when needed; the core does not call this hook again for
-    /// those children. The complete rewritten tree is validated after the hook
-    /// returns. Type-name-lowering output and raw import metadata are not
-    /// rewritten. The default is a no-op.
-    fn rewrite_nodes(&self, _nodes: &mut Vec<crate::code_node::CodeNode>) {}
+    /// block. Overriding this method supersedes [`RendererLang::rewrite_nodes`]
+    /// so a source block is never rewritten twice. Use
+    /// [`rewrite::try_walk_nodes_mut`] (or [`rewrite::walk_nodes_mut`]) to
+    /// recurse through nested blocks, layout capsules, and sequences when
+    /// needed; the core does not call this hook again for those children.
+    ///
+    /// Returning `Err(...)` stops preparation immediately before post-rewrite
+    /// structural validation, floating-value lowering, type-name lowering,
+    /// import collection, and rendering, leaving the caller's original
+    /// [`CodeBlock`] untouched. On `Ok(())`, the complete rewritten tree is
+    /// validated before continuing. Floating-value-lowering output,
+    /// type-name-lowering output, and raw import metadata are not rewritten.
+    ///
+    /// The provided implementation preserves the 0.6.8 infallible
+    /// [`RendererLang::rewrite_nodes`] hook for external adapters. Built-in and
+    /// new adapters should override this method directly.
+    #[expect(deprecated, reason = "0.6.8 compatibility bridge")]
+    fn try_rewrite_nodes(
+        &self,
+        nodes: &mut Vec<crate::code_node::CodeNode>,
+    ) -> Result<(), SigilStitchError> {
+        self.rewrite_nodes(nodes);
+        Ok(())
+    }
 
     /// Lower one complete semantic type reference into target-associated
     /// structured source before import collection and final rendering.

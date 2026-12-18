@@ -8,10 +8,10 @@ impl CodeBlock {
     pub(crate) fn rewrite_source(
         &self,
         path: &DiagnosticPath,
-        rewrite: impl FnOnce(&mut Vec<CodeNode>),
+        rewrite: impl FnOnce(&mut Vec<CodeNode>) -> Result<(), SigilStitchError>,
     ) -> Result<Self, SigilStitchError> {
         let mut rewritten = self.clone();
-        rewrite(&mut rewritten.nodes);
+        rewrite(&mut rewritten.nodes)?;
         // Indentation may span node vectors, so only the complete rewritten
         // source tree can be checked; validating each callback would reject it.
         validate_balanced_indent_markers(&rewritten.nodes).map_err(|error| {
@@ -111,6 +111,7 @@ mod tests {
                         }
                     }
                 });
+                Ok(())
             })
             .unwrap();
 
@@ -138,6 +139,7 @@ mod tests {
                         nodes.push(CodeNode::Dedent);
                     }
                 });
+                Ok(())
             })
             .unwrap();
 
@@ -155,6 +157,7 @@ mod tests {
         let rewritten = source
             .rewrite_source(&DiagnosticPath::root("source"), |nodes| {
                 *nodes = vec![CodeNode::Literal("repaired".to_string())];
+                Ok(())
             })
             .unwrap();
 
@@ -190,6 +193,7 @@ mod tests {
                 let error = source
                     .rewrite_source(&DiagnosticPath::root("source"), |nodes| {
                         *nodes = invalid.nodes;
+                        Ok(())
                     })
                     .unwrap_err();
                 assert!(matches!(
@@ -223,6 +227,7 @@ mod tests {
                         }
                     }
                 });
+                Ok(())
             })
             .unwrap_err();
 
@@ -239,6 +244,7 @@ mod tests {
             let error = source
                 .rewrite_source(&DiagnosticPath::root("source"), |nodes| {
                     *nodes = invalid.nodes;
+                    Ok(())
                 })
                 .unwrap_err();
             assert!(matches!(
@@ -247,5 +253,49 @@ mod tests {
                     if context == expected_path && reason == "primitive spelling must not be blank"
             ));
         }
+    }
+
+    #[test]
+    fn rewrite_callback_error_short_circuits_before_validation_and_preserves_source() {
+        let child = CodeBlock::of("first%Wsecond", ()).unwrap();
+        let source = CodeBlock::of(
+            "%L",
+            child.__sigil_coupled_layout(")", crate::code_node::TrailingCommaPolicy::Never, false),
+        )
+        .unwrap();
+        let expected_before = source.render_standalone(&TypeScript::new(), 80).unwrap();
+
+        let error = source
+            .rewrite_source(&DiagnosticPath::root("source"), |nodes| {
+                // Corrupt a coupled layout edge, push an unresolved indent marker,
+                // leave unbalanced indentation, and insert an invalid TypeRef before
+                // failing to prove callback errors are returned verbatim rather than
+                // masked by any post-rewrite structural or type validation check.
+                walk_nodes_mut(nodes, &|slice| {
+                    for node in slice {
+                        if let CodeNode::Layout(layout) = node {
+                            layout.nodes_mut().pop();
+                        }
+                    }
+                });
+                nodes.push(CodeNode::InlineLiteral("%>".to_string()));
+                nodes.push(CodeNode::Dedent);
+                nodes.push(CodeNode::TypeRef(TypeName::primitive(" ")));
+                Err(SigilStitchError::Render {
+                    context: "checked-rewrite".to_string(),
+                    message: "cannot normalize source tree".to_string(),
+                })
+            })
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            SigilStitchError::Render { context, message }
+                if context == "checked-rewrite" && message == "cannot normalize source tree"
+        ));
+        assert_eq!(
+            source.render_standalone(&TypeScript::new(), 80).unwrap(),
+            expected_before
+        );
     }
 }
