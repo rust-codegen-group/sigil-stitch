@@ -73,7 +73,7 @@ explicit return-setter change above, and marks shared grammar deprecated. A chec
 external-adapter fixture overrides the complete old trait surface, the finite
 documented `TypeName` JSON set is checked as `serde_json::Value`, and
 `scripts/check-semver.sh` runs `cargo-semver-checks 0.50.0` against the active
-`0.7.7` patch boundary, where `semver-0.7.7-allowlist.txt` approves only the
+`0.7.8` patch boundary, where `semver-0.7.8-allowlist.txt` approves only the
 `trait_method_marked_deprecated` entries for `RendererLang::rewrite_nodes`
 (while `0.6.8` remains the historical compatibility manifest and fixture
 boundary, including its approved `TypeName` non-exhaustive change). Semver

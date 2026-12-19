@@ -1,5 +1,76 @@
 # Changelog
 
+## 0.7.9
+
+### Added
+
+- `RendererLang::try_rewrite_nodes` and `lang::rewrite::try_walk_nodes_mut` add
+  fallible source-tree rewriting before floating-value lowering, type-name
+  lowering, import collection, and rendering. Overriding `try_rewrite_nodes`
+  supersedes `rewrite_nodes` so blocks are never rewritten twice, and errors
+  fail closed before validation or disk writes while leaving caller blocks
+  untouched. Built-in Go, C++, Haskell, and Lua adapters implement it directly.
+
+### Fixed
+
+- Import resolution validates preferred aliases before deduplication, promotes
+  natural and preferred entries symmetrically, rejects conflicting preferred
+  aliases without rejecting self-aliases, and PascalCases hyphenated and
+  backslash-separated module prefixes.
+- Target import validation follows ECMAScript strict-mode `BindingIdentifier`
+  rules for TypeScript and JavaScript (allowing contextual keywords such as
+  `from`, `of`, `get`, `set`, `type`, `string`, and `async`, rejecting reserved
+  words, `eval`, and `arguments`, and deriving PascalCase namespace aliases for
+  hyphenated wildcard packages), groups bare `crate`, `super`, and `self` Rust
+  imports while rejecting invalid bare side-effect imports such as `use crate;`,
+  and validates Python imports against XID and NFKC rules (rejecting `__debug__`
+  bindings, NFKC-normalized keywords, NFKC-equivalent collisions, and incoherent
+  side-effect or wildcard entries while allowing aliased imports of
+  `__debug__`).
+- Haskell `$` spacing, Lua method `:`, and Go `<-` receive rewriters now respect
+  strings, escapes, character and rune literals, raw and long-bracket strings,
+  comments, and nested layout groups instead of mutating literal text or
+  comments.
+- `CodeRenderer` routes `LayoutBlock` nodes with asymmetric delimiters,
+  conditional trailing commas, preferred inner breaks, or forced breaks through
+  the pretty adapter regardless of sibling soft breaks, keeps layout-local
+  indentation scoped separately from block indentation across direct and pretty
+  adapters, and preserves leading indentation, multiline delimiter
+  reindentation, trailing commas, and hard-break propagation.
+- Python function-body normalization drops redundant closer breaks across
+  nested, sequenced, and semicolon-closed suites without removing explicit blank
+  lines or fusing bare closers.
+- `sigil_quote!` preserves explicit spaces between interpolations and following
+  groups while keeping span-adjacent `$N(...)<` and `$T(...)<` generics,
+  C/C++/C# postfix `*`, C++ postfix `&`, generic closes, postfix `?`, and
+  postfix `++`/`--` tight. Compact binary operators after groups and generic
+  closes (`(a+b)*c`, `arr[0]=1`, `A<T> & B`, `Foo<T> - 1`, Lua `~=`, Ruby `!~`)
+  keep required spaces without breaking Go type brackets (`[]*T`, `map[K]*T`),
+  casts, or shell paths and globs.
+- `sigil_quote!` scopes ternary `? :` colon state per group and refines `!`,
+  `:`, `::`, `:=`, `?:`, PHP `?User` nullable types and return types, OCaml
+  `?label` and `?$N(label)` optional-argument prefixes, and Ruby `:$N(...)`
+  symbol spacing so Swift `try!`/`as!`, TypeScript `ref!.`/`foo()!.`, C++
+  range-for colons, and Python subscript walrus expressions format accurately.
+
+### Changed
+
+- First-class specs, `FileSpec`, and `ProjectSpec` now validate once into
+  borrowed views before lowering or emission. Custom validation hooks are
+  isolated so they cannot clear earlier diagnostics, and language capabilities
+  are snapshotted once per `TypeSpec` validation pass.
+- The semver check now verifies the 0.7.8 to 0.7.9 patch boundary against the
+  published 0.7.8 baseline, approving only the two
+  `trait_method_marked_deprecated` records for `RendererLang::rewrite_nodes`
+  with no breaking public API changes.
+
+### Deprecated
+
+- `RendererLang::rewrite_nodes` is deprecated in favor of
+  `RendererLang::try_rewrite_nodes`. Its exact 0.6.8 signature, built-in shims,
+  and single-invocation compatibility bridge remain available for external
+  adapters and direct callers.
+
 ## 0.7.8
 
 ### Added

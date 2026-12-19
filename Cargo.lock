@@ -533,7 +533,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sigil-stitch"
-version = "0.7.8"
+version = "0.7.9"
 dependencies = [
  "criterion",
  "pretty",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "sigil-stitch-macros"
-version = "0.7.8"
+version = "0.7.9"
 dependencies = [
  "proc-macro2",
  "quote",
