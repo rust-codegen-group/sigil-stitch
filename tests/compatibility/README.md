@@ -15,8 +15,8 @@ The inventory is checked in three ways:
 - `compatibility_0_6_8.rs` compiles exact restored signatures through the
   external crate boundary and exercises the compatibility bridges.
 - `cargo-semver-checks 0.50.0` checks the active release boundary selected by
-  `scripts/check-semver.sh`. For the active boundary against tag `0.7.7`,
-  `semver-0.7.7-allowlist.txt` records only the explicitly approved
+  `scripts/check-semver.sh`. For the 0.7.9 patch release against tag `0.7.8`,
+  `semver-0.7.8-allowlist.txt` records only the explicitly approved
   `trait_method_marked_deprecated` entries for `RendererLang::rewrite_nodes`,
   which retains its exact 0.6.8 signature and compatibility bridge behind
   `RendererLang::try_rewrite_nodes`; no breaking public API changes are
