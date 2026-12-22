@@ -2,11 +2,6 @@
 
 use sigil_stitch::lang::{ClosedSumIntent, ValidatedClosedSum};
 use sigil_stitch::prelude::*;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
 
 fn unit(name: &str) -> ClosedSumSpec {
     ClosedSumSpec::builder(name)
@@ -29,10 +24,6 @@ fn errors(sum: ClosedSumSpec) -> Vec<SigilStitchError> {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn deserialized_intrinsic_errors_remain_ordered_and_complete() {
     let mut value = serde_json::to_value(unit("Outcome")).unwrap();
     value["name"] = "".into();
@@ -62,10 +53,15 @@ fn deserialized_intrinsic_errors_remain_ordered_and_complete() {
         .annotation(CodeBlock::of("", ()).unwrap())
         .annotate(AnnotationSpec::new(""))
         .annotate(AnnotationSpec::importable(TypeName::raw("")))
-        .add_type_param(TypeParamSpec::new(""))
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::raw("")))
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("Name").unwrap())
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::raw("Bound"))
+                .unwrap(),
+        )
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(TypeName::raw(""), vec![])
         .add_where_constraint(TypeName::raw("T"), vec![TypeName::raw("")])
         .add_case(ClosedSumCaseSpec::unit("Ready").unwrap())
@@ -73,7 +69,10 @@ fn deserialized_intrinsic_errors_remain_ordered_and_complete() {
         .add_case(ClosedSumCaseSpec::unit("Ready").unwrap())
         .build()
         .unwrap();
-    let issues = errors(sum);
+    let mut value = serde_json::to_value(sum).unwrap();
+    value["generic_entries"][0]["name"] = "".into();
+    value["generic_entries"][1]["bounds"][0] = serde_json::json!(TypeName::raw(""));
+    let issues = errors(serde_json::from_value(value).unwrap());
     assert_eq!(issues.iter().filter(|e| matches!(e, SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } } if reason.contains("annotation"))).count(), 3);
     assert_eq!(
         issues
@@ -313,10 +312,6 @@ impl CodeLang for InspectIntent {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn validated_views_preserve_complete_semantic_metadata() {
     let case = ClosedSumCaseSpec::builder("Value")
         .doc("Case")
@@ -328,7 +323,7 @@ fn validated_views_preserve_complete_semantic_metadata() {
     let sum = ClosedSumSpec::builder("Outcome")
         .visibility(Visibility::Public)
         .doc("Root")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(TypeName::raw("T"), vec![TypeName::raw("Bound")])
         .annotation(CodeBlock::of("OpaqueRoot", ()).unwrap())
         .annotate(AnnotationSpec::new("RootMarker"))
@@ -362,19 +357,18 @@ fn validated_views_preserve_complete_semantic_metadata() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn rust_lifetime_constraints_reject_invalid_subjects_and_preserve_valid_bounds() {
     use sigil_stitch::lang::rust::Rust;
     for parameter in [
-        TypeParamSpec::lifetime("'9bad"),
-        TypeParamSpec::new("bad-name"),
-        TypeParamSpec::new("T").with_context_bound(TypeName::raw("Show")),
+        GenericParamSpec::lifetime("'9bad").unwrap(),
+        GenericParamSpec::single("bad-name").unwrap(),
+        GenericParamSpec::single("T")
+            .unwrap()
+            .with_context_bound(TypeName::raw("Show"))
+            .unwrap(),
     ] {
         let sum = ClosedSumSpec::builder("Outcome")
-            .add_type_param(parameter)
+            .add_generic_param(parameter)
             .add_case(ClosedSumCaseSpec::unit("Ready").unwrap())
             .build()
             .unwrap();
@@ -387,14 +381,17 @@ fn rust_lifetime_constraints_reject_invalid_subjects_and_preserve_valid_bounds()
     }
     for (subject, bound) in [
         (
-            TypeName::generic(TypeName::raw("'a"), vec![TypeName::raw("T")]),
+            TypeName::application(
+                TypeName::raw("'a"),
+                vec![TypeArgument::Single(TypeName::raw("T"))],
+            ),
             TypeName::raw("'static"),
         ),
         (TypeName::raw("'b"), TypeName::raw("'static")),
         (TypeName::raw("'a"), TypeName::raw("Clone")),
     ] {
         let sum = ClosedSumSpec::builder("Outcome")
-            .add_type_param(TypeParamSpec::lifetime("'a"))
+            .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
             .add_where_constraint(subject, vec![bound])
             .add_case(
                 ClosedSumCaseSpec::positional(
@@ -416,12 +413,20 @@ fn rust_lifetime_constraints_reject_invalid_subjects_and_preserve_valid_bounds()
         ));
     }
     let sum = ClosedSumSpec::builder("Outcome")
-        .add_type_param(
-            TypeParamSpec::new("T")
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
                 .with_bound(TypeName::raw("Clone"))
-                .with_bound(TypeName::raw("Send")),
+                .unwrap()
+                .with_bound(TypeName::raw("Send"))
+                .unwrap(),
         )
-        .add_type_param(TypeParamSpec::lifetime("'a").with_bound(TypeName::raw("'static")))
+        .add_generic_param(
+            GenericParamSpec::lifetime("'a")
+                .unwrap()
+                .with_bound(TypeName::raw("'static"))
+                .unwrap(),
+        )
         .add_where_constraint(
             TypeName::raw("T"),
             vec![TypeName::raw("Sync"), TypeName::raw("Sized")],
@@ -454,10 +459,6 @@ fn rust_lifetime_constraints_reject_invalid_subjects_and_preserve_valid_bounds()
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn algebraic_parameters_contexts_and_compound_payloads_keep_local_grammar() {
     use sigil_stitch::lang::{haskell::Haskell, ocaml::OCaml};
     for (extension, parameter) in [("hs", "A"), ("ml", "A")] {
@@ -468,7 +469,7 @@ fn algebraic_parameters_contexts_and_compound_payloads_keep_local_grammar() {
             "Outcome"
         };
         let sum = ClosedSumSpec::builder(name)
-            .add_type_param(TypeParamSpec::new(parameter))
+            .add_generic_param(GenericParamSpec::single(parameter).unwrap())
             .add_case(ClosedSumCaseSpec::unit("Ready").unwrap())
             .build()
             .unwrap();
@@ -480,7 +481,7 @@ fn algebraic_parameters_contexts_and_compound_payloads_keep_local_grammar() {
         ));
     }
     let invalid_constraint = ClosedSumSpec::builder("Outcome")
-        .add_type_param(TypeParamSpec::new("a"))
+        .add_generic_param(GenericParamSpec::single("a").unwrap())
         .add_where_constraint(TypeName::raw("b"), vec![TypeName::raw("Show")])
         .add_case(ClosedSumCaseSpec::unit("Ready").unwrap())
         .build()
@@ -492,18 +493,21 @@ fn algebraic_parameters_contexts_and_compound_payloads_keep_local_grammar() {
         })
     ));
     let haskell = ClosedSumSpec::builder("Outcome")
-        .add_type_param(
-            TypeParamSpec::new("a")
+        .add_generic_param(
+            GenericParamSpec::single("a")
+                .unwrap()
                 .with_bound(TypeName::raw("Show"))
-                .with_context_bound(TypeName::raw("Eq")),
+                .unwrap()
+                .with_context_bound(TypeName::raw("Eq"))
+                .unwrap(),
         )
         .add_where_constraint(TypeName::primitive("a"), vec![TypeName::raw("Ord")])
         .add_case(
             ClosedSumCaseSpec::positional(
                 "Value",
-                vec![TypeName::generic(
+                vec![TypeName::application(
                     TypeName::raw("Maybe"),
-                    vec![TypeName::raw("a")],
+                    vec![TypeArgument::Single(TypeName::raw("a"))],
                 )],
             )
             .unwrap(),
@@ -523,8 +527,8 @@ fn algebraic_parameters_contexts_and_compound_payloads_keep_local_grammar() {
     assert!(source.contains("Value (Maybe a)"), "{source}");
     let ocaml = ClosedSumSpec::builder("outcome")
         .doc("Root documentation")
-        .add_type_param(TypeParamSpec::new("a"))
-        .add_type_param(TypeParamSpec::new("'b"))
+        .add_generic_param(GenericParamSpec::single("a").unwrap())
+        .add_generic_param(GenericParamSpec::single("'b").unwrap())
         .add_case(
             ClosedSumCaseSpec::builder("Value")
                 .doc("Case documentation")

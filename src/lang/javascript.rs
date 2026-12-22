@@ -8,15 +8,8 @@ use crate::lang::capability::{
     FunctionForm, LanguageCapabilities, TypeCapability, TypeDeclarationCapability,
     TypeKindCapabilityProfile, VariantCapability, VariantCapabilityProfile,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    QuoteStyle, TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::type_name::TypePresentation;
 
 /// JavaScript language implementation.
 ///
@@ -53,12 +46,7 @@ use crate::type_name::TypePresentation;
 /// ```
 #[derive(Debug, Clone)]
 pub struct JavaScript {
-    /// Quote style for string literals and import paths.
-    #[deprecated(
-        note = "legacy 0.6.8 field; use JavaScript::with_single_quotes() or JavaScript::with_double_quotes()"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility field")]
-    pub quote_style: QuoteStyle,
+    quote: char,
     /// Indent with this string (default: "  ").
     pub indent: String,
     /// File extension (default: "js"). Set to "mjs" or "cjs" for explicit module type.
@@ -68,10 +56,9 @@ pub struct JavaScript {
 }
 
 impl Default for JavaScript {
-    #[expect(deprecated, reason = "0.6.8 quote-style compatibility bridge")]
     fn default() -> Self {
         Self {
-            quote_style: QuoteStyle::Single,
+            quote: '\'',
             indent: "  ".to_string(),
             extension: "js".to_string(),
             semicolons: true,
@@ -101,27 +88,15 @@ impl JavaScript {
         }
     }
 
-    /// Set the quote style used for string literals and import paths.
-    #[deprecated(
-        note = "legacy 0.6.8 setter; use JavaScript::with_single_quotes() or JavaScript::with_double_quotes()"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility setter")]
-    pub fn with_quote_style(mut self, qs: QuoteStyle) -> Self {
-        self.quote_style = qs;
-        self
-    }
-
     /// Use single quotes for string literals and import paths.
-    #[expect(deprecated, reason = "updates the 0.6.8 compatibility field")]
     pub fn with_single_quotes(mut self) -> Self {
-        self.quote_style = QuoteStyle::Single;
+        self.quote = '\'';
         self
     }
 
     /// Use double quotes for string literals and import paths.
-    #[expect(deprecated, reason = "updates the 0.6.8 compatibility field")]
     pub fn with_double_quotes(mut self) -> Self {
-        self.quote_style = QuoteStyle::Double;
+        self.quote = '"';
         self
     }
 
@@ -141,14 +116,6 @@ impl JavaScript {
     pub fn with_extension(mut self, s: &str) -> Self {
         self.extension = s.to_string();
         self
-    }
-
-    #[expect(deprecated, reason = "0.6.8 quote compatibility bridge")]
-    fn quote_char(&self) -> char {
-        match self.quote_style {
-            QuoteStyle::Single => '\'',
-            QuoteStyle::Double => '"',
-        }
     }
 }
 
@@ -191,7 +158,7 @@ impl RendererLang for JavaScript {
     }
 
     fn render_string_literal(&self, s: &str) -> String {
-        let quote = self.quote_char();
+        let quote = self.quote;
         let mut escaped = String::with_capacity(s.len() + 2);
         escaped.push(quote);
         for ch in s.chars() {
@@ -229,30 +196,6 @@ impl RendererLang for JavaScript {
         "//"
     }
 
-    // --- Config struct accessors ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            tuple: TypePresentation::Delimited {
-                open: "[",
-                sep: ", ",
-                close: "]",
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig {
-            constraint_keyword: "",
-            constraint_separator: "",
-            context_bound_keyword: "",
-            ..Default::default()
-        }
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -283,16 +226,6 @@ impl RendererLang for JavaScript {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            uses_semicolons: self.semicolons,
-            field_terminator: ";",
-            ..Default::default()
-        }
     }
 }
 
@@ -408,6 +341,7 @@ const JS_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_body_policy(FunctionBodyPolicy::Required),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for JavaScript {
     fn validate_resolved_imports(
         &self,
@@ -638,54 +572,9 @@ impl CodeLang for JavaScript {
             DeclarationContext::Member | DeclarationContext::InterfaceMember => "",
         }
     }
-
-    fn function_keyword(&self, ctx: DeclarationContext) -> &str {
-        match ctx {
-            DeclarationContext::TopLevel => "function",
-            DeclarationContext::Member | DeclarationContext::InterfaceMember => "",
-        }
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class | TypeKind::Struct => "class",
-            TypeKind::Interface | TypeKind::Trait => "class",
-            TypeKind::Enum => "class",
-            TypeKind::TypeAlias | TypeKind::Newtype => "class",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            abstract_keyword: "",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            super_type_keyword: " extends ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            variant_separator: "",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -879,26 +768,14 @@ mod tests {
     }
 
     #[test]
-    fn quote_selection_apis_are_equivalent() {
+    fn quote_selection_can_restore_the_default() {
         let input = "'\"\\\n";
-        let legacy_setter = JavaScript::new().with_quote_style(QuoteStyle::Double);
-        let mut legacy_field = JavaScript::new();
-        legacy_field.quote_style = QuoteStyle::Double;
-        let convenience = JavaScript::new().with_double_quotes();
-
+        let default = JavaScript::new().render_string_literal(input);
+        let other = JavaScript::new().with_double_quotes();
+        assert_ne!(other.render_string_literal(input), default);
         assert_eq!(
-            legacy_setter.render_string_literal(input),
-            legacy_field.render_string_literal(input)
-        );
-        assert_eq!(
-            legacy_setter.render_string_literal(input),
-            convenience.render_string_literal(input)
-        );
-        assert_eq!(
-            JavaScript::new()
-                .with_single_quotes()
-                .render_string_literal(input),
-            JavaScript::new().render_string_literal(input)
+            other.with_single_quotes().render_string_literal(input),
+            default
         );
     }
 
@@ -926,12 +803,12 @@ mod tests {
     fn test_javascript_builder_fluent() {
         let js = JavaScript::new()
             .with_semicolons(false)
-            .with_quote_style(QuoteStyle::Double)
+            .with_double_quotes()
             .with_extension("mjs")
             .with_indent("    ");
-        assert!(!js.block_syntax().uses_semicolons);
+        assert_eq!(js.render_statement_end().unwrap(), "");
         assert_eq!(js.file_extension(), "mjs");
-        assert_eq!(js.block_syntax().indent_unit, "    ");
+        assert_eq!(js.indent_unit(), "    ");
         assert_eq!(js.render_string_literal("hi"), "\"hi\"");
     }
 
@@ -964,33 +841,6 @@ mod tests {
             js.render_visibility(Visibility::Protected, DeclarationContext::Member),
             ""
         );
-    }
-
-    #[test]
-    fn test_no_abstract() {
-        let js = JavaScript::new();
-        assert_eq!(js.function_syntax().abstract_keyword, "");
-    }
-
-    #[test]
-    fn test_no_implements() {
-        let js = JavaScript::new();
-        assert_eq!(js.type_decl_syntax().implements_keyword, "");
-    }
-
-    #[test]
-    fn test_type_keyword() {
-        let js = JavaScript::new();
-        assert_eq!(js.type_keyword(TypeKind::Class), "class");
-        assert_eq!(js.type_keyword(TypeKind::Struct), "class");
-        assert_eq!(js.type_keyword(TypeKind::Interface), "class");
-        assert_eq!(js.type_keyword(TypeKind::Enum), "class");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let js = JavaScript::new();
-        assert_eq!(js.module_separator(), None);
     }
 
     #[test]

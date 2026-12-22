@@ -8,10 +8,6 @@ shared target grammar. One selected language adapter must either lower the
 complete value into structured output or reject it before any source text is
 rendered.
 
-This chapter defines the 0.7 type-name seam. The frozen pre-0.6.8 presentation
-configuration is documented only in [0.6.8 Legacy Compatibility and
-Migration](legacy_compatibility_and_migration.md).
-
 ## Ownership
 
 The core owns:
@@ -35,9 +31,7 @@ No `TypeExpressionCapability`, presentation matrix, or universal syntax
 configuration sits between those responsibilities. Detailed type grammar
 varies together and remains local to one adapter.
 
-Legacy `Generic` / `Function` and modern `Application` / `Callable` inputs
-share semantic validation and traversal; they do not create a second
-preparation pipeline. Every adapter must preserve the supplied structure or
+For `Application` and `Callable`, adapters must preserve the supplied structure or
 return `SigilStitchError`. An unsupported expansion, kind, label, or presence
 rule is not silently erased, and the library performs no type-level
 evaluation, argument inference, or pack-length solving.
@@ -72,6 +66,9 @@ can disagree.
 
 The method belongs to `RendererLang`, not only `CodeLang`, because a direct
 `CodeBlock` may contain `%T` references without using declaration specs.
+The default accepts only unqualified `Importable`, `Primitive` and `Raw`.
+Qualified references and all other variants return `UnsupportedTypeName`
+unless the adapter implements their grammar.
 
 ## Preparation Pipeline
 
@@ -82,7 +79,7 @@ names are lowered and imports are collected:
 ```text
 declaration lowerers and caller CodeBlocks
     -> CodeBlock tree containing TypeRef(TypeName) and optional FloatValue nodes
-    -> RendererLang::try_rewrite_nodes exactly once (default delegates once to deprecated rewrite_nodes)
+    -> RendererLang::try_rewrite_nodes exactly once (default: no change)
     -> validate the rewritten source tree
     -> recursively prepare source nodes
        FloatValue -> lower and validate expression -> prepare introduced types
@@ -103,8 +100,7 @@ type grammar.
 
 `try_rewrite_nodes()` is a fallible source-tree correction seam, not a
 type-lowering hook. It runs for headers, direct caller blocks, and
-declaration-lowered blocks; overriding it supersedes the deprecated
-`rewrite_nodes()` bridge so a block is never rewritten twice. It does not run
+declaration-lowered blocks. It does not run
 for blocks returned by `lower_type_name()`, opaque raw content, or the type
 metadata attached to `RawContentWithImports`. Floating-value lowering results
 are likewise completed target expressions, not source-rewrite inputs; their
@@ -177,8 +173,6 @@ derived import collection, and import-header emission.
 
 ## String Literal Types
 
-The focused 0.7 extension is:
-
 ```text
 TypeName::StringLiteral(String)
 ```
@@ -199,7 +193,7 @@ literal rules when that value is valid in a type position.
 Several values compose through ordinary union structure:
 
 ```text
-TypeName::Union([
+TypeName::union(vec![
     TypeName::string_literal("active"),
     TypeName::string_literal("inactive"),
 ])
@@ -232,7 +226,7 @@ normalizing constructor, separate public value type or custom Serde logic.
   does not bound the shared integer domain or add a carrier-selection interface.
   Literal grammar follows [Scala's integer syntax](https://www.scala-lang.org/files/archive/spec/3.4/01-lexical-syntax.html#integer-literals)
   and [literal-based singleton types](https://docs.scala-lang.org/sips/42.type.html).
-- Other built-in adapters and the frozen compatibility lowerer reject the form.
+- Other built-in adapters reject the form.
 
 This support describes each adapter's current generated-source profile:
 
@@ -257,40 +251,18 @@ resource limits still apply; the shared mathematical domain is not an unlimited
 input-resource guarantee. The derived JSON payload is a string, not a numeric
 token. It adds no cross-version wire/binary compatibility promise.
 
-## Compatibility
+## Matching and serialization
 
-Adding `StringLiteral` makes the pre-0.6.8 public `TypeName` enum source
-incompatible for downstream exhaustive matches. The 0.7 change therefore also
-marks `TypeName` as `#[non_exhaustive]` and documents the required wildcard
-match. The compatibility bridge preserves supported 0.6.8 Rust constructors
-and captures the specific `TypeName` JSON values documented before 0.7 as
-checked fixtures. This is not a promise that every Serde representation remains
-stable: sigil-stitch defines no binary serialization protocol, enum-ordinal
-contract, struct-field order, or serializer-specific byte format. No
-forward-compatible interpretation of unknown serialized variants is added;
-deserialization returns an error instead of changing generated code silently.
-
-`RendererLang::lower_type_name` has a provided compatibility implementation.
-It reproduces pre-0.6.8 behavior for old variants through the frozen
-`TypePresentationConfig`, `TypePresentation`, `GenericSyntaxConfig`, and
-qualified-name accessors. It rejects `StringLiteral` and every later semantic
-variant that did not exist in 0.6.8.
-
-Every built-in adapter overrides the complete method and does not consult the
-compatibility configuration. The legacy accessors and data types are
-deprecated, receive no new fields or variants, and remain referenced only by
-the compatibility implementation and its tests.
-
-The pre-0.6.8 `TypeName::to_doc_with_lang()` convenience remains as a
-deprecated terminal compatibility facade. The current file and standalone
-rendering pipelines do not call it, and no replacement BoxDoc-producing
-language hook is introduced.
+`TypeName` is `#[non_exhaustive]`. External adapters need a wildcard arm:
+reject unknown forms rather than guessing their syntax. Serde round-trips
+do not establish a cross-version format. See [Migrating to 0.8](migration.md)
+for replacements for removed type inputs.
 
 ## Verification Contract
 
 The implementation must prove:
 
-- every language in `tests/renderer_parity_tests.rs` handles every old
+- every language in `tests/renderer_parity_tests.rs` handles each
   `TypeName` variant through its local lowerer or rejects it explicitly;
 - direct and pretty paths agree at wide widths and preserve intentional soft
   breaks at narrow widths;
@@ -299,12 +271,10 @@ The implementation must prove:
 - TypeScript and Python correctly handle empty strings, both quote characters,
   backslashes, newlines, NUL, and Unicode;
 - Python union lowering retains the canonical `Literal` import;
-- a compatibility adapter that implements only pre-0.6.8 methods preserves
-  its old output and rejects `StringLiteral` and `IntegerLiteral`;
+- the default lowerer rejects qualified and nonterminal types;
 - canonical integer validation is identical for constructors, direct variants
   and decoded data, and TypeScript accepts exact values above its safe-integer
   range while rejecting rounded and overflowing values;
 - Scala preserves signed Int/Long boundaries and rejects values outside its
-  native integer-literal range on both renderer paths;
-- empty, statement-bearing, or unresolved adapter output fails closed; and
-- old serialized `TypeName` fixtures retain their exact shapes.
+  native integer-literal range on both renderer paths; and
+- empty, statement-bearing, or unresolved adapter output fails closed.

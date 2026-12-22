@@ -1,6 +1,4 @@
 use sigil_stitch::code_block::{CodeBlock, CodeFragment};
-#[expect(deprecated, reason = "0.6.8 quote compatibility assertion")]
-use sigil_stitch::lang::config::QuoteStyle;
 use sigil_stitch::lang::python::Python;
 use sigil_stitch::lang::typescript::TypeScript;
 use sigil_stitch::prelude::*;
@@ -21,18 +19,13 @@ fn assert_quote_matches_inline_quote() {
 }
 
 #[test]
-#[expect(deprecated, reason = "0.6.8 quote compatibility assertion")]
 fn assert_rendered_uses_configured_language() {
     let block = sigil_quote!(Python {
         print($S("hi"))
     })
     .unwrap();
 
-    assert_rendered!(
-        Python::new().with_quote_style(QuoteStyle::Double),
-        block,
-        "print(\"hi\")\n",
-    );
+    assert_rendered!(Python::new().with_double_quotes(), block, "print(\"hi\")\n",);
 }
 
 #[test]

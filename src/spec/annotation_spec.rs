@@ -1,7 +1,6 @@
 //! Structured annotation builder.
 //!
-//! `AnnotationSpec` provides language-aware annotation construction that
-//! renders with the correct prefix/suffix for each language:
+//! Language adapters render `AnnotationSpec` with their own delimiters:
 //! - Java/Kotlin/TS/etc.: `@Name(args)`
 //! - Rust: `#[name(args)]`
 //! - C++: `[[name(args)]]`
@@ -11,14 +10,13 @@
 //! for annotations that don't fit this model.
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
-use crate::lang::CodeLang;
 use crate::type_name::TypeName;
 
 /// A structured annotation that renders with language-appropriate syntax.
 ///
-/// `AnnotationSpec` produces annotations with the correct prefix and suffix
-/// for each language: `@Name(args)` in Java/Kotlin/TS, `#[name(args)]` in Rust,
-/// `[[name(args)]]` in C++, `__attribute__((name(args)))` in C.
+/// Language adapters select the prefix and suffix: `@Name(args)` in
+/// Java/Kotlin/TS, `#[name(args)]` in Rust, `[[name(args)]]` in C++,
+/// `__attribute__((name(args)))` in C.
 ///
 /// Use [`AnnotationSpec::new()`] for simple names or
 /// [`AnnotationSpec::importable()`] for import-tracked annotation types.
@@ -29,7 +27,6 @@ use crate::type_name::TypeName;
 ///
 /// ```
 /// use sigil_stitch::spec::annotation_spec::AnnotationSpec;
-/// use sigil_stitch::lang::rust::Rust;
 ///
 /// // Simple: #[allow(dead_code)]
 /// let ann = AnnotationSpec::new("allow").arg("dead_code");
@@ -142,22 +139,6 @@ impl AnnotationSpec {
         self
     }
 
-    /// Emit this annotation as a `CodeBlock` using the language's annotation syntax.
-    ///
-    /// Called during spec `emit()` methods which have access to `&L`.
-    pub fn emit(&self, lang: &dyn CodeLang) -> Result<CodeBlock, crate::error::SigilStitchError> {
-        self.emit_with(lang)
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility facade")]
-    pub(crate) fn emit_with<L: CodeLang + ?Sized>(
-        &self,
-        lang: &L,
-    ) -> Result<CodeBlock, crate::error::SigilStitchError> {
-        let ea = lang.enum_and_annotation();
-        self.emit_with_syntax(ea.annotation_prefix, ea.annotation_suffix)
-    }
-
     /// Emit with delimiters selected by one complete language-local lowerer.
     ///
     /// This helper preserves an importable annotation name as a `%T` node. It
@@ -202,49 +183,63 @@ impl AnnotationSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::rust::Rust;
-    use crate::lang::typescript::TypeScript;
+    use crate::spec::file_spec::FileSpec;
+
+    fn render(filename: &str, block: CodeBlock) -> String {
+        FileSpec::builder(filename)
+            .add_code(block)
+            .build()
+            .unwrap()
+            .render(80)
+            .unwrap()
+    }
 
     #[test]
     fn test_simple_annotation_ts() {
-        let ts = TypeScript::new();
         let ann = AnnotationSpec::new("deprecated");
-        let cb = ann.emit(&ts).unwrap();
-        assert!(!cb.is_empty());
+        let cb = ann.emit_with_syntax("@", "").unwrap();
+        assert_eq!(render("test.ts", cb).trim(), "@deprecated");
     }
 
     #[test]
     fn test_simple_annotation_with_args() {
-        let ts = TypeScript::new();
         let ann = AnnotationSpec::new("deprecated").arg("reason: 'use v2'");
-        let cb = ann.emit(&ts).unwrap();
-        assert!(!cb.is_empty());
+        let cb = ann.emit_with_syntax("@", "").unwrap();
+        assert_eq!(
+            render("test.ts", cb).trim(),
+            "@deprecated(reason: 'use v2')"
+        );
     }
 
     #[test]
     fn test_rust_prefix() {
-        let rs = Rust::new();
         let ann = AnnotationSpec::new("allow").arg("dead_code");
-        let cb = ann.emit(&rs).unwrap();
-        assert!(!cb.is_empty());
+        let cb = ann.emit_with_syntax("#[", "]").unwrap();
+        assert_eq!(render("test.rs", cb).trim(), "#[allow(dead_code)]");
     }
 
     #[test]
     fn test_importable_annotation() {
-        let ts = TypeScript::new();
         let type_name = TypeName::importable("./decorators", "Component");
         let ann = AnnotationSpec::importable(type_name);
-        let cb = ann.emit(&ts).unwrap();
-        assert!(!cb.is_empty());
+        let cb = ann.emit_with_syntax("@", "").unwrap();
+        let output = render("test.ts", cb);
+        assert!(
+            output.contains("import { Component } from './decorators';"),
+            "{output}"
+        );
+        assert!(output.trim_end().ends_with("@Component"), "{output}");
     }
 
     #[test]
     fn test_arg_chaining() {
-        let rs = Rust::new();
         let ann = AnnotationSpec::new("cfg")
             .arg("test")
             .arg("feature = \"nightly\"");
-        let cb = ann.emit(&rs).unwrap();
-        assert!(!cb.is_empty());
+        let cb = ann.emit_with_syntax("#[", "]").unwrap();
+        assert_eq!(
+            render("test.rs", cb).trim(),
+            "#[cfg(test, feature = \"nightly\")]"
+        );
     }
 }

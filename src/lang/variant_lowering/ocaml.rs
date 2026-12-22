@@ -6,25 +6,9 @@ use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::CodeLang;
 use crate::lang::ocaml::OCaml;
-use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
+use crate::spec::enum_variant_spec::ValidatedVariants;
 
-use super::{collect_legacy_value_errors, emit_doc};
-
-pub(crate) fn validate(lang: &OCaml, variants: VariantIntent<'_>) -> Result<(), SigilStitchError> {
-    crate::lang::validation::first_error(|errors| collect_validation_errors(lang, variants, errors))
-}
-
-pub(crate) fn collect_validation_errors(
-    lang: &OCaml,
-    variants: VariantIntent<'_>,
-    errors: &mut Vec<SigilStitchError>,
-) {
-    collect_legacy_value_errors(
-        crate::lang::RendererLang::file_extension(lang),
-        &variants,
-        errors,
-    );
-}
+use super::emit_doc;
 
 pub(crate) fn lower(
     lang: &OCaml,
@@ -43,7 +27,7 @@ pub(crate) fn lower(
                 if payload_index > 0 {
                     block.add(" * ", ());
                 }
-                if crate::type_name_render::is_compound_type(payload) {
+                if crate::type_name::is_compound_type(payload) {
                     block.add("(%T)", payload.clone());
                 } else {
                     block.add("%T", payload.clone());

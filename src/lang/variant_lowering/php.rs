@@ -5,28 +5,9 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::php::Php;
-use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
+use crate::spec::enum_variant_spec::ValidatedVariants;
 
-use super::{
-    collect_legacy_value_errors, emit_doc, emit_raw_annotations, emit_structured_annotations,
-    reject_legacy_values,
-};
-
-pub(crate) fn validate(lang: &Php, variants: VariantIntent<'_>) -> Result<(), SigilStitchError> {
-    reject_legacy_values(crate::lang::RendererLang::file_extension(lang), &variants)
-}
-
-pub(crate) fn collect_validation_errors(
-    lang: &Php,
-    variants: VariantIntent<'_>,
-    errors: &mut Vec<SigilStitchError>,
-) {
-    collect_legacy_value_errors(
-        crate::lang::RendererLang::file_extension(lang),
-        &variants,
-        errors,
-    );
-}
+use super::{emit_doc, emit_raw_annotations, emit_structured_annotations};
 
 pub(crate) fn lower(
     lang: &Php,

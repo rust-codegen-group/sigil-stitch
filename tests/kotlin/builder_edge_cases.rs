@@ -6,28 +6,25 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
+use sigil_stitch::spec::where_spec::TypeArgument;
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_full_module() {
     let user = TypeName::primitive("User");
-    let list = TypeName::generic(
+    let list = TypeName::application(
         TypeName::importable("kotlin.collections", "List"),
-        vec![user.clone()],
+        vec![TypeArgument::Single(user.clone())],
     );
-    let mutable_list = TypeName::generic(
+    let mutable_list = TypeName::application(
         TypeName::importable("kotlin.collections", "MutableList"),
-        vec![user.clone()],
+        vec![TypeArgument::Single(user.clone())],
     );
-    let array_list = TypeName::generic(
+    let array_list = TypeName::application(
         TypeName::importable("kotlin.collections", "ArrayList"),
-        vec![user],
+        vec![TypeArgument::Single(user)],
     );
 
     // Interface.

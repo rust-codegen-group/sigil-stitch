@@ -37,8 +37,8 @@ The integration suites are grouped by the contract they protect:
   surface: ordered application arguments, expansion imports, labelled and
   optional callable slots, repeated segments, C++ independent function-template
   packs, Haskell kinds and indexed signatures, and Scala constructor kinds.
-  It also checks borrowed binding views, mixed-origin duplicate names,
-  same-version owner revalidation, frozen compatibility rejection, target-local
+  It also checks borrowed binding views, duplicate names, same-version owner
+  revalidation, rejection by incomplete adapters, target-local
   empty-application rules, and modern Rust lifetime constraints for every owner.
   Adapter unit tests separately exercise native generic-domain validation and
   recursive kind/parameter/import walkers without widening capability profiles.
@@ -57,7 +57,7 @@ The integration suites are grouped by the contract they protect:
   Rust behavior tests, not substitutes for target-compiler acceptance.
 - `tests/renderer_parity_tests.rs` covers all built-in languages on the direct
   and pretty renderer paths, the exact five-operation renderer-event matrix, a
-  fully migrated external adapter that does not use legacy block config,
+  custom external adapter,
   non-default built-in indentation, nested and sequenced event ordering,
   fail-closed external event errors, resolved-import validation, and the exact
   output or rejection for every current `TypeName` variant in every built-in
@@ -108,15 +108,12 @@ The integration suites are grouped by the contract they protect:
   with `just bless`, then inspect every changed fixture, rerun the focused helper
   test without `BLESS`, and retain a semantic assertion for changes that
   blessing alone could conceal.
-- `tests/compatibility_0_6_8.rs` is the external-crate compatibility fixture
-  for exact 0.6.8 signatures, frozen bridges, marker recovery, legacy import
-  resolution, and documented TypeName JSON values.
+- `tests/adapter_defaults.rs` covers external adapters with missing lowerers,
+  terminal references and JSON decoding for retained and removed type variants.
 - `tests/compatibility_semver_script.rs` exercises the pinned semver report
   parser against zero, expected, duplicate, malformed, missing, unexpected,
   and aborted-run fixtures.
-- `tests/ui/parametric/` checks downstream deprecation diagnostics for old
-  variants, constructors, and both released binding builders, plus warning-free
-  modern construction and non-exhaustive matching.
+- `tests/ui/parametric/` checks warning-free construction and non-exhaustive matching.
 - `tests/generated-source/` documents the local generated-source compiler
   acceptance command, its paired positive/negative use-sites, required tools,
   and diagnostic protocol. It is not part of ordinary Rust CI.
@@ -134,7 +131,7 @@ The integration suites are grouped by the contract they protect:
 Run only the compatibility gates with:
 
 ```text
-cargo test --test compatibility_0_6_8
+cargo test --test integration adapter_defaults
 just semver-check
 ```
 
@@ -169,15 +166,14 @@ registry-driven parity and capability suite must then pass. When adding a
 `TypeName` variant, update the exhaustive list in `renderer_parity_tests.rs` and
 the owning language lowerers. When adding a `CodeNode` variant, update the
 exhaustive lowered-output classifier in `src/type_name_lowering/validation.rs`.
-When changing a 0.6.8 bridge or approving a semver break, update the exact
-compatibility fixture, manifest or allowlist, and its README in the same change.
+When changing external adapter defaults, update the adapter tests and the
+[migration guide](../docs/src/migration.md).
 
 The non-gating TypeName materialization benchmark reports throughput for
-wide and moderately nested trees at three input sizes. Matched legacy/modern
-application and callable cases also measure direct rendering and complete
-`FileSpec` rendering with repeated imports, mixed request evidence, and name
-conflicts. Inputs are constructed outside timed iterations, and matched files
-must render identical source.
+wide and moderately nested trees at three input sizes. Application and callable
+cases also measure direct rendering and complete `FileSpec` rendering with
+repeated imports, mixed request evidence, and name conflicts. Inputs are
+constructed outside timed iterations.
 
 Ordinary wide and nested inputs use the public builder. Sequence grouping has
 no public builder spelling, so that measured fixture retains the released
@@ -194,10 +190,8 @@ Use its Criterion output as review evidence. Timing ratios are not a CI or
 merge threshold; exact rewrite and lowering counts remain functional test
 assertions.
 
-The compatibility fixtures live under `tests/compatibility/`. Their manifest
-is bounded to public behavior supported from 0.6.8; they must not acquire
-binary-serialization, enum-ordinal, field-order, or general cross-version
-Serde promises.
+The fixtures under `tests/compatibility/` do not define binary-serialization,
+enum-ordinal, field-order, or general cross-version Serde promises.
 
 Renderer-event ordering and failures are exercised through public `CodeBlock`
 construction and external adapters in `renderer_parity_tests.rs`. The same

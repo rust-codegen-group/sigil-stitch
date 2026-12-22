@@ -107,9 +107,6 @@ fn append_type_parameters(
             signature.push_literal(", ");
         }
         signature.push_literal(parameter.name());
-        if let Some(kind) = parameter.kind() {
-            signature.push_literal(&scala_kind(kind));
-        }
         if let crate::spec::where_spec::GenericParamDomain::Single { kind: Some(kind) } =
             parameter.domain().as_ref()
         {
@@ -131,18 +128,6 @@ fn append_type_parameters(
     }
     signature.push_literal("]");
     Ok(())
-}
-
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
-fn scala_kind(kind: &crate::spec::where_spec::TypeParamKind) -> String {
-    match kind {
-        crate::spec::where_spec::TypeParamKind::Constructor1 => "[_]".to_string(),
-        crate::spec::where_spec::TypeParamKind::Constructor2 => "[_, _]".to_string(),
-        crate::spec::where_spec::TypeParamKind::Raw(value) => value.clone(),
-    }
 }
 
 fn emit_parameter(

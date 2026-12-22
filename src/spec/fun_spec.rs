@@ -9,38 +9,8 @@ use crate::lang::capability::{
 use crate::spec::annotation_spec::AnnotationSpec;
 use crate::spec::modifiers::{DeclarationContext, Modifiers, Visibility};
 use crate::spec::parameter_spec::ParameterSpec;
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::{
-    GenericParamEntry, GenericParamIter, GenericParamSpec, TypeParamSpec, WhereConstraint,
-};
+use crate::spec::where_spec::{GenericParamSpec, GenericParamView, WhereConstraint};
 use crate::type_name::TypeName;
-
-/// How function parameter lists are formatted.
-#[deprecated(note = "legacy 0.6.8 function grammar; implement CodeLang::lower_function instead")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParamListStyle {
-    /// All params in a single `(name: T, name: T)` list (most languages).
-    Tupled,
-    /// Each param gets its own wrapper: `(name : T) (name : T)` (OCaml).
-    Curried,
-}
-
-/// How function signatures are rendered.
-#[deprecated(note = "legacy 0.6.8 function grammar; implement CodeLang::lower_function instead")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FunctionSignatureStyle {
-    /// Single line: `fn add(x: Int, y: Int) -> Int {` (most languages).
-    Merged,
-    /// Separate type signature + definition (Haskell):
-    /// ```text
-    /// add :: Int -> Int -> Int
-    /// add x y =
-    /// ```
-    Split,
-}
 
 /// A function or method specification.
 ///
@@ -76,7 +46,7 @@ pub struct FunSpec {
     pub(crate) modifiers: Modifiers,
     pub(crate) doc: Vec<String>,
     #[serde(default)]
-    pub(crate) generic_entries: Vec<GenericParamEntry>,
+    pub(crate) generic_entries: Vec<GenericParamSpec>,
     pub(crate) annotations: Vec<CodeBlock>,
     pub(crate) annotation_specs: Vec<AnnotationSpec>,
     /// Receiver parameter (e.g., Go: `func (s *Server) Handle()`).
@@ -164,15 +134,13 @@ impl<'a> FunctionIntent<'a> {
     }
 
     /// Declared type parameters.
-    pub(crate) fn type_params(self) -> Vec<crate::spec::where_spec::GenericParamView<'a>> {
+    pub(crate) fn type_params(self) -> Vec<GenericParamView<'a>> {
         self.generic_params().collect()
     }
 
-    /// Ordered modern and compatibility generic-parameter view.
-    pub fn generic_params(
-        self,
-    ) -> impl Iterator<Item = crate::spec::where_spec::GenericParamView<'a>> {
-        GenericParamIter::new(&self.spec.generic_entries)
+    /// Generic parameters in declaration order.
+    pub fn generic_params(self) -> impl Iterator<Item = GenericParamView<'a>> {
+        self.spec.generic_params()
     }
 
     /// Opaque annotation blocks supplied through the escape hatch.
@@ -280,11 +248,9 @@ impl FunSpec {
         &self.name
     }
 
-    /// Ordered modern and compatibility generic-parameter view.
-    pub fn generic_params(
-        &self,
-    ) -> impl Iterator<Item = crate::spec::where_spec::GenericParamView<'_>> {
-        GenericParamIter::new(&self.generic_entries)
+    /// Generic parameters in declaration order.
+    pub fn generic_params(&self) -> impl Iterator<Item = GenericParamView<'_>> {
+        self.generic_entries.iter().map(GenericParamView::new)
     }
 
     /// Validate this function against the language function-capability matrix.
@@ -408,10 +374,8 @@ impl FunSpec {
         lang: &L,
         intent: FunctionIntent<'_>,
     ) -> Result<(), SigilStitchError> {
-        for entry in &self.generic_entries {
-            if let GenericParamEntry::Modern(parameter) = entry {
-                parameter.validate()?;
-            }
+        for parameter in &self.generic_entries {
+            parameter.validate()?;
         }
         for (index, exception) in self.throws.iter().enumerate() {
             crate::type_name_lowering::validation::validate_type_name(
@@ -978,7 +942,7 @@ pub struct FunSpecBuilder {
     body: Option<CodeBlock>,
     modifiers: Modifiers,
     doc: Vec<String>,
-    generic_entries: Vec<GenericParamEntry>,
+    generic_entries: Vec<GenericParamSpec>,
     annotations: Vec<CodeBlock>,
     annotation_specs: Vec<AnnotationSpec>,
     receiver: Option<ParameterSpec>,
@@ -1061,21 +1025,9 @@ impl FunSpecBuilder {
         self
     }
 
-    /// Add a generic type parameter.
-    #[deprecated(note = "legacy declaration binding; use add_generic_param(GenericParamSpec)")]
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    pub fn add_type_param(mut self, tp: TypeParamSpec) -> Self {
-        self.generic_entries.push(GenericParamEntry::Legacy(tp));
-        self
-    }
-
-    /// Add a modern semantic generic parameter.
+    /// Add a generic parameter.
     pub fn add_generic_param(mut self, parameter: GenericParamSpec) -> Self {
-        self.generic_entries
-            .push(GenericParamEntry::Modern(parameter));
+        self.generic_entries.push(parameter);
         self
     }
 

@@ -17,11 +17,7 @@ use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::TypeKind;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::{GenericParamSpec, TypeArgument};
 use sigil_stitch::type_name::TypeName;
 
 fn custom_rejection(spec: &str, operation: CustomSpecOperation, reason: &str) -> SigilStitchError {
@@ -282,10 +278,6 @@ impl RendererLang for PipelineLang {
         Ok(())
     }
 
-    #[allow(
-        deprecated,
-        reason = "exercise released generic and callable compatibility inputs"
-    )]
     fn lower_type_name(&self, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
         self.events
             .borrow_mut()
@@ -306,7 +298,7 @@ impl RendererLang for PipelineLang {
             TypeName::Primitive(name) if name == "MetadataDerived" => {
                 TypeName::importable_type("./metadata-derived", "MetadataDerived")
             }
-            TypeName::Generic { base, .. } if matches!(base.as_ref(), TypeName::Primitive(name) if name == "MetadataCompound") => {
+            TypeName::Application { base, .. } if matches!(base.as_ref(), TypeName::Primitive(name) if name == "MetadataCompound") => {
                 TypeName::importable_type("./metadata-compound", "MetadataCompound")
             }
             TypeName::Importable {
@@ -897,15 +889,11 @@ fn source_block_owners_are_rewritten_and_lowered_in_dispatch_order() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn raw_import_metadata_matrix_lowers_without_rewriting_opaque_content() {
     let content = "INSERT_IMPORT __source_header__\r\n";
-    let compound = TypeName::generic(
+    let compound = TypeName::application(
         TypeName::primitive("MetadataCompound"),
-        vec![TypeName::primitive("Value")],
+        vec![TypeArgument::Single(TypeName::primitive("Value"))],
     );
     let cases = [
         (TypeName::primitive("MetadataPrimitive"), None),
@@ -970,15 +958,11 @@ fn invalid_raw_import_metadata_fails_before_lowering_or_rewriting() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn repeated_structural_types_are_lowered_once_per_original_root() {
     let events = Rc::new(RefCell::new(Vec::new()));
-    let repeated = TypeName::generic(
+    let repeated = TypeName::application(
         TypeName::primitive("Container"),
-        vec![TypeName::primitive("Value")],
+        vec![TypeArgument::Single(TypeName::primitive("Value"))],
     );
     let block = CodeBlock::of("%T and %T", (repeated.clone(), repeated.clone())).unwrap();
     let file = FileSpec::builder_with("repeated.pipeline", PipelineLang::new(events.clone()))
@@ -1362,15 +1346,8 @@ fn test_spec_error_propagation() {
     );
 }
 
-#[derive(Debug, Clone, Copy)]
-enum FailingHook {
-    Newtype,
-    Function,
-    Suffix,
-}
-
 #[derive(Debug)]
-struct FailingHookLang(FailingHook);
+struct FailingHookLang;
 
 impl RendererLang for FailingHookLang {
     fn file_extension(&self) -> &str {
@@ -1383,21 +1360,18 @@ impl RendererLang for FailingHookLang {
 }
 
 impl CodeLang for FailingHookLang {
-    #[allow(
-        deprecated,
-        reason = "exercise released generic and callable compatibility inputs"
-    )]
-    fn emit_newtype_decl(
+    fn lower_type(
         &self,
-        _visibility: &str,
-        name: &str,
-        _type_params: &[TypeParamSpec],
-        inner: &TypeName,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        if matches!(self.0, FailingHook::Newtype) {
-            return CodeBlock::of("%T %T", inner.clone());
+        declaration: sigil_stitch::lang::ValidatedType<'_>,
+    ) -> Result<Vec<CodeBlock>, SigilStitchError> {
+        if let Some(inner) = declaration.target_type() {
+            return Ok(vec![CodeBlock::of("%T %T", inner.clone())?]);
         }
-        CodeBlock::of(&format!("struct {name}(%T);"), inner.clone())
+        Err(custom_rejection(
+            "lower_type",
+            CustomSpecOperation::Emit,
+            "intentional hook error",
+        ))
     }
 
     fn lower_function(
@@ -1410,40 +1384,20 @@ impl CodeLang for FailingHookLang {
             "intentional hook error",
         ))
     }
-
-    fn emit_type_close_suffix(
-        &self,
-        _kind: TypeKind,
-        _impl_types: &[TypeName],
-    ) -> Result<Option<CodeBlock>, SigilStitchError> {
-        if matches!(self.0, FailingHook::Suffix) {
-            return Err(custom_rejection(
-                "emit_type_close_suffix",
-                CustomSpecOperation::Emit,
-                "intentional hook error",
-            ));
-        }
-        Ok(None)
-    }
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_structured_hook_errors_propagate_from_file_render() {
     let newtype = TypeSpec::builder("Wrapped", TypeKind::Newtype)
         .extends(TypeName::primitive("String"))
         .build()
         .unwrap();
-    let newtype_error =
-        FileSpec::builder_with("wrapped.fail", FailingHookLang(FailingHook::Newtype))
-            .add_type(newtype)
-            .build()
-            .unwrap()
-            .render(80)
-            .unwrap_err();
+    let newtype_error = FileSpec::builder_with("wrapped.fail", FailingHookLang)
+        .add_type(newtype)
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap_err();
     assert!(
         newtype_error
             .to_string()
@@ -1452,33 +1406,32 @@ fn test_structured_hook_errors_propagate_from_file_render() {
     );
 
     let function = FunSpec::builder("display")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .build()
         .unwrap();
-    let context_error =
-        FileSpec::builder_with("display.fail", FailingHookLang(FailingHook::Function))
-            .add_function(function)
-            .build()
-            .unwrap()
-            .render(80)
-            .unwrap_err();
+    let function_error = FileSpec::builder_with("display.fail", FailingHookLang)
+        .add_function(function)
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap_err();
     assert!(
-        context_error.to_string().contains("lower_function"),
-        "{context_error}"
+        function_error.to_string().contains("lower_function"),
+        "{function_error}"
     );
 
     let type_spec = TypeSpec::builder("Record", TypeKind::Struct)
         .build()
         .unwrap();
-    let suffix_error = FileSpec::builder_with("record.fail", FailingHookLang(FailingHook::Suffix))
+    let type_error = FileSpec::builder_with("record.fail", FailingHookLang)
         .add_type(type_spec)
         .build()
         .unwrap()
         .render(80)
         .unwrap_err();
     assert!(
-        suffix_error.to_string().contains("emit_type_close_suffix"),
-        "{suffix_error}"
+        type_error.to_string().contains("lower_type"),
+        "{type_error}"
     );
 }
 
@@ -1602,8 +1555,8 @@ fn validate_missing_lang_stays_direct() {
 }
 
 #[test]
-fn legacy_adapter_defaults_to_permissive_capabilities() {
-    let file = FileSpec::builder_with("wrapped.fail", FailingHookLang(FailingHook::Newtype))
+fn external_adapter_defaults_to_permissive_capabilities() {
+    let file = FileSpec::builder_with("wrapped.fail", FailingHookLang)
         .add_type(
             TypeSpec::builder("Wrapper", TypeKind::Newtype)
                 .extends(TypeName::primitive("String"))
@@ -1617,13 +1570,13 @@ fn legacy_adapter_defaults_to_permissive_capabilities() {
 }
 
 #[test]
-fn legacy_adapter_defaults_to_permissive_function_capabilities() {
+fn external_adapter_defaults_to_permissive_function_capabilities() {
     let fun = FunSpec::builder("work")
         .is_async()
         .body(CodeBlock::of("return 1", ()).unwrap())
         .build()
         .unwrap();
-    let file = FileSpec::builder_with("work.fail", FailingHookLang(FailingHook::Newtype))
+    let file = FileSpec::builder_with("work.fail", FailingHookLang)
         .add_function(fun)
         .build()
         .unwrap();
@@ -1699,7 +1652,6 @@ fn file_spec_builder_detects_extension_from_path_component_only() {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CheckedRewriteEvent {
     TryRewrite,
-    LegacyRewrite,
     LowerFloat,
     LowerType,
     RenderImports,
@@ -1745,12 +1697,6 @@ impl RendererLang for CheckedRewriteTraceLang {
 
     fn indent_unit(&self) -> &str {
         "  "
-    }
-
-    fn rewrite_nodes(&self, _nodes: &mut Vec<CodeNode>) {
-        self.events
-            .borrow_mut()
-            .push(CheckedRewriteEvent::LegacyRewrite);
     }
 
     fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
@@ -2037,29 +1983,19 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
 }
 
 #[test]
-fn dual_override_adapter_invokes_only_try_rewrite_nodes_once_per_source_block() {
+fn adapter_invokes_try_rewrite_nodes_once_per_source_block() {
     #[derive(Debug)]
-    struct DualRewriteLang {
+    struct CountingRewriteLang {
         try_calls: Rc<std::cell::Cell<usize>>,
-        legacy_calls: Rc<std::cell::Cell<usize>>,
     }
 
-    impl RendererLang for DualRewriteLang {
+    impl RendererLang for CountingRewriteLang {
         fn file_extension(&self) -> &str {
             "dual"
         }
 
         fn line_comment_prefix(&self) -> &str {
             "//"
-        }
-
-        fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
-            self.legacy_calls.set(self.legacy_calls.get() + 1);
-            for node in nodes {
-                if let CodeNode::Literal(text) = node {
-                    text.push_str("_LEGACY");
-                }
-            }
         }
 
         fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
@@ -2075,27 +2011,23 @@ fn dual_override_adapter_invokes_only_try_rewrite_nodes_once_per_source_block() 
         }
     }
 
-    impl CodeLang for DualRewriteLang {}
+    impl CodeLang for CountingRewriteLang {}
 
     let try_calls = Rc::new(std::cell::Cell::new(0));
-    let legacy_calls = Rc::new(std::cell::Cell::new(0));
-    let standalone_lang = DualRewriteLang {
+    let standalone_lang = CountingRewriteLang {
         try_calls: try_calls.clone(),
-        legacy_calls: legacy_calls.clone(),
     };
 
     let block = CodeBlock::of("root %L", (CodeBlock::of("child", ()).unwrap(),)).unwrap();
     let rendered = block.render_standalone(&standalone_lang, 80).unwrap();
     assert_eq!(rendered, "root _CHECKEDchild_CHECKED");
     assert_eq!(try_calls.get(), 1);
-    assert_eq!(legacy_calls.get(), 0);
 
     try_calls.set(0);
     let file = FileSpec::builder_with(
         "dual.dual",
-        DualRewriteLang {
+        CountingRewriteLang {
             try_calls: try_calls.clone(),
-            legacy_calls: legacy_calls.clone(),
         },
     )
     .header(CodeBlock::of("hdr", ()).unwrap())
@@ -2105,72 +2037,11 @@ fn dual_override_adapter_invokes_only_try_rewrite_nodes_once_per_source_block() 
 
     file.validate().unwrap();
     assert_eq!(try_calls.get(), 0);
-    assert_eq!(legacy_calls.get(), 0);
 
     let file_rendered = file.render(80).unwrap();
     assert!(file_rendered.contains("hdr_CHECKED"));
     assert!(file_rendered.contains("body_CHECKED"));
-    assert!(!file_rendered.contains("_LEGACY"));
     assert_eq!(try_calls.get(), 2);
-    assert_eq!(legacy_calls.get(), 0);
-}
-
-#[test]
-fn legacy_rewrite_nodes_adapter_runs_once_per_source_block_through_default_bridge() {
-    #[derive(Debug)]
-    struct LegacyRewriteOnlyLang {
-        legacy_calls: Rc<std::cell::Cell<usize>>,
-    }
-
-    impl RendererLang for LegacyRewriteOnlyLang {
-        fn file_extension(&self) -> &str {
-            "legacyrw"
-        }
-
-        fn line_comment_prefix(&self) -> &str {
-            "//"
-        }
-
-        fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
-            self.legacy_calls.set(self.legacy_calls.get() + 1);
-            sigil_stitch::lang::rewrite::walk_nodes_mut(nodes, &|slice| {
-                for node in slice {
-                    if let CodeNode::Literal(text) = node {
-                        text.push_str("_LEGACY");
-                    }
-                }
-            });
-        }
-    }
-
-    impl CodeLang for LegacyRewriteOnlyLang {}
-
-    let legacy_calls = Rc::new(std::cell::Cell::new(0));
-    let standalone_lang = LegacyRewriteOnlyLang {
-        legacy_calls: legacy_calls.clone(),
-    };
-    let block = CodeBlock::of("root %L", (CodeBlock::of("child", ()).unwrap(),)).unwrap();
-    assert_eq!(
-        block.render_standalone(&standalone_lang, 80).unwrap(),
-        "root _LEGACYchild_LEGACY"
-    );
-    assert_eq!(legacy_calls.get(), 1);
-
-    legacy_calls.set(0);
-    let file = FileSpec::builder_with(
-        "legacy.legacyrw",
-        LegacyRewriteOnlyLang {
-            legacy_calls: legacy_calls.clone(),
-        },
-    )
-    .header(CodeBlock::of("hdr", ()).unwrap())
-    .add_code(CodeBlock::of("body", ()).unwrap())
-    .build()
-    .unwrap();
-    let rendered = file.render(80).unwrap();
-    assert!(rendered.contains("hdr_LEGACY"));
-    assert!(rendered.contains("body_LEGACY"));
-    assert_eq!(legacy_calls.get(), 2);
 }
 
 #[test]

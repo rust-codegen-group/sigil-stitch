@@ -7,17 +7,8 @@ use crate::lang::capability::{
     TypeDeclarationCapability, TypeKindCapabilityProfile, VariantCapability,
     VariantCapabilityProfile,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::spec::where_spec::WhereClauseStyle;
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::type_name::{FunctionPresentation, TypePresentation, WildcardPresentation};
 
 /// Rust language implementation.
 #[derive(Debug, Clone)]
@@ -140,10 +131,6 @@ pub(super) fn classify_lifetime_subject(
     }
 }
 
-#[expect(
-    deprecated,
-    reason = "classify released compatibility applications alongside modern values"
-)]
 fn lifetime_head_name(type_name: &crate::type_name::TypeName) -> Option<&str> {
     use crate::type_name::TypeName;
 
@@ -156,9 +143,7 @@ fn lifetime_head_name(type_name: &crate::type_name::TypeName) -> Option<&str> {
         {
             Some(name)
         }
-        TypeName::Generic { base, .. } | TypeName::Application { base, .. } => {
-            lifetime_head_name(base)
-        }
+        TypeName::Application { base, .. } => lifetime_head_name(base),
         _ => None,
     }
 }
@@ -227,53 +212,6 @@ impl RendererLang for Rust {
         format!("#[{text}]")
     }
 
-    fn module_separator(&self) -> Option<&str> {
-        Some("::")
-    }
-
-    // --- Config struct accessors ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            array: TypePresentation::GenericWrap { name: "Vec" },
-            readonly_array: Some(TypePresentation::GenericWrap { name: "Vec" }),
-            optional: TypePresentation::GenericWrap { name: "Option" },
-            map: TypePresentation::GenericWrap { name: "HashMap" },
-            intersection: TypePresentation::Infix { sep: " + " },
-            pointer: TypePresentation::Prefix { prefix: "*const " },
-            slice: TypePresentation::Delimited {
-                open: "&[",
-                sep: "",
-                close: "]",
-            },
-            reference: TypePresentation::Prefix { prefix: "&" },
-            reference_mut: TypePresentation::Prefix { prefix: "&mut " },
-            function: FunctionPresentation {
-                keyword: "fn",
-                params_open: "(",
-                params_sep: ", ",
-                params_close: ")",
-                arrow: " -> ",
-                return_first: false,
-                curried: false,
-                wrapper_open: "",
-                wrapper_close: "",
-            },
-            wildcard: WildcardPresentation {
-                unbounded: "_",
-                upper_keyword: "impl ",
-                lower_keyword: "impl ",
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig::default()
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -304,14 +242,6 @@ impl RendererLang for Rust {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            ..Default::default()
-        }
     }
 }
 
@@ -466,6 +396,7 @@ const RUST_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_required_capabilities(&[FunctionCapability::TypedParameters]),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Rust {
     fn validate_function(
         &self,
@@ -825,68 +756,9 @@ impl CodeLang for Rust {
             Visibility::Private | Visibility::Protected => "",
         }
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "fn"
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Struct | TypeKind::Class => "struct",
-            TypeKind::Trait | TypeKind::Interface => "trait",
-            TypeKind::Enum => "enum",
-            TypeKind::TypeAlias => "type",
-            TypeKind::Newtype => "struct",
-        }
-    }
-
-    fn methods_inside_type_body(&self, kind: TypeKind) -> bool {
-        match kind {
-            TypeKind::Trait | TypeKind::Interface => true,
-            TypeKind::Struct
-            | TypeKind::Class
-            | TypeKind::Enum
-            | TypeKind::TypeAlias
-            | TypeKind::Newtype => false,
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::TypeWrap {
-            open: "Option<",
-            close: ">",
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: " -> ",
-            constructor_keyword: "fn",
-            where_clause_style: WhereClauseStyle::WhereBlock,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig::default()
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            variant_trailing_separator: true,
-            annotation_prefix: "#[",
-            annotation_suffix: "]",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -1086,12 +958,6 @@ mod tests {
     fn test_rust_builder_fluent() {
         let rs = Rust::new().with_indent("\t").with_extension("rsi");
         assert_eq!(rs.file_extension(), "rsi");
-        assert_eq!(rs.block_syntax().indent_unit, "\t");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let rs = Rust::new();
-        assert_eq!(rs.module_separator(), Some("::"));
+        assert_eq!(rs.indent_unit(), "\t");
     }
 }

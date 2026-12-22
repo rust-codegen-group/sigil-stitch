@@ -53,28 +53,6 @@ pub enum TypeKind {
     Newtype,
 }
 
-/// How a `PropertySpec` renders: accessor methods or inline field body.
-#[deprecated(note = "legacy 0.6.8 property grammar; implement CodeLang::lower_property instead")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum PropertyStyle {
-    /// Emit getter/setter as separate accessor methods: `get name(): T { ... }` (TS/JS).
-    Accessor,
-    /// Emit as a field with inline getter/setter body: `var x: T { get { } set { } }` (Swift/Kotlin).
-    Field,
-}
-
-/// Where a constructor delegation call (`super(...)` / `this(...)`) is placed.
-#[deprecated(note = "legacy 0.6.8 function grammar; implement CodeLang::lower_function instead")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ConstructorDelegationStyle {
-    /// Delegation is the first statement in the constructor body.
-    /// Used by TS, JS, Java, Swift, and Python.
-    Body,
-    /// Delegation appears between the parameter list and the body.
-    /// Used by Kotlin, Dart, and C++: `constructor(x: Int) : this(x, 0) { ... }`.
-    Signature,
-}
-
 /// Modifier flags for a declaration.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Modifiers {

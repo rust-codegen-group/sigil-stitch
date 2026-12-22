@@ -2,7 +2,10 @@
 
 Practical, copy-paste-ready recipes for Lua code generation. For the full API of each spec type, see [Building Functions & Fields](functions_and_fields.md), [Building Types & Enums](types_and_enums.md), and [Files & Projects](files_and_projects.md).
 
-Lua is an end-delimited language (`end` instead of `}`). sigil-stitch handles this via `close_on_transition: false` in its block syntax config -- you get correct `if/elseif/else ... end` without spurious `end` before `else`. Since Lua has no type system, you'll mostly use `CodeBlock` directly and `sigil_quote!` rather than `TypeSpec`.
+The Lua adapter closes an `if` chain with one `end`. Its
+`render_branch_transition()` omits the closer before `elseif` and `else`.
+For Lua's dynamically typed code, use `CodeBlock` and `sigil_quote!` rather
+than `TypeSpec`.
 
 ## Function
 

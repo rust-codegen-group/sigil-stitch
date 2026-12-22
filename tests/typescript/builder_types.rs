@@ -9,21 +9,12 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-use sigil_stitch::spec::where_spec::TypeArgument;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::{GenericParamSpec, TypeArgument};
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_class_with_fields_and_methods() {
     let body = CodeBlock::of("return this.userRepo.findById(id)", ()).unwrap();
     let tb = TypeSpec::builder("UserService", TypeKind::Class)
@@ -46,9 +37,11 @@ fn test_class_with_fields_and_methods() {
             FunSpec::builder("getUser")
                 .is_async()
                 .add_param(ParameterSpec::new("id", TypeName::primitive("string")).unwrap())
-                .returns(vec![TypeName::generic(
+                .returns(vec![TypeName::application(
                     TypeName::primitive("Promise"),
-                    vec![TypeName::importable_type("./models", "User")],
+                    vec![TypeArgument::Single(TypeName::importable_type(
+                        "./models", "User",
+                    ))],
                 )])
                 .body(body)
                 .build()
@@ -66,21 +59,17 @@ fn test_class_with_fields_and_methods() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_interface_generic() {
-    let tp = TypeParamSpec::new("T");
+    let tp = GenericParamSpec::single("T").unwrap();
     let tb = TypeSpec::builder("Repository", TypeKind::Interface)
         .visibility(Visibility::Public)
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .add_method(
             FunSpec::builder("findById")
                 .add_param(ParameterSpec::new("id", TypeName::primitive("string")).unwrap())
-                .returns(vec![TypeName::generic(
+                .returns(vec![TypeName::application(
                     TypeName::primitive("Promise"),
-                    vec![TypeName::primitive("T")],
+                    vec![TypeArgument::Single(TypeName::parameter("T"))],
                 )])
                 .build()
                 .unwrap(),
@@ -88,9 +77,9 @@ fn test_interface_generic() {
         .add_method(
             FunSpec::builder("save")
                 .add_param(ParameterSpec::new("entity", TypeName::primitive("T")).unwrap())
-                .returns(vec![TypeName::generic(
+                .returns(vec![TypeName::application(
                     TypeName::primitive("Promise"),
-                    vec![TypeName::primitive("void")],
+                    vec![TypeArgument::Single(TypeName::primitive("void"))],
                 )])
                 .build()
                 .unwrap(),
@@ -376,10 +365,6 @@ fn qualified_type_names_preserve_namespace_spelling_on_both_renderers() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "qualified bases share lowering for released and modern applications"
-)]
 fn qualified_applications_preserve_argument_imports_aliases_and_wrapping() {
     let base = TypeName::qualified("globalThis", "Record").with_alias("UnusedUtilityAlias");
     let key = TypeName::string_literal("payload");
@@ -389,56 +374,47 @@ fn qualified_applications_preserve_argument_imports_aliases_and_wrapping() {
         TypeName::importable_type("./models", "Detail").with_alias("ModelDetail"),
         TypeName::qualified("globalThis", "Date"),
     ]);
-    for target in [
-        TypeName::application(
-            base.clone(),
-            vec![
-                TypeArgument::Single(key.clone()),
-                TypeArgument::Single(payload.clone()),
-            ],
-        ),
-        TypeName::generic(base, vec![key, payload]),
-    ] {
-        let file = FileSpec::builder("envelope.ts")
-            .add_type(
-                TypeSpec::builder("Envelope", TypeKind::TypeAlias)
-                    .visibility(Visibility::Public)
-                    .extends(target)
-                    .build()
-                    .unwrap(),
-            )
-            .build()
-            .unwrap();
-        let wide = file.render(200).unwrap();
-        let narrow = file.render(24).unwrap();
-        for output in [&wide, &narrow] {
-            assert!(output.contains("import type { Payload } from './primary'"));
-            assert!(
-                output.contains("import type { Payload as SecondaryPayload } from './secondary'")
-            );
-            assert!(output.contains("import type { Detail as ModelDetail } from './models'"));
-            assert_eq!(
-                output
-                    .lines()
-                    .filter(|line| line.starts_with("import "))
-                    .count(),
-                3
-            );
-            assert!(!output.contains("UnusedUtilityAlias"));
-        }
-        assert!(wide.ends_with(
-            "export type Envelope = globalThis.Record<'payload', [Payload, SecondaryPayload, ModelDetail, globalThis.Date]>;\n"
-        ));
-        assert!(
-            narrow.contains("globalThis.Record<'payload',\n"),
-            "{narrow}"
-        );
-        assert!(narrow.contains("[Payload,\n"), "{narrow}");
+    let target = TypeName::application(
+        base,
+        vec![TypeArgument::Single(key), TypeArgument::Single(payload)],
+    );
+    let file = FileSpec::builder("envelope.ts")
+        .add_type(
+            TypeSpec::builder("Envelope", TypeKind::TypeAlias)
+                .visibility(Visibility::Public)
+                .extends(target)
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let wide = file.render(200).unwrap();
+    let narrow = file.render(24).unwrap();
+    for output in [&wide, &narrow] {
+        assert!(output.contains("import type { Payload } from './primary'"));
+        assert!(output.contains("import type { Payload as SecondaryPayload } from './secondary'"));
+        assert!(output.contains("import type { Detail as ModelDetail } from './models'"));
         assert_eq!(
-            narrow.split_whitespace().collect::<Vec<_>>(),
-            wide.split_whitespace().collect::<Vec<_>>()
+            output
+                .lines()
+                .filter(|line| line.starts_with("import "))
+                .count(),
+            3
         );
+        assert!(!output.contains("UnusedUtilityAlias"));
     }
+    assert!(wide.ends_with(
+        "export type Envelope = globalThis.Record<'payload', [Payload, SecondaryPayload, ModelDetail, globalThis.Date]>;\n"
+    ));
+    assert!(
+        narrow.contains("globalThis.Record<'payload',\n"),
+        "{narrow}"
+    );
+    assert!(narrow.contains("[Payload,\n"), "{narrow}");
+    assert_eq!(
+        narrow.split_whitespace().collect::<Vec<_>>(),
+        wide.split_whitespace().collect::<Vec<_>>()
+    );
 }
 
 #[test]

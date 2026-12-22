@@ -119,25 +119,6 @@ pub(crate) enum FormatPart {
     StatementEnd,
     /// Newline.
     Newline,
-    /// Legacy block open delimiter carrying only condition text. The renderer
-    /// supplies [`crate::lang::BlockIntent::Generic`] to
-    /// [`crate::lang::RendererLang::render_block_open`]. Carries the condition
-    /// text from `begin_control_flow` (e.g., `"if x > 0"`,
-    /// `"for i in range(10)"`).
-    /// Empty string means no condition (e.g., a bare `{ }` block).
-    BlockOpen(String),
-    /// Legacy terminal block close delimiter carrying only condition text. The
-    /// renderer supplies [`crate::lang::BlockIntent::Generic`] to
-    /// [`crate::lang::RendererLang::render_block_close`]. Carries the condition
-    /// from the matching `begin_control_flow`.
-    /// Emits: closer only.
-    BlockClose(String),
-    /// Non-terminal block close before a branch keyword (`else`, `elif`, `catch`).
-    /// Like `BlockClose` but emits closer + space (not newline) so the branch
-    /// keyword continues on the same line (e.g., `} else {`).
-    /// The selected adapter returns the complete transition text through
-    /// [`crate::lang::RendererLang::render_branch_transition`].
-    BranchClose(String),
 }
 
 /// An argument to a CodeBlock format string.
@@ -252,7 +233,7 @@ impl CodeBlock {
         CodeBlockBuilder::new()
     }
 
-    /// Access the mutable node tree as a compatibility escape hatch.
+    /// Access the mutable node tree directly.
     ///
     /// Prefer the builder for ordinary source construction. Mutations here are
     /// unchecked; source preparation rewrites a copy and validates the complete
@@ -270,7 +251,6 @@ impl CodeBlock {
     }
 
     /// Check if this code block is empty.
-    #[allow(deprecated)]
     pub fn is_empty(&self) -> bool {
         fn node_is_empty(node: &CodeNode) -> bool {
             match node {
@@ -297,9 +277,6 @@ impl CodeBlock {
                 | CodeNode::StatementBegin
                 | CodeNode::StatementEnd
                 | CodeNode::Newline
-                | CodeNode::BlockOpen(_)
-                | CodeNode::BlockClose(_)
-                | CodeNode::BranchClose(_)
                 | CodeNode::BlockOpenIntent { .. }
                 | CodeNode::BlockCloseIntent { .. }
                 | CodeNode::BranchCloseIntent { .. }
@@ -335,12 +312,10 @@ impl CodeBlock {
     }
 
     /// Check if this code block ends with a newline or block close.
-    #[allow(deprecated)]
     pub fn ends_with_newline_or_block_close(&self) -> bool {
         fn check_last(nodes: &[CodeNode]) -> bool {
             match nodes.last() {
-                Some(CodeNode::Newline | CodeNode::BlockClose(_)) => true,
-                Some(CodeNode::BlockCloseIntent { .. }) => true,
+                Some(CodeNode::Newline | CodeNode::BlockCloseIntent { .. }) => true,
                 Some(CodeNode::Sequence(children)) => check_last(children),
                 Some(CodeNode::Nested(inner)) => check_last(&inner.nodes),
                 Some(CodeNode::Layout(layout)) => check_last(layout.nodes()),

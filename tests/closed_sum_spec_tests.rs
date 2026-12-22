@@ -21,11 +21,7 @@ use sigil_stitch::spec::field_spec::FieldSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::modifiers::Visibility;
 use sigil_stitch::spec::project_spec::ProjectSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::GenericParamSpec;
 use sigil_stitch::type_name::TypeName;
 
 fn mixed_sum(name: &str) -> ClosedSumSpec {
@@ -346,13 +342,9 @@ fn empty_sum_support_matches_the_language_capability_matrix() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn swift_and_kotlin_reject_closed_sum_type_parameters() {
     let spec = ClosedSumSpec::builder("Outcome")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_case(ClosedSumCaseSpec::positional("Value", vec![TypeName::raw("T")]).unwrap())
         .build()
         .unwrap();
@@ -369,13 +361,9 @@ fn swift_and_kotlin_reject_closed_sum_type_parameters() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn haskell_closed_sum_preserves_explicit_constraints() {
     let spec = ClosedSumSpec::builder("Maybe")
-        .add_type_param(TypeParamSpec::new("a"))
+        .add_generic_param(GenericParamSpec::single("a").unwrap())
         .add_where_constraint(TypeName::primitive("a"), vec![TypeName::raw("Eq")])
         .add_case(ClosedSumCaseSpec::positional("Value", vec![TypeName::raw("a")]).unwrap())
         .build()
@@ -468,13 +456,14 @@ fn scala_rejects_constraints_that_its_closed_sum_lowerer_cannot_preserve() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn rust_closed_sum_rejects_non_lifetime_bounds_on_lifetime_parameters() {
     let spec = ClosedSumSpec::builder("Outcome")
-        .add_type_param(TypeParamSpec::lifetime("'a").with_bound(TypeName::raw("Clone")))
+        .add_generic_param(
+            GenericParamSpec::lifetime("'a")
+                .unwrap()
+                .with_bound(TypeName::raw("Clone"))
+                .unwrap(),
+        )
         .add_case(ClosedSumCaseSpec::positional("Value", vec![TypeName::raw("'a")]).unwrap())
         .build()
         .unwrap();
@@ -486,13 +475,9 @@ fn rust_closed_sum_rejects_non_lifetime_bounds_on_lifetime_parameters() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn ocaml_closed_sum_rejects_invalid_type_parameter_names() {
     let spec = ClosedSumSpec::builder("outcome")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_case(ClosedSumCaseSpec::unit("Empty").unwrap())
         .build()
         .unwrap();

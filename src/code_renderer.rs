@@ -4,7 +4,7 @@ mod pretty;
 mod tests;
 
 use crate::code_block::CodeBlock;
-use crate::code_node::{BlockIntent, CodeNode, LayoutBlock, LayoutEdge, TrailingCommaPolicy};
+use crate::code_node::{CodeNode, LayoutBlock, LayoutEdge, TrailingCommaPolicy};
 use crate::error::{RenderError, RenderPath, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::{CommentLayout, RendererLang};
@@ -99,7 +99,6 @@ impl<'a> CodeRenderer<'a> {
             .join("\n")
     }
 
-    #[expect(deprecated, reason = "legacy block node compatibility bridge")]
     fn walk_nodes<A: RenderAdapter>(
         &self,
         nodes: &[CodeNode],
@@ -161,30 +160,6 @@ impl<'a> CodeRenderer<'a> {
                     }
                 }
                 CodeNode::Newline => adapter.hard_break()?,
-                CodeNode::BlockOpen(condition) => {
-                    let open = self
-                        .lang
-                        .render_block_open(BlockIntent::Generic, condition)?;
-                    if !open.is_empty() {
-                        adapter.structured_text(open)?;
-                    }
-                }
-                CodeNode::BlockClose(condition) => {
-                    let close = self
-                        .lang
-                        .render_block_close(BlockIntent::Generic, condition)?;
-                    if !close.is_empty() {
-                        adapter.structured_text(close)?;
-                    }
-                }
-                CodeNode::BranchClose(condition) => {
-                    let transition = self
-                        .lang
-                        .render_branch_transition(BlockIntent::Generic, condition)?;
-                    if !transition.is_empty() {
-                        adapter.structured_text(&transition)?;
-                    }
-                }
                 CodeNode::BlockOpenIntent { condition, intent } => {
                     let open = self.lang.render_block_open(*intent, condition)?;
                     if !open.is_empty() {

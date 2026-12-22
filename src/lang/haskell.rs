@@ -1,6 +1,6 @@
 //! Haskell language implementation.
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::CodeBlock;
 use crate::code_node::{BlockIntent, CodeNode};
 use crate::error::{FunctionLoweringError, ImportError, SigilStitchError, SourcePreparationError};
 use crate::import::{ImportEntry, ImportGroup};
@@ -12,11 +12,6 @@ use crate::lang::capability::{
 };
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::TypeParamSpec;
 use crate::type_name::TypeName;
 
 pub(crate) fn validate_generic_domain(
@@ -141,7 +136,7 @@ fn haskell_block_open_from_condition_text(condition: &str) -> Option<&'static st
 /// - `Maybe Int`, `Either String Int`
 /// - `Map String (Maybe Int)`
 ///
-/// This is handled automatically via `generic_application_style() -> PrefixJuxtaposition`.
+/// Use [`TypeName::application`] with the constructor as the base.
 ///
 /// # Known limitations
 ///
@@ -599,48 +594,6 @@ impl RendererLang for Haskell {
         "--"
     }
 
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> {
-        crate::lang::config::TypePresentationConfig {
-            array: crate::type_name::TypePresentation::Delimited {
-                open: "[",
-                sep: "",
-                close: "]",
-            },
-            readonly_array: Some(crate::type_name::TypePresentation::Delimited {
-                open: "[",
-                sep: "",
-                close: "]",
-            }),
-            optional: crate::type_name::TypePresentation::GenericWrap { name: "Maybe" },
-            function: crate::type_name::FunctionPresentation {
-                params_open: "",
-                params_sep: " -> ",
-                params_close: "",
-                arrow: " -> ",
-                curried: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-        crate::lang::config::GenericSyntaxConfig {
-            open: "",
-            close: "",
-            application_style: crate::type_name::GenericApplicationStyle::PrefixJuxtaposition,
-            constraint_keyword: "",
-            constraint_separator: "",
-            context_bound_keyword: "",
-        }
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
     fn qualify_import_reference(&self, module: &str, name: &str, resolved_name: &str) -> String {
         if resolved_name == name {
             resolved_name.to_string()
@@ -684,30 +637,6 @@ impl RendererLang for Haskell {
         _condition: &str,
     ) -> Result<String, SigilStitchError> {
         Ok(String::new())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> {
-        crate::lang::config::BlockSyntaxConfig {
-            block_open: " =",
-            block_close: "",
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: ",",
-            ..Default::default()
-        }
-    }
-
-    fn block_open_for(&self, condition: &str) -> Option<&str> {
-        haskell_block_open_from_condition_text(condition)
-    }
-
-    fn block_open_for_intent(&self, intent: BlockIntent, _condition: &str) -> Option<&str> {
-        haskell_block_open_for_intent(intent)
-    }
-
-    fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
-        Self::rewrite_dollar_spacing(nodes);
     }
 
     fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
@@ -841,6 +770,7 @@ const HASKELL_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     ]),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Haskell {
     fn default_import_alias_resolver(&self) -> &dyn crate::import::ImportAliasConflictResolver {
         &HaskellImportAliasResolver
@@ -1136,208 +1066,8 @@ impl CodeLang for Haskell {
     fn render_visibility(&self, _vis: Visibility, _ctx: DeclarationContext) -> &str {
         ""
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        ""
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Struct | TypeKind::Class => "data",
-            TypeKind::Trait | TypeKind::Interface => "class",
-            TypeKind::Enum => "data",
-            TypeKind::TypeAlias => "type",
-            TypeKind::Newtype => "newtype",
-        }
-    }
-
-    fn methods_inside_type_body(&self, kind: TypeKind) -> bool {
-        matches!(kind, TypeKind::Trait | TypeKind::Interface)
-    }
-
-    fn type_header_block_open(&self, kind: crate::spec::modifiers::TypeKind) -> &str {
-        match kind {
-            TypeKind::Trait | TypeKind::Interface => " where",
-            _ => " =",
-        }
-    }
-
-    fn fun_block_open(&self) -> &str {
-        " ="
-    }
-
-    fn render_newtype_line(&self, _visibility: &str, name: &str, inner: &str) -> String {
-        format!("newtype {name} = {name} {inner}")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn render_type_context(&self, type_params: &[TypeParamSpec]) -> String {
-        let resolve = |_module: &str, name: &str| name.to_string();
-        let mut constraints = Vec::new();
-        for type_param in type_params {
-            for bound in &type_param.bounds {
-                // This deprecated hook cannot propagate a rendering error because its
-                // released signature returns `String`. Fail explicitly instead of
-                // silently dropping an invalid bound; built-in lowering uses the
-                // fallible `emit_type_context` path below.
-                let bound = bound.render(80, &resolve).unwrap_or_else(|error| {
-                    panic!("legacy Haskell type-context bound must render: {error}")
-                });
-                constraints.push(format!("{bound} {}", type_param.name));
-            }
-        }
-        if constraints.is_empty() {
-            return String::new();
-        }
-        if constraints.len() == 1 {
-            format!("{} => ", constraints[0])
-        } else {
-            format!("({}) => ", constraints.join(", "))
-        }
-    }
-
-    fn render_type_close_suffix(&self, _kind: TypeKind, impl_types: &[String]) -> String {
-        if impl_types.is_empty() {
-            return String::new();
-        }
-        format!("  deriving ({})", impl_types.join(", "))
-    }
-
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_newtype_decl(
-        &self,
-        _visibility: &str,
-        name: &str,
-        type_params: &[TypeParamSpec],
-        inner: &TypeName,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        let mut cb = CodeBlock::builder();
-        cb.add("newtype ", ());
-        if let Some(context) = self.emit_type_context(type_params)? {
-            cb.add_code(context);
-        }
-        cb.add(name, ());
-        for type_param in type_params {
-            cb.add(&format!(" {}", type_param.name), ());
-        }
-        if crate::type_name_render::is_compound_type(inner) {
-            cb.add(&format!(" = {name} (%T)"), inner.clone());
-        } else {
-            cb.add(&format!(" = {name} %T"), inner.clone());
-        }
-        cb.build()
-    }
-
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_type_context(
-        &self,
-        type_params: &[TypeParamSpec],
-    ) -> Result<Option<CodeBlock>, SigilStitchError> {
-        let mut constraints = Vec::new();
-        for tp in type_params {
-            for bound in &tp.bounds {
-                constraints.push((bound.clone(), tp.name.as_str()));
-            }
-        }
-        if constraints.is_empty() {
-            return Ok(None);
-        }
-
-        let mut format = String::new();
-        let mut args = Vec::with_capacity(constraints.len());
-        if constraints.len() > 1 {
-            format.push('(');
-        }
-        for (index, (bound, param_name)) in constraints.into_iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T ");
-            format.push_str(param_name);
-            args.push(Arg::TypeName(bound));
-        }
-        if args.len() > 1 {
-            format.push(')');
-        }
-        format.push_str(" => ");
-
-        CodeBlock::of(&format, args).map(Some)
-    }
-
-    fn type_body_prefix(&self, name: &str, kind: crate::spec::modifiers::TypeKind) -> String {
-        match kind {
-            TypeKind::Struct | TypeKind::Class => format!("{name} {{"),
-            _ => String::new(),
-        }
-    }
-
-    fn type_body_suffix(&self, _name: &str, kind: crate::spec::modifiers::TypeKind) -> String {
-        match kind {
-            TypeKind::Struct | TypeKind::Class => "}".to_string(),
-            _ => String::new(),
-        }
-    }
-
-    fn emit_type_close_suffix(
-        &self,
-        _kind: crate::spec::modifiers::TypeKind,
-        impl_types: &[TypeName],
-    ) -> Result<Option<CodeBlock>, SigilStitchError> {
-        if impl_types.is_empty() {
-            return Ok(None);
-        }
-
-        let mut format = String::from("deriving (");
-        let mut args = Vec::with_capacity(impl_types.len());
-        for (index, impl_type) in impl_types.iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            args.push(Arg::TypeName(impl_type.clone()));
-        }
-        format.push(')');
-        CodeBlock::of(&format, args).map(Some)
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> {
-        crate::lang::config::FunctionSyntaxConfig {
-            return_type_separator: " -> ",
-            function_signature_style: crate::spec::fun_spec::FunctionSignatureStyle::Split,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> {
-        crate::lang::config::TypeDeclSyntaxConfig {
-            type_annotation_separator: " :: ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> {
-        crate::lang::config::EnumAndAnnotationConfig {
-            variant_prefix: "| ",
-            variant_prefix_first: Some(""),
-            variant_separator: "",
-            ..Default::default()
-        }
-    }
 }
 
-#[expect(
-    deprecated,
-    reason = "retain released compatibility metadata and hooks"
-)]
 fn type_name_contains_parameter(type_name: &TypeName, parameter_name: &str) -> bool {
     match type_name {
         TypeName::Primitive(name) | TypeName::Raw(name) => name == parameter_name,
@@ -1347,12 +1077,6 @@ fn type_name_contains_parameter(type_name: &TypeName, parameter_name: &str) -> b
         | TypeName::Slice(inner)
         | TypeName::Optional(inner)
         | TypeName::Reference { inner, .. } => type_name_contains_parameter(inner, parameter_name),
-        TypeName::Generic { base, params } => {
-            type_name_contains_parameter(base, parameter_name)
-                || params
-                    .iter()
-                    .any(|parameter| type_name_contains_parameter(parameter, parameter_name))
-        }
         TypeName::Application { base, arguments } => {
             type_name_contains_parameter(base, parameter_name)
                 || arguments.iter().any(|argument| match argument {
@@ -1373,15 +1097,6 @@ fn type_name_contains_parameter(type_name: &TypeName, parameter_name: &str) -> b
         TypeName::Map { key, value } => {
             type_name_contains_parameter(key, parameter_name)
                 || type_name_contains_parameter(value, parameter_name)
-        }
-        TypeName::Function {
-            params,
-            return_type,
-        } => {
-            params
-                .iter()
-                .any(|parameter| type_name_contains_parameter(parameter, parameter_name))
-                || type_name_contains_parameter(return_type, parameter_name)
         }
         TypeName::Callable {
             parameters,
@@ -1427,7 +1142,6 @@ fn type_name_contains_parameter(type_name: &TypeName, parameter_name: &str) -> b
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -1444,14 +1158,17 @@ mod tests {
             TypeName::slice(parameter()),
             TypeName::optional(parameter()),
             TypeName::reference(parameter()),
-            TypeName::generic(other(), vec![parameter()]),
+            TypeName::application(
+                other(),
+                vec![crate::spec::where_spec::TypeArgument::Single(parameter())],
+            ),
             TypeName::union(vec![other(), parameter()]),
             TypeName::intersection(vec![other(), parameter()]),
             TypeName::tuple(vec![other(), parameter()]),
             TypeName::impl_trait(vec![other(), parameter()]),
             TypeName::dyn_trait(vec![other(), parameter()]),
             TypeName::map(other(), parameter()),
-            TypeName::function(vec![other()], parameter()),
+            TypeName::callable(vec![], vec![parameter()]),
             TypeName::associated_type(other(), Some(parameter()), "Member"),
             TypeName::wildcard_extends(parameter()),
             TypeName::wildcard_super(parameter()),
@@ -1616,17 +1333,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_keyword() {
-        let hs = Haskell::new();
-        assert_eq!(hs.type_keyword(TypeKind::Struct), "data");
-        assert_eq!(hs.type_keyword(TypeKind::Class), "data");
-        assert_eq!(hs.type_keyword(TypeKind::Trait), "class");
-        assert_eq!(hs.type_keyword(TypeKind::Enum), "data");
-        assert_eq!(hs.type_keyword(TypeKind::TypeAlias), "type");
-        assert_eq!(hs.type_keyword(TypeKind::Newtype), "newtype");
-    }
-
-    #[test]
     fn test_visibility_always_empty() {
         let hs = Haskell::new();
         assert_eq!(
@@ -1642,29 +1348,14 @@ mod tests {
     #[test]
     fn test_no_semicolons() {
         let hs = Haskell::new();
-        assert!(!hs.block_syntax().uses_semicolons);
-    }
-
-    #[test]
-    fn test_generic_application_style() {
-        let hs = Haskell::new();
-        assert!(matches!(
-            hs.generic_syntax().application_style,
-            crate::type_name::GenericApplicationStyle::PrefixJuxtaposition
-        ));
-    }
-
-    #[test]
-    fn test_type_annotation_separator() {
-        let hs = Haskell::new();
-        assert_eq!(hs.type_decl_syntax().type_annotation_separator, " :: ");
+        assert_eq!(hs.render_statement_end().unwrap(), "");
     }
 
     #[test]
     fn test_haskell_builder_fluent() {
         let hs = Haskell::new().with_indent("    ").with_extension("lhs");
         assert_eq!(hs.file_extension(), "lhs");
-        assert_eq!(hs.block_syntax().indent_unit, "    ");
+        assert_eq!(hs.indent_unit(), "    ");
     }
 
     #[test]
@@ -1678,105 +1369,51 @@ mod tests {
     }
 
     #[test]
-    fn test_emit_type_context_empty() {
-        let hs = Haskell::new();
-        let params: Vec<crate::spec::where_spec::TypeParamSpec> = vec![];
-        assert!(hs.emit_type_context(&params).unwrap().is_none());
-    }
+    fn newtype_renders_its_generic_bounds_as_a_context() {
+        use crate::spec::type_spec::TypeSpec;
+        use crate::spec::where_spec::GenericParamSpec;
 
-    #[test]
-    fn test_emit_type_context_single() {
         let hs = Haskell::new();
-        let params = vec![
-            crate::spec::where_spec::TypeParamSpec::new("a")
-                .with_bound(crate::type_name::TypeName::primitive("Show")),
-        ];
-        let context = hs.emit_type_context(&params).unwrap().unwrap();
-        assert_eq!(context.render_standalone(&hs, 80).unwrap(), "Show a => ");
-    }
-
-    #[test]
-    fn test_emit_type_context_multiple() {
-        let hs = Haskell::new();
-        let params = vec![
-            crate::spec::where_spec::TypeParamSpec::new("a")
-                .with_bound(crate::type_name::TypeName::primitive("Show"))
-                .with_bound(crate::type_name::TypeName::primitive("Eq")),
-        ];
-        let context = hs.emit_type_context(&params).unwrap().unwrap();
-        assert_eq!(
-            context.render_standalone(&hs, 80).unwrap(),
-            "(Show a, Eq a) => "
-        );
-    }
-
-    #[test]
-    fn test_type_body_prefix_struct() {
-        let hs = Haskell::new();
-        assert_eq!(hs.type_body_prefix("Person", TypeKind::Struct), "Person {");
-    }
-
-    #[test]
-    fn test_type_body_prefix_trait() {
-        let hs = Haskell::new();
-        assert_eq!(hs.type_body_prefix("Functor", TypeKind::Trait), "");
-    }
-
-    #[test]
-    fn test_type_body_suffix_struct() {
-        let hs = Haskell::new();
-        assert_eq!(hs.type_body_suffix("Person", TypeKind::Struct), "}");
-    }
-
-    #[test]
-    fn test_emit_type_close_suffix_empty() {
-        let hs = Haskell::new();
-        assert!(
-            hs.emit_type_close_suffix(TypeKind::Enum, &[])
+        let plain = GenericParamSpec::single("a").unwrap();
+        let show = plain
+            .clone()
+            .with_bound(TypeName::primitive("Show"))
+            .unwrap();
+        let both = show.clone().with_bound(TypeName::primitive("Eq")).unwrap();
+        for (parameter, context) in [
+            (plain, ""),
+            (show, "Show a => "),
+            (both, "(Show a, Eq a) => "),
+        ] {
+            let blocks = TypeSpec::builder("Wrap", TypeKind::Newtype)
+                .add_generic_param(parameter)
+                .extends(TypeName::parameter("a"))
+                .build()
                 .unwrap()
-                .is_none()
-        );
+                .emit(&hs)
+                .unwrap();
+            assert_eq!(
+                blocks[0].render_standalone(&hs, 80).unwrap().trim_end(),
+                format!("newtype {context}Wrap a = Wrap a")
+            );
+        }
     }
 
     #[test]
-    fn test_emit_type_close_suffix_deriving() {
+    fn newtype_renders_deriving_after_the_constructor() {
         let hs = Haskell::new();
-        let types = vec![TypeName::primitive("Show"), TypeName::primitive("Eq")];
-        let suffix = hs
-            .emit_type_close_suffix(TypeKind::Enum, &types)
+        let blocks = crate::spec::type_spec::TypeSpec::builder("Meters", TypeKind::Newtype)
+            .extends(TypeName::primitive("Double"))
+            .implements(TypeName::primitive("Show"))
+            .implements(TypeName::primitive("Eq"))
+            .build()
             .unwrap()
+            .emit(&hs)
             .unwrap();
         assert_eq!(
-            suffix.render_standalone(&hs, 80).unwrap(),
-            "deriving (Show, Eq)"
+            blocks[0].render_standalone(&hs, 80).unwrap().trim_end(),
+            "newtype Meters = Meters Double\n    deriving (Show, Eq)"
         );
-    }
-
-    #[test]
-    fn test_emit_newtype_decl() {
-        let hs = Haskell::new();
-        let declaration = hs
-            .emit_newtype_decl("", "Meters", &[], &TypeName::primitive("f64"))
-            .unwrap();
-        assert_eq!(
-            declaration.render_standalone(&hs, 80).unwrap(),
-            "newtype Meters = Meters f64"
-        );
-    }
-
-    #[test]
-    fn test_function_signature_style() {
-        let hs = Haskell::new();
-        assert_eq!(
-            hs.function_syntax().function_signature_style,
-            crate::spec::fun_spec::FunctionSignatureStyle::Split
-        );
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let hs = Haskell::new();
-        assert_eq!(hs.module_separator(), Some("."));
     }
 
     #[test]
@@ -1792,29 +1429,29 @@ mod tests {
     fn test_block_open_for_if_else_case() {
         let hs = Haskell::new();
         assert_eq!(
-            hs.block_open_for_intent(BlockIntent::If, "if x > 0"),
-            Some(" then")
+            hs.render_block_open(BlockIntent::If, "if x > 0").unwrap(),
+            " then"
         );
         assert_eq!(
-            hs.block_open_for_intent(BlockIntent::ElseIf, "else if x < 0"),
-            Some(" then")
+            hs.render_block_open(BlockIntent::ElseIf, "else if x < 0")
+                .unwrap(),
+            " then"
+        );
+        assert_eq!(hs.render_block_open(BlockIntent::Else, "else").unwrap(), "");
+        assert_eq!(
+            hs.render_block_open(BlockIntent::Case, "case x").unwrap(),
+            " of"
         );
         assert_eq!(
-            hs.block_open_for_intent(BlockIntent::Else, "else"),
-            Some("")
+            hs.render_block_open(BlockIntent::Class, "class Eq a")
+                .unwrap(),
+            " where"
         );
+        assert_eq!(hs.render_block_open(BlockIntent::Do, "do").unwrap(), "");
         assert_eq!(
-            hs.block_open_for_intent(BlockIntent::Case, "case x"),
-            Some(" of")
-        );
-        assert_eq!(
-            hs.block_open_for_intent(BlockIntent::Class, "class Eq a"),
-            Some(" where")
-        );
-        assert_eq!(hs.block_open_for_intent(BlockIntent::Do, "do"), Some(""));
-        assert_eq!(
-            hs.block_open_for_intent(BlockIntent::Generic, "let x = 5"),
-            None
+            hs.render_block_open(BlockIntent::Generic, "let x = 5")
+                .unwrap(),
+            " ="
         );
     }
 

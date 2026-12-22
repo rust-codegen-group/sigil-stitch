@@ -1,5 +1,3 @@
-use std::fmt;
-
 use snafu::Snafu;
 
 use super::{IoError, SigilStitchError};
@@ -21,8 +19,6 @@ pub enum RenderPath {
 pub enum RenderTarget {
     /// Width-aware source output.
     PrettyOutput,
-    /// Canonical, language-independent type name.
-    CanonicalType,
 }
 
 impl RenderTarget {
@@ -58,33 +54,6 @@ pub enum RenderEvent {
     BlockClose,
     /// Transition between branches of a control-flow block.
     BranchTransition,
-}
-
-/// How a legacy declaration hook failed to preserve a semantic type marker.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum LegacyMarkerViolation {
-    /// A marker prefix had no matching terminator.
-    Malformed,
-    /// A complete marker was not one of the markers supplied to this hook.
-    Unknown,
-    /// An input marker could not be recovered from the output.
-    Discarded,
-    /// A legacy type-parameter block could not be represented by markers and literals.
-    UnsupportedStructure,
-}
-
-impl fmt::Display for LegacyMarkerViolation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Malformed => "contains a malformed semantic type marker",
-            Self::Unknown => "contains an unknown or changed semantic type marker",
-            Self::Discarded => "discarded or changed a semantic type marker",
-            Self::UnsupportedStructure => {
-                "could not preserve the legacy type-parameter format structurally"
-            }
-        })
-    }
 }
 
 /// Failures during final source rendering.
@@ -211,20 +180,15 @@ pub enum RenderError {
 mod tests {
     use super::*;
 
-    fn assert_distinct<T: Clone + fmt::Debug + Eq>(a: T, b: T) {
+    fn assert_distinct<T: Clone + std::fmt::Debug + Eq>(a: T, b: T) {
         assert_eq!(a.clone(), a);
         assert_ne!(a, b);
     }
 
     #[test]
-    fn render_failures_distinguish_origins_and_violations() {
+    fn render_failures_distinguish_origins() {
         assert_distinct(RenderPath::Direct, RenderPath::Pretty);
-        assert_distinct(RenderTarget::PrettyOutput, RenderTarget::CanonicalType);
         assert_distinct(RenderEvent::BlockOpen, RenderEvent::BlockClose);
-        assert_distinct(
-            LegacyMarkerViolation::Unknown,
-            LegacyMarkerViolation::Discarded,
-        );
         let direct = RenderError::IndentOverflow {
             path: RenderPath::Direct,
         };
@@ -239,28 +203,27 @@ mod tests {
 
     #[test]
     fn output_failures_preserve_target_and_foreign_error_details() {
-        for target in [RenderTarget::PrettyOutput, RenderTarget::CanonicalType] {
-            let io = std::io::Error::from_raw_os_error(5);
-            let kind = io.kind();
-            let message = io.to_string();
-            let write = target.write_error(io);
-            assert!(
-                matches!(&write, RenderError::OutputWrite { target: actual, source }
+        let target = RenderTarget::PrettyOutput;
+        let io = std::io::Error::from_raw_os_error(5);
+        let kind = io.kind();
+        let message = io.to_string();
+        let write = target.write_error(io);
+        assert!(
+            matches!(&write, RenderError::OutputWrite { target: actual, source }
                 if *actual == target && source.kind == kind && source.os_code == Some(5)
                     && source.message == message)
+        );
+        for (bytes, error_len) in [(vec![b'a', 0xff], Some(1)), (vec![b'a', 0xc2], None)] {
+            let error = target.decode(bytes).unwrap_err();
+            assert_eq!(
+                error.render(),
+                Some(&RenderError::InvalidUtf8 {
+                    target,
+                    valid_up_to: 1,
+                    error_len,
+                })
             );
-            for (bytes, error_len) in [(vec![b'a', 0xff], Some(1)), (vec![b'a', 0xc2], None)] {
-                let error = target.decode(bytes).unwrap_err();
-                assert_eq!(
-                    error.render(),
-                    Some(&RenderError::InvalidUtf8 {
-                        target,
-                        valid_up_to: 1,
-                        error_len,
-                    })
-                );
-                assert_ne!(error, write.clone().into());
-            }
+            assert_ne!(error, write.clone().into());
         }
     }
 }

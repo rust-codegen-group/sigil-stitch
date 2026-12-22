@@ -3,9 +3,7 @@
 This appendix defines the vocabulary used throughout sigil-stitch. The
 [architecture overview](architecture.md) describes how these concepts flow
 through the implementation, while [Declaration Specs and Language
-Lowering](declaration_lowering.md) records their ownership boundaries. Versioned
-exceptions are catalogued in [0.6.8 Legacy Compatibility and
-Migration](legacy_compatibility_and_migration.md).
+Lowering](declaration_lowering.md) records their ownership boundaries.
 
 ## Declaration Intent
 
@@ -123,9 +121,7 @@ The parser lowers its choices through a closed macro-owned `LayoutPlan` (`Inline
 or `Delimited`) rather than passing independent layout booleans through codegen.
 The delimited plan is converted once into the hidden grammar-neutral
 `LayoutOptions` carrier before it becomes a `LayoutBlock`; the shared renderer
-never sees parser-owned Python roles or separator expressions. The older hidden
-edge constructor remains only as a compatibility wrapper for already-expanded
-macros.
+never sees parser-owned Python roles or separator expressions.
 
 `CodeNode::Layout(LayoutBlock)` is the shared structured carrier for a target-owned
 fit/break recipe. A capsule stores flat and broken delimiter alternatives, edge,
@@ -154,7 +150,7 @@ and instantiation.
 
 `KindExpr` records Type, a named kind, or a constructor's parameter and result
 kinds. Declaration lowering owns representation or rejection. Named kinds are
-not inferred; legacy raw binder suffixes are not modern kind expressions.
+not inferred.
 
 ### Type application and expansion pattern
 
@@ -233,10 +229,8 @@ type members, an ordinary variant record payload, or a closed-sum case record
 payload. Keeping the payload contexts distinct prevents support for generated
 closed-sum cases from widening ordinary enum behavior. A field context
 identifies representability; it does not prescribe placement, punctuation, or
-separators. The
-`Direct(DeclarationContext)` payload retains only the pre-0.6.8 direct-emission
-placement input. It is a narrow compatibility exception, not a reusable
-placement or target-grammar model.
+separators. `Direct(DeclarationContext)` identifies a field emitted without an
+owning type.
 
 ### Property intent
 
@@ -247,9 +241,8 @@ It does not choose accessor syntax or a field-style representation.
 ### Property context
 
 The semantic role in which one computed property appears: direct emission or a
-member of an owning `TypeKind`. The `Direct(DeclarationContext)` payload exists
-only to retain the pre-0.6.8 public emission facade; it is not a general
-accessor-placement model.
+member of an owning `TypeKind`. `Direct(DeclarationContext)` identifies a
+property emitted without an owning type.
 
 ### Type members intent
 

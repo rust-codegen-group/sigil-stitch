@@ -1,6 +1,6 @@
 //! Go language implementation.
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::CodeBlock;
 use crate::code_node::{BlockIntent, CodeNode};
 use crate::error::{FunctionLoweringError, ImportError, SigilStitchError};
 use crate::import::{ImportEntry, ImportGroup};
@@ -9,20 +9,8 @@ use crate::lang::capability::{
     FunctionForm, LanguageCapabilities, TypeCapability, TypeDeclarationCapability,
     TypeKindCapabilityProfile,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::{TypeParamSpec, render_type_params_for};
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::type_name::{FunctionPresentation, TypeName, TypePresentation, WildcardPresentation};
 
 /// Go language implementation.
 ///
@@ -151,16 +139,14 @@ fn is_stdlib(module: &str) -> bool {
 
 impl Go {
     /// Returns true for function-body closes that may continue as an IIFE.
-    #[expect(deprecated, reason = "0.6.8 block-node compatibility bridge")]
     fn is_func_block_close(node: &CodeNode) -> bool {
-        match node {
+        matches!(
+            node,
             CodeNode::BlockCloseIntent {
                 intent: BlockIntent::Function,
                 ..
-            } => true,
-            CodeNode::BlockClose(s) => s.contains("func"),
-            _ => false,
-        }
+            }
+        )
     }
 
     /// Rewrite IIFE continuation: fuse `}` + `()` onto the same line.
@@ -179,9 +165,7 @@ impl Go {
                 continue;
             }
 
-            // end_control_flow() now pushes [Dedent, BlockClose, Newline].
-            // Skip past BlockClose and the trailing Newline to find the
-            // call statement (StatementBegin).
+            // Skip the closer and any newline from end_control_flow() before the call.
             let call_start = if i + 1 < nodes.len() && matches!(&nodes[i + 1], CodeNode::Newline) {
                 i + 2
             } else {
@@ -206,7 +190,7 @@ impl Go {
                         .any(|n| matches!(n, CodeNode::Literal(s) if s.starts_with('(')));
 
                     if looks_like_call {
-                        // Remove: BlockClose, Newline(from end_control_flow),
+                        // Remove: BlockCloseIntent, optional Newline,
                         // StatementBegin, ...call_nodes..., StatementEnd,
                         // and optionally the trailing Newline from add_statement
                         let mut remove_end = stmt_end + 1; // exclusive
@@ -525,11 +509,6 @@ impl RendererLang for Go {
         "//"
     }
 
-    fn qualify_import_name(&self, module: &str, resolved_name: &str) -> String {
-        let pkg = package_name(module);
-        format!("{pkg}.{resolved_name}")
-    }
-
     fn qualify_import_reference(&self, module: &str, name: &str, resolved_name: &str) -> String {
         let package = if resolved_name == name {
             package_name(module)
@@ -537,58 +516,6 @@ impl RendererLang for Go {
             resolved_name
         };
         format!("{package}.{name}")
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
-    // --- Config struct accessors ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            array: TypePresentation::Prefix { prefix: "[]" },
-            readonly_array: Some(TypePresentation::Prefix { prefix: "[]" }),
-            optional: TypePresentation::Prefix { prefix: "*" },
-            map: TypePresentation::Delimited {
-                open: "map[",
-                sep: "]",
-                close: "",
-            },
-            pointer: TypePresentation::Prefix { prefix: "*" },
-            slice: TypePresentation::Prefix { prefix: "[]" },
-            reference_mut: TypePresentation::Prefix { prefix: "*" },
-            function: FunctionPresentation {
-                keyword: "func",
-                params_open: "(",
-                params_sep: ", ",
-                params_close: ")",
-                arrow: " ",
-                return_first: false,
-                curried: false,
-                wrapper_open: "",
-                wrapper_close: "",
-            },
-            wildcard: WildcardPresentation {
-                unbounded: "any",
-                upper_keyword: "any ",
-                lower_keyword: "any ",
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig {
-            open: "[",
-            close: "]",
-            constraint_keyword: " ",
-            constraint_separator: " ",
-            context_bound_keyword: " ",
-            ..Default::default()
-        }
     }
 
     fn indent_unit(&self) -> &str {
@@ -621,20 +548,6 @@ impl RendererLang for Go {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: "",
-            ..Default::default()
-        }
-    }
-
-    fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
-        Self::apply_source_rewrites(nodes);
     }
 
     fn try_rewrite_nodes(
@@ -731,6 +644,7 @@ const GO_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_body_policy(FunctionBodyPolicy::Forbidden),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Go {
     fn validate_resolved_imports(
         &self,
@@ -1015,94 +929,9 @@ impl CodeLang for Go {
         // Go uses name capitalization for visibility, not keywords.
         ""
     }
-
-    fn function_keyword(&self, ctx: DeclarationContext) -> &str {
-        match ctx {
-            // Top-level functions and receiver methods use `func`.
-            DeclarationContext::TopLevel => "func",
-            // Interface method signatures omit `func`.
-            DeclarationContext::Member | DeclarationContext::InterfaceMember => "",
-        }
-    }
-
-    fn type_keyword(&self, _kind: TypeKind) -> &str {
-        // Go uses `type Name struct/interface`, so the prefix keyword is always `type`.
-        // The kind-specific keyword (struct/interface) is handled by `type_kind_suffix`.
-        "type"
-    }
-
-    fn methods_inside_type_body(&self, kind: TypeKind) -> bool {
-        match kind {
-            TypeKind::Interface | TypeKind::Trait => true,
-            TypeKind::Struct
-            | TypeKind::Class
-            | TypeKind::Enum
-            | TypeKind::TypeAlias
-            | TypeKind::Newtype => false,
-        }
-    }
-
-    fn render_newtype_line(&self, _visibility: &str, name: &str, inner: &str) -> String {
-        format!("type {name} {inner}")
-    }
-
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_newtype_decl(
-        &self,
-        _visibility: &str,
-        name: &str,
-        type_params: &[TypeParamSpec],
-        inner: &TypeName,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        let mut args = Vec::new();
-        let type_params = render_type_params_for(type_params, self, &mut args);
-        args.push(Arg::TypeName(inner.clone()));
-        CodeBlock::of(&format!("type {name}{type_params} %T"), args)
-    }
-
-    fn type_kind_suffix(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Struct | TypeKind::Class => "struct",
-            TypeKind::Interface | TypeKind::Trait => "interface",
-            TypeKind::Enum | TypeKind::TypeAlias | TypeKind::Newtype => "",
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::TypePrefix("*")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: " ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            type_annotation_separator: " ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            variant_separator: "",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -1201,12 +1030,18 @@ mod tests {
     }
 
     #[test]
-    fn test_qualify_import_name() {
+    fn test_qualify_import_reference() {
         let go = Go::new();
-        assert_eq!(go.qualify_import_name("net/http", "Server"), "http.Server");
-        assert_eq!(go.qualify_import_name("fmt", "Println"), "fmt.Println");
         assert_eq!(
-            go.qualify_import_name("encoding/json", "Marshal"),
+            go.qualify_import_reference("net/http", "Server", "Server"),
+            "http.Server"
+        );
+        assert_eq!(
+            go.qualify_import_reference("fmt", "Println", "Println"),
+            "fmt.Println"
+        );
+        assert_eq!(
+            go.qualify_import_reference("encoding/json", "Marshal", "Marshal"),
             "json.Marshal"
         );
     }
@@ -1249,31 +1084,10 @@ mod tests {
     }
 
     #[test]
-    fn test_generic_delimiters() {
-        let go = Go::new();
-        assert_eq!(go.generic_syntax().open, "[");
-        assert_eq!(go.generic_syntax().close, "]");
-    }
-
-    #[test]
-    fn test_type_kind_suffix() {
-        let go = Go::new();
-        assert_eq!(go.type_kind_suffix(TypeKind::Struct), "struct");
-        assert_eq!(go.type_kind_suffix(TypeKind::Interface), "interface");
-        assert_eq!(go.type_kind_suffix(TypeKind::Enum), "");
-    }
-
-    #[test]
     fn test_go_builder_fluent() {
         let go = Go::new().with_indent("    ").with_extension("go2");
         assert_eq!(go.file_extension(), "go2");
-        assert_eq!(go.block_syntax().indent_unit, "    ");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let go = Go::new();
-        assert_eq!(go.module_separator(), Some("."));
+        assert_eq!(go.indent_unit(), "    ");
     }
 
     #[test]

@@ -88,7 +88,6 @@ pub mod float_value;
 pub mod import;
 /// Walks `CodeBlock` trees to extract all import references.
 pub mod import_collector;
-mod import_compatibility;
 /// Language abstraction trait and per-language implementations.
 pub mod lang;
 mod source_preparation;
@@ -100,7 +99,6 @@ pub mod testing;
 pub mod type_name;
 pub(crate) mod type_name_import;
 pub(crate) mod type_name_lowering;
-pub(crate) mod type_name_render;
 
 /// Common re-exports for convenient usage.
 pub mod prelude {
@@ -134,11 +132,9 @@ pub mod prelude {
     pub use crate::spec::project_spec::{ProjectSpec, RenderedFile};
     pub use crate::spec::property_spec::PropertySpec;
     pub use crate::spec::type_spec::TypeSpec;
-    #[allow(deprecated)]
     pub use crate::spec::where_spec::{
         CallableParam, CallableParamPresence, GenericParamDomain, GenericParamSpec,
-        GenericParamSpecBuilder, GenericParamView, KindExpr, TypeArgument, TypeParamKind,
-        TypeParamSpec, WhereClauseStyle, WhereConstraint,
+        GenericParamSpecBuilder, GenericParamView, KindExpr, TypeArgument, WhereConstraint,
     };
     pub use crate::type_name::TypeName;
     pub use sigil_stitch_macros::sigil_quote;

@@ -227,7 +227,7 @@ let block = cb.build().unwrap();
 ```
 
 The comment prefix (`//`, `#`, `--`, etc.) is determined by the target language's
-`comment_syntax()`. The comment text is emitted verbatim after the prefix with a
+`line_comment_prefix()`. The comment text is emitted verbatim after the prefix with a
 single space separator.
 
 In `sigil_quote!`, inline `$comment(expr)` after a statement expands to `%R`:

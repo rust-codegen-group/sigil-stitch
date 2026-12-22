@@ -35,8 +35,7 @@ pub(crate) fn lower(
             block.add("%>", ());
             block.add_code(lang.lower_fields(fields.clone())?);
             block.add("%<}", ());
-        } else if let Some(discriminant) = variant.discriminant().or_else(|| variant.legacy_value())
-        {
+        } else if let Some(discriminant) = variant.discriminant() {
             block.add(" = %L", discriminant.clone());
         }
         block.add(",", ());

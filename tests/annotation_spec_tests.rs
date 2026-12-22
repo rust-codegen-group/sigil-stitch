@@ -475,7 +475,7 @@ fn test_multiple_args() {
 fn test_rust_args_bulk_derive() {
     let rs = Rust::new();
     let ann = AnnotationSpec::new("derive").args(["Debug", "Clone", "Serialize"]);
-    let block = ann.emit(&rs).unwrap();
+    let block = ann.emit_with_syntax("#[", "]").unwrap();
     let imports = sigil_stitch::import::ImportGroup::new();
     let renderer = sigil_stitch::code_renderer::CodeRenderer::new(&rs, &imports, 80);
     let output = renderer.render(&block).unwrap();
@@ -488,7 +488,7 @@ fn test_args_combined_with_arg() {
     let ann = AnnotationSpec::new("serde")
         .arg("rename_all = \"camelCase\"")
         .args(["deny_unknown_fields"]);
-    let block = ann.emit(&rs).unwrap();
+    let block = ann.emit_with_syntax("#[", "]").unwrap();
     let imports = sigil_stitch::import::ImportGroup::new();
     let renderer = sigil_stitch::code_renderer::CodeRenderer::new(&rs, &imports, 80);
     let output = renderer.render(&block).unwrap();
@@ -502,7 +502,7 @@ fn test_args_combined_with_arg() {
 fn test_args_empty_iter_no_parens() {
     let rs = Rust::new();
     let ann = AnnotationSpec::new("test").args(Vec::<&str>::new());
-    let block = ann.emit(&rs).unwrap();
+    let block = ann.emit_with_syntax("#[", "]").unwrap();
     let imports = sigil_stitch::import::ImportGroup::new();
     let renderer = sigil_stitch::code_renderer::CodeRenderer::new(&rs, &imports, 80);
     let output = renderer.render(&block).unwrap();

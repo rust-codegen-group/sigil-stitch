@@ -4,8 +4,6 @@ pub mod bash;
 pub mod c;
 /// Language capability declarations for spec emission.
 pub mod capability;
-/// Shared configuration types (quote style, optional-field rendering).
-pub mod config;
 /// C++ language support.
 pub mod cpp;
 /// C# language support.
@@ -51,7 +49,6 @@ pub mod rewrite;
 mod bash_function_lowering;
 mod c_function_lowering;
 pub(crate) mod closed_sum_lowering;
-mod compatibility_markers;
 mod cpp_function_lowering;
 mod csharp_constraints;
 mod csharp_function_lowering;
@@ -100,13 +97,8 @@ use crate::spec::parameter_spec::ParameterSpec;
 pub use crate::spec::property_spec::{PropertyIntent, ValidatedProperty};
 pub use crate::spec::type_members_intent::TypeMembersIntent;
 pub use crate::spec::type_spec::{TypeIntent, ValidatedType};
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::{TypeParamSpec, WhereConstraint};
+use crate::spec::where_spec::WhereConstraint;
 use crate::type_name::TypeName;
-use compatibility_markers::LegacyTypeMarkers;
 
 /// Width behavior for a rendered comment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,15 +116,8 @@ pub enum CommentLayout {
 /// - [`file_extension`](Self::file_extension)
 /// - [`line_comment_prefix`](Self::line_comment_prefix)
 ///
-/// Every other method has a default. Some defaults preserve the frozen 0.6.8
-/// external-adapter surface rather than defining a recommended grammar model:
-/// [`type_presentation`](Self::type_presentation),
-/// [`generic_syntax`](Self::generic_syntax), and
-/// [`block_syntax`](Self::block_syntax) are deprecated compatibility accessors.
-/// New adapters should follow the language-owned `lower_type_name()`,
-/// `indent_unit()`, and renderer-event design in the architecture and
-/// language-author guides. Do not extend the compatibility accessors with new
-/// syntax dimensions.
+/// Override renderer events for target-specific punctuation and indentation.
+/// Implement [`Self::lower_type_name`] to support non-terminal type expressions.
 pub trait RendererLang: std::fmt::Debug + 'static {
     /// File extension for this language (e.g., "ts", "go", "rs").
     fn file_extension(&self) -> &str;
@@ -200,92 +185,42 @@ pub trait RendererLang: std::fmt::Debug + 'static {
         }
     }
 
-    /// Frozen 0.6.8 block and statement configuration.
-    ///
-    /// This default preserves external-adapter source behavior. It is not the
-    /// extension model for new target grammar.
-    #[deprecated(
-        note = "legacy 0.6.8 renderer grammar; implement the language-owned renderer event methods instead"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility default")]
-    fn block_syntax(&self) -> config::BlockSyntaxConfig<'_> {
-        config::BlockSyntaxConfig::default()
-    }
-
-    /// Exact indentation bytes used by the final renderer.
-    ///
-    /// The default preserves the frozen 0.6.8 `block_syntax()` behavior for
-    /// external adapters. Built-in and new adapters should return their local
-    /// indentation value directly.
-    #[expect(deprecated, reason = "0.6.8 renderer compatibility bridge")]
+    /// Exact indentation bytes used by the final renderer. Defaults to two spaces.
     fn indent_unit(&self) -> &str {
-        self.block_syntax().indent_unit
+        "  "
     }
 
     /// Render the complete suffix for a statement boundary.
-    ///
-    /// The default preserves the frozen 0.6.8 semicolon configuration for
-    /// external adapters. Built-in and new adapters should own the complete
-    /// suffix locally.
-    #[expect(deprecated, reason = "0.6.8 renderer compatibility bridge")]
     fn render_statement_end(&self) -> Result<&str, SigilStitchError> {
-        Ok(if self.block_syntax().uses_semicolons {
-            ";"
-        } else {
-            ""
-        })
+        Ok(";")
     }
 
-    /// Render the complete block-opening suffix after `condition`.
-    ///
-    /// The default preserves the frozen 0.6.8 block configuration and hooks.
-    /// Built-in and new adapters should map [`BlockIntent`] through local
-    /// target grammar.
-    #[expect(deprecated, reason = "0.6.8 renderer compatibility bridge")]
+    /// Render the complete block-opening suffix after the condition.
     fn render_block_open(
         &self,
-        intent: BlockIntent,
-        condition: &str,
+        _intent: BlockIntent,
+        _condition: &str,
     ) -> Result<&str, SigilStitchError> {
-        Ok(self
-            .block_open_for_intent(intent, condition)
-            .unwrap_or(self.block_syntax().block_open))
+        Ok(" {")
     }
 
-    /// Render the complete final closer for a block.
-    ///
-    /// The default preserves the frozen 0.6.8 block configuration and hooks.
-    /// Built-in and new adapters should map [`BlockIntent`] through local
-    /// target grammar.
-    #[expect(deprecated, reason = "0.6.8 renderer compatibility bridge")]
+    /// Render the complete block closer.
     fn render_block_close(
         &self,
-        intent: BlockIntent,
-        condition: &str,
+        _intent: BlockIntent,
+        _condition: &str,
     ) -> Result<&str, SigilStitchError> {
-        Ok(self
-            .block_close_for_intent(intent, condition)
-            .unwrap_or(self.block_syntax().block_close))
+        Ok("}")
     }
 
     /// Render the outgoing closer and connector whitespace for a branch.
-    ///
-    /// The incoming branch source and its opener remain separate renderer
-    /// events. The default preserves the frozen 0.6.8 transition behavior for
-    /// external adapters.
-    #[expect(deprecated, reason = "0.6.8 renderer compatibility bridge")]
+    /// The incoming branch source and opener remain separate renderer events.
     fn render_branch_transition(
         &self,
         intent: BlockIntent,
         condition: &str,
     ) -> Result<String, SigilStitchError> {
-        let syntax = self.block_syntax();
-        if !syntax.close_on_transition {
-            return Ok(String::new());
-        }
-        let close = self
-            .block_close_for_intent(intent, condition)
-            .unwrap_or(syntax.block_close);
+        let close = self.render_block_close(intent, condition)?;
         if close.is_empty() {
             Ok(String::new())
         } else {
@@ -293,86 +228,12 @@ pub trait RendererLang: std::fmt::Debug + 'static {
         }
     }
 
-    /// Map a control-flow condition to its block-opening delimiter.
-    ///
-    /// Retained for unchanged external adapters. The provided
-    /// [`RendererLang::render_block_open`] compatibility default delegates to
-    /// this hook through [`RendererLang::block_open_for_intent`]. Both legacy
-    /// and intent-bearing nodes call the complete renderer event.
-    #[deprecated(note = "use render_block_open")]
-    fn block_open_for(&self, _condition: &str) -> Option<&str> {
-        None
-    }
-
-    /// Map a control-flow condition to its block-closing delimiter.
-    ///
-    /// Retained for unchanged external adapters. The provided
-    /// [`RendererLang::render_block_close`] and
-    /// [`RendererLang::render_branch_transition`] compatibility defaults
-    /// delegate to this hook through
-    /// [`RendererLang::block_close_for_intent`]. Both legacy and
-    /// intent-bearing nodes call the complete renderer events.
-    #[deprecated(note = "use render_block_close and render_branch_transition")]
-    fn block_close_for(&self, _condition: &str) -> Option<&str> {
-        None
-    }
-
-    /// Map a control-flow block intent and condition to its block-opening
-    /// delimiter.
-    ///
-    /// Used by the provided [`RendererLang::render_block_open`] compatibility
-    /// default. Return `Some("...")` to override the default
-    /// `block_syntax().block_open`.
-    ///
-    /// The default delegates to the legacy [`RendererLang::block_open_for`]
-    /// so existing external adapters keep working for both node forms.
-    #[deprecated(note = "use render_block_open")]
-    #[expect(deprecated, reason = "0.6.8 compatibility bridge")]
-    fn block_open_for_intent(&self, _intent: BlockIntent, condition: &str) -> Option<&str> {
-        self.block_open_for(condition)
-    }
-
-    /// Map a control-flow block intent and condition to its block-closing
-    /// delimiter.
-    ///
-    /// Used by the provided [`RendererLang::render_block_close`] and
-    /// [`RendererLang::render_branch_transition`] compatibility defaults.
-    /// Return `Some("...")` to override the default
-    /// `block_syntax().block_close`.
-    ///
-    /// The default delegates to the legacy [`RendererLang::block_close_for`]
-    /// so existing external adapters keep working for both node forms.
-    #[deprecated(note = "use render_block_close and render_branch_transition")]
-    #[expect(deprecated, reason = "0.6.8 compatibility bridge")]
-    fn block_close_for_intent(&self, _intent: BlockIntent, condition: &str) -> Option<&str> {
-        self.block_close_for(condition)
-    }
-
-    /// Rewrite one source tree before floating-value lowering, type-name
-    /// lowering, and rendering.
-    ///
-    /// Retained for unchanged 0.6.8 external adapters. Source preparation
-    /// invokes [`RendererLang::try_rewrite_nodes`] once on a copy of each
-    /// owned source block; the provided default delegates once to this hook.
-    /// Overriding [`RendererLang::try_rewrite_nodes`] supersedes this method so
-    /// a block is never rewritten twice.
-    ///
-    /// Use [`rewrite::walk_nodes_mut`] to recurse through nested blocks,
-    /// layout capsules, and sequences when needed; the core does not call this
-    /// hook again for those children. The complete rewritten tree is validated
-    /// after the hook returns. Floating-value-lowering output,
-    /// type-name-lowering output, and raw import metadata are not rewritten.
-    /// The default is a no-op.
-    #[deprecated(note = "legacy 0.6.8 hook; use try_rewrite_nodes")]
-    fn rewrite_nodes(&self, _nodes: &mut Vec<crate::code_node::CodeNode>) {}
-
     /// Rewrite one source tree before floating-value lowering, type-name
     /// lowering, and rendering, failing closed if normalization cannot
     /// complete.
     ///
     /// Source preparation calls this hook once on a copy of each owned source
-    /// block. Overriding this method supersedes [`RendererLang::rewrite_nodes`]
-    /// so a source block is never rewritten twice. Use
+    /// block. The default is a no-op. Use
     /// [`rewrite::try_walk_nodes_mut`] (or [`rewrite::walk_nodes_mut`]) to
     /// recurse through nested blocks, layout capsules, and sequences when
     /// needed; the core does not call this hook again for those children.
@@ -383,27 +244,28 @@ pub trait RendererLang: std::fmt::Debug + 'static {
     /// [`CodeBlock`] untouched. On `Ok(())`, the complete rewritten tree is
     /// validated before continuing. Floating-value-lowering output,
     /// type-name-lowering output, and raw import metadata are not rewritten.
-    ///
-    /// The provided implementation preserves the 0.6.8 infallible
-    /// [`RendererLang::rewrite_nodes`] hook for external adapters. Built-in and
-    /// new adapters should override this method directly.
-    #[expect(deprecated, reason = "0.6.8 compatibility bridge")]
     fn try_rewrite_nodes(
         &self,
-        nodes: &mut Vec<crate::code_node::CodeNode>,
+        _nodes: &mut Vec<crate::code_node::CodeNode>,
     ) -> Result<(), SigilStitchError> {
-        self.rewrite_nodes(nodes);
         Ok(())
     }
 
     /// Lower one complete semantic type reference into target-associated
     /// structured source before import collection and final rendering.
     ///
-    /// The provided implementation is the frozen pre-0.6.8 grammar bridge for
-    /// external adapters. Built-in and new adapters should override the whole
-    /// operation with language-owned type grammar.
+    /// The default accepts only terminal references. Adapters must supply
+    /// their own grammar for qualified names and compound expressions.
     fn lower_type_name(&self, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-        crate::type_name_lowering::compatibility::lower(self, type_name)
+        if crate::type_name_lowering::validation::is_terminal_type(type_name) {
+            return Ok(crate::type_name_lowering::structure::terminal(type_name));
+        }
+        Err(crate::error::SourcePreparationError::UnsupportedTypeName {
+            language: self.file_extension().to_owned(),
+            context: "root".to_owned(),
+            reason: "the default type lowerer accepts only terminal references".to_owned(),
+        }
+        .into())
     }
 
     /// Construct one bit-exact machine floating value as structured source.
@@ -432,62 +294,16 @@ pub trait RendererLang: std::fmt::Debug + 'static {
         })
     }
 
-    /// Qualify an import name for rendering in code.
-    ///
-    /// Default: return the resolved name as-is.
-    /// Go overrides this to prefix the package name (e.g., `"http.Server"`).
-    #[deprecated(note = "legacy 0.6.8 hook; use qualify_import_reference")]
-    fn qualify_import_name(&self, _module: &str, resolved_name: &str) -> String {
-        resolved_name.to_string()
-    }
-
     /// Qualify a resolved import reference while retaining its original name.
     ///
-    /// The provided implementation preserves the 0.6.8 two-argument hook for
-    /// external adapters. Haskell overrides this current hook because its alias
-    /// spelling depends on both the original and resolved names.
-    #[expect(deprecated, reason = "0.6.8 compatibility bridge")]
+    /// The default uses the name selected by import resolution as-is.
     fn qualify_import_reference(
         &self,
-        module: &str,
+        _module: &str,
         _original_name: &str,
         resolved_name: &str,
     ) -> String {
-        self.qualify_import_name(module, resolved_name)
-    }
-
-    /// Frozen 0.6.8 separator for qualified inline type references.
-    ///
-    /// Examples include `"::"` for Rust/C++ and `"."` for Go/Python/Java.
-    #[deprecated(
-        note = "legacy shared type grammar; implement RendererLang::lower_type_name instead"
-    )]
-    fn module_separator(&self) -> Option<&str> {
-        None
-    }
-
-    /// Frozen 0.6.8 compound-type rendering configuration.
-    ///
-    /// This default preserves external-adapter source behavior. It is not the
-    /// extension model for new target type grammar.
-    #[deprecated(
-        note = "legacy shared type grammar; implement RendererLang::lower_type_name instead"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility default")]
-    fn type_presentation(&self) -> config::TypePresentationConfig<'_> {
-        config::TypePresentationConfig::default()
-    }
-
-    /// Frozen 0.6.8 generic-delimiter and constraint configuration.
-    ///
-    /// This default preserves external-adapter source behavior. It is not the
-    /// extension model for new target declaration grammar.
-    #[deprecated(
-        note = "legacy shared declaration grammar; implement complete language-owned lowering instead"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility default")]
-    fn generic_syntax(&self) -> config::GenericSyntaxConfig<'_> {
-        config::GenericSyntaxConfig::default()
+        resolved_name.to_string()
     }
 }
 
@@ -564,8 +380,8 @@ pub trait CodeLang: RendererLang {
 
     /// Declare which spec constructs this language supports.
     ///
-    /// Built-in languages return strict local matrices. Adapters written for
-    /// sigil-stitch 0.6.8 inherit a permissive compatibility profile.
+    /// Built-ins return strict local matrices. The permissive default does
+    /// not supply any declaration grammar.
     fn capabilities(&self) -> LanguageCapabilities<'_> {
         LanguageCapabilities::permissive()
     }
@@ -632,23 +448,15 @@ pub trait CodeLang: RendererLang {
 
     /// Lower one fully validated type declaration into structured output.
     ///
-    /// Permissive pre-0.6.8 adapters retain frozen compatibility lowering.
-    /// Strict adapters must override this complete seam. Every implementation
-    /// must return one or more non-empty blocks;
-    /// [`TypeSpec::emit()`](crate::spec::type_spec::TypeSpec::emit) rejects empty
-    /// output.
+    /// Implementations must return one or more non-empty blocks. The default
+    /// rejects the declaration even when capability validation is permissive.
     fn lower_type(&self, type_: ValidatedType<'_>) -> Result<Vec<CodeBlock>, SigilStitchError> {
-        if self.capabilities().type_validation_is_permissive() {
-            type_lowering::lower_compatibility(self, type_)
-        } else {
-            Err(SigilStitchError::TypeDeclaration {
-                source: crate::error::TypeDeclarationError::MissingTypeLowerer {
-                    language: self.file_extension().to_string(),
-                    kind: type_.kind(),
-                    type_name: type_.name().to_string(),
-                },
-            })
+        Err(crate::error::TypeDeclarationError::MissingTypeLowerer {
+            language: self.file_extension().to_string(),
+            kind: type_.kind(),
+            type_name: type_.name().to_string(),
         }
+        .into())
     }
 
     /// Lower one fully validated ClosedSum declaration into structured output.
@@ -747,17 +555,6 @@ pub trait CodeLang: RendererLang {
         }
     }
 
-    /// Whether this language permits an explicit `abstract` modifier on a
-    /// declaration of `kind`.
-    ///
-    /// The compatibility default preserves pre-capability adapters. Strict
-    /// built-in adapters override this for the type kinds their grammar can
-    /// represent as explicitly abstract declarations.
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::validate_type instead")]
-    fn abstract_type_modifier_is_valid(&self, _kind: TypeKind) -> bool {
-        self.capabilities().function_validation_is_permissive()
-    }
-
     /// Whether the complete parameter list satisfies this language's typing
     /// rules when a profile requires [`FunctionCapability::TypedParameters`].
     ///
@@ -847,8 +644,7 @@ pub trait CodeLang: RendererLang {
     /// typed declaration.
     ///
     /// Haskell uses this to reject partial type signatures assembled from a
-    /// return type, parameter types, type parameters, or constraints. The
-    /// compatibility default preserves the permissive pre-0.6.8 behavior.
+    /// return type, parameter types, type parameters, or constraints.
     fn requires_complete_function_type_information(
         &self,
         _context: FunctionContext,
@@ -914,11 +710,14 @@ pub trait CodeLang: RendererLang {
 
     /// Lower one fully validated field sequence into structured output.
     ///
-    /// The default is the frozen pre-0.6.8 compatibility implementation for
-    /// permissive external adapters. Built-ins override this complete seam and
-    /// do not interpret shared declaration syntax configuration.
+    /// The default rejects all field contexts.
     fn lower_fields(&self, fields: ValidatedFields<'_>) -> Result<CodeBlock, SigilStitchError> {
-        field_lowering::lower_compatibility(self, fields)
+        Err(crate::error::FieldLoweringError::UnsupportedFieldContext {
+            language: self.file_extension().to_string(),
+            context: fields.context(),
+            owner_name: fields.owner_name().map(str::to_owned),
+        }
+        .into())
     }
 
     /// Apply additional target-specific validation to one computed property.
@@ -947,14 +746,20 @@ pub trait CodeLang: RendererLang {
 
     /// Lower one fully validated property into structured output.
     ///
-    /// The default is the frozen pre-0.6.8 compatibility implementation for
-    /// external adapters. Built-ins override this complete seam and keep
-    /// target grammar local.
+    /// The default rejects all property contexts.
     fn lower_property(
         &self,
         property: ValidatedProperty<'_>,
     ) -> Result<Vec<CodeBlock>, SigilStitchError> {
-        property_lowering::lower_compatibility(self, property)
+        Err(
+            crate::error::PropertyLoweringError::UnsupportedPropertyContext {
+                language: self.file_extension().to_owned(),
+                context: property.context(),
+                property_name: property.property().name().to_owned(),
+                owner_name: property.owner_name().map(str::to_owned),
+            }
+            .into(),
+        )
     }
 
     /// Apply target-specific validation to relationships among one type's members.
@@ -989,8 +794,7 @@ pub trait CodeLang: RendererLang {
     /// lowering. During file-level aggregation this hook may still receive a
     /// sequence whose independent sibling produced an earlier error. Overrides
     /// must therefore inspect only the intent they understand and add
-    /// target-local checks, including a validity-preserving interpretation of
-    /// the deprecated `.value()` input.
+    /// target-local checks.
     fn validate_variants(&self, _variants: VariantIntent<'_>) -> Result<(), SigilStitchError> {
         Ok(())
     }
@@ -1013,14 +817,19 @@ pub trait CodeLang: RendererLang {
 
     /// Lower one fully validated, owner-aware variant sequence.
     ///
-    /// The default is the frozen pre-0.6.8 compatibility implementation for
-    /// permissive external adapters. Built-ins override this complete seam and
-    /// do not interpret shared declaration syntax configuration.
+    /// The default rejects all variant owners.
     fn lower_variants(
         &self,
         variants: ValidatedVariants<'_>,
     ) -> Result<CodeBlock, SigilStitchError> {
-        variant_lowering::lower_compatibility(self, variants)
+        Err(
+            crate::error::VariantLoweringError::UnsupportedVariantOwner {
+                language: self.file_extension().to_owned(),
+                type_name: variants.owner_name().to_owned(),
+                owner_kind: variants.owner_kind(),
+            }
+            .into(),
+        )
     }
 
     // ── Spec-layer methods — used by FunSpec, TypeSpec, FieldSpec, etc. ───
@@ -1093,290 +902,10 @@ pub trait CodeLang: RendererLang {
         ""
     }
 
-    /// The keyword used to declare a function (e.g., "fn", "function").
-    ///
-    /// Default: `""`.
-    #[deprecated(
-        note = "legacy 0.6.8 function grammar; implement CodeLang::lower_function instead"
-    )]
-    fn function_keyword(&self, _ctx: crate::spec::modifiers::DeclarationContext) -> &str {
-        ""
-    }
-
-    /// The keyword for a type declaration (e.g., "struct", "class").
-    ///
-    /// Default: `""`.
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn type_keyword(&self, _kind: crate::spec::modifiers::TypeKind) -> &str {
-        ""
-    }
-
-    /// Whether methods are declared inside the type body (true for TS class, Rust trait)
-    /// vs in a separate impl block (Rust struct/enum).
-    ///
-    /// Default: `true`.
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn methods_inside_type_body(&self, _kind: crate::spec::modifiers::TypeKind) -> bool {
-        true
-    }
-
     /// Escape a field/property name. Languages where property names never
     /// conflict with reserved words (e.g. TypeScript) can return the name as-is.
     fn escape_field_name(&self, name: &str) -> String {
         self.escape_reserved(name)
-    }
-
-    /// Prefix applied to variable names (parameters, fields, properties,
-    /// receiver names). Returns `""` by default. PHP returns `"$"`.
-    #[deprecated(
-        note = "legacy 0.6.8 declaration grammar; implement complete language-owned lowering instead"
-    )]
-    fn variable_prefix(&self) -> &str {
-        ""
-    }
-
-    /// Optional kind suffix after the type name (e.g., Go's `type Foo struct`).
-    ///
-    /// Default: empty (TS/Rust put the kind keyword before the name).
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn type_kind_suffix(&self, _kind: crate::spec::modifiers::TypeKind) -> &str {
-        ""
-    }
-
-    /// Render a newtype declaration line from pre-rendered components.
-    ///
-    /// This exact 0.6.8 hook remains available only for external-adapter and
-    /// direct compatibility use. Current declaration lowering uses
-    /// [`CodeLang::emit_newtype_decl`].
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn render_newtype_line(&self, vis: &str, name: &str, inner: &str) -> String {
-        format!("{vis}struct {name}({inner});")
-    }
-
-    /// Emit a newtype declaration while preserving semantic type references.
-    ///
-    /// Default: Rust tuple-struct `{visibility}struct {name}<T>({inner});`.
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_newtype_decl(
-        &self,
-        visibility: &str,
-        name: &str,
-        type_params: &[TypeParamSpec],
-        inner: &TypeName,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        let mut markers = LegacyTypeMarkers::new("CodeLang::render_newtype_line");
-        let type_params = markers.render_marked_type_params(type_params, self)?;
-        let inner = markers.mark(inner);
-        #[expect(deprecated, reason = "0.6.8 compatibility bridge")]
-        let output = self.render_newtype_line(visibility, &format!("{name}{type_params}"), &inner);
-        markers.recover(&output)
-    }
-
-    /// Opening block delimiter for function bodies specifically.
-    ///
-    /// Default: `" {"`.
-    #[deprecated(
-        note = "legacy 0.6.8 function grammar; implement CodeLang::lower_function instead"
-    )]
-    fn fun_block_open(&self) -> &str {
-        " {"
-    }
-
-    /// Opening block delimiter for type headers, parameterized by type kind.
-    ///
-    /// Default: `" {"`.
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn type_header_block_open(&self, _kind: crate::spec::modifiers::TypeKind) -> &str {
-        " {"
-    }
-
-    /// Whether doc comments should be rendered inside the body (after block open)
-    /// rather than above the declaration.
-    ///
-    /// Default: `false`. Python overrides to `true` (docstrings go inside the body).
-    #[deprecated(
-        note = "legacy 0.6.8 preamble grammar; implement complete declaration lowerers instead"
-    )]
-    fn doc_comment_inside_body(&self) -> bool {
-        false
-    }
-
-    /// Whether doc comments should be emitted before annotations/attributes.
-    ///
-    /// Default: `true`.
-    #[deprecated(
-        note = "legacy 0.6.8 preamble grammar; implement complete declaration lowerers instead"
-    )]
-    fn doc_before_annotations(&self) -> bool {
-        true
-    }
-
-    /// How this language expresses that a field is optional (key may be absent).
-    ///
-    /// Default: `OptionalFieldStyle::Ignored`.
-    #[deprecated(note = "legacy 0.6.8 field grammar; implement CodeLang::lower_fields instead")]
-    #[expect(deprecated, reason = "0.6.8 compatibility default")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::Ignored
-    }
-
-    /// How `PropertySpec` renders: accessor methods or inline field body.
-    ///
-    /// Default: `Accessor`.
-    #[deprecated(
-        note = "legacy 0.6.8 property grammar; implement CodeLang::lower_property instead"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility default")]
-    fn property_style(&self) -> crate::spec::modifiers::PropertyStyle {
-        crate::spec::modifiers::PropertyStyle::Accessor
-    }
-
-    /// The keyword for a property getter in field-style rendering.
-    ///
-    /// Default: `"get"`.
-    #[deprecated(
-        note = "legacy 0.6.8 property grammar; implement CodeLang::lower_property instead"
-    )]
-    fn property_getter_keyword(&self) -> &str {
-        "get"
-    }
-
-    /// Render a type context from complete type parameters.
-    ///
-    /// This exact 0.6.8 string hook is retained for compatibility. Current
-    /// lowering uses [`CodeLang::emit_type_context`].
-    #[deprecated(note = "legacy 0.6.8 generic grammar; implement CodeLang::lower_function instead")]
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn render_type_context(&self, _type_params: &[TypeParamSpec]) -> String {
-        String::new()
-    }
-
-    /// Emit a type context / constraint prefix for split function signatures.
-    ///
-    /// Default: no context.
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_type_context(
-        &self,
-        type_params: &[TypeParamSpec],
-    ) -> Result<Option<CodeBlock>, SigilStitchError> {
-        let mut markers = LegacyTypeMarkers::new("CodeLang::render_type_context");
-        let marked = markers.mark_type_params(type_params);
-        #[expect(deprecated, reason = "0.6.8 compatibility bridge")]
-        let output = self.render_type_context(&marked);
-        if output.is_empty() && type_params.is_empty() {
-            return Ok(None);
-        }
-        let block = markers.recover(&output)?;
-        if block.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(block))
-        }
-    }
-
-    /// Content emitted after `block_open` but before the first field in a type body.
-    ///
-    /// Default: `""`.
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn type_body_prefix(&self, _name: &str, _kind: crate::spec::modifiers::TypeKind) -> String {
-        String::new()
-    }
-
-    /// Content emitted after the last field but before `block_close` in a type body.
-    ///
-    /// Default: `""`.
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn type_body_suffix(&self, _name: &str, _kind: crate::spec::modifiers::TypeKind) -> String {
-        String::new()
-    }
-
-    /// Render a suffix after a type's closing delimiter.
-    ///
-    /// This exact 0.6.8 string hook is retained for compatibility. Current
-    /// lowering uses [`CodeLang::emit_type_close_suffix`].
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn render_type_close_suffix(&self, _kind: TypeKind, _impl_types: &[String]) -> String {
-        String::new()
-    }
-
-    /// Emit a suffix after the type's closing delimiter (e.g., Haskell `deriving`).
-    ///
-    /// Default: no suffix.
-    #[deprecated(note = "legacy 0.6.8 type grammar; implement CodeLang::lower_type instead")]
-    fn emit_type_close_suffix(
-        &self,
-        kind: TypeKind,
-        impl_types: &[TypeName],
-    ) -> Result<Option<CodeBlock>, SigilStitchError> {
-        let mut markers = LegacyTypeMarkers::new("CodeLang::render_type_close_suffix");
-        let marked: Vec<String> = impl_types
-            .iter()
-            .map(|type_name| markers.mark(type_name))
-            .collect();
-        #[expect(deprecated, reason = "0.6.8 compatibility bridge")]
-        let output = self.render_type_close_suffix(kind, &marked);
-        if output.is_empty() && impl_types.is_empty() {
-            return Ok(None);
-        }
-        let block = markers.recover(&output)?;
-        if block.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(block))
-        }
-    }
-
-    /// Render a type parameter's kind annotation (for higher-kinded types).
-    ///
-    /// Default: empty string.
-    #[deprecated(
-        note = "legacy 0.6.8 generic grammar; implement complete language-owned lowering instead"
-    )]
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn render_type_param_kind(&self, _kind: &crate::spec::where_spec::TypeParamKind) -> String {
-        String::new()
-    }
-
-    // ── Config struct accessors (spec-only) ───────────────────────────
-
-    /// Legacy function-declaration syntax used by the 0.6.8 compatibility lowerer.
-    #[deprecated(
-        note = "legacy 0.6.8 declaration grammar; implement CodeLang::lower_function instead"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility default")]
-    fn function_syntax(&self) -> config::FunctionSyntaxConfig<'_> {
-        config::FunctionSyntaxConfig::default()
-    }
-
-    /// Legacy type-declaration syntax retained for 0.6.8 adapter compatibility.
-    #[deprecated(
-        note = "legacy 0.6.8 declaration grammar; migrate declarations to language-owned lowering"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility default")]
-    fn type_decl_syntax(&self) -> config::TypeDeclSyntaxConfig<'_> {
-        config::TypeDeclSyntaxConfig::default()
-    }
-
-    /// Legacy enum, annotation, and field declaration syntax retained for compatibility.
-    #[deprecated(
-        note = "legacy 0.6.8 declaration grammar; migrate declarations to language-owned lowering"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility default")]
-    fn enum_and_annotation(&self) -> config::EnumAndAnnotationConfig<'_> {
-        config::EnumAndAnnotationConfig::default()
     }
 }
 

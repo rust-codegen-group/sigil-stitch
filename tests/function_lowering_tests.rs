@@ -7,7 +7,9 @@ use sigil_stitch::lang::capability::{
     FunctionCapability, FunctionCapabilityProfile, FunctionContext, FunctionForm,
     LanguageCapabilities,
 };
-use sigil_stitch::lang::{CodeLang, FunctionIntent, RendererLang, ValidatedFunction};
+use sigil_stitch::lang::{
+    CodeLang, FunctionIntent, RendererLang, ValidatedFunction, ValidatedType,
+};
 use sigil_stitch::spec::annotation_spec::{AnnotationNameRef, AnnotationSpec};
 use sigil_stitch::spec::emittable::Emittable;
 use sigil_stitch::spec::file_spec::FileSpec;
@@ -15,11 +17,9 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::{TypeArgument, TypeParamKind, TypeParamSpec};
+use sigil_stitch::spec::where_spec::{
+    GenericParamDomain, GenericParamSpec, KindExpr, TypeArgument,
+};
 use sigil_stitch::type_name::TypeName;
 
 use crate::shared::languages as languages_registry;
@@ -37,6 +37,14 @@ fn missing_function_lowerers_fail_for_every_return_shape_and_composition_path() 
         }
     }
     impl CodeLang for MissingLang {
+        fn lower_type(&self, owner: ValidatedType<'_>) -> Result<Vec<CodeBlock>, SigilStitchError> {
+            owner
+                .methods()
+                .iter()
+                .map(|method| self.lower_function(*method))
+                .collect()
+        }
+
         fn capabilities(&self) -> LanguageCapabilities<'_> {
             const PROFILES: &[FunctionCapabilityProfile<'_>] = &[
                 FunctionCapabilityProfile::new(
@@ -642,6 +650,14 @@ const NOVEL_FUNCTIONS: &[FunctionCapabilityProfile<'_>] = &[FunctionCapabilityPr
 )];
 
 impl CodeLang for NovelLang {
+    fn lower_type(&self, owner: ValidatedType<'_>) -> Result<Vec<CodeBlock>, SigilStitchError> {
+        owner
+            .methods()
+            .iter()
+            .map(|method| self.lower_function(*method))
+            .collect()
+    }
+
     fn capabilities(&self) -> LanguageCapabilities<'_> {
         if self.strict {
             LanguageCapabilities::strict().with_functions(NOVEL_FUNCTIONS)
@@ -675,11 +691,11 @@ impl CodeLang for NovelLang {
 }
 
 #[derive(Debug)]
-struct LegacyLang;
+struct PermissiveLang;
 
-impl RendererLang for LegacyLang {
+impl RendererLang for PermissiveLang {
     fn file_extension(&self) -> &str {
-        "legacy-lowering"
+        "permissive-lowering"
     }
 
     fn line_comment_prefix(&self) -> &str {
@@ -687,11 +703,7 @@ impl RendererLang for LegacyLang {
     }
 }
 
-impl CodeLang for LegacyLang {
-    fn function_keyword(&self, _context: DeclarationContext) -> &str {
-        "legacy_fn"
-    }
-}
+impl CodeLang for PermissiveLang {}
 
 #[derive(Debug)]
 struct SemanticViewLang;
@@ -707,10 +719,6 @@ impl RendererLang for SemanticViewLang {
 }
 
 impl CodeLang for SemanticViewLang {
-    #[expect(
-        deprecated,
-        reason = "assert the compatibility metadata exposed by the borrowed view"
-    )]
     fn lower_function(
         &self,
         function: ValidatedFunction<'_>,
@@ -758,18 +766,19 @@ impl CodeLang for SemanticViewLang {
         assert_eq!(type_params[0].name(), "'a");
         assert!(matches!(
             type_params[0].domain().as_ref(),
-            sigil_stitch::spec::where_spec::GenericParamDomain::Lifetime
+            GenericParamDomain::Lifetime
         ));
         assert_eq!(type_params[1].name(), "T");
         assert_eq!(type_params[1].bounds(), &[TypeName::primitive("Cloneable")]);
-        assert!(matches!(
-            type_params[1].legacy_kind(),
-            Some(TypeParamKind::Constructor1)
-        ));
-        assert!(matches!(
+        assert_eq!(
             type_params[1].domain().as_ref(),
-            sigil_stitch::spec::where_spec::GenericParamDomain::Single { kind: None }
-        ));
+            &GenericParamDomain::Single {
+                kind: Some(KindExpr::Constructor {
+                    parameters: vec![KindExpr::Type],
+                    result: Box::new(KindExpr::Type)
+                }),
+            }
+        );
         assert_eq!(
             type_params[1].context_bounds(),
             &[TypeName::primitive("Ordered")]
@@ -815,7 +824,7 @@ fn permissive_adapter_requires_complete_function_lowering() {
 
     assert!(matches!(
         function
-            .emit(&LegacyLang, DeclarationContext::TopLevel)
+            .emit(&PermissiveLang, DeclarationContext::TopLevel)
             .unwrap_err(),
         SigilStitchError::FunctionLowering {
             source: FunctionLoweringError::MissingFunctionLowerer { .. }
@@ -858,14 +867,10 @@ fn validation_prevents_invalid_intent_from_reaching_the_lowerer() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn default_constraint_validation_is_syntax_independent() {
     let lang = NovelLang::strict();
     let function = FunSpec::builder("copy")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(
             TypeName::primitive("U"),
             vec![TypeName::primitive("Cloneable")],
@@ -879,10 +884,6 @@ fn default_constraint_validation_is_syntax_independent() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn validated_function_exposes_complete_read_only_semantic_intent() {
     let function = FunSpec::builder("inspect")
         .receiver(ParameterSpec::of("self", TypeName::primitive("Receiver")))
@@ -908,12 +909,22 @@ fn validated_function_exposes_complete_read_only_semantic_intent() {
         .is_abstract()
         .is_override()
         .doc("Semantic view")
-        .add_type_param(TypeParamSpec::lifetime("'a"))
-        .add_type_param(
-            TypeParamSpec::new("T")
-                .with_bound(TypeName::primitive("Cloneable"))
-                .with_kind(TypeParamKind::Constructor1)
-                .with_context_bound(TypeName::primitive("Ordered")),
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
+        .add_generic_param(
+            GenericParamSpec::new(
+                "T",
+                GenericParamDomain::Single {
+                    kind: Some(KindExpr::Constructor {
+                        parameters: vec![KindExpr::Type],
+                        result: Box::new(KindExpr::Type),
+                    }),
+                },
+            )
+            .unwrap()
+            .with_bound(TypeName::primitive("Cloneable"))
+            .unwrap()
+            .with_context_bound(TypeName::primitive("Ordered"))
+            .unwrap(),
         )
         .annotation(CodeBlock::of("@raw", ()).unwrap())
         .annotate(AnnotationSpec::new("simple").args(["first", "second"]))
@@ -934,33 +945,6 @@ fn validated_function_exposes_complete_read_only_semantic_intent() {
         .emit(&SemanticViewLang, DeclarationContext::TopLevel)
         .unwrap();
     assert!(!lowered.is_empty());
-}
-
-#[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-fn scala_rejects_empty_raw_higher_kinded_function_parameters() {
-    let function = FunSpec::builder("transform")
-        .add_type_param(TypeParamSpec::new("F").with_kind(TypeParamKind::Raw("".to_string())))
-        .add_param(ParameterSpec::of("value", TypeName::primitive("Int")))
-        .returns(vec![TypeName::primitive("Unit")])
-        .body(CodeBlock::of("()", ()).unwrap())
-        .build()
-        .unwrap();
-
-    let error = function
-        .emit(
-            &sigil_stitch::lang::scala::Scala::new(),
-            DeclarationContext::TopLevel,
-        )
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidFunctionTypeParameter { reason, .. } }
-            if reason.contains("higher-kinded")
-    ));
 }
 
 #[test]

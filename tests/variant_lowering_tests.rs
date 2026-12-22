@@ -1,91 +1,53 @@
-#![allow(deprecated)]
-
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::error::{FieldLoweringError, SigilStitchError, VariantLoweringError};
 use sigil_stitch::lang::capability::{
     FieldCapability, FieldCapabilityProfile, FieldContext, LanguageCapabilities, TypeCapability,
     TypeKindCapabilityProfile, VariantCapability, VariantCapabilityProfile,
 };
-use sigil_stitch::lang::config::{EnumAndAnnotationConfig, VariantValueFormat};
 use sigil_stitch::lang::{CodeLang, RendererLang, ValidatedType, ValidatedVariants, VariantIntent};
 use sigil_stitch::spec::annotation_spec::{AnnotationNameRef, AnnotationSpec};
-use sigil_stitch::spec::enum_variant_spec::{EnumVariantSpec, VariantContext};
+use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
 use sigil_stitch::spec::field_spec::FieldSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
+use sigil_stitch::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use sigil_stitch::type_name::TypeName;
 
-#[derive(Debug)]
-struct LegacyLang;
-
-impl RendererLang for LegacyLang {
-    fn file_extension(&self) -> &str {
-        "legacy-variants"
-    }
-
-    fn line_comment_prefix(&self) -> &str {
-        "//"
-    }
-}
-
-impl CodeLang for LegacyLang {}
-
-#[derive(Debug)]
-struct LegacyVariantsFirstLang;
-
-impl RendererLang for LegacyVariantsFirstLang {
-    fn file_extension(&self) -> &str {
-        "legacy-variants-first"
-    }
-
-    fn line_comment_prefix(&self) -> &str {
-        "//"
-    }
-}
-
-impl CodeLang for LegacyVariantsFirstLang {
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            variants_before_fields: true,
-            ..EnumAndAnnotationConfig::default()
+#[test]
+fn owner_lowerer_cannot_inherit_variant_grammar() {
+    #[derive(Debug)]
+    struct OwnerOnly;
+    impl RendererLang for OwnerOnly {
+        fn file_extension(&self) -> &str {
+            "owner"
+        }
+        fn line_comment_prefix(&self) -> &str {
+            "//"
         }
     }
-}
-
-#[derive(Debug)]
-struct LegacyRichSyntaxLang;
-
-impl RendererLang for LegacyRichSyntaxLang {
-    fn file_extension(&self) -> &str {
-        "legacy-rich-variants"
-    }
-
-    fn line_comment_prefix(&self) -> &str {
-        "//"
-    }
-}
-
-impl CodeLang for LegacyRichSyntaxLang {
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            variant_prefix: "next ",
-            variant_prefix_first: Some("first "),
-            variant_separator: " |",
-            variant_trailing_separator: true,
-            variant_value_format: VariantValueFormat::ConstructorArg,
-            variant_section_terminator: ";",
-            annotation_prefix: "@[",
-            annotation_suffix: "]",
-            ..EnumAndAnnotationConfig::default()
+    impl CodeLang for OwnerOnly {
+        fn lower_type(&self, owner: ValidatedType<'_>) -> Result<Vec<CodeBlock>, SigilStitchError> {
+            let variants = owner.variants().unwrap().clone();
+            Ok(vec![self.lower_variants(variants)?])
         }
     }
-
-    fn doc_before_annotations(&self) -> bool {
-        false
-    }
+    let owner = TypeSpec::builder("Status", TypeKind::Enum)
+        .add_variant(EnumVariantSpec::new("Ready").unwrap())
+        .build()
+        .unwrap();
+    owner.validate(&OwnerOnly).unwrap();
+    assert_eq!(
+        owner.emit(&OwnerOnly).unwrap_err(),
+        VariantLoweringError::UnsupportedVariantOwner {
+            language: "owner".into(),
+            type_name: "Status".into(),
+            owner_kind: TypeKind::Enum,
+        }
+        .into()
+    );
 }
 
 #[derive(Debug)]
@@ -251,195 +213,6 @@ impl CodeLang for SemanticViewLang {
 }
 
 #[test]
-fn strict_built_ins_reject_ownerless_positional_emission() {
-    let variant = EnumVariantSpec::new("Only").unwrap();
-    let error = variant
-        .emit(
-            &sigil_stitch::lang::rust::Rust::new(),
-            VariantContext {
-                is_first: true,
-                is_last: true,
-                has_trailing_members: false,
-            },
-        )
-        .unwrap_err();
-
-    assert!(matches!(
-        error,
-        SigilStitchError::VariantLowering { source: VariantLoweringError::VariantOwnerRequired {
-            language,
-            variant_name,
-        } } if language == "rs" && variant_name == "Only"
-    ));
-
-    let mut builder = CodeBlock::builder();
-    let error = variant
-        .emit_into(
-            &mut builder,
-            &sigil_stitch::lang::rust::Rust::new(),
-            VariantContext {
-                is_first: true,
-                is_last: true,
-                has_trailing_members: false,
-            },
-        )
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        SigilStitchError::VariantLowering {
-            source: VariantLoweringError::VariantOwnerRequired { .. }
-        }
-    ));
-}
-
-#[test]
-fn permissive_external_adapter_keeps_direct_and_sequence_compatibility() {
-    let variant = EnumVariantSpec::builder("Legacy")
-        .value(CodeBlock::of("7", ()).unwrap())
-        .build()
-        .unwrap();
-    let direct = render_block(
-        &LegacyLang,
-        &variant
-            .emit(
-                &LegacyLang,
-                VariantContext {
-                    is_first: true,
-                    is_last: true,
-                    has_trailing_members: false,
-                },
-            )
-            .unwrap(),
-    );
-    assert_eq!(direct, "Legacy = 7\n");
-
-    let output = FileSpec::builder_with("Legacy.legacy-variants", LegacyLang)
-        .add_type(
-            TypeSpec::builder("Legacy", TypeKind::Enum)
-                .add_variant(variant)
-                .build()
-                .unwrap(),
-        )
-        .build()
-        .unwrap()
-        .render(80)
-        .unwrap();
-    assert!(output.contains("Legacy = 7"), "{output}");
-}
-
-#[test]
-fn permissive_external_adapter_preserves_full_legacy_variant_grammar() {
-    let decorated_tuple = EnumVariantSpec::builder("Tuple")
-        .doc("Tuple docs")
-        .annotate(AnnotationSpec::new("tracked"))
-        .annotation(CodeBlock::of("@raw", ()).unwrap())
-        .associated_type(TypeName::primitive("First"))
-        .associated_type(TypeName::primitive("Second"))
-        .build()
-        .unwrap();
-    let tuple = render_block(
-        &LegacyRichSyntaxLang,
-        &decorated_tuple
-            .emit(
-                &LegacyRichSyntaxLang,
-                VariantContext {
-                    is_first: true,
-                    is_last: false,
-                    has_trailing_members: false,
-                },
-            )
-            .unwrap(),
-    );
-    assert!(
-        tuple.contains("@[tracked]\n@raw\n// Tuple docs\nfirst Tuple(First, Second) |"),
-        "{tuple}"
-    );
-
-    let record = EnumVariantSpec::builder("Record")
-        .add_field(FieldSpec::of("payload", TypeName::primitive("Payload")))
-        .build()
-        .unwrap();
-    let record = render_block(
-        &LegacyRichSyntaxLang,
-        &record
-            .emit(
-                &LegacyRichSyntaxLang,
-                VariantContext {
-                    is_first: false,
-                    is_last: true,
-                    has_trailing_members: true,
-                },
-            )
-            .unwrap(),
-    );
-    assert!(record.contains("next Record {"), "{record}");
-    assert!(record.contains("payload: Payload,"), "{record}");
-    assert!(record.contains("};"), "{record}");
-
-    let constructor = EnumVariantSpec::builder("Constructed")
-        .constructor_argument(CodeBlock::of("1", ()).unwrap())
-        .constructor_argument(CodeBlock::of("2", ()).unwrap())
-        .build()
-        .unwrap();
-    let constructor = render_block(
-        &LegacyRichSyntaxLang,
-        &constructor
-            .emit(
-                &LegacyRichSyntaxLang,
-                VariantContext {
-                    is_first: false,
-                    is_last: false,
-                    has_trailing_members: false,
-                },
-            )
-            .unwrap(),
-    );
-    assert_eq!(constructor, "next Constructed(1, 2) |\n");
-
-    let legacy_value = EnumVariantSpec::builder("Value")
-        .value(CodeBlock::of("7", ()).unwrap())
-        .build()
-        .unwrap();
-    let value = render_block(
-        &LegacyRichSyntaxLang,
-        &legacy_value
-            .emit(
-                &LegacyRichSyntaxLang,
-                VariantContext {
-                    is_first: false,
-                    is_last: false,
-                    has_trailing_members: false,
-                },
-            )
-            .unwrap(),
-    );
-    assert_eq!(value, "next Value(7) |\n");
-
-    let documented = EnumVariantSpec::builder("Documented")
-        .doc("Before annotations")
-        .annotate(AnnotationSpec::new("tracked"))
-        .build()
-        .unwrap();
-    let documented = render_block(
-        &LegacyLang,
-        &documented
-            .emit(
-                &LegacyLang,
-                VariantContext {
-                    is_first: true,
-                    is_last: true,
-                    has_trailing_members: false,
-                },
-            )
-            .unwrap(),
-    );
-    assert!(
-        documented.starts_with("// Before annotations\n@tracked\nDocumented"),
-        "{documented}"
-    );
-}
-
-#[test]
 fn php_and_python_lower_documented_and_explicit_enum_members() {
     let php = TypeSpec::builder("Status", TypeKind::Enum)
         .add_variant(
@@ -476,52 +249,6 @@ fn php_and_python_lower_documented_and_explicit_enum_members() {
     assert!(python.contains("# Ready docs\n    #"), "{python}");
     assert!(python.contains("Ready = 1"), "{python}");
     assert!(python.contains("Pending = \"Pending\""), "{python}");
-}
-
-#[test]
-fn permissive_external_adapter_keeps_configured_variant_placement() {
-    let make_spec = || {
-        TypeSpec::builder("Container", TypeKind::Enum)
-            .add_field(FieldSpec::of("field", TypeName::primitive("int")))
-            .add_variant(EnumVariantSpec::new("Variant").unwrap())
-            .build()
-            .unwrap()
-    };
-
-    let fields_first = render_type(&make_spec(), &LegacyLang);
-    assert!(
-        fields_first.find("field").unwrap() < fields_first.find("Variant").unwrap(),
-        "{fields_first}"
-    );
-
-    let variants_first = render_type(&make_spec(), &LegacyVariantsFirstLang);
-    assert!(
-        variants_first.find("Variant").unwrap() < variants_first.find("field").unwrap(),
-        "{variants_first}"
-    );
-}
-
-#[test]
-fn permissive_direct_emission_still_rejects_incompatible_new_forms() {
-    let variant = EnumVariantSpec::builder("Mixed")
-        .value(CodeBlock::of("1", ()).unwrap())
-        .positional_payload(TypeName::primitive("Payload"))
-        .build()
-        .unwrap();
-
-    assert!(matches!(
-        variant.emit(
-            &LegacyLang,
-            VariantContext {
-                is_first: true,
-                is_last: true,
-                has_trailing_members: false,
-            },
-        ),
-        Err(SigilStitchError::VariantLowering {
-            source: VariantLoweringError::IncompatibleVariantCapabilities { .. }
-        })
-    ));
 }
 
 #[test]
@@ -599,69 +326,6 @@ fn discriminants_and_constructor_arguments_have_distinct_lowering() {
     );
     assert!(java.contains("ONE(1);"), "{java}");
     assert!(!java.contains("ONE = 1"), "{java}");
-}
-
-#[test]
-fn ambiguous_legacy_values_are_rejected_when_no_valid_local_meaning_exists() {
-    let languages: Vec<Box<dyn CodeLang>> = vec![
-        Box::new(sigil_stitch::lang::dart::Dart::new()),
-        Box::new(sigil_stitch::lang::haskell::Haskell::new()),
-        Box::new(sigil_stitch::lang::ocaml::OCaml::new()),
-        Box::new(sigil_stitch::lang::php::Php::new()),
-        Box::new(sigil_stitch::lang::scala::Scala::new()),
-        Box::new(sigil_stitch::lang::swift::Swift::new()),
-    ];
-
-    for lang in languages {
-        let type_name = if lang.file_extension() == "ml" {
-            "legacy"
-        } else {
-            "Legacy"
-        };
-        let spec = TypeSpec::builder(type_name, TypeKind::Enum)
-            .add_variant(
-                EnumVariantSpec::builder("Legacy")
-                    .value(CodeBlock::of("1", ()).unwrap())
-                    .build()
-                    .unwrap(),
-            )
-            .build()
-            .unwrap();
-        assert!(matches!(
-            spec.emit(lang.as_ref()),
-            Err(SigilStitchError::VariantLowering {
-                source: VariantLoweringError::UnsupportedLegacyVariantValue { .. }
-            })
-        ));
-    }
-}
-
-#[test]
-fn legacy_values_keep_valid_language_local_meanings() {
-    let legacy_variant = || {
-        EnumVariantSpec::builder("Legacy")
-            .value(CodeBlock::of("1", ()).unwrap())
-            .build()
-            .unwrap()
-    };
-    let typescript = render_type(
-        &TypeSpec::builder("Legacy", TypeKind::Enum)
-            .add_variant(legacy_variant())
-            .build()
-            .unwrap(),
-        &sigil_stitch::lang::typescript::TypeScript::new(),
-    );
-    assert!(typescript.contains("Legacy = 1,"), "{typescript}");
-
-    let java = render_type(
-        &TypeSpec::builder("Legacy", TypeKind::Enum)
-            .add_variant(legacy_variant())
-            .extra_member(CodeBlock::of("private Legacy(int value) {}\n", ()).unwrap())
-            .build()
-            .unwrap(),
-        &sigil_stitch::lang::java::Java::new(),
-    );
-    assert!(java.contains("Legacy(1)"), "{java}");
 }
 
 #[test]
@@ -888,20 +552,20 @@ fn capability_and_adapter_local_sibling_errors_are_aggregated() {
                 .unwrap(),
         )
         .add_variant(
-            EnumVariantSpec::builder("Legacy")
-                .value(CodeBlock::of("2", ()).unwrap())
+            EnumVariantSpec::builder("Argument")
+                .constructor_argument(CodeBlock::of("2", ()).unwrap())
                 .build()
                 .unwrap(),
         )
         .add_variant(
-            EnumVariantSpec::builder("AlsoLegacy")
-                .value(CodeBlock::of("3", ()).unwrap())
+            EnumVariantSpec::builder("AlsoArgument")
+                .constructor_argument(CodeBlock::of("3", ()).unwrap())
                 .build()
                 .unwrap(),
         )
         .build()
         .unwrap();
-    let file = FileSpec::builder_with("invalid.dart", sigil_stitch::lang::dart::Dart::new())
+    let file = FileSpec::builder_with("invalid.java", sigil_stitch::lang::java::Java::new())
         .add_type(invalid)
         .build()
         .unwrap();
@@ -917,13 +581,13 @@ fn capability_and_adapter_local_sibling_errors_are_aggregated() {
     )));
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::VariantLowering { source: VariantLoweringError::UnsupportedLegacyVariantValue { variant_name, .. } }
-            if variant_name == "Legacy"
+        SigilStitchError::VariantLowering { source: VariantLoweringError::MissingVariantConstructor { variant_name, .. } }
+            if variant_name == "Argument"
     )));
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::VariantLowering { source: VariantLoweringError::UnsupportedLegacyVariantValue { variant_name, .. } }
-            if variant_name == "AlsoLegacy"
+        SigilStitchError::VariantLowering { source: VariantLoweringError::MissingVariantConstructor { variant_name, .. } }
+            if variant_name == "AlsoArgument"
     )));
 }
 
@@ -1045,18 +709,22 @@ fn haskell_parenthesizes_compound_positional_payload_types() {
         &TypeSpec::builder("Payload", TypeKind::Enum)
             .add_variant(
                 EnumVariantSpec::builder("Generic")
-                    .positional_payload(TypeName::generic(
+                    .positional_payload(TypeName::application(
                         TypeName::primitive("Maybe"),
-                        vec![TypeName::primitive("Int")],
+                        vec![TypeArgument::Single(TypeName::primitive("Int"))],
                     ))
                     .build()
                     .unwrap(),
             )
             .add_variant(
                 EnumVariantSpec::builder("Callback")
-                    .positional_payload(TypeName::function(
-                        vec![TypeName::primitive("Int")],
-                        TypeName::primitive("Bool"),
+                    .positional_payload(TypeName::callable(
+                        vec![CallableParam::Single {
+                            name: None,
+                            type_name: TypeName::primitive("Int"),
+                            presence: CallableParamPresence::Required,
+                        }],
+                        vec![TypeName::primitive("Bool")],
                     ))
                     .build()
                     .unwrap(),
@@ -1084,9 +752,13 @@ fn ocaml_parenthesizes_each_compound_positional_payload_type() {
             )
             .add_variant(
                 EnumVariantSpec::builder("Callback")
-                    .positional_payload(TypeName::function(
-                        vec![TypeName::primitive("int")],
-                        TypeName::primitive("string"),
+                    .positional_payload(TypeName::callable(
+                        vec![CallableParam::Single {
+                            name: None,
+                            type_name: TypeName::primitive("int"),
+                            presence: CallableParamPresence::Required,
+                        }],
+                        vec![TypeName::primitive("string")],
                     ))
                     .positional_payload(TypeName::primitive("bool"))
                     .build()

@@ -1,157 +1,4 @@
-use pretty::BoxDoc;
-
 use crate::import::ImportRef;
-use crate::lang::RendererLang;
-///
-/// Each variant describes a structural pattern for assembling already-rendered
-/// inner type docs into the output. The rendering engine in `type_name_render.rs`
-/// interprets these patterns — language implementations never build `BoxDoc`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[deprecated(note = "legacy shared type grammar; implement RendererLang::lower_type_name instead")]
-pub enum TypePresentation<'a> {
-    /// Legacy `name<P1, P2>` wrapper using the compatibility generic delimiters.
-    GenericWrap {
-        /// The wrapper type name (e.g., `"Vec"`, `"Option"`, `"HashMap"`).
-        name: &'a str,
-    },
-    /// `prefix inner` — `*T`, `&T`, `[]T`, `&mut T`.
-    Prefix {
-        /// The prefix string (e.g., `"*"`, `"[]"`, `"*const "`).
-        prefix: &'a str,
-    },
-    /// `inner suffix` — `T[]`, `T?`, `T*`.
-    Postfix {
-        /// The suffix string (e.g., `"[]"`, `"?"`).
-        suffix: &'a str,
-    },
-    /// `prefix inner suffix` — `const T&`, `const T*`.
-    Surround {
-        /// The prefix string (e.g., `"const "`).
-        prefix: &'a str,
-        /// The suffix string (e.g., `"&"`, `"*"`).
-        suffix: &'a str,
-    },
-    /// `open P1 sep P2 sep ... close` — `(A, B)`, `[T]`, `[K: V]`, `dict[K, V]`.
-    Delimited {
-        /// Opening delimiter.
-        open: &'a str,
-        /// Separator between elements.
-        sep: &'a str,
-        /// Closing delimiter.
-        close: &'a str,
-    },
-    /// `P1 sep P2 sep ... Pn` — `A | B`, `A & B`, `A + B`.
-    Infix {
-        /// Separator between elements (e.g., `" | "`, `" & "`).
-        sep: &'a str,
-    },
-}
-
-/// Controls how `TypeName::Generic { base, params }` renders.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[deprecated(
-    note = "legacy shared type grammar; implement language-owned TypeName lowering instead"
-)]
-pub enum GenericApplicationStyle {
-    /// Legacy delimited application using the compatibility generic delimiters.
-    Delimited,
-    /// `Base P1 P2` — Haskell-style prefix juxtaposition.
-    /// Compound params are parenthesized: `Either String (Maybe Int)`.
-    PrefixJuxtaposition,
-    /// `P1 Base` (single) or `(P1, P2) Base` (multi) — OCaml-style postfix.
-    PostfixJuxtaposition,
-}
-
-/// Syntactic pattern for rendering a function type expression.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[deprecated(note = "legacy shared type grammar; implement RendererLang::lower_type_name instead")]
-pub struct FunctionPresentation<'a> {
-    /// Keyword before the param list (e.g., `"fn"`, `"func"`, `""`).
-    pub keyword: &'a str,
-    /// Opening delimiter for the param list (e.g., `"("`, `"Callable[["`).
-    pub params_open: &'a str,
-    /// Separator between params (e.g., `", "`).
-    pub params_sep: &'a str,
-    /// Closing delimiter for the param list (e.g., `")"`, `"]]"`).
-    pub params_close: &'a str,
-    /// Arrow/separator between params and return type (e.g., `" -> "`, `" => "`).
-    pub arrow: &'a str,
-    /// Whether the return type comes before the params (Dart: `R Function(A, B)`).
-    pub return_first: bool,
-    /// Whether to render curried (Haskell: `A -> B -> R` instead of `(A, B) -> R`).
-    pub curried: bool,
-    /// Outer wrapper opening (e.g., C++ `"std::function<"`).
-    pub wrapper_open: &'a str,
-    /// Outer wrapper closing (e.g., C++ `">"`).
-    pub wrapper_close: &'a str,
-}
-
-#[expect(deprecated, reason = "0.6.8 type-name compatibility bridge")]
-impl Default for FunctionPresentation<'_> {
-    fn default() -> Self {
-        Self {
-            keyword: "",
-            params_open: "(",
-            params_sep: ", ",
-            params_close: ")",
-            arrow: " => ",
-            return_first: false,
-            curried: false,
-            wrapper_open: "",
-            wrapper_close: "",
-        }
-    }
-}
-
-/// How `TypeName::AssociatedType` renders across languages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[deprecated(note = "legacy shared type grammar; implement RendererLang::lower_type_name instead")]
-pub enum AssociatedTypeStyle<'a> {
-    /// Rust-style: `<Base as Qual>::Member` or `Base::Member`.
-    QualifiedPath {
-        /// Opening delimiter for qualified path (e.g., `"<"`).
-        open: &'a str,
-        /// Keyword between base and qualifier (e.g., `" as "`).
-        as_kw: &'a str,
-        /// Closing delimiter + separator to member for qualified path (e.g., `">::"`).
-        close_sep: &'a str,
-        /// Separator to member for simple (non-qualified) path (e.g., `"::"`).
-        simple_sep: &'a str,
-    },
-    /// Dot access: `Base.Member` (Java, Kotlin, Python).
-    /// The qualifier is ignored — only `base.member` is emitted.
-    DotAccess,
-    /// Index access: `Base["Member"]` (TypeScript).
-    /// The qualifier is ignored — only `base["member"]` is emitted.
-    IndexAccess {
-        /// Opening delimiter (e.g., `"[\"`).
-        open: &'a str,
-        /// Closing delimiter (e.g., `"\"]"`).
-        close: &'a str,
-    },
-}
-
-/// How `impl Trait` / `dyn Trait` bounds render.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[deprecated(note = "legacy shared type grammar; implement RendererLang::lower_type_name instead")]
-pub struct BoundsPresentation<'a> {
-    /// Keyword prefix (e.g., `"impl "`, `"dyn "`).
-    pub keyword: &'a str,
-    /// Separator between bounds (e.g., `" + "`).
-    pub separator: &'a str,
-}
-
-/// How wildcard types render.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[deprecated(note = "legacy shared type grammar; implement RendererLang::lower_type_name instead")]
-pub struct WildcardPresentation<'a> {
-    /// Unbounded wildcard (e.g., `"?"`, `"*"`, `"_"`, `"any"`).
-    pub unbounded: &'a str,
-    /// Upper-bound prefix (e.g., `"? extends "`, `"out "`).
-    pub upper_keyword: &'a str,
-    /// Lower-bound prefix (e.g., `"? super "`, `"in "`).
-    pub lower_keyword: &'a str,
-}
 
 /// A type name reference in generated code.
 ///
@@ -168,7 +15,6 @@ pub struct WildcardPresentation<'a> {
 ///
 /// ```
 /// use sigil_stitch::prelude::{TypeName, TypeArgument};
-/// use sigil_stitch::lang::typescript::TypeScript;
 ///
 /// // Importable type (generates `import { User } from './models'`):
 /// let user = TypeName::importable("./models", "User");
@@ -200,8 +46,7 @@ pub enum TypeName {
         alias: Option<String>,
         /// When true, request an inline qualified reference such as
         /// `serde_json::Value` and skip import generation. The selected language
-        /// lowerer must represent that intent exactly or reject it. The deprecated
-        /// document facade retains its pre-0.6.8 unqualified fallback.
+        /// lowerer must represent that intent exactly or reject it.
         #[serde(default)]
         qualified: bool,
     },
@@ -209,19 +54,9 @@ pub enum TypeName {
     Primitive(String),
     /// Array type. TS: `T[]`, Go: `[]T`, Rust: `Vec<T>`.
     Array(Box<TypeName>),
-    /// Readonly array type. TS: `readonly T[]`. Other languages fall back to
-    /// their `Array` rendering since they lack a direct readonly-array form.
+    /// Readonly array type. TS: `readonly T[]`. Targets without an exact
+    /// representation may reject it.
     ReadonlyArray(Box<TypeName>),
-    /// Generic type. e.g., `Promise<User>`, `HashMap<String, User>`.
-    #[deprecated(
-        note = "legacy type application; use TypeName::Application or TypeName::application"
-    )]
-    Generic {
-        /// The base type (e.g., `Promise`, `HashMap`).
-        base: Box<TypeName>,
-        /// The type parameters.
-        params: Vec<TypeName>,
-    },
     /// A named type-level parameter reference.
     Parameter(String),
     /// A structured type application whose arguments may include expansions.
@@ -285,14 +120,6 @@ pub enum TypeName {
         upper_bound: Option<Box<TypeName>>,
         /// Lower bound (Java: `? super T`, Kotlin: `in T`).
         lower_bound: Option<Box<TypeName>>,
-    },
-    /// Function type. TS: `(a: A, b: B) => R`.
-    #[deprecated(note = "legacy callable type; use TypeName::Callable or TypeName::callable")]
-    Function {
-        /// The parameter types.
-        params: Vec<TypeName>,
-        /// The return type.
-        return_type: Box<TypeName>,
     },
     /// A callable type with labelled, optional, repeated, and expanded segments.
     Callable {
@@ -418,27 +245,10 @@ impl TypeName {
 
     /// Create a readonly array type (TypeScript: `readonly T[]`).
     ///
-    /// In languages without a direct readonly-array form (Go, most C-family),
-    /// this renders identically to [`TypeName::array`]. Use this variant only
-    /// when the readonly distinction carries information the output should
-    /// preserve (e.g. TypeScript interface fields).
+    /// Unlike [`TypeName::array`], this requires preservation of the readonly
+    /// distinction. A target without a matching type can reject it.
     pub fn readonly_array(inner: TypeName) -> Self {
         TypeName::ReadonlyArray(Box::new(inner))
-    }
-
-    /// Create a generic type (e.g., `Promise<User>`).
-    #[deprecated(
-        note = "legacy type application; use TypeName::application with TypeArgument values"
-    )]
-    #[expect(
-        deprecated,
-        reason = "one semantic path also accepts released compatibility inputs"
-    )]
-    pub fn generic(base: TypeName, params: Vec<TypeName>) -> Self {
-        TypeName::Generic {
-            base: Box::new(base),
-            params,
-        }
     }
 
     /// Create a named type-level parameter reference.
@@ -536,19 +346,6 @@ impl TypeName {
         }
     }
 
-    /// Create a function type.
-    #[deprecated(note = "legacy callable type; use TypeName::callable with CallableParam values")]
-    #[expect(
-        deprecated,
-        reason = "one semantic path also accepts released compatibility inputs"
-    )]
-    pub fn function(params: Vec<TypeName>, return_type: TypeName) -> Self {
-        TypeName::Function {
-            params,
-            return_type: Box::new(return_type),
-        }
-    }
-
     /// Create a structured callable type.
     pub fn callable(
         parameters: Vec<crate::spec::where_spec::CallableParam>,
@@ -637,15 +434,10 @@ impl TypeName {
     }
 
     /// Get the simple name of this type (for import resolution lookups).
-    #[expect(
-        deprecated,
-        reason = "one semantic path also accepts released compatibility inputs"
-    )]
     pub fn simple_name(&self) -> Option<&str> {
         match self {
             TypeName::Importable { name, .. } => Some(name),
             TypeName::Primitive(name) => Some(name),
-            TypeName::Generic { base, .. } => base.simple_name(),
             TypeName::Application { base, .. } => base.simple_name(),
             TypeName::Parameter(name) => Some(name),
             TypeName::Raw(s) => Some(s),
@@ -662,118 +454,59 @@ impl TypeName {
     pub(crate) fn collect_imports(&self, out: &mut Vec<ImportRef>) {
         crate::type_name_import::collect_imports(self, out)
     }
+}
 
-    /// Render this type name to the canonical pre-0.6.8 document form.
-    #[deprecated(note = "legacy 0.6.8 terminal facade; use language-owned TypeName lowering")]
-    pub fn to_doc<F>(&self, resolve: &F) -> BoxDoc<'static, ()>
-    where
-        F: Fn(&str, &str) -> String,
-    {
-        crate::type_name_render::to_canonical_doc(self, resolve)
-    }
-
-    /// Render this type name to the canonical pre-0.6.8 string form.
-    #[deprecated(note = "legacy 0.6.8 terminal facade; use language-owned TypeName lowering")]
-    pub fn render<F>(
-        &self,
-        width: usize,
-        resolve: &F,
-    ) -> Result<String, crate::error::SigilStitchError>
-    where
-        F: Fn(&str, &str) -> String,
-    {
-        crate::type_name_render::render_canonical(self, width, resolve)
-    }
-
-    #[cfg(test)]
-    fn render_canonical<F>(
-        &self,
-        width: usize,
-        resolve: &F,
-    ) -> Result<String, crate::error::SigilStitchError>
-    where
-        F: Fn(&str, &str) -> String,
-    {
-        crate::type_name_render::render_canonical(self, width, resolve)
-    }
-
-    /// Render this type name with the target language's syntax rules.
-    ///
-    /// The `resolve` closure maps `(module, name)` to the import-resolved display
-    /// name, including any alias selected by [`ImportGroup`](crate::import::ImportGroup).
-    #[deprecated(note = "legacy 0.6.8 terminal facade; use RendererLang::lower_type_name")]
-    pub fn to_doc_with_lang<F>(&self, resolve: &F, lang: &dyn RendererLang) -> BoxDoc<'static, ()>
-    where
-        F: Fn(&str, &str) -> String,
-    {
-        crate::type_name_render::to_doc_with_lang(self, resolve, lang)
-    }
+pub(crate) fn is_compound_type(t: &TypeName) -> bool {
+    matches!(
+        t,
+        TypeName::Application { .. }
+            | TypeName::Union(_)
+            | TypeName::Intersection(_)
+            | TypeName::Callable { .. }
+            | TypeName::Tuple(_)
+            | TypeName::Optional(_)
+    )
 }
 
 #[cfg(test)]
-#[allow(deprecated)] // Test wrappers forward the complete legacy CodeLang surface.
 mod tests {
     use super::*;
+    use crate::code_block::CodeBlock;
+    use crate::code_renderer::CodeRenderer;
+    use crate::error::SourcePreparationError;
+    use crate::import::ImportGroup;
+    use crate::lang::RendererLang;
+    use crate::lang::go::Go;
+    use crate::lang::haskell::Haskell;
+    use crate::lang::ocaml::OCaml;
     use crate::lang::typescript::TypeScript;
-    use crate::type_name_render::is_compound_type;
+    use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 
-    fn identity_resolve(module: &str, name: &str) -> String {
-        let _ = module;
-        name.to_string()
+    fn render(t: TypeName, lang: &dyn RendererLang, width: usize) -> String {
+        let block = CodeBlock::of("%T", t).unwrap();
+        CodeRenderer::new(lang, &ImportGroup::new(), width)
+            .render(&block)
+            .unwrap()
     }
 
-    macro_rules! test_lang {
-        ($name:ident, $base:ty { $($override:tt)* }) => {
-            #[derive(Debug, Clone)]
-            struct $name(pub $base);
-            impl $name {
-                fn new() -> Self { Self(<$base>::new()) }
-            }
-            impl crate::lang::RendererLang for $name {
-                fn file_extension(&self) -> &str { self.0.file_extension() }
-                fn reserved_words(&self) -> &[&str] { self.0.reserved_words() }
-                fn render_string_literal(&self, s: &str) -> String { self.0.render_string_literal(s) }
-                fn line_comment_prefix(&self) -> &str { self.0.line_comment_prefix() }
-                fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> { self.0.type_presentation() }
-                fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> { self.0.block_syntax() }
-                $($override)*
-            }
-            impl crate::lang::CodeLang for $name {
-                fn render_imports(&self, imports: &crate::import::ImportGroup) -> String { self.0.render_imports(imports) }
-                fn render_doc_comment(&self, lines: &[&str]) -> String { self.0.render_doc_comment(lines) }
-                fn render_visibility(&self, vis: crate::spec::modifiers::Visibility, ctx: crate::spec::modifiers::DeclarationContext) -> &str { self.0.render_visibility(vis, ctx) }
-                fn function_keyword(&self, ctx: crate::spec::modifiers::DeclarationContext) -> &str { self.0.function_keyword(ctx) }
-                fn type_keyword(&self, kind: crate::spec::modifiers::TypeKind) -> &str { self.0.type_keyword(kind) }
-                fn methods_inside_type_body(&self, kind: crate::spec::modifiers::TypeKind) -> bool { self.0.methods_inside_type_body(kind) }
-                fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> { self.0.function_syntax() }
-                fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> { self.0.type_decl_syntax() }
-                fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> { self.0.enum_and_annotation() }
-            }
-        };
+    fn assert_unsupported(t: TypeName, lang: &dyn RendererLang) {
+        let block = CodeBlock::of("%T", t).unwrap();
+        let error = CodeRenderer::new(lang, &ImportGroup::new(), 80)
+            .render(&block)
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.source_preparation(),
+                Some(SourcePreparationError::UnsupportedTypeName { .. })
+            ),
+            "{error}"
+        );
     }
-
-    test_lang!(PrefixLang, TypeScript {
-        fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-            crate::lang::config::GenericSyntaxConfig {
-                application_style: GenericApplicationStyle::PrefixJuxtaposition,
-                ..self.0.generic_syntax()
-            }
-        }
-    });
-
-    test_lang!(PostfixLang, TypeScript {
-        fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-            crate::lang::config::GenericSyntaxConfig {
-                application_style: GenericApplicationStyle::PostfixJuxtaposition,
-                ..self.0.generic_syntax()
-            }
-        }
-    });
 
     #[test]
     fn test_primitive() {
         let t = TypeName::primitive("number");
-        assert_eq!(t.render_canonical(80, &identity_resolve).unwrap(), "number");
+        assert_eq!(render(t, &TypeScript::new(), 80), "number");
     }
 
     #[test]
@@ -785,68 +518,39 @@ mod tests {
     }
 
     #[test]
-    fn legacy_document_facades_fail_closed_for_string_literals() {
-        let literal = TypeName::string_literal("active");
-        assert!(literal.render(80, &identity_resolve).is_err());
-        assert!(
-            literal
-                .to_doc_with_lang(&identity_resolve, &TypeScript::new())
-                .render(80, &mut Vec::new())
-                .is_err()
-        );
-    }
-
-    #[test]
     fn test_importable() {
         let t = TypeName::importable("./models", "User");
-        assert_eq!(t.render_canonical(80, &identity_resolve).unwrap(), "User");
-    }
-
-    #[test]
-    fn test_importable_with_alias() {
-        let t = TypeName::importable("./other", "User");
-        let resolve = |module: &str, name: &str| {
-            if module == "./other" && name == "User" {
-                "OtherUser".to_string()
-            } else {
-                name.to_string()
-            }
-        };
-        assert_eq!(t.render_canonical(80, &resolve).unwrap(), "OtherUser");
+        assert_eq!(render(t, &TypeScript::new(), 80), "User");
     }
 
     #[test]
     fn test_array() {
         let t = TypeName::array(TypeName::primitive("string"));
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "string[]"
-        );
+        assert_eq!(render(t, &TypeScript::new(), 80), "string[]");
     }
 
     #[test]
-    fn test_generic() {
-        let t = TypeName::generic(
+    fn test_application() {
+        let t = TypeName::application(
             TypeName::primitive("Promise"),
-            vec![TypeName::importable("./models", "User")],
+            vec![TypeArgument::Single(TypeName::importable(
+                "./models", "User",
+            ))],
         );
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "Promise<User>"
-        );
+        assert_eq!(render(t, &TypeScript::new(), 80), "Promise<User>");
     }
 
     #[test]
-    fn test_generic_multiline() {
-        let t = TypeName::generic(
+    fn test_application_multiline() {
+        let t = TypeName::application(
             TypeName::primitive("Map"),
             vec![
-                TypeName::primitive("VeryLongKeyTypeName"),
-                TypeName::primitive("VeryLongValueTypeName"),
+                TypeArgument::Single(TypeName::primitive("VeryLongKeyTypeName")),
+                TypeArgument::Single(TypeName::primitive("VeryLongValueTypeName")),
             ],
         );
         // At width 20, should break
-        let output = t.render_canonical(20, &identity_resolve).unwrap();
+        let output = render(t, &TypeScript::new(), 20);
         assert!(output.contains('\n'));
         assert!(output.contains("VeryLongKeyTypeName"));
         assert!(output.contains("VeryLongValueTypeName"));
@@ -860,7 +564,7 @@ mod tests {
             TypeName::primitive("boolean"),
         ]);
         assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
+            render(t, &TypeScript::new(), 80),
             "string | number | boolean"
         );
     }
@@ -872,72 +576,78 @@ mod tests {
             TypeName::primitive("VeryLongTypeName2"),
             TypeName::primitive("VeryLongTypeName3"),
         ]);
-        let output = t.render_canonical(30, &identity_resolve).unwrap();
+        let output = render(t, &TypeScript::new(), 30);
         assert!(output.contains('\n'));
     }
 
     #[test]
     fn test_pointer() {
         let t = TypeName::pointer(TypeName::primitive("User"));
-        assert_eq!(t.render_canonical(80, &identity_resolve).unwrap(), "*User");
+        assert_eq!(render(t, &Go::new(), 80), "*User");
     }
 
     #[test]
     fn test_slice() {
         let t = TypeName::slice(TypeName::primitive("User"));
-        assert_eq!(t.render_canonical(80, &identity_resolve).unwrap(), "[]User");
+        assert_eq!(render(t, &Go::new(), 80), "[]User");
     }
 
     #[test]
     fn test_map() {
         let t = TypeName::map(TypeName::primitive("string"), TypeName::primitive("User"));
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "map[string]User"
-        );
+        assert_eq!(render(t, &Go::new(), 80), "map[string]User");
     }
 
     #[test]
     fn test_optional() {
         let t = TypeName::optional(TypeName::primitive("string"));
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "string | null"
-        );
+        assert_eq!(render(t, &TypeScript::new(), 80), "string | null");
     }
 
     #[test]
-    fn test_function_type() {
-        let t = TypeName::function(
-            vec![TypeName::primitive("string"), TypeName::primitive("number")],
-            TypeName::primitive("boolean"),
+    fn test_callable_type() {
+        let t = TypeName::callable(
+            ["string", "number"]
+                .into_iter()
+                .map(|ty| CallableParam::Single {
+                    name: None,
+                    type_name: TypeName::primitive(ty),
+                    presence: CallableParamPresence::Required,
+                })
+                .collect(),
+            vec![TypeName::primitive("boolean")],
         );
         assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "(string, number) => boolean"
+            render(t, &TypeScript::new(), 80),
+            "(arg0: string, arg1: number) => boolean"
         );
     }
 
     #[test]
     fn test_deeply_nested() {
-        let inner = TypeName::generic(
+        let inner = TypeName::application(
             TypeName::primitive("Array"),
-            vec![TypeName::importable("./models", "User")],
+            vec![TypeArgument::Single(TypeName::importable(
+                "./models", "User",
+            ))],
         );
-        let outer = TypeName::generic(TypeName::primitive("Promise"), vec![inner]);
+        let outer = TypeName::application(
+            TypeName::primitive("Promise"),
+            vec![TypeArgument::Single(inner)],
+        );
         assert_eq!(
-            outer.render_canonical(80, &identity_resolve).unwrap(),
+            render(outer, &TypeScript::new(), 80),
             "Promise<Array<User>>"
         );
     }
 
     #[test]
     fn test_collect_imports() {
-        let t = TypeName::generic(
+        let t = TypeName::application(
             TypeName::importable("./base", "Base"),
             vec![
-                TypeName::importable("./models", "User"),
-                TypeName::array(TypeName::importable("./models", "Tag")),
+                TypeArgument::Single(TypeName::importable("./models", "User")),
+                TypeArgument::Single(TypeName::array(TypeName::importable("./models", "Tag"))),
             ],
         );
         let mut imports = Vec::new();
@@ -954,7 +664,7 @@ mod tests {
         let mut imports = Vec::new();
         t.collect_imports(&mut imports);
         assert!(imports.is_empty());
-        assert_eq!(t.render_canonical(80, &identity_resolve).unwrap(), "any");
+        assert_eq!(render(t, &TypeScript::new(), 80), "any");
     }
 
     #[test]
@@ -982,33 +692,23 @@ mod tests {
     fn test_with_alias_noop_on_primitive() {
         // with_alias on a non-Importable variant should be a no-op.
         let t = TypeName::primitive("number").with_alias("MyNumber");
-        assert_eq!(t.render_canonical(80, &identity_resolve).unwrap(), "number");
+        assert_eq!(render(t, &TypeScript::new(), 80), "number");
     }
 
     #[test]
     fn test_with_alias_renders_alias_name() {
         let t = TypeName::importable("./models", "User").with_alias("MyUser");
-        // The resolve function should map to the alias.
-        let resolve = |_module: &str, _name: &str| "MyUser".to_string();
-        assert_eq!(t.render_canonical(80, &resolve).unwrap(), "MyUser");
-    }
-
-    #[test]
-    fn test_tuple() {
-        let t = TypeName::tuple(vec![
-            TypeName::primitive("string"),
-            TypeName::primitive("number"),
-        ]);
+        let mut refs = Vec::new();
+        t.collect_imports(&mut refs);
+        let imports = ImportGroup::try_resolve(&refs, vec![]).unwrap();
+        let block = CodeBlock::of("%T", t).unwrap();
+        let lang = TypeScript::new();
         assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "(string, number)"
+            CodeRenderer::new(&lang, &imports, 80)
+                .render(&block)
+                .unwrap(),
+            "MyUser"
         );
-    }
-
-    #[test]
-    fn test_unit_tuple() {
-        let t = TypeName::unit();
-        assert_eq!(t.render_canonical(80, &identity_resolve).unwrap(), "()");
     }
 
     #[test]
@@ -1031,10 +731,7 @@ mod tests {
             TypeName::primitive("string"),
             TypeName::primitive("number"),
         ]);
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "[string, number]");
+        assert_eq!(render(t, &lang, 80), "[string, number]");
     }
 
     #[test]
@@ -1045,10 +742,7 @@ mod tests {
             TypeName::primitive("String"),
             TypeName::primitive("i32"),
         ]);
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "(String, i32)");
+        assert_eq!(render(t, &lang, 80), "(String, i32)");
     }
 
     #[test]
@@ -1056,10 +750,7 @@ mod tests {
         use crate::lang::python::Python;
         let lang = Python::new();
         let t = TypeName::tuple(vec![TypeName::primitive("str"), TypeName::primitive("int")]);
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "tuple[str, int]");
+        assert_eq!(render(t, &lang, 80), "tuple[str, int]");
     }
 
     #[test]
@@ -1070,13 +761,7 @@ mod tests {
             TypeName::primitive("int"),
             TypeName::primitive("std::string"),
         ]);
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(
-            String::from_utf8(buf).unwrap(),
-            "std::tuple<int, std::string>"
-        );
+        assert_eq!(render(t, &lang, 80), "std::tuple<int, std::string>");
     }
 
     #[test]
@@ -1084,25 +769,7 @@ mod tests {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::unit();
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "()");
-    }
-
-    #[test]
-    fn test_reference() {
-        let t = TypeName::reference(TypeName::primitive("str"));
-        assert_eq!(t.render_canonical(80, &identity_resolve).unwrap(), "&str");
-    }
-
-    #[test]
-    fn test_reference_mut() {
-        let t = TypeName::reference_mut(TypeName::primitive("Vec<i32>"));
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "&mut Vec<i32>"
-        );
+        assert_eq!(render(t, &lang, 80), "()");
     }
 
     #[test]
@@ -1119,10 +786,7 @@ mod tests {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::reference(TypeName::primitive("String"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "&String");
+        assert_eq!(render(t, &lang, 80), "&String");
     }
 
     #[test]
@@ -1130,10 +794,7 @@ mod tests {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::reference_mut(TypeName::primitive("String"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "&mut String");
+        assert_eq!(render(t, &lang, 80), "&mut String");
     }
 
     #[test]
@@ -1141,10 +802,7 @@ mod tests {
         use crate::lang::cpp::Cpp;
         let lang = Cpp::new();
         let t = TypeName::reference(TypeName::primitive("std::string"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "const std::string&");
+        assert_eq!(render(t, &lang, 80), "const std::string&");
     }
 
     #[test]
@@ -1152,42 +810,15 @@ mod tests {
         use crate::lang::cpp::Cpp;
         let lang = Cpp::new();
         let t = TypeName::reference_mut(TypeName::primitive("std::string"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "std::string&");
+        assert_eq!(render(t, &lang, 80), "std::string&");
     }
 
     #[test]
-    fn test_reference_with_lang_ts() {
-        let lang = TypeScript::new();
-        let t = TypeName::reference(TypeName::primitive("string"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "string");
-    }
-
-    #[test]
-    fn test_reference_mut_with_lang_go() {
-        use crate::lang::go::Go;
-        let lang = Go::new();
-        let t = TypeName::reference_mut(TypeName::primitive("int"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "*int");
-    }
-
-    #[test]
-    fn test_reference_with_lang_go() {
-        use crate::lang::go::Go;
-        let lang = Go::new();
-        let t = TypeName::reference(TypeName::primitive("int"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "int");
+    fn unsupported_references_are_not_erased_or_converted_to_pointers() {
+        let inner = TypeName::primitive("int");
+        assert_unsupported(TypeName::reference(inner.clone()), &TypeScript::new());
+        assert_unsupported(TypeName::reference(inner.clone()), &Go::new());
+        assert_unsupported(TypeName::reference_mut(inner), &Go::new());
     }
 
     #[test]
@@ -1195,10 +826,7 @@ mod tests {
         use crate::lang::c::C;
         let lang = C::new();
         let t = TypeName::reference(TypeName::primitive("int"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "const int*");
+        assert_eq!(render(t, &lang, 80), "const int*");
     }
 
     #[test]
@@ -1206,73 +834,64 @@ mod tests {
         use crate::lang::c::C;
         let lang = C::new();
         let t = TypeName::reference_mut(TypeName::primitive("int"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "int*");
+        assert_eq!(render(t, &lang, 80), "int*");
     }
 
     #[test]
-    fn test_generic_prefix_juxtaposition() {
-        let lang = PrefixLang::new();
-        let t = TypeName::generic(
+    fn test_application_prefix_juxtaposition() {
+        let lang = Haskell::new();
+        let t = TypeName::application(
             TypeName::primitive("Maybe"),
-            vec![TypeName::primitive("Int")],
+            vec![TypeArgument::Single(TypeName::primitive("Int"))],
         );
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "Maybe Int");
+        assert_eq!(render(t, &lang, 80), "Maybe Int");
     }
 
     #[test]
-    fn test_generic_prefix_juxtaposition_compound_param() {
-        let lang = PrefixLang::new();
-        let inner = TypeName::generic(
+    fn test_application_prefix_juxtaposition_compound_param() {
+        let lang = Haskell::new();
+        let inner = TypeName::application(
             TypeName::primitive("Maybe"),
-            vec![TypeName::primitive("Int")],
+            vec![TypeArgument::Single(TypeName::primitive("Int"))],
         );
-        let t = TypeName::generic(
+        let t = TypeName::application(
             TypeName::primitive("Either"),
-            vec![TypeName::primitive("String"), inner],
+            vec![
+                TypeArgument::Single(TypeName::primitive("String")),
+                TypeArgument::Single(inner),
+            ],
         );
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "Either String (Maybe Int)");
+        assert_eq!(render(t, &lang, 80), "Either String (Maybe Int)");
     }
 
     #[test]
-    fn test_generic_postfix_juxtaposition_single() {
-        let lang = PostfixLang::new();
-        let t = TypeName::generic(
+    fn test_application_postfix_juxtaposition_single() {
+        let lang = OCaml::new();
+        let t = TypeName::application(
             TypeName::primitive("option"),
-            vec![TypeName::primitive("int")],
+            vec![TypeArgument::Single(TypeName::primitive("int"))],
         );
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "int option");
+        assert_eq!(render(t, &lang, 80), "int option");
     }
 
     #[test]
-    fn test_generic_postfix_juxtaposition_multi() {
-        let lang = PostfixLang::new();
-        let t = TypeName::generic(
+    fn test_application_postfix_juxtaposition_multi() {
+        let lang = OCaml::new();
+        let t = TypeName::application(
             TypeName::primitive("result"),
-            vec![TypeName::primitive("int"), TypeName::primitive("string")],
+            vec![
+                TypeArgument::Single(TypeName::primitive("int")),
+                TypeArgument::Single(TypeName::primitive("string")),
+            ],
         );
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "(int, string) result");
+        assert_eq!(render(t, &lang, 80), "(int, string) result");
     }
 
     #[test]
     fn test_is_compound_type() {
-        assert!(is_compound_type(&TypeName::generic(
+        assert!(is_compound_type(&TypeName::application(
             TypeName::primitive("A"),
-            vec![TypeName::primitive("B")],
+            vec![TypeArgument::Single(TypeName::primitive("B"))],
         )));
         assert!(is_compound_type(&TypeName::union(vec![
             TypeName::primitive("A"),
@@ -1282,9 +901,9 @@ mod tests {
             TypeName::primitive("A"),
             TypeName::primitive("B"),
         ])));
-        assert!(is_compound_type(&TypeName::function(
-            vec![TypeName::primitive("A")],
-            TypeName::primitive("B"),
+        assert!(is_compound_type(&TypeName::callable(
+            vec![],
+            vec![TypeName::primitive("B")]
         )));
         assert!(is_compound_type(&TypeName::tuple(vec![
             TypeName::primitive("A"),
@@ -1299,8 +918,6 @@ mod tests {
         ),)));
     }
 
-    // --- Feature 07: Associated Types ---
-
     #[test]
     fn test_associated_type_rust_qualified() {
         use crate::lang::rust::Rust;
@@ -1310,10 +927,7 @@ mod tests {
             Some(TypeName::primitive("Iterator")),
             "Item",
         );
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "<T as Iterator>::Item");
+        assert_eq!(render(t, &lang, 80), "<T as Iterator>::Item");
     }
 
     #[test]
@@ -1321,24 +935,20 @@ mod tests {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::member_type(TypeName::primitive("Self"), "Output");
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "Self::Output");
+        assert_eq!(render(t, &lang, 80), "Self::Output");
     }
 
     #[test]
     fn test_associated_type_ts_index_access() {
         let lang = TypeScript::new();
-        let t = TypeName::associated_type(
+        let t = TypeName::member_type(TypeName::primitive("T"), "key");
+        assert_eq!(render(t, &lang, 80), "T['key']");
+        let qualified = TypeName::associated_type(
             TypeName::primitive("T"),
             Some(TypeName::primitive("Qual")),
             "key",
         );
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "T[\"key\"]");
+        assert_unsupported(qualified, &lang);
     }
 
     #[test]
@@ -1346,10 +956,7 @@ mod tests {
         use crate::lang::java::Java;
         let lang = Java::new();
         let t = TypeName::member_type(TypeName::primitive("Map"), "Entry");
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "Map.Entry");
+        assert_eq!(render(t, &lang, 80), "Map.Entry");
     }
 
     #[test]
@@ -1364,8 +971,6 @@ mod tests {
         assert_eq!(imports.len(), 2);
     }
 
-    // --- Feature 08: Existential Types ---
-
     #[test]
     fn test_impl_trait_rust() {
         use crate::lang::rust::Rust;
@@ -1374,10 +979,7 @@ mod tests {
             TypeName::primitive("Display"),
             TypeName::primitive("Debug"),
         ]);
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "impl Display + Debug");
+        assert_eq!(render(t, &lang, 80), "impl Display + Debug");
     }
 
     #[test]
@@ -1385,23 +987,21 @@ mod tests {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::dyn_trait(vec![TypeName::primitive("Error")]);
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "dyn Error");
+        assert_eq!(render(t, &lang, 80), "dyn Error");
     }
 
     #[test]
-    fn test_impl_trait_ts_intersection() {
-        let lang = TypeScript::new();
-        let t = TypeName::impl_trait(vec![
+    fn typescript_does_not_substitute_an_intersection_for_impl_trait() {
+        let bounds = vec![
             TypeName::primitive("Serializable"),
             TypeName::primitive("Loggable"),
-        ]);
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "Serializable & Loggable");
+        ];
+        let lang = TypeScript::new();
+        assert_unsupported(TypeName::impl_trait(bounds.clone()), &lang);
+        assert_eq!(
+            render(TypeName::intersection(bounds), &lang, 80),
+            "Serializable & Loggable"
+        );
     }
 
     #[test]
@@ -1409,10 +1009,7 @@ mod tests {
         use crate::lang::java::Java;
         let lang = Java::new();
         let t = TypeName::wildcard();
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "?");
+        assert_eq!(render(t, &lang, 80), "?");
     }
 
     #[test]
@@ -1420,10 +1017,7 @@ mod tests {
         use crate::lang::java::Java;
         let lang = Java::new();
         let t = TypeName::wildcard_extends(TypeName::primitive("Comparable"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "? extends Comparable");
+        assert_eq!(render(t, &lang, 80), "? extends Comparable");
     }
 
     #[test]
@@ -1431,10 +1025,7 @@ mod tests {
         use crate::lang::java::Java;
         let lang = Java::new();
         let t = TypeName::wildcard_super(TypeName::primitive("Number"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "? super Number");
+        assert_eq!(render(t, &lang, 80), "? super Number");
     }
 
     #[test]
@@ -1442,10 +1033,7 @@ mod tests {
         use crate::lang::kotlin::Kotlin;
         let lang = Kotlin::new();
         let t = TypeName::wildcard();
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "*");
+        assert_eq!(render(t, &lang, 80), "*");
     }
 
     #[test]
@@ -1453,10 +1041,7 @@ mod tests {
         use crate::lang::kotlin::Kotlin;
         let lang = Kotlin::new();
         let t = TypeName::wildcard_extends(TypeName::primitive("Number"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "out Number");
+        assert_eq!(render(t, &lang, 80), "out Number");
     }
 
     #[test]
@@ -1464,21 +1049,14 @@ mod tests {
         use crate::lang::kotlin::Kotlin;
         let lang = Kotlin::new();
         let t = TypeName::wildcard_super(TypeName::primitive("Number"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "in Number");
+        assert_eq!(render(t, &lang, 80), "in Number");
     }
 
     #[test]
     fn test_wildcard_go() {
-        use crate::lang::go::Go;
         let lang = Go::new();
         let t = TypeName::wildcard();
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "any");
+        assert_eq!(render(t, &lang, 80), "any");
     }
 
     #[test]
@@ -1486,10 +1064,7 @@ mod tests {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::wildcard();
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "_");
+        assert_eq!(render(t, &lang, 80), "_");
     }
 
     #[test]
@@ -1520,81 +1095,11 @@ mod tests {
     }
 
     #[test]
-    fn test_associated_type_default_rendering() {
-        let t = TypeName::associated_type(
-            TypeName::primitive("T"),
-            Some(TypeName::primitive("Iter")),
-            "Item",
-        );
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "<T as Iter>::Item"
-        );
-    }
-
-    #[test]
-    fn test_member_type_default_rendering() {
-        let t = TypeName::member_type(TypeName::primitive("Self"), "Output");
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "Self::Output"
-        );
-    }
-
-    #[test]
-    fn test_impl_trait_default_rendering() {
-        let t = TypeName::impl_trait(vec![TypeName::primitive("Display")]);
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "impl Display"
-        );
-    }
-
-    #[test]
-    fn test_dyn_trait_default_rendering() {
-        let t = TypeName::dyn_trait(vec![
-            TypeName::primitive("Error"),
-            TypeName::primitive("Send"),
-        ]);
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "dyn Error + Send"
-        );
-    }
-
-    #[test]
-    fn test_wildcard_default_rendering() {
-        assert_eq!(
-            TypeName::wildcard()
-                .render_canonical(80, &identity_resolve)
-                .unwrap(),
-            "?"
-        );
-        assert_eq!(
-            TypeName::wildcard_extends(TypeName::primitive("T"))
-                .render_canonical(80, &identity_resolve)
-                .unwrap(),
-            "? extends T"
-        );
-        assert_eq!(
-            TypeName::wildcard_super(TypeName::primitive("T"))
-                .render_canonical(80, &identity_resolve)
-                .unwrap(),
-            "? super T"
-        );
-    }
-
-    // --- Feature 10: Lifetime Parameters ---
-
-    #[test]
     fn test_reference_with_lifetime_rust() {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::reference_with_lifetime(TypeName::primitive("str"), "'a");
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "&'a str");
+        assert_eq!(render(t, &lang, 80), "&'a str");
     }
 
     #[test]
@@ -1602,30 +1107,7 @@ mod tests {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::reference_mut_with_lifetime(TypeName::primitive("String"), "'a");
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "&'a mut String");
-    }
-
-    #[test]
-    fn test_reference_with_lifetime_default_rendering() {
-        let t = TypeName::reference_with_lifetime(TypeName::primitive("str"), "'a");
-        assert_eq!(
-            t.render_canonical(80, &identity_resolve).unwrap(),
-            "&'a str"
-        );
-    }
-
-    #[test]
-    fn test_reference_without_lifetime_unchanged() {
-        use crate::lang::rust::Rust;
-        let lang = Rust::new();
-        let t = TypeName::reference(TypeName::primitive("String"));
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "&String");
+        assert_eq!(render(t, &lang, 80), "&'a mut String");
     }
 
     #[test]
@@ -1633,21 +1115,14 @@ mod tests {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
         let t = TypeName::qualified("serde_json", "Value");
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "serde_json::Value");
+        assert_eq!(render(t, &lang, 80), "serde_json::Value");
     }
 
     #[test]
     fn test_qualified_renders_with_go_separator() {
-        use crate::lang::go::Go;
         let lang = Go::new();
         let t = TypeName::qualified("net/http", "Server");
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "net/http.Server");
+        assert_eq!(render(t, &lang, 80), "net/http.Server");
     }
 
     #[test]
@@ -1667,46 +1142,38 @@ mod tests {
 
         use crate::lang::rust::Rust;
         let lang = Rust::new();
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "serde_json::Value");
+        assert_eq!(render(t, &lang, 80), "serde_json::Value");
     }
 
     #[test]
-    fn test_qualified_in_generic() {
+    fn test_qualified_in_application() {
         use crate::lang::rust::Rust;
         let lang = Rust::new();
-        let t = TypeName::generic(
+        let t = TypeName::application(
             TypeName::qualified("std::collections", "HashMap"),
             vec![
-                TypeName::primitive("String"),
-                TypeName::qualified("serde_json", "Value"),
+                TypeArgument::Single(TypeName::primitive("String")),
+                TypeArgument::Single(TypeName::qualified("serde_json", "Value")),
             ],
         );
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
         assert_eq!(
-            String::from_utf8(buf).unwrap(),
+            render(t, &lang, 80),
             "std::collections::HashMap<String, serde_json::Value>"
         );
     }
 
     #[test]
-    fn test_qualified_fallback_unsupported_lang() {
+    fn typescript_preserves_qualified_names_or_rejects_the_module() {
         let lang = TypeScript::new();
-        let t = TypeName::qualified("serde_json", "Value");
-        let doc = t.to_doc_with_lang(&identity_resolve, &lang);
-        let mut buf = Vec::new();
-        doc.render(80, &mut buf).unwrap();
-        assert_eq!(String::from_utf8(buf).unwrap(), "Value");
+        assert_eq!(
+            render(TypeName::qualified("serde_json", "Value"), &lang, 80),
+            "serde_json.Value"
+        );
+        assert_unsupported(TypeName::qualified("./models", "Value"), &lang);
     }
 
     #[test]
     fn structured_application_collects_nested_imports_and_round_trips() {
-        use crate::spec::where_spec::TypeArgument;
-
         let application = TypeName::application(
             TypeName::importable("crate::types", "Array"),
             vec![
@@ -1727,7 +1194,6 @@ mod tests {
 
     #[test]
     fn callable_labels_remain_target_owned_data() {
-        use crate::spec::where_spec::{CallableParam, CallableParamPresence};
         let callable = TypeName::callable(
             vec![CallableParam::Single {
                 name: Some("   ".to_string()),

@@ -48,8 +48,8 @@ use crate::type_name::TypeName;
 ///
 /// # Constructors
 ///
-/// Omit `.returns()` — with `return_type_is_prefix()`, no return type means
-/// the signature starts with modifiers then name: `public ClassName(...)`.
+/// Use the enclosing class name and omit `.returns()` for a constructor
+/// such as `public ClassName(...)`. An explicit return type denotes a method.
 #[derive(Debug, Clone)]
 pub struct Java {
     /// Indent with this string (default: "    " — 4 spaces).
@@ -93,10 +93,6 @@ enum JavaErasureIdentity {
     Associated { base: Box<Self>, member: String },
 }
 
-#[expect(
-    deprecated,
-    reason = "retain released compatibility metadata and hooks"
-)]
 fn java_erasure_identity(type_name: &TypeName) -> Option<JavaErasureIdentity> {
     Some(match type_name {
         TypeName::Importable { module, name, .. } => JavaErasureIdentity::Imported {
@@ -109,9 +105,7 @@ fn java_erasure_identity(type_name: &TypeName) -> Option<JavaErasureIdentity> {
             module: "java.util".to_string(),
             name: "List".to_string(),
         },
-        TypeName::Generic { base, .. } | TypeName::Application { base, .. } => {
-            java_erasure_identity(base)?
-        }
+        TypeName::Application { base, .. } => java_erasure_identity(base)?,
         TypeName::Map { .. } => JavaErasureIdentity::Imported {
             module: "java.util".to_string(),
             name: "Map".to_string(),
@@ -135,7 +129,6 @@ fn java_erasure_identity(type_name: &TypeName) -> Option<JavaErasureIdentity> {
         | TypeName::Slice(_)
         | TypeName::Tuple(_)
         | TypeName::Reference { .. }
-        | TypeName::Function { .. }
         | TypeName::AssociatedType {
             qualifier: Some(_), ..
         }
@@ -143,8 +136,8 @@ fn java_erasure_identity(type_name: &TypeName) -> Option<JavaErasureIdentity> {
         | TypeName::DynTrait { .. }
         | TypeName::Wildcard { .. }
         | TypeName::StringLiteral(_)
-        | TypeName::IntegerLiteral(_) => return None,
-        TypeName::Callable { .. } => return None,
+        | TypeName::IntegerLiteral(_)
+        | TypeName::Callable { .. } => return None,
     })
 }
 
@@ -237,31 +230,6 @@ impl RendererLang for Java {
         "//"
     }
 
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> {
-        crate::lang::config::TypePresentationConfig {
-            array: crate::type_name::TypePresentation::GenericWrap { name: "List" },
-            readonly_array: Some(crate::type_name::TypePresentation::GenericWrap { name: "List" }),
-            optional: crate::type_name::TypePresentation::GenericWrap { name: "Optional" },
-            associated_type: crate::type_name::AssociatedTypeStyle::DotAccess,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-        crate::lang::config::GenericSyntaxConfig {
-            constraint_keyword: " extends ",
-            constraint_separator: " & ",
-            context_bound_keyword: " extends ",
-            ..Default::default()
-        }
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -292,15 +260,6 @@ impl RendererLang for Java {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> {
-        crate::lang::config::BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            field_terminator: ";",
-            ..Default::default()
-        }
     }
 }
 
@@ -462,6 +421,7 @@ const JAVA_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_incompatible_capabilities(JAVA_MEMBER_INCOMPATIBILITIES),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Java {
     fn validate_function(
         &self,
@@ -656,13 +616,6 @@ impl CodeLang for Java {
         true
     }
 
-    fn abstract_type_modifier_is_valid(&self, kind: TypeKind) -> bool {
-        matches!(
-            kind,
-            TypeKind::Class | TypeKind::Struct | TypeKind::Interface | TypeKind::Trait
-        )
-    }
-
     fn function_body_policy(
         &self,
         context: FunctionContext,
@@ -769,73 +722,9 @@ impl CodeLang for Java {
             DeclarationContext::InterfaceMember => "",
         }
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        // Java has no function keyword.
-        ""
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class | TypeKind::Struct => "class",
-            TypeKind::Interface | TypeKind::Trait => "interface",
-            TypeKind::Enum => "enum",
-            TypeKind::TypeAlias | TypeKind::Newtype => "class",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        // Note: callers must ensure `java.util.Optional` is imported. The
-        // wrapping text itself is emitted literally and does not trigger
-        // automatic import tracking.
-        crate::lang::config::OptionalFieldStyle::TypeWrap {
-            open: "Optional<",
-            close: ">",
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> {
-        crate::lang::config::FunctionSyntaxConfig {
-            return_type_separator: " ",
-            async_keyword: "",
-            override_keyword: "",
-            override_annotation: "@Override",
-            type_params_before_return_type: true,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> {
-        crate::lang::config::TypeDeclSyntaxConfig {
-            type_before_name: true,
-            return_type_is_prefix: true,
-            super_type_keyword: " extends ",
-            implements_keyword: " implements ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> {
-        crate::lang::config::EnumAndAnnotationConfig {
-            readonly_keyword: "final ",
-            variant_value_format: crate::lang::config::VariantValueFormat::ConstructorArg,
-            variants_before_fields: true,
-            variant_section_terminator: ";",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
     use crate::import::ImportEntry;
@@ -851,7 +740,7 @@ mod tests {
             TypeName::slice(imported()),
             TypeName::tuple(vec![imported()]),
             TypeName::reference(imported()),
-            TypeName::function(vec![imported()], TypeName::primitive("Result")),
+            TypeName::callable(vec![], vec![TypeName::primitive("Result")]),
             TypeName::associated_type(imported(), Some(TypeName::primitive("Owner")), "Member"),
             TypeName::impl_trait(vec![imported()]),
             TypeName::dyn_trait(vec![imported()]),
@@ -866,8 +755,18 @@ mod tests {
     #[test]
     fn java_bound_erasure_normalizes_parameterized_types() {
         let imported = TypeName::importable("types", "Container");
-        let first = TypeName::generic(imported.clone(), vec![TypeName::primitive("String")]);
-        let second = TypeName::generic(imported, vec![TypeName::primitive("Integer")]);
+        let first = TypeName::application(
+            imported.clone(),
+            vec![crate::spec::where_spec::TypeArgument::Single(
+                TypeName::primitive("String"),
+            )],
+        );
+        let second = TypeName::application(
+            imported,
+            vec![crate::spec::where_spec::TypeArgument::Single(
+                TypeName::primitive("Integer"),
+            )],
+        );
         assert!(java_erasure_identity(&first) == java_erasure_identity(&second));
 
         for type_name in [
@@ -1040,16 +939,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_keyword() {
-        let java = Java::new();
-        assert_eq!(java.type_keyword(TypeKind::Class), "class");
-        assert_eq!(java.type_keyword(TypeKind::Struct), "class");
-        assert_eq!(java.type_keyword(TypeKind::Interface), "interface");
-        assert_eq!(java.type_keyword(TypeKind::Trait), "interface");
-        assert_eq!(java.type_keyword(TypeKind::Enum), "enum");
-    }
-
-    #[test]
     fn test_visibility_top_level() {
         let java = Java::new();
         assert_eq!(
@@ -1080,30 +969,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_before_name() {
-        let java = Java::new();
-        assert!(java.type_decl_syntax().type_before_name);
-    }
-
-    #[test]
-    fn test_return_type_is_prefix() {
-        let java = Java::new();
-        assert!(java.type_decl_syntax().return_type_is_prefix);
-    }
-
-    #[test]
-    fn test_readonly_keyword() {
-        let java = Java::new();
-        assert_eq!(java.enum_and_annotation().readonly_keyword, "final ");
-    }
-
-    #[test]
-    fn test_no_async() {
-        let java = Java::new();
-        assert_eq!(java.function_syntax().async_keyword, "");
-    }
-
-    #[test]
     fn test_import_group_order() {
         assert_eq!(import_group_order("java.util"), 0);
         assert_eq!(import_group_order("java.io"), 0);
@@ -1116,24 +981,6 @@ mod tests {
     fn test_java_builder_fluent() {
         let java = Java::new().with_indent("\t").with_extension("jav");
         assert_eq!(java.file_extension(), "jav");
-        assert_eq!(java.block_syntax().indent_unit, "\t");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let java = Java::new();
-        assert_eq!(java.module_separator(), Some("."));
-    }
-
-    #[test]
-    fn test_enum_and_annotation_config() {
-        let java = Java::new();
-        let ea = java.enum_and_annotation();
-        assert_eq!(
-            ea.variant_value_format,
-            crate::lang::config::VariantValueFormat::ConstructorArg
-        );
-        assert!(ea.variants_before_fields);
-        assert_eq!(ea.variant_section_terminator, ";");
+        assert_eq!(java.indent_unit(), "\t");
     }
 }

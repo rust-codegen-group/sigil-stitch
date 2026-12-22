@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -10,9 +8,6 @@ use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::capability::{
     FunctionCapabilityProfile, FunctionContext, FunctionForm, LanguageCapabilities, TypeCapability,
     TypeDeclarationCapability, TypeKindCapabilityProfile,
-};
-use sigil_stitch::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, TypeDeclSyntaxConfig,
 };
 use sigil_stitch::lang::rust::Rust;
 use sigil_stitch::lang::typescript::TypeScript;
@@ -28,15 +23,15 @@ use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::property_spec::PropertySpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-use sigil_stitch::spec::where_spec::{TypeParamSpec, WhereClauseStyle};
+use sigil_stitch::spec::where_spec::{GenericParamSpec, TypeArgument};
 use sigil_stitch::type_name::TypeName;
 
 #[derive(Debug)]
-struct LegacyTypeLang;
+struct PermissiveTypeLang;
 
-impl RendererLang for LegacyTypeLang {
+impl RendererLang for PermissiveTypeLang {
     fn file_extension(&self) -> &str {
-        "legacy-type"
+        "permissive-type"
     }
 
     fn line_comment_prefix(&self) -> &str {
@@ -44,181 +39,7 @@ impl RendererLang for LegacyTypeLang {
     }
 }
 
-impl CodeLang for LegacyTypeLang {
-    fn type_keyword(&self, _kind: TypeKind) -> &str {
-        "legacy_type"
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RichLegacyMode {
-    Inline,
-    Split,
-    TargetFirstAlias,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct RichLegacyTypeLang(RichLegacyMode);
-
-impl RendererLang for RichLegacyTypeLang {
-    fn file_extension(&self) -> &str {
-        match self.0 {
-            RichLegacyMode::Inline => "legacy-inline",
-            RichLegacyMode::Split => "legacy-split",
-            RichLegacyMode::TargetFirstAlias => "legacy-target-first",
-        }
-    }
-
-    fn line_comment_prefix(&self) -> &str {
-        "//"
-    }
-
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        if self.0 == RichLegacyMode::Split {
-            BlockSyntaxConfig {
-                block_open: " =",
-                block_close: "",
-                uses_semicolons: false,
-                field_terminator: ";",
-                ..Default::default()
-            }
-        } else {
-            BlockSyntaxConfig::default()
-        }
-    }
-}
-
-#[allow(deprecated)]
-impl CodeLang for RichLegacyTypeLang {
-    // These tests cover retained type grammar. Functions have an explicit
-    // complete implementation instead of inheriting a shared default.
-    fn lower_function(
-        &self,
-        function: sigil_stitch::lang::ValidatedFunction<'_>,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        Rust::new().lower_function(function)
-    }
-
-    fn render_visibility(
-        &self,
-        _visibility: Visibility,
-        _context: sigil_stitch::spec::modifiers::DeclarationContext,
-    ) -> &str {
-        "public "
-    }
-
-    fn function_keyword(
-        &self,
-        _context: sigil_stitch::spec::modifiers::DeclarationContext,
-    ) -> &str {
-        "fn"
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::TypeAlias => "alias",
-            TypeKind::Newtype => "newtype",
-            TypeKind::Enum => "legacy_enum",
-            _ => "legacy_type",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        self.0 != RichLegacyMode::Split
-    }
-
-    fn type_kind_suffix(&self, kind: TypeKind) -> &str {
-        if matches!(kind, TypeKind::TypeAlias | TypeKind::Newtype) {
-            ""
-        } else {
-            "kind_suffix"
-        }
-    }
-
-    fn type_header_block_open(&self, _kind: TypeKind) -> &str {
-        if self.0 == RichLegacyMode::Split {
-            " ="
-        } else {
-            " {"
-        }
-    }
-
-    fn doc_comment_inside_body(&self) -> bool {
-        self.0 == RichLegacyMode::Inline
-    }
-
-    fn doc_before_annotations(&self) -> bool {
-        self.0 != RichLegacyMode::Split
-    }
-
-    fn type_body_prefix(&self, name: &str, _kind: TypeKind) -> String {
-        if self.0 == RichLegacyMode::TargetFirstAlias {
-            String::new()
-        } else {
-            format!("{name}_body {{")
-        }
-    }
-
-    fn type_body_suffix(&self, name: &str, _kind: TypeKind) -> String {
-        if self.0 == RichLegacyMode::TargetFirstAlias {
-            String::new()
-        } else {
-            format!("}} {name}_body_end")
-        }
-    }
-
-    fn emit_type_close_suffix(
-        &self,
-        _kind: TypeKind,
-        implemented: &[TypeName],
-    ) -> Result<Option<CodeBlock>, SigilStitchError> {
-        Ok(Some(CodeBlock::of(
-            &format!("closing_suffix_{}", implemented.len()),
-            (),
-        )?))
-    }
-
-    fn variable_prefix(&self) -> &str {
-        "$"
-    }
-
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            where_clause_style: if self.0 == RichLegacyMode::Split {
-                WhereClauseStyle::SeparateWhere
-            } else {
-                WhereClauseStyle::WhereBlock
-            },
-            ..Default::default()
-        }
-    }
-
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            type_before_name: self.0 == RichLegacyMode::Split,
-            super_type_keyword: " extends ",
-            super_type_separator: ", ",
-            super_type_subsequent_separator: Some(" plus "),
-            implements_keyword: " implements ",
-            type_alias_target_first: self.0 == RichLegacyMode::TargetFirstAlias,
-            supports_primary_constructor: self.0 != RichLegacyMode::TargetFirstAlias,
-            ..Default::default()
-        }
-    }
-
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            variants_before_fields: self.0 == RichLegacyMode::Inline,
-            variant_prefix_first: Some("first "),
-            variant_prefix: "next ",
-            variant_trailing_separator: true,
-            variant_section_terminator: ";",
-            readonly_keyword: "val ",
-            mutable_field_keyword: "var ",
-            ..Default::default()
-        }
-    }
-}
+impl CodeLang for PermissiveTypeLang {}
 
 #[derive(Debug)]
 struct StrictMissingTypeLang;
@@ -400,11 +221,11 @@ fn render_newtype_file(lang: impl CodeLang, filename: &str, inner: TypeName) -> 
 fn render_generic_newtype_file(
     lang: impl CodeLang,
     filename: &str,
-    type_param: TypeParamSpec,
+    type_param: GenericParamSpec,
     inner: TypeName,
 ) -> String {
     let newtype = TypeSpec::builder("Wrapper", TypeKind::Newtype)
-        .add_type_param(type_param)
+        .add_generic_param(type_param)
         .extends(inner)
         .build()
         .unwrap();
@@ -416,32 +237,7 @@ fn render_generic_newtype_file(
         .unwrap()
 }
 
-#[test]
-fn permissive_external_adapter_uses_frozen_type_compatibility_lowering() {
-    let blocks = TypeSpec::builder("Legacy", TypeKind::Class)
-        .build()
-        .unwrap()
-        .emit(&LegacyTypeLang)
-        .unwrap();
-    assert_eq!(blocks.len(), 1);
-
-    let imports = ImportGroup::new();
-    let renderer = CodeRenderer::new(&LegacyTypeLang, &imports, 80);
-    let rendered = renderer.render(&blocks[0]).unwrap();
-    assert!(rendered.starts_with("legacy_type Legacy"), "{rendered}");
-}
-
-fn render_legacy_type(lang: &dyn CodeLang, type_: TypeSpec) -> String {
-    let blocks = type_.emit(lang).unwrap();
-    let imports = ImportGroup::new();
-    blocks
-        .iter()
-        .map(|block| CodeRenderer::new(lang, &imports, 80).render(block).unwrap())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn legacy_property(name: &str) -> PropertySpec {
+fn sample_property(name: &str) -> PropertySpec {
     PropertySpec::builder(name, TypeName::primitive("Value"))
         .getter(CodeBlock::of("return stored", ()).unwrap())
         .setter("next", CodeBlock::of("stored = next", ()).unwrap())
@@ -449,7 +245,7 @@ fn legacy_property(name: &str) -> PropertySpec {
         .unwrap()
 }
 
-fn legacy_method(name: &str) -> FunSpec {
+fn sample_method(name: &str) -> FunSpec {
     FunSpec::builder(name)
         .add_param(ParameterSpec::of("value", TypeName::primitive("Value")))
         .returns(vec![TypeName::primitive("Value")])
@@ -459,243 +255,20 @@ fn legacy_method(name: &str) -> FunSpec {
 }
 
 #[test]
-fn compatibility_inline_lowering_preserves_the_complete_legacy_surface() {
-    let type_ = TypeSpec::builder("Inline", TypeKind::Class)
-        .visibility(Visibility::Public)
-        .is_abstract()
-        .doc("Inline documentation.")
-        .add_embedded(TypeName::primitive("Embedded"))
-        .add_field(
-            FieldSpec::builder("field", TypeName::primitive("Value"))
-                .build()
-                .unwrap(),
-        )
-        .add_property(legacy_property("first_property"))
-        .add_property(legacy_property("second_property"))
-        .add_method(legacy_method("first_method"))
-        .add_method(legacy_method("second_method"))
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("Direct")))
-        .add_type_param(TypeParamSpec::new("U"))
-        .extends(TypeName::primitive("FirstBase"))
-        .extends(TypeName::primitive("SecondBase"))
-        .implements(TypeName::primitive("FirstContract"))
-        .implements(TypeName::primitive("SecondContract"))
-        .annotation(CodeBlock::of("@raw", ()).unwrap())
-        .annotate(AnnotationSpec::new("structured"))
-        .extra_member(CodeBlock::of("opaque_member", ()).unwrap())
-        .add_primary_constructor_param(
-            ParameterSpec::builder("values", TypeName::primitive("Value"))
-                .variadic()
-                .is_property()
-                .build()
-                .unwrap(),
-        )
-        .add_primary_constructor_param(
-            ParameterSpec::builder("count", TypeName::primitive("Count"))
-                .is_mutable_property()
-                .default_value(CodeBlock::of("1", ()).unwrap())
-                .build()
-                .unwrap(),
-        )
-        .add_where_constraint(
-            TypeName::primitive("T"),
-            vec![
-                TypeName::primitive("ExplicitOne"),
-                TypeName::primitive("ExplicitTwo"),
-            ],
-        )
-        .build()
-        .unwrap();
-
-    let output = render_legacy_type(&RichLegacyTypeLang(RichLegacyMode::Inline), type_);
-    assert!(
-        output.contains("abstract legacy_type Inline<T: Direct, U>"),
-        "{output}"
-    );
-    assert!(output.contains("Inline_body"), "{output}");
-    assert!(output.contains("Inline documentation."), "{output}");
-    assert!(output.contains("first_property"), "{output}");
-    assert!(output.contains("second_method"), "{output}");
-    assert!(output.contains("opaque_member"), "{output}");
-    assert!(output.contains("closing_suffix_2"), "{output}");
-}
-
-#[test]
-fn compatibility_inline_lowering_keeps_variants_before_fields() {
-    let type_ = TypeSpec::builder("InlineEnum", TypeKind::Enum)
-        .add_variant(
-            EnumVariantSpec::builder("First")
-                .doc("First variant.")
-                .annotate(AnnotationSpec::new("variant"))
-                .discriminant(CodeBlock::of("1", ()).unwrap())
-                .build()
-                .unwrap(),
-        )
-        .add_variant(
-            EnumVariantSpec::builder("Second")
-                .record_payload_field(
-                    FieldSpec::builder("payload", TypeName::primitive("Value"))
-                        .build()
-                        .unwrap(),
-                )
-                .build()
-                .unwrap(),
-        )
-        .add_field(
-            FieldSpec::builder("field", TypeName::primitive("Value"))
-                .build()
-                .unwrap(),
-        )
-        .add_property(legacy_property("property"))
-        .add_method(legacy_method("method"))
-        .extra_member(CodeBlock::of("opaque_member", ()).unwrap())
-        .build()
-        .unwrap();
-
-    let output = render_legacy_type(&RichLegacyTypeLang(RichLegacyMode::Inline), type_);
-    let variant = output.find("first First").unwrap();
-    let field = output.find("field").unwrap();
-    assert!(variant < field, "{output}");
-    assert!(output.contains("Second"), "{output}");
-    assert!(output.contains("property"), "{output}");
-}
-
-#[test]
-fn compatibility_split_lowering_preserves_declaration_and_impl_members() {
-    let type_ = TypeSpec::builder("Split", TypeKind::Class)
-        .doc("Split documentation.")
-        .annotation(CodeBlock::of("@raw", ()).unwrap())
-        .annotate(AnnotationSpec::new("structured"))
-        .add_embedded(TypeName::primitive("Embedded"))
-        .add_field(
-            FieldSpec::builder("field", TypeName::primitive("Value"))
-                .build()
-                .unwrap(),
-        )
-        .add_property(legacy_property("first_property"))
-        .add_property(legacy_property("second_property"))
-        .add_method(legacy_method("first_method"))
-        .add_method(legacy_method("second_method"))
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::new("U"))
-        .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("Bound")])
-        .extends(TypeName::primitive("FirstBase"))
-        .extends(TypeName::primitive("SecondBase"))
-        .implements(TypeName::primitive("Contract"))
-        .extra_member(CodeBlock::of("opaque_member", ()).unwrap())
-        .add_primary_constructor_param(
-            ParameterSpec::builder("readonly", TypeName::primitive("Value"))
-                .is_property()
-                .build()
-                .unwrap(),
-        )
-        .add_primary_constructor_param(
-            ParameterSpec::builder("mutable", TypeName::primitive("Value"))
-                .is_mutable_property()
-                .default_value(CodeBlock::of("default_value", ()).unwrap())
-                .build()
-                .unwrap(),
-        )
-        .build()
-        .unwrap();
-
-    let output = render_legacy_type(&RichLegacyTypeLang(RichLegacyMode::Split), type_);
-    assert!(output.contains("Split documentation."), "{output}");
-    assert!(output.contains("Value val $readonly"), "{output}");
-    assert!(
-        output.contains("Value var $mutable = default_value"),
-        "{output}"
-    );
-    assert!(output.contains("impl<T, U> Split<T, U>"), "{output}");
-    assert!(output.contains("first_property"), "{output}");
-    assert!(output.contains("second_method"), "{output}");
-    assert!(output.contains("closing_suffix_1"), "{output}");
-}
-
-#[test]
-fn compatibility_split_lowering_keeps_fields_before_variants() {
-    let type_ = TypeSpec::builder("SplitEnum", TypeKind::Enum)
-        .add_field(
-            FieldSpec::builder("field", TypeName::primitive("Value"))
-                .build()
-                .unwrap(),
-        )
-        .add_variant(EnumVariantSpec::new("First").unwrap())
-        .add_variant(EnumVariantSpec::new("Second").unwrap())
-        .add_property(legacy_property("property"))
-        .add_method(legacy_method("method"))
-        .extra_member(CodeBlock::of("opaque_member", ()).unwrap())
-        .build()
-        .unwrap();
-
-    let output = render_legacy_type(&RichLegacyTypeLang(RichLegacyMode::Split), type_);
-    let field = output.find("field").unwrap();
-    let variant = output.find("first First").unwrap();
-    assert!(field < variant, "{output}");
-    assert!(output.contains("opaque_member"), "{output}");
-    assert!(output.contains("impl SplitEnum"), "{output}");
-}
-
-#[test]
-fn compatibility_alias_and_newtype_branches_keep_legacy_shapes() {
-    let target_first = RichLegacyTypeLang(RichLegacyMode::TargetFirstAlias);
-    let primitive = TypeSpec::builder("PrimitiveAlias", TypeKind::TypeAlias)
-        .extends(TypeName::primitive("Value"))
-        .build()
-        .unwrap();
-    let function = TypeSpec::builder("Callback", TypeKind::TypeAlias)
-        .add_type_param(TypeParamSpec::new("T"))
-        .extends(TypeName::function(
-            vec![TypeName::primitive("Input"), TypeName::primitive("T")],
-            TypeName::primitive("Output"),
-        ))
-        .build()
-        .unwrap();
-    let ordinary = TypeSpec::builder("OrdinaryAlias", TypeKind::TypeAlias)
-        .visibility(Visibility::Public)
-        .extends(TypeName::primitive("Value"))
-        .build()
-        .unwrap();
-    let newtype = TypeSpec::builder("Wrapper", TypeKind::Newtype)
-        .extends(TypeName::primitive("Value"))
-        .implements(TypeName::primitive("Contract"))
-        .build()
-        .unwrap();
-
-    let primitive = render_legacy_type(&target_first, primitive);
-    let function = render_legacy_type(&target_first, function);
-    let ordinary = render_legacy_type(&RichLegacyTypeLang(RichLegacyMode::Inline), ordinary);
-    let newtype = render_legacy_type(&RichLegacyTypeLang(RichLegacyMode::Inline), newtype);
-
-    assert!(
-        primitive.contains("alias Value PrimitiveAlias;"),
-        "{primitive}"
-    );
-    assert!(
-        function.contains("alias Output (*Callback<T>)(Input, T);"),
-        "{function}"
-    );
-    assert!(
-        ordinary.contains("public alias OrdinaryAlias = Value;"),
-        "{ordinary}"
-    );
-    assert!(newtype.contains("struct Wrapper(Value);"), "{newtype}");
-    assert!(newtype.contains("closing_suffix_1"), "{newtype}");
-}
-
-#[test]
-fn strict_adapter_without_complete_type_lowerer_fails_closed() {
-    let error = TypeSpec::builder("Missing", TypeKind::Class)
-        .build()
-        .unwrap()
-        .emit(&StrictMissingTypeLang)
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        SigilStitchError::TypeDeclaration {
-            source: TypeDeclarationError::MissingTypeLowerer { .. }
-        }
-    ));
+fn missing_type_lowerer_fails_closed_for_both_capability_profiles() {
+    for lang in [&StrictMissingTypeLang as &dyn CodeLang, &PermissiveTypeLang] {
+        let error = TypeSpec::builder("Missing", TypeKind::Class)
+            .build()
+            .unwrap()
+            .emit(lang)
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::MissingTypeLowerer { .. }
+            }
+        ));
+    }
 }
 
 #[test]
@@ -728,12 +301,17 @@ fn complete_intrinsic_validation_reports_every_invalid_type_shape() {
                 .build()
                 .unwrap(),
         )
-        .add_property(legacy_property("property"))
-        .add_method(legacy_method("method"))
-        .add_type_param(TypeParamSpec::new(""))
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::new("U").with_bound(TypeName::primitive("")))
+        .add_property(sample_property("property"))
+        .add_method(sample_method("method"))
+        .add_generic_param(GenericParamSpec::single("Name").unwrap())
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(
+            GenericParamSpec::single("U")
+                .unwrap()
+                .with_bound(TypeName::primitive("Bound"))
+                .unwrap(),
+        )
         .extends(TypeName::primitive("FirstTarget"))
         .extends(TypeName::primitive("SecondTarget"))
         .implements(TypeName::primitive("Contract"))
@@ -752,6 +330,8 @@ fn complete_intrinsic_validation_reports_every_invalid_type_shape() {
         .build()
         .unwrap();
     let mut serialized = serde_json::to_value(seed).unwrap();
+    serialized["generic_entries"][0]["name"] = serde_json::json!("");
+    serialized["generic_entries"][3]["bounds"][0] = serde_json::json!(TypeName::primitive(""));
     serialized["name"] = serde_json::json!("");
     serialized["kind"] = serde_json::json!("TypeAlias");
     for modifier in [
@@ -764,7 +344,7 @@ fn complete_intrinsic_validation_reports_every_invalid_type_shape() {
         serialized["modifiers"][modifier] = serde_json::json!(true);
     }
     let invalid: TypeSpec = serde_json::from_value(serialized).unwrap();
-    let file = FileSpec::builder_with("invalid.legacy-type", LegacyTypeLang)
+    let file = FileSpec::builder_with("invalid.permissive-type", PermissiveTypeLang)
         .add_type(invalid)
         .build()
         .unwrap();
@@ -948,9 +528,9 @@ fn test_ts_interface() {
         .add_method(
             FunSpec::builder("findById")
                 .add_param(ParameterSpec::new("id", TypeName::primitive("string")).unwrap())
-                .returns(vec![TypeName::generic(
+                .returns(vec![TypeName::application(
                     TypeName::primitive("Promise"),
-                    vec![TypeName::primitive("Entity")],
+                    vec![TypeArgument::Single(TypeName::primitive("Entity"))],
                 )])
                 .build()
                 .unwrap(),
@@ -1335,7 +915,10 @@ fn test_newtype_type_params_are_owned_by_each_language() {
     let rust = render_generic_newtype_file(
         Rust::new(),
         "wrapper.rs",
-        TypeParamSpec::new("T").with_bound(TypeName::importable("crate::traits", "Bound")),
+        GenericParamSpec::single("T")
+            .unwrap()
+            .with_bound(TypeName::importable("crate::traits", "Bound"))
+            .unwrap(),
         TypeName::primitive("T"),
     );
     assert!(rust.contains("use crate::traits::Bound;"), "{rust}");
@@ -1344,10 +927,13 @@ fn test_newtype_type_params_are_owned_by_each_language() {
     let go = render_generic_newtype_file(
         Go::new(),
         "wrapper.go",
-        TypeParamSpec::new("T").with_bound(TypeName::importable(
-            "example.com/project/constraints",
-            "Bound",
-        )),
+        GenericParamSpec::single("T")
+            .unwrap()
+            .with_bound(TypeName::importable(
+                "example.com/project/constraints",
+                "Bound",
+            ))
+            .unwrap(),
         TypeName::slice(TypeName::primitive("T")),
     );
     assert!(go.contains("\"example.com/project/constraints\""), "{go}");
@@ -1356,7 +942,10 @@ fn test_newtype_type_params_are_owned_by_each_language() {
     let haskell = render_generic_newtype_file(
         Haskell::new(),
         "Wrapper.hs",
-        TypeParamSpec::new("a").with_bound(TypeName::importable("Constraints", "Bound")),
+        GenericParamSpec::single("a")
+            .unwrap()
+            .with_bound(TypeName::importable("Constraints", "Bound"))
+            .unwrap(),
         TypeName::primitive("a"),
     );
     assert!(haskell.contains("import Constraints (Bound)"), "{haskell}");
@@ -1368,7 +957,10 @@ fn test_newtype_type_params_are_owned_by_each_language() {
     let kotlin = render_generic_newtype_file(
         Kotlin::new(),
         "Wrapper.kt",
-        TypeParamSpec::new("T").with_bound(TypeName::importable("example.constraints", "Bound")),
+        GenericParamSpec::single("T")
+            .unwrap()
+            .with_bound(TypeName::importable("example.constraints", "Bound"))
+            .unwrap(),
         TypeName::primitive("T"),
     );
     assert!(
@@ -1383,7 +975,10 @@ fn test_newtype_type_params_are_owned_by_each_language() {
     let scala = render_generic_newtype_file(
         Scala::new(),
         "Wrapper.scala",
-        TypeParamSpec::new("T").with_bound(TypeName::importable("example.constraints", "Bound")),
+        GenericParamSpec::single("T")
+            .unwrap()
+            .with_bound(TypeName::importable("example.constraints", "Bound"))
+            .unwrap(),
         TypeName::primitive("T"),
     );
     assert!(
@@ -1399,7 +994,7 @@ fn test_newtype_type_params_are_owned_by_each_language() {
 #[test]
 fn go_rejects_a_bare_type_parameter_as_a_newtype_target() {
     let error = TypeSpec::builder("Wrapper", TypeKind::Newtype)
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .extends(TypeName::primitive("T"))
         .build()
         .unwrap()
@@ -1415,11 +1010,15 @@ fn go_rejects_a_bare_type_parameter_as_a_newtype_target() {
 
 #[test]
 fn unsupported_newtype_type_parameters_fail_instead_of_being_dropped() {
-    let parameter =
-        || TypeParamSpec::new("T").with_bound(TypeName::importable("constraints", "Bound"));
+    let parameter = || {
+        GenericParamSpec::single("T")
+            .unwrap()
+            .with_bound(TypeName::importable("constraints", "Bound"))
+            .unwrap()
+    };
 
     let c = TypeSpec::builder("Wrapper", TypeKind::Newtype)
-        .add_type_param(parameter())
+        .add_generic_param(parameter())
         .extends(TypeName::primitive("int"))
         .build()
         .unwrap()
@@ -1437,7 +1036,7 @@ fn unsupported_newtype_type_parameters_fail_instead_of_being_dropped() {
         &sigil_stitch::lang::python::Python::new() as &dyn CodeLang,
     ] {
         let error = TypeSpec::builder("Wrapper", TypeKind::Newtype)
-            .add_type_param(parameter())
+            .add_generic_param(parameter())
             .extends(TypeName::primitive("int"))
             .build()
             .unwrap()
@@ -1512,7 +1111,7 @@ fn test_where_clause_rust_struct() {
     let body = CodeBlock::of("Self { value }", ()).unwrap();
     let type_spec = TypeSpec::builder("Container", TypeKind::Struct)
         .visibility(Visibility::Public)
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(
             TypeName::primitive("T"),
             vec![TypeName::primitive("Clone"), TypeName::primitive("Send")],

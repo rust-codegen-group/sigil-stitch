@@ -148,7 +148,7 @@ pub(crate) fn lower(
                 if payload_index > 0 {
                     block.add(" * ", ());
                 }
-                if crate::type_name_render::is_compound_type(payload) {
+                if crate::type_name::is_compound_type(payload) {
                     block.add("(%T)", payload.clone());
                 } else {
                     block.add("%T", payload.clone());

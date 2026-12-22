@@ -6,17 +6,8 @@ use crate::lang::capability::{
     FunctionForm, LanguageCapabilities, TypeCapability, TypeDeclarationCapability,
     TypeKindCapabilityProfile, VariantCapability, VariantCapabilityProfile,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    QuoteStyle, TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::type_name::{
-    AssociatedTypeStyle, BoundsPresentation, TypePresentation, WildcardPresentation,
-};
 
 /// TypeScript language implementation.
 ///
@@ -24,12 +15,7 @@ use crate::type_name::{
 /// methods, e.g. `TypeScript::new().with_double_quotes()`.
 #[derive(Debug, Clone)]
 pub struct TypeScript {
-    /// Quote style for string literals and import paths.
-    #[deprecated(
-        note = "legacy 0.6.8 field; use TypeScript::with_single_quotes() or TypeScript::with_double_quotes()"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility field")]
-    pub quote_style: QuoteStyle,
+    quote: char,
     /// Indent with this string (default: "  ").
     pub indent: String,
     /// Whether to terminate statements with `;` (default: true).
@@ -39,10 +25,9 @@ pub struct TypeScript {
 }
 
 impl Default for TypeScript {
-    #[expect(deprecated, reason = "0.6.8 quote-style compatibility bridge")]
     fn default() -> Self {
         Self {
-            quote_style: QuoteStyle::Single,
+            quote: '\'',
             indent: "  ".to_string(),
             uses_semicolons: true,
             extension: "ts".to_string(),
@@ -56,27 +41,15 @@ impl TypeScript {
         Self::default()
     }
 
-    /// Set the quote style used for string literals and import paths.
-    #[deprecated(
-        note = "legacy 0.6.8 setter; use TypeScript::with_single_quotes() or TypeScript::with_double_quotes()"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility setter")]
-    pub fn with_quote_style(mut self, qs: QuoteStyle) -> Self {
-        self.quote_style = qs;
-        self
-    }
-
     /// Use single quotes for string literals and import paths.
-    #[expect(deprecated, reason = "updates the 0.6.8 compatibility field")]
     pub fn with_single_quotes(mut self) -> Self {
-        self.quote_style = QuoteStyle::Single;
+        self.quote = '\'';
         self
     }
 
     /// Use double quotes for string literals and import paths.
-    #[expect(deprecated, reason = "updates the 0.6.8 compatibility field")]
     pub fn with_double_quotes(mut self) -> Self {
-        self.quote_style = QuoteStyle::Double;
+        self.quote = '"';
         self
     }
 
@@ -96,14 +69,6 @@ impl TypeScript {
     pub fn with_extension(mut self, s: &str) -> Self {
         self.extension = s.to_string();
         self
-    }
-
-    #[expect(deprecated, reason = "0.6.8 quote compatibility bridge")]
-    fn quote_char(&self) -> char {
-        match self.quote_style {
-            QuoteStyle::Single => '\'',
-            QuoteStyle::Double => '"',
-        }
     }
 }
 
@@ -223,7 +188,7 @@ impl RendererLang for TypeScript {
     }
 
     fn render_string_literal(&self, s: &str) -> String {
-        let quote = self.quote_char();
+        let quote = self.quote;
         let mut escaped = String::with_capacity(s.len() + 2);
         escaped.push(quote);
         for ch in s.chars() {
@@ -261,43 +226,6 @@ impl RendererLang for TypeScript {
         "//"
     }
 
-    // --- Config struct accessors ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            map: TypePresentation::GenericWrap { name: "Record" },
-            tuple: TypePresentation::Delimited {
-                open: "[",
-                sep: ", ",
-                close: "]",
-            },
-            associated_type: AssociatedTypeStyle::IndexAccess {
-                open: "[\"",
-                close: "\"]",
-            },
-            impl_trait: BoundsPresentation {
-                keyword: "",
-                separator: " & ",
-            },
-            wildcard: WildcardPresentation {
-                unbounded: "unknown",
-                upper_keyword: "unknown ",
-                lower_keyword: "unknown ",
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig {
-            constraint_keyword: " extends ",
-            constraint_separator: " & ",
-            ..Default::default()
-        }
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -328,16 +256,6 @@ impl RendererLang for TypeScript {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            uses_semicolons: self.uses_semicolons,
-            field_terminator: ";",
-            ..Default::default()
-        }
     }
 }
 
@@ -497,6 +415,7 @@ const TS_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_body_policy(FunctionBodyPolicy::Forbidden),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for TypeScript {
     fn validate_function(
         &self,
@@ -659,10 +578,6 @@ impl CodeLang for TypeScript {
         false
     }
 
-    fn abstract_type_modifier_is_valid(&self, kind: TypeKind) -> bool {
-        matches!(kind, TypeKind::Class | TypeKind::Struct)
-    }
-
     fn function_visibility_is_valid(
         &self,
         context: FunctionContext,
@@ -813,58 +728,9 @@ impl CodeLang for TypeScript {
             },
         }
     }
-
-    fn function_keyword(&self, ctx: DeclarationContext) -> &str {
-        match ctx {
-            DeclarationContext::TopLevel => "function",
-            DeclarationContext::Member | DeclarationContext::InterfaceMember => "",
-        }
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class | TypeKind::Struct => "class",
-            TypeKind::Interface | TypeKind::Trait => "interface",
-            TypeKind::Enum => "enum",
-            TypeKind::TypeAlias | TypeKind::Newtype => "type",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::NameSuffix("?")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig::default()
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            super_type_keyword: " extends ",
-            implements_keyword: " implements ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            readonly_keyword: "readonly ",
-            variant_trailing_separator: true,
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -882,26 +748,14 @@ mod tests {
     }
 
     #[test]
-    fn quote_selection_apis_are_equivalent() {
+    fn quote_selection_can_restore_the_default() {
         let input = "'\"\\\n";
-        let legacy_setter = TypeScript::new().with_quote_style(QuoteStyle::Double);
-        let mut legacy_field = TypeScript::new();
-        legacy_field.quote_style = QuoteStyle::Double;
-        let convenience = TypeScript::new().with_double_quotes();
-
+        let default = TypeScript::new().render_string_literal(input);
+        let other = TypeScript::new().with_double_quotes();
+        assert_ne!(other.render_string_literal(input), default);
         assert_eq!(
-            legacy_setter.render_string_literal(input),
-            legacy_field.render_string_literal(input)
-        );
-        assert_eq!(
-            legacy_setter.render_string_literal(input),
-            convenience.render_string_literal(input)
-        );
-        assert_eq!(
-            TypeScript::new()
-                .with_single_quotes()
-                .render_string_literal(input),
-            TypeScript::new().render_string_literal(input)
+            other.with_single_quotes().render_string_literal(input),
+            default
         );
     }
 
@@ -966,9 +820,13 @@ mod tests {
             "('active')[]"
         );
 
-        let function = crate::type_name::TypeName::function(
-            vec![crate::type_name::TypeName::string_literal("input")],
-            crate::type_name::TypeName::string_literal("output"),
+        let function = crate::type_name::TypeName::callable(
+            vec![crate::spec::where_spec::CallableParam::Single {
+                name: None,
+                type_name: crate::type_name::TypeName::string_literal("input"),
+                presence: crate::spec::where_spec::CallableParamPresence::Required,
+            }],
+            vec![crate::type_name::TypeName::string_literal("output")],
         );
         assert_eq!(
             CodeBlock::of("%T", (function,))
@@ -997,9 +855,9 @@ mod tests {
             .with_semicolons(false)
             .with_extension("tsx")
             .with_indent("    ");
-        assert!(!ts.block_syntax().uses_semicolons);
+        assert_eq!(ts.render_statement_end().unwrap(), "");
         assert_eq!(ts.file_extension(), "tsx");
-        assert_eq!(ts.block_syntax().indent_unit, "    ");
+        assert_eq!(ts.indent_unit(), "    ");
 
         let imports = ImportGroup::from(vec![ImportEntry {
             module: "./models".to_string(),
@@ -1108,12 +966,6 @@ mod tests {
         assert!(doc.contains(" * Get the user by ID.\n"));
         assert!(doc.contains(" *\n"));
         assert!(doc.ends_with(" */"));
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let ts = TypeScript::new();
-        assert_eq!(ts.module_separator(), None);
     }
 
     #[test]

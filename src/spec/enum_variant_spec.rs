@@ -1,6 +1,6 @@
 //! Enum variant specification for type-safe enum generation.
 
-use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_block::CodeBlock;
 use crate::error::{SigilStitchError, TypeDeclarationError, VariantLoweringError};
 use crate::lang::CodeLang;
 use crate::lang::capability::VariantCapability;
@@ -9,22 +9,6 @@ use crate::spec::field_spec::{FieldSequenceIntent, FieldSpec, ValidatedFields};
 use crate::spec::modifiers::TypeKind;
 use crate::spec::parameter_spec::ParameterSpec;
 use crate::type_name::TypeName;
-
-/// Legacy positional context passed to [`EnumVariantSpec::emit()`].
-///
-/// New code must lower variants as an owner-aware sequence. A caller-provided
-/// first/last flag cannot establish whether separators, payloads, or section
-/// termination are valid for the containing declaration.
-#[deprecated(note = "use TypeSpec owner-aware variant sequence lowering")]
-#[derive(Debug, Clone, Copy)]
-pub struct VariantContext {
-    /// Whether this is the first variant in the enum.
-    pub is_first: bool,
-    /// Whether this is the last variant in the enum.
-    pub is_last: bool,
-    /// Whether the enum has members (fields, properties, methods) after the variants.
-    pub has_trailing_members: bool,
-}
 
 /// Owner-level semantic context relevant to one complete variant sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,8 +180,7 @@ impl<'a> std::ops::Deref for ValidatedVariants<'a> {
 /// Used with [`TypeSpec`](crate::spec::type_spec::TypeSpec) via `add_variant()`.
 /// The selected language adapter validates and lowers the complete owner-aware
 /// sequence, including preambles, payload grammar, separators, and section
-/// termination. Deprecated enum configuration is consulted only by the
-/// permissive external-adapter compatibility path.
+/// termination.
 ///
 /// For simple variants use [`EnumVariantSpec::new()`]; for variants with values,
 /// annotations, or doc comments use [`EnumVariantSpec::builder()`].
@@ -210,7 +193,7 @@ impl<'a> std::ops::Deref for ValidatedVariants<'a> {
 ///   Java/Kotlin: `RED("red")`
 /// - **Positional payload**: `.positional_payload(TypeName::primitive("i32"))` →
 ///   Rust: `Some(i32)`, Swift: `case success(Data)`
-/// - **Record payload**: `.record_payload_field(FieldSpec::builder("x", TypeName::primitive("i32")).build())` →
+/// - **Record payload**: `.record_payload_field(FieldSpec::new("x", TypeName::primitive("i32"))?)` →
 ///   Rust: `Move { x: i32, y: i32 }`
 ///
 /// # Examples
@@ -218,7 +201,6 @@ impl<'a> std::ops::Deref for ValidatedVariants<'a> {
 /// ```
 /// use sigil_stitch::prelude::*;
 /// use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
-/// use sigil_stitch::lang::typescript::TypeScript;
 ///
 /// let type_spec = TypeSpec::builder("Direction", TypeKind::Enum)
 ///     .add_variant(EnumVariantSpec::new("Up").unwrap())
@@ -233,7 +215,6 @@ impl<'a> std::ops::Deref for ValidatedVariants<'a> {
 pub struct EnumVariantSpec {
     pub(crate) name: String,
     pub(crate) doc: Vec<String>,
-    pub(crate) value: Option<CodeBlock>,
     /// Explicit discriminant in a value-represented enum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) discriminant: Option<CodeBlock>,
@@ -246,6 +227,21 @@ pub struct EnumVariantSpec {
     pub(crate) associated_types: Vec<TypeName>,
     /// Named fields for struct-style variants (e.g., Rust `Move { x: i32, y: i32 }`).
     pub(crate) fields: Vec<FieldSpec>,
+    // Do not silently turn an old value-bearing variant into a plain one.
+    // Reserve only this key; unrelated extension fields remain ignorable.
+    #[serde(
+        default,
+        rename = "value",
+        skip_serializing,
+        deserialize_with = "reject_removed_value"
+    )]
+    _removed_value: (),
+}
+
+fn reject_removed_value<'de, D: serde::Deserializer<'de>>(_: D) -> Result<(), D::Error> {
+    Err(serde::de::Error::custom(
+        "enum variant `value` was removed; use `discriminant` or `constructor_arguments`",
+    ))
 }
 
 impl EnumVariantSpec {
@@ -264,22 +260,14 @@ impl EnumVariantSpec {
         Ok(Self {
             name: name.to_string(),
             doc: Vec::new(),
-            value: None,
             discriminant: None,
             constructor_arguments: Vec::new(),
             annotations: Vec::new(),
             annotation_specs: Vec::new(),
             associated_types: Vec::new(),
             fields: Vec::new(),
+            _removed_value: (),
         })
-    }
-
-    /// Whether this variant has any legacy or explicit value-like intent.
-    #[deprecated(note = "use discriminant() or constructor_argument() intent")]
-    pub fn has_value(&self) -> bool {
-        self.value.is_some()
-            || self.discriminant.is_some()
-            || !self.constructor_arguments.is_empty()
     }
 
     /// Variant name.
@@ -322,16 +310,11 @@ impl EnumVariantSpec {
         &self.annotation_specs
     }
 
-    pub(crate) fn legacy_value(&self) -> Option<&CodeBlock> {
-        self.value.as_ref()
-    }
-
     /// Create a variant builder for more complex variants.
     pub fn builder(name: &str) -> EnumVariantSpecBuilder {
         EnumVariantSpecBuilder {
             name: name.to_string(),
             doc: Vec::new(),
-            value: None,
             discriminant: None,
             constructor_arguments: Vec::new(),
             annotations: Vec::new(),
@@ -339,48 +322,6 @@ impl EnumVariantSpec {
             associated_types: Vec::new(),
             fields: Vec::new(),
         }
-    }
-
-    /// Emit one legacy positional variant fragment.
-    ///
-    /// Strict built-in adapters reject this ownerless entry point. Add the
-    /// variant to a [`TypeSpec`](crate::spec::type_spec::TypeSpec) so the
-    /// adapter receives the owner and complete sequence. The method remains
-    /// available only for pre-0.6.8 permissive external adapters.
-    #[deprecated(note = "add the variant to TypeSpec for owner-aware sequence lowering")]
-    #[allow(deprecated)]
-    pub fn emit(
-        &self,
-        lang: &dyn CodeLang,
-        ctx: VariantContext,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        let mut cb = CodeBlock::builder();
-        self.emit_into(&mut cb, lang, ctx)?;
-        cb.build()
-    }
-
-    /// Emit one legacy positional variant directly into an existing builder.
-    ///
-    /// Like [`EnumVariantSpec::emit()`], this compatibility entry point rejects
-    /// strict built-in adapters because positional context cannot prove a valid
-    /// complete declaration.
-    #[deprecated(note = "add the variant to TypeSpec for owner-aware sequence lowering")]
-    #[allow(deprecated)]
-    pub fn emit_into(
-        &self,
-        cb: &mut CodeBlockBuilder,
-        lang: &dyn CodeLang,
-        ctx: VariantContext,
-    ) -> Result<(), SigilStitchError> {
-        if !lang.capabilities().variant_validation_is_permissive() {
-            return Err(VariantLoweringError::VariantOwnerRequired {
-                language: lang.file_extension().to_string(),
-                variant_name: self.name.clone(),
-            }
-            .into());
-        }
-        self.validate_intrinsic()?;
-        crate::lang::variant_lowering::lower_legacy_into(lang, self, ctx, cb)
     }
 
     pub(crate) fn validate_and_collect<'a>(
@@ -509,15 +450,6 @@ impl EnumVariantSpec {
         requested
     }
 
-    fn validate_intrinsic(&self) -> Result<(), SigilStitchError> {
-        let mut errors = Vec::new();
-        self.collect_intrinsic_validation_errors(&mut errors);
-        if let Some(error) = errors.into_iter().next() {
-            return Err(error);
-        }
-        Ok(())
-    }
-
     fn collect_intrinsic_validation_errors(&self, errors: &mut Vec<SigilStitchError>) {
         if self.name.is_empty() {
             errors.push(SigilStitchError::EmptyName {
@@ -530,7 +462,7 @@ impl EnumVariantSpec {
             .into_iter()
             .filter(|capability| *capability != VariantCapability::Attributes)
             .collect();
-        if forms.len() > 1 || (self.value.is_some() && !forms.is_empty()) {
+        if forms.len() > 1 {
             errors.push(
                 VariantLoweringError::IncompatibleVariantCapabilities {
                     variant_name: self.name.clone(),
@@ -540,15 +472,6 @@ impl EnumVariantSpec {
             );
         }
 
-        if self.value.as_ref().is_some_and(CodeBlock::is_empty) {
-            errors.push(
-                VariantLoweringError::EmptyVariantOperand {
-                    variant_name: self.name.clone(),
-                    operand: "legacy value".to_string(),
-                }
-                .into(),
-            );
-        }
         if self.discriminant.as_ref().is_some_and(CodeBlock::is_empty) {
             errors.push(
                 VariantLoweringError::EmptyVariantOperand {
@@ -638,7 +561,6 @@ impl EnumVariantSpec {
 pub struct EnumVariantSpecBuilder {
     name: String,
     doc: Vec<String>,
-    value: Option<CodeBlock>,
     discriminant: Option<CodeBlock>,
     constructor_arguments: Vec<CodeBlock>,
     annotations: Vec<CodeBlock>,
@@ -651,16 +573,6 @@ impl EnumVariantSpecBuilder {
     /// Add a doc comment line.
     pub fn doc(mut self, line: &str) -> Self {
         self.doc.push(line.to_string());
-        self
-    }
-
-    /// Set the legacy target-dependent variant value.
-    ///
-    /// This method conflates discriminants with enum-entry constructor
-    /// arguments. New code must state which meaning it intends.
-    #[deprecated(note = "use discriminant() or constructor_argument()")]
-    pub fn value(mut self, val: CodeBlock) -> Self {
-        self.value = Some(val);
         self
     }
 
@@ -696,27 +608,8 @@ impl EnumVariantSpecBuilder {
         self
     }
 
-    /// Add an associated type for tuple-style variants.
-    ///
-    /// Call multiple times for multi-element tuples.
-    /// Example: `Some(i32)` or `case .success(Data, Int)`.
-    #[deprecated(note = "use positional_payload()")]
-    pub fn associated_type(mut self, ty: TypeName) -> Self {
-        self.associated_types.push(ty);
-        self
-    }
-
     /// Add a named field to the variant's record payload.
     pub fn record_payload_field(mut self, field: FieldSpec) -> Self {
-        self.fields.push(field);
-        self
-    }
-
-    /// Add a named field for struct-style variants.
-    ///
-    /// Example: Rust `Move { x: i32, y: i32 }`.
-    #[deprecated(note = "use record_payload_field()")]
-    pub fn add_field(mut self, field: FieldSpec) -> Self {
         self.fields.push(field);
         self
     }
@@ -736,13 +629,13 @@ impl EnumVariantSpecBuilder {
         Ok(EnumVariantSpec {
             name: self.name,
             doc: self.doc,
-            value: self.value,
             discriminant: self.discriminant,
             constructor_arguments: self.constructor_arguments,
             annotations: self.annotations,
             annotation_specs: self.annotation_specs,
             associated_types: self.associated_types,
             fields: self.fields,
+            _removed_value: (),
         })
     }
 }
@@ -944,12 +837,31 @@ mod tests {
     }
 
     #[test]
-    #[allow(deprecated)]
-    fn adapter_result_hooks_match_additive_validation() {
-        let legacy = [EnumVariantSpec::builder("Legacy")
-            .value(CodeBlock::of("1", ()).unwrap())
+    fn rejects_ambiguous_variant_value_in_serialized_input() {
+        let variant = EnumVariantSpec::new("Red").unwrap();
+        let mut serialized = serde_json::to_value(variant).unwrap();
+        assert!(serialized.get("value").is_none());
+        serialized["value"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<EnumVariantSpec>(serialized.clone()).is_err());
+        serialized["value"] = serde_json::to_value(CodeBlock::of("1", ()).unwrap()).unwrap();
+        assert!(serde_json::from_value::<EnumVariantSpec>(serialized).is_err());
+    }
+
+    #[test]
+    fn unrelated_unknown_fields_do_not_change_variant_intent() {
+        let variant = EnumVariantSpec::builder("Red")
+            .discriminant(CodeBlock::of("1", ()).unwrap())
             .build()
-            .unwrap()];
+            .unwrap();
+        let expected = serde_json::to_value(variant).unwrap();
+        let mut extended = expected.clone();
+        extended["metadata"] = serde_json::json!({"value": "red"});
+        let decoded: EnumVariantSpec = serde_json::from_value(extended).unwrap();
+        assert_eq!(serde_json::to_value(decoded).unwrap(), expected);
+    }
+
+    #[test]
+    fn adapter_hooks_validate_plain_variants_and_record_fields() {
         let plain = [EnumVariantSpec::new("Plain").unwrap()];
         let context = VariantOwnerContext::new(false, Vec::new(), false);
         let languages: Vec<Box<dyn CodeLang>> = vec![
@@ -964,8 +876,6 @@ mod tests {
         ];
 
         for lang in languages {
-            let invalid = VariantIntent::new("Owner", TypeKind::Enum, &legacy, context.clone());
-            assert!(lang.validate_variants(invalid).is_err());
             let valid = VariantIntent::new("Owner", TypeKind::Enum, &plain, context.clone());
             assert!(lang.validate_variants(valid).is_ok());
         }

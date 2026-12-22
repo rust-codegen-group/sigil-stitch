@@ -2,29 +2,11 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
 use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, literal, name, qualified, surround, terminal,
+    concat, delimited_soft, join, literal, qualified, surround, terminal,
 };
-
-fn terminal_type(type_name: &TypeName, qualified_separator: Option<&str>) -> Option<CodeBlock> {
-    match type_name {
-        TypeName::Importable {
-            module,
-            name: imported_name,
-            qualified: true,
-            ..
-        } => Some(match qualified_separator {
-            Some(separator) => qualified(module, separator, imported_name),
-            None => name(imported_name.clone()),
-        }),
-        TypeName::Parameter(value) => Some(literal(value.clone())),
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            Some(terminal(type_name))
-        }
-        _ => None,
-    }
-}
 
 fn generic_delimited(
     base: CodeBlock,
@@ -63,22 +45,25 @@ fn unsupported(reason: &str) -> SigilStitchError {
     super::unsupported_type_name("dart", reason)
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    if let Some(terminal) = terminal_type(type_name, Some(".")) {
-        return Ok(terminal);
-    }
     Ok(match type_name {
+        TypeName::Importable {
+            module,
+            name,
+            qualified: true,
+            ..
+        } => qualified(module, ".", name),
+        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
+            terminal(type_name)
+        }
+        TypeName::Parameter(value) => literal(value.clone()),
         TypeName::Array(inner) => generic_wrap("List", vec![lower(inner)?], "<", ">"),
         TypeName::ReadonlyArray(_) => {
             Err(unsupported("Dart has no readonly list type expression"))?
         }
-        TypeName::Generic { base, .. } | TypeName::Application { base, .. } => generic_delimited(
+        TypeName::Application { base, arguments } => generic_delimited(
             lower(base)?,
-            lower_application_arguments(type_name)?,
+            lower_application_arguments(arguments)?,
             "<",
             ">",
         ),
@@ -102,10 +87,13 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             ")",
         ),
         TypeName::Reference { .. } => Err(unsupported("Dart has no reference type expression"))?,
-        TypeName::Function { .. } | TypeName::Callable { .. } => concat([
-            lower_callable_returns(type_name)?,
+        TypeName::Callable {
+            parameters,
+            returns,
+        } => concat([
+            lower_callable_returns(returns)?,
             literal(" Function"),
-            delimited("(", lower_callable_parameters(type_name)?, ", ", ")"),
+            delimited("(", lower_callable_parameters(parameters)?, ", ", ")"),
         ]),
         TypeName::AssociatedType { .. } => {
             Err(unsupported("Dart has no associated-type expression"))?
@@ -119,71 +107,55 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::StringLiteral(_) => {
             Err(unsupported("Dart has no string singleton type expression"))?
         }
-        TypeName::Parameter(_) => Err(unsupported(
-            "Dart modern type expressions are not supported in this position",
-        ))?,
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            unreachable!("terminal variants returned above")
-        }
     })
 }
 
 #[cfg(test)]
 assert_string_literal_rejection!("dart", "Dart has no string singleton type expression");
 
-#[expect(
-    deprecated,
-    reason = "borrow released and modern application inputs without conversion"
-)]
-fn lower_application_arguments(type_name: &TypeName) -> Result<Vec<CodeBlock>, SigilStitchError> {
-    let values = match type_name {
-        TypeName::Generic { params, .. } => {
-            params.iter().map(lower).collect::<Result<Vec<_>, _>>()?
-        }
-        TypeName::Application { arguments, .. } => arguments
-            .iter()
-            .map(|argument| match argument {
-                crate::spec::where_spec::TypeArgument::Single(value) => lower(value),
-                crate::spec::where_spec::TypeArgument::Expansion { .. } => Err(unsupported(
-                    "argument-pack expansion is not supported in this type application",
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-        _ => unreachable!("application helper receives only application inputs"),
-    };
-    if values.is_empty() {
+fn lower_application_arguments(
+    arguments: &[TypeArgument],
+) -> Result<Vec<CodeBlock>, SigilStitchError> {
+    if arguments.is_empty() {
         return Err(unsupported("this target has no empty type-argument syntax"));
     }
-    Ok(values)
-}
-
-#[expect(
-    deprecated,
-    reason = "borrow released and modern callable inputs without conversion"
-)]
-fn lower_callable_parameters(type_name: &TypeName) -> Result<Vec<CodeBlock>, SigilStitchError> {
-    let values = match type_name {
-        TypeName::Function { params, .. } => params.iter().map(lower).collect::<Result<Vec<_>, _>>()?,
-        TypeName::Callable { parameters, .. } => parameters.iter().map(|parameter| match parameter {
-            crate::spec::where_spec::CallableParam::Single { name: None, type_name, presence: crate::spec::where_spec::CallableParamPresence::Required } => lower(type_name),
-            _ => Err(unsupported("this callable type cannot preserve labelled, optional, repeated, or expanded slots")),
-        }).collect::<Result<Vec<_>, _>>()?,
-        _ => unreachable!("callable helper receives only callable inputs"),
-    };
-    Ok(values)
-}
-
-#[expect(deprecated, reason = "preserve released scalar Function results")]
-fn lower_callable_returns(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    match type_name {
-        TypeName::Function { return_type, .. } => lower(return_type),
-        TypeName::Callable { returns, .. } => match returns.as_slice() {
-            [] => Ok(literal("void")),
-            [return_type] => lower(return_type),
-            _ => Err(unsupported(
-                "this language supports at most one callable return slot",
+    arguments
+        .iter()
+        .map(|argument| match argument {
+            TypeArgument::Single(value) => lower(value),
+            TypeArgument::Expansion { .. } => Err(unsupported(
+                "argument-pack expansion is not supported in this type application",
             )),
-        },
-        _ => unreachable!("called only for callable types"),
+        })
+        .collect()
+}
+
+fn lower_callable_parameters(
+    parameters: &[CallableParam],
+) -> Result<Vec<CodeBlock>, SigilStitchError> {
+    parameters
+        .iter()
+        .map(|parameter| match parameter {
+            CallableParam::Single {
+                name: None,
+                type_name,
+                presence: CallableParamPresence::Required,
+            } => lower(type_name),
+            CallableParam::Single { .. }
+            | CallableParam::Repeated { .. }
+            | CallableParam::Expansion { .. } => Err(unsupported(
+                "this callable type cannot preserve labelled, optional, repeated, or expanded slots",
+            )),
+        })
+        .collect()
+}
+
+fn lower_callable_returns(returns: &[TypeName]) -> Result<CodeBlock, SigilStitchError> {
+    match returns {
+        [] => Ok(literal("void")),
+        [return_type] => lower(return_type),
+        _ => Err(unsupported(
+            "this language supports at most one callable return slot",
+        )),
     }
 }

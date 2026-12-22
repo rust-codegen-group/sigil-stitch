@@ -84,9 +84,8 @@ default `rustfmt` and `clippy` settings; CI enforces `RUSTFLAGS=-Dwarnings` and
   for single-variant checks.
 - **Keep modern lowering modules behind `#![deny(deprecated)]`.** Place
   `#![deny(deprecated)]` at the top of modern lowering modules and
-  `#[deny(deprecated)]` on `impl CodeLang` blocks, confining frozen `0.6.8`
-  bridge methods to explicit
-  `#[expect(deprecated, reason = "0.6.8 compatibility implementation")]` items.
+  `#[deny(deprecated)]` on `impl CodeLang` blocks. Migrate callers instead of
+  adding lint exceptions for deprecated grammar.
 
 ## Error handling
 
@@ -170,8 +169,7 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
 - **Register integration tests in the consolidated harness.** `Cargo.toml` sets
   `autotests = false`; wire new integration suites into
   [tests/integration.rs](../tests/integration.rs) rather than adding standalone
-  `[[test]]` binaries (keep `compatibility_0_6_8.rs` and
-  `compatibility_semver_script.rs` separate).
+  `[[test]]` binaries (keep `compatibility_semver_script.rs` separate).
 - **Cover all affected languages.** Shared renderer, import, or lowering
   changes must account for every language in `tests/shared/languages.rs`
   (`BUILT_IN_LANGUAGES`) and both `DirectAdapter` and `PrettyAdapter` paths in

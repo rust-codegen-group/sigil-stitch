@@ -4,19 +4,11 @@ This chapter describes how sigil-stitch carries declaration intent to source
 text. It covers ownership, the materialization and rendering pipeline, and
 import resolution.
 
-The type-declaration, function, field, property, and enum-variant lowering
-seams described here are implemented for every built-in language. External
-adapters that retain permissive capabilities may still use frozen pre-0.6.8
-compatibility lowerers for families other than functions. Every function
-adapter must implement complete `lower_function()`. See [Declaration Specs and Language
-Lowering](declaration_lowering.md) for the ownership decision and [0.6.8 Legacy
-Compatibility and Migration](legacy_compatibility_and_migration.md) for the
-versioned compatibility contract.
-
-The type-name-lowering pass, language-owned declaration-generic grammar,
-complete-set fallible import resolver, and direct renderer-event methods
-described here are implemented. The compatibility appendix records the frozen
-shared renderer grammar used only by 0.6.8 bridges.
+Every adapter supplies the grammar for the declarations it supports.
+Permissive capabilities do not provide a fallback implementation. See
+[Declaration Specs and Language Lowering](declaration_lowering.md) for the
+ownership model and [Migrating to 0.8](migration.md) for changes to builders
+and external adapters.
 
 ## Pipeline and Ownership
 
@@ -100,10 +92,9 @@ message is diagnostic text, not a portable identifier.
   `code_renderer.rs`. It covers file extensions, string literals, block
   rendering, complete fallible `lower_type_name()` and `lower_float_value()`
   seams, and other stable final-rendering policy. Implementing it is sufficient
-  for direct
-  `CodeBlock` rendering. Built-in adapters lower complete `TypeName` values to
-  non-empty `CodeBlock`s; the provided default retains only frozen pre-0.6.8
-  compatibility behavior.
+  for direct `CodeBlock` rendering. Built-in adapters lower complete `TypeName`
+  values to non-empty `CodeBlock`s. The default `lower_type_name()` accepts
+  only unqualified `Importable`, `Primitive` and `Raw`.
 - **`CodeLang: RendererLang`** adds declaration representability, lowering,
   imports, and spec-level documentation. A complete type crosses
   `validate_type()` / `collect_type_validation_errors()` and then
@@ -158,27 +149,20 @@ Each supported language implements both traits in its own module
 `BlockIntent`; each adapter maps that intent locally through
 `render_block_open()`, `render_block_close()`, and
 `render_branch_transition()`. The renderer calls those complete events
-directly. Intent-aware and legacy block hooks remain only behind the provided
-0.6.8 compatibility defaults. Languages can implement `try_rewrite_nodes()` for
+directly. Languages can implement `try_rewrite_nodes()` for
 structural or literal fixups such as Go IIFE `}()` fusion or C++ lambda `};`
 semicolons, returning a `SigilStitchError` when target-local normalization
-cannot complete. The deprecated `rewrite_nodes()` hook remains only behind the
-provided 0.6.8 compatibility default; overriding `try_rewrite_nodes()`
-supersedes it so each block is rewritten once. The core invokes this
-source-tree seam once per source block after declaration lowering and before
+cannot complete. The core calls the hook once per source block after
+declaration lowering and before
 floating-value and type-name lowering. If the hook returns an error, preparation
 aborts before post-rewrite structural validation; otherwise the core validates
 the rewritten structure before continuing. Floating-value-lowering results,
 type-name-lowering results, and raw import metadata are not rewritten.
 
-Deprecated grammar and type-presentation accessors remain only at
-compatibility boundaries for external adapters and direct compatibility
-facades. Built-in type and function lowerers spell type parameters, bounds,
+Built-in type and function lowerers spell type parameters, bounds,
 lifetimes, kinds, context bounds, and explicit constraint clauses locally;
 shared helpers may merge semantic constraint values but select no tokens or
-placement. New adapters and new syntax dimensions use language-owned lowering.
-The complete inventory and migration replacements are in [0.6.8 Legacy
-Compatibility and Migration](legacy_compatibility_and_migration.md).
+placement.
 
 At the macro level, the `MacroLang` enum (`macros/src/parse/lang.rs`) provides compile-time language-aware tokenizer annotations. Languages like Bash, Zsh, Go, and Haskell get specialized spacing rules in `sigil_quote!` without runtime overhead. See [Language-Aware Tokenizer](macrolang.md).
 
@@ -255,10 +239,9 @@ from floating singleton types and quantization.
 |---------|---------|-----------------|
 | `Primitive` | `string`, `i32` | No |
 | `Importable` | `User` from `./models` | Yes |
-| `Generic` | `Promise<User>` | Recursively |
 | `Parameter` | A supplied binder reference such as `n` | No |
-| `Application` | A supplied constructor/operator with scalar or expanded arguments | Base and complete argument patterns tracked |
-| `Callable` | Required/optional slots and repeated or expanded segments | Every contained type tracked |
+| `Application` | `Promise<User>` or a constructor with expanded arguments | Base and complete argument patterns tracked |
+| `Callable` | `(x: string) => void`, repeated or expanded segments | Parameters and returns tracked |
 | `Array` | `User[]`, `Vec<User>` | Inner type tracked |
 | `ReadonlyArray` | `readonly User[]` | Inner type tracked |
 | `Optional` | `User?`, `Option<User>` | Inner type tracked |
@@ -266,7 +249,6 @@ from floating singleton types and quantization.
 | `Intersection` | `A & B`, `A + B` | All members tracked |
 | `Tuple` | `[A, B]`, `(A, B)` | All members tracked |
 | `Reference` | `&T`, `const T&` | Inner type tracked |
-| `Function` | `(x: string) => void` | Params + return tracked |
 | `Map` | `Map<string, User>` | Key + value tracked |
 | `Pointer` / `Slice` | `*const T`, `&[T]` | Inner type tracked |
 | `StringLiteral` | `'active'`, `Literal["active"]` | Target-derived imports tracked after lowering |
@@ -279,10 +261,8 @@ references in its `CodeBlock`, so ordinary nested imports and target-derived
 imports are collected together before alias resolution.
 
 Declarations store generic bindings in one private ordered list and expose
-one borrowed `GenericParamView` sequence. Modern domains and kinds remain
-complete through native validation, constraint merging, and lowering. Legacy
-kind metadata remains separate from modern `KindExpr`; frozen compatibility
-lowerers reject domains they cannot represent. Application and callable
+one borrowed `GenericParamView` sequence. Domains and kinds remain structural
+through validation, constraint merging, and lowering. Application and callable
 expressions do not introduce inference, pack evaluation, or a shared target
 grammar. Each language preserves the concrete request or returns
 `SigilStitchError`.
@@ -324,9 +304,8 @@ that sigil-stitch itself lowers remains inside the fixed-point contract.
 Python can match Ruff without changing other language defaults.
 
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
-before producing a reusable block. The released `CodeBlock::nodes_mut()` method
-remains an unchecked compatibility escape hatch, not the internal source
-preparation interface. Ordinary source construction should use the builder.
+before producing a reusable block. Prefer the builder to unchecked mutation
+through `CodeBlock::nodes_mut()`.
 
 `CodeBlock` owns the private source-tree rewrite operation: clone the source,
 call the fallible adapter hook once, abort immediately if the hook returns an
@@ -358,11 +337,8 @@ constructors, and whether opaque members may provide target-specific
 constructor syntax. The type lowerer chooses where the sequence appears. A
 language profile distinguishes discriminants, enum-entry constructor
 arguments, positional payloads, record payloads, and attributes.
-`VariantContext` is only
-the deprecated positional input to the permissive external-adapter
-compatibility path; strict built-ins reject ownerless direct emission because
-caller-supplied first/last flags cannot prove valid separators or section
-termination.
+The adapter derives positions, separators and section termination from the
+complete sequence, not from caller-supplied flags.
 
 A closed sum is a sibling declaration family to `TypeSpec`; it reuses the
 unit, positional-payload, and record-payload *shapes* without reusing ordinary
@@ -392,11 +368,9 @@ Fields are lowered as one `FieldSequenceIntent`. Its `FieldContext`
 distinguishes direct emission, ordinary type members, ordinary variant record
 payloads, and closed-sum case record payloads without carrying punctuation or
 a new placement policy. Keeping the two payload contexts separate prevents a
-sealed-hierarchy representation from widening ordinary enum behavior. The
-`Direct(DeclarationContext)` payload preserves only the pre-0.6.8 direct-field
-placement input as a narrow compatibility exception; it is not a reusable
-target-grammar abstraction. Field capability profiles declare which semantic
-facts each context supports or requires.
+sealed-hierarchy representation from widening ordinary enum behavior.
+Field capability profiles declare which semantic facts each context supports
+or requires.
 Intrinsic checks run even when the owning type or payload form is unsupported,
 so malformed serialized fields still participate in aggregate validation.
 Adapter-local collection then validates identifiers, emitted-name collisions,
@@ -411,7 +385,7 @@ turning absence into nullability. Built-in adapters accept optional presence
 only where the target representation preserves it.
 
 A computed property is lowered as one `PropertyIntent`. Its `PropertyContext`
-distinguishes the pre-0.6.8 direct facade from a member owned by a complete type
+distinguishes direct emission from a member owned by a complete type
 declaration. Property profiles declare support and requirements for explicit
 types, read access, write access, attributes, and static behavior. Intrinsic
 validation requires at least one accessor and rejects empty bodies, empty
@@ -459,10 +433,9 @@ collect imports -> resolve aliases -> final CodeRenderer -> source text
 Raw bodies, annotations, suffixes, and file fragments are explicit escape
 hatches. They may contain target-specific syntax, but remain opaque to generic
 specs and shared lowerers; their existence does not move ownership of the
-surrounding declaration grammar into the spec. A private Python validator
-recognizes the documented 0.6.8 `is_static` plus decorator pattern solely as a
-frozen adapter-local compatibility exception. New semantics must not extend
-that recognizer or add a shared syntax hook.
+surrounding declaration grammar into the spec. Python's validation of
+`is_static` with a `staticmethod` or `classmethod` decorator belongs to the
+Python adapter alone.
 
 ## File Rendering Pipeline
 
@@ -487,11 +460,11 @@ or destructor profile within that context. Profiles declare supported and
 required semantic capabilities, body policy, and forbidden capability pairs.
 This rejects missing return or parameter types, unsupported annotations,
 invalid body placement, malformed rest-parameter lists, and incompatible
-modifiers before plausible wrong code can render. Adapters written for
-sigil-stitch 0.6.8 inherit the permissive compatibility profile.
+modifiers before plausible wrong code can render. `CodeLang::capabilities()`
+defaults to `LanguageCapabilities::permissive()`; built-ins declare strict profiles.
 
 When a strict member profile requires a return type but its constructor
-profile does not, direct `FunSpec` emission preserves the legacy ambiguous
+profile does not, direct `FunSpec` emission permits the ambiguous
 constructor-shaped member convention because it has no declaring-type owner.
 `TypeSpec` has the owner context and validates constructor identities exactly:
 fixed names such as `constructor` and `init`, owner-derived Java/C#/C++ names,
@@ -532,18 +505,16 @@ Declaration specs are validated and converted to `CodeBlock`s:
 - `FileMember::RawContentWithImports` retains opaque text plus separate type
   metadata
 
-The public type, function, field, property, and owner-aware variant `emit`
-paths apply crate-owned semantic validation, call the corresponding
-`CodeLang::validate_*()` method for additional target-local checks, construct a
+The type, function, field, property and variant paths apply crate-owned
+semantic validation, call the corresponding `CodeLang::validate_*()` method
+for additional target-local checks, construct a
 `ValidatedType`, `ValidatedFunction`, `ValidatedFields`,
 `ValidatedProperty`, or `ValidatedVariants`, and then call the matching
 `CodeLang::lower_*()` method. `ValidatedType` contains the validated child
 wrappers produced against that same adapter and deliberately does not
-dereference to unvalidated `TypeIntent`. Defaults other than `lower_function()`
-delegate to frozen legacy-syntax compatibility modules. The function default
-fails with `MissingFunctionLowerer`; external adapters implement complete
-function grammar themselves. Built-in complete lowerers do not consume deprecated
-declaration configuration.
+dereference to unvalidated `TypeIntent`. Each default declaration lowerer
+returns an error, even with permissive profiles. For example, a function
+without a `lower_function()` implementation fails with `MissingFunctionLowerer`.
 
 `TypeMembersIntent` is validation evidence only. Its pass runs after the
 per-family checks and creates neither a validated wrapper nor a `CodeBlock`.
@@ -559,11 +530,9 @@ or explicitly raw content.
 The shared preparer in `src/source_preparation.rs` serves file and standalone
 rendering. It calls `RendererLang::try_rewrite_nodes()` exactly once for every
 owned source block: the header, each direct caller block, and each block
-returned by a declaration lowerer. The provided default delegates once to the
-deprecated `RendererLang::rewrite_nodes()` hook for unchanged 0.6.8 external
-adapters; overriding `try_rewrite_nodes()` supersedes `rewrite_nodes()` so a
-block is never rewritten twice. The adapter may recurse through `Nested`,
-`Layout`, and `Sequence` with `lang::rewrite::try_walk_nodes_mut()` (or
+returned by a declaration lowerer. The default leaves the tree unchanged.
+An adapter may recurse through `Nested`, `Layout`, and `Sequence` with
+`lang::rewrite::try_walk_nodes_mut()` (or
 `walk_nodes_mut()`); the core does not call the hook again for those children.
 If the hook returns `Err(...)`, preparation stops immediately before
 post-rewrite structural validation, lowering, import collection, and rendering,
@@ -641,17 +610,14 @@ make that peer an owner in the model. A borrowed custom resolver can choose a
 different complete assignment. It is supplied to the render call and is never
 stored or serialized in `FileSpec` or `ProjectSpec`.
 
-The fallible `ImportGroup::try_resolve*()` entry points implement the current
-core contract. The pre-0.6.8 infallible `resolve()` and
-`resolve_with_explicit()` implementations remain frozen deprecated
-compatibility APIs rather than wrappers that discard fallible errors.
+Direct callers use `ImportGroup::try_resolve()` or `try_resolve_with()` and
+call `CodeLang::validate_resolved_imports()` before emitting a header.
 
 After assignment, `qualify_import_reference()` receives the module, original
 symbol, and resolved binding. Go uses it to render `http.Server` with a
 package-level import of `"net/http"`. Haskell uses the same hook to turn an
 assigned symbol alias into a module-qualified reference and renders the
-corresponding import as `qualified`. The old two-argument
-`qualify_import_name()` remains only as the 0.6.8 compatibility hook.
+corresponding import as `qualified`.
 
 ### Final Render
 
@@ -677,7 +643,6 @@ not rewrite the tree or lower another type root:
 | `Newline` | Emit newline + indent |
 | `BlockOpenIntent` / `BlockCloseIntent` | Map `BlockIntent` + condition through `render_block_open()` / `render_block_close()` |
 | `BranchCloseIntent` | Ask `render_branch_transition()` for the complete outgoing closer and connector whitespace |
-| `BlockOpen` / `BlockClose` / `BranchClose` | Deprecated legacy string-only nodes retained for source construction, rendering, and unchanged external adapters; their Serde representation is not versioned |
 | `Sequence(children)` | Recursively render a sub-sequence of nodes |
 
 **Width-aware rendering**: One semantic walker interprets every prepared

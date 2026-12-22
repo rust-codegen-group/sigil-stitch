@@ -29,20 +29,15 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-use sigil_stitch::spec::where_spec::TypeArgument;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::{GenericParamSpec, TypeArgument};
 use sigil_stitch::type_name::TypeName;
 
 #[derive(Debug)]
-struct LegacyVirtualLang;
+struct PermissiveLang;
 
-impl RendererLang for LegacyVirtualLang {
+impl RendererLang for PermissiveLang {
     fn file_extension(&self) -> &str {
-        "legacy"
+        "permissive"
     }
 
     fn line_comment_prefix(&self) -> &str {
@@ -50,15 +45,7 @@ impl RendererLang for LegacyVirtualLang {
     }
 }
 
-impl CodeLang for LegacyVirtualLang {
-    #[allow(deprecated)] // Grammar configuration no longer supplies a complete function lowerer.
-    fn function_syntax(&self) -> sigil_stitch::lang::config::FunctionSyntaxConfig<'_> {
-        sigil_stitch::lang::config::FunctionSyntaxConfig {
-            abstract_keyword: "virtual ",
-            ..Default::default()
-        }
-    }
-}
+impl CodeLang for PermissiveLang {}
 
 #[derive(Debug)]
 struct StrictReceiverLang;
@@ -195,7 +182,7 @@ fn permissive_adapters_must_opt_into_declared_exceptions() {
         .unwrap();
 
     assert!(matches!(
-        function.validate(&LegacyVirtualLang, DeclarationContext::TopLevel),
+        function.validate(&PermissiveLang, DeclarationContext::TopLevel),
         Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             capabilities,
             ..
@@ -204,14 +191,10 @@ fn permissive_adapters_must_opt_into_declared_exceptions() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn go_distinguishes_generic_free_functions_from_receiver_methods() {
-    let type_param = TypeParamSpec::new("T");
+    let type_param = GenericParamSpec::single("T").unwrap();
     let free = FunSpec::builder("Map")
-        .add_type_param(type_param.clone())
+        .add_generic_param(type_param.clone())
         .body(CodeBlock::of("return", ()).unwrap())
         .build()
         .unwrap();
@@ -223,7 +206,7 @@ fn go_distinguishes_generic_free_functions_from_receiver_methods() {
     let receiver = ParameterSpec::new("s", TypeName::primitive("Server")).unwrap();
     let method = FunSpec::builder("Map")
         .receiver(receiver)
-        .add_type_param(type_param)
+        .add_generic_param(type_param)
         .body(CodeBlock::of("return", ()).unwrap())
         .build()
         .unwrap();
@@ -810,11 +793,11 @@ fn permissive_validation_does_not_supply_abstract_function_lowering() {
 
     assert!(
         method
-            .validate(&LegacyVirtualLang, DeclarationContext::Member)
+            .validate(&PermissiveLang, DeclarationContext::Member)
             .is_ok()
     );
     assert!(matches!(
-        method.emit(&LegacyVirtualLang, DeclarationContext::Member),
+        method.emit(&PermissiveLang, DeclarationContext::Member),
         Err(SigilStitchError::FunctionLowering {
             source: FunctionLoweringError::MissingFunctionLowerer { .. }
         })
@@ -847,19 +830,15 @@ fn permissive_validation_accepts_function_intent_without_a_lowerer() {
 
     assert!(
         method
-            .validate(&LegacyVirtualLang, DeclarationContext::Member)
+            .validate(&PermissiveLang, DeclarationContext::Member)
             .is_ok()
     );
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn inline_where_constraints_are_merged_into_type_parameters() {
     let fun = FunSpec::builder("copy")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(
             TypeName::primitive("T"),
             vec![TypeName::primitive("Cloneable")],
@@ -874,14 +853,15 @@ fn inline_where_constraints_are_merged_into_type_parameters() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn duplicate_inline_where_constraints_are_merged_once() {
     let cloneable = TypeName::primitive("Cloneable");
     let fun = FunSpec::builder("copy")
-        .add_type_param(TypeParamSpec::new("T").with_bound(cloneable.clone()))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(cloneable.clone())
+                .unwrap(),
+        )
         .add_where_constraint(TypeName::primitive("T"), vec![cloneable])
         .returns(vec![TypeName::primitive("void")])
         .body(CodeBlock::of("return;", ()).unwrap())
@@ -893,13 +873,9 @@ fn duplicate_inline_where_constraints_are_merged_once() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn unmatched_inline_where_constraint_fails_closed() {
     let fun = FunSpec::builder("copy")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(
             TypeName::primitive("U"),
             vec![TypeName::primitive("Cloneable")],
@@ -1327,10 +1303,6 @@ fn async_and_overriding_constructors_use_form_profiles() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn constructor_form_separates_generic_and_attribute_capabilities() {
     for (lang, name) in [
         (
@@ -1343,7 +1315,7 @@ fn constructor_form_separates_generic_and_attribute_capabilities() {
     ] {
         let generic_constructor = FunSpec::builder(name)
             .is_constructor()
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .body(CodeBlock::of("this.value = null;", ()).unwrap())
             .build()
             .unwrap();
@@ -1363,7 +1335,7 @@ fn constructor_form_separates_generic_and_attribute_capabilities() {
     let java = render_function(
         &FunSpec::builder("Widget")
             .is_constructor()
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .body(CodeBlock::of("this.value = null;", ()).unwrap())
             .build()
             .unwrap(),
@@ -1375,7 +1347,7 @@ fn constructor_form_separates_generic_and_attribute_capabilities() {
     let rust = render_function(
         &FunSpec::builder("new")
             .is_constructor()
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .returns(vec![TypeName::primitive("Self")])
             .body(CodeBlock::of("Self", ()).unwrap())
             .build()
@@ -1388,7 +1360,7 @@ fn constructor_form_separates_generic_and_attribute_capabilities() {
     let swift = render_function(
         &FunSpec::builder("init")
             .is_constructor()
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .body(CodeBlock::of("initialize()", ()).unwrap())
             .build()
             .unwrap(),
@@ -2274,13 +2246,9 @@ fn rest_parameters_are_unique_and_last() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn kotlin_places_function_type_parameters_before_the_name() {
     let function = FunSpec::builder("identity")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .body(CodeBlock::of("TODO()", ()).unwrap())
         .build()
         .unwrap();
@@ -2351,7 +2319,7 @@ fn permissive_constructor_requires_complete_lowering() {
         .build()
         .unwrap();
     assert!(matches!(
-        constructor.emit(&LegacyVirtualLang, DeclarationContext::Member),
+        constructor.emit(&PermissiveLang, DeclarationContext::Member),
         Err(SigilStitchError::FunctionLowering {
             source: FunctionLoweringError::MissingFunctionLowerer {
                 form: FunctionForm::Constructor,
@@ -2531,13 +2499,14 @@ fn type_error_does_not_hide_contained_method_error() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_direct_type_parameter_bounds_use_where_clauses() {
     let function = FunSpec::builder("Convert")
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("IFoo")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::primitive("IFoo"))
+                .unwrap(),
+        )
         .returns(vec![TypeName::primitive("void")])
         .body(CodeBlock::of("return;", ()).unwrap())
         .build()
@@ -2550,15 +2519,14 @@ fn csharp_direct_type_parameter_bounds_use_where_clauses() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_rejects_constraints_on_non_parameter_subjects() {
     let function = FunSpec::builder("Convert")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(
-            TypeName::generic(TypeName::primitive("List"), vec![TypeName::primitive("T")]),
+            TypeName::application(
+                TypeName::primitive("List"),
+                vec![TypeArgument::Single(TypeName::primitive("T"))],
+            ),
             vec![TypeName::primitive("IFoo")],
         )
         .returns(vec![TypeName::primitive("void")])
@@ -2575,16 +2543,15 @@ fn csharp_rejects_constraints_on_non_parameter_subjects() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn kotlin_multiple_type_parameter_bounds_use_a_where_clause() {
     let function = FunSpec::builder("convert")
-        .add_type_param(
-            TypeParamSpec::new("T")
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
                 .with_bound(TypeName::primitive("IFoo"))
-                .with_bound(TypeName::primitive("IBar")),
+                .unwrap()
+                .with_bound(TypeName::primitive("IBar"))
+                .unwrap(),
         )
         .body(CodeBlock::of("TODO()", ()).unwrap())
         .build()
@@ -2700,7 +2667,7 @@ fn kotlin_rejects_protected_top_level_functions() {
 }
 
 #[test]
-fn compatibility_lowerers_reject_unrepresentable_visibility() {
+fn built_in_adapters_reject_unrepresentable_visibility() {
     for lang in [
         &Dart::new() as &dyn CodeLang,
         &Haskell::new(),

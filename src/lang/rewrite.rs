@@ -47,17 +47,13 @@ where
 
 /// Returns true for structural statement or block delimiters that reset
 /// cross-node literal lexer state in source-text rewriters.
-#[expect(deprecated, reason = "0.6.8 block-node compatibility bridge")]
 pub(crate) fn is_statement_or_block_boundary(node: &CodeNode) -> bool {
     matches!(
         node,
         CodeNode::StatementBegin
             | CodeNode::StatementEnd
-            | CodeNode::BlockOpen(_)
             | CodeNode::BlockOpenIntent { .. }
-            | CodeNode::BlockClose(_)
             | CodeNode::BlockCloseIntent { .. }
-            | CodeNode::BranchClose(_)
             | CodeNode::BranchCloseIntent { .. }
     )
 }
@@ -274,24 +270,15 @@ mod tests {
     }
 
     #[test]
-    fn builtin_adapters_apply_same_rewrites_via_try_and_legacy_hooks() {
-        let assert_same_render = |lang: &dyn CodeLang, input: CodeBlock, expected: &str| {
+    fn builtin_adapters_apply_checked_rewrites_before_rendering() {
+        let assert_rewrite = |lang: &dyn CodeLang, input: CodeBlock, expected: &str| {
             let before = serde_json::to_value(&input).unwrap();
 
             let mut checked_block = input.clone();
             lang.try_rewrite_nodes(&mut checked_block.nodes).unwrap();
             let after_checked = serde_json::to_value(&checked_block).unwrap();
 
-            let mut legacy_block = input.clone();
-            #[expect(deprecated, reason = "verify 0.6.8 direct rewrite_nodes shim")]
-            lang.rewrite_nodes(&mut legacy_block.nodes);
-            let after_legacy = serde_json::to_value(&legacy_block).unwrap();
-
             assert_ne!(after_checked, before, "try_rewrite_nodes must mutate input");
-            assert_eq!(
-                after_legacy, after_checked,
-                "legacy rewrite_nodes shim must match try_rewrite_nodes"
-            );
             assert_eq!(input.render_standalone(lang, 80).unwrap(), expected);
         };
 
@@ -301,7 +288,7 @@ mod tests {
         go_builder.add_statement("v := <- ch", ());
         go_builder.end_control_flow();
         go_builder.add_statement("()", ());
-        assert_same_render(
+        assert_rewrite(
             &Go::new(),
             go_builder.build().unwrap(),
             "func() {\n\tv := <-ch\n}()\n",
@@ -312,7 +299,7 @@ mod tests {
         cpp_builder.begin_control_flow_with_intent(BlockIntent::Lambda, "auto f = []()", ());
         cpp_builder.add_statement("return 1", ());
         cpp_builder.end_control_flow();
-        assert_same_render(
+        assert_rewrite(
             &Cpp::new(),
             cpp_builder.build().unwrap(),
             "auto f = []() {\n    return 1;\n};\n",
@@ -320,10 +307,10 @@ mod tests {
 
         // Haskell: `$` application spacing.
         let haskell_block = CodeBlock::of("f $x", ()).unwrap();
-        assert_same_render(&Haskell::new(), haskell_block, "f $ x");
+        assert_rewrite(&Haskell::new(), haskell_block, "f $ x");
 
         // Lua: method call colon spacing.
         let lua_block = CodeBlock::of("obj: foo()", ()).unwrap();
-        assert_same_render(&Lua::new(), lua_block, "obj:foo()");
+        assert_rewrite(&Lua::new(), lua_block, "obj:foo()");
     }
 }

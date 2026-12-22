@@ -13,11 +13,9 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::{TypeParamKind, TypeParamSpec};
+use sigil_stitch::spec::where_spec::{
+    GenericParamDomain, GenericParamSpec, KindExpr, TypeArgument,
+};
 use sigil_stitch::type_name::TypeName;
 use std::fmt::Write;
 
@@ -100,10 +98,19 @@ fn type_name(language: &str) -> &'static str {
     if language == "ocaml" { "box" } else { "Box" }
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
+fn constructor_parameter(name: &str) -> GenericParamSpec {
+    GenericParamSpec::new(
+        name,
+        GenericParamDomain::Single {
+            kind: Some(KindExpr::Constructor {
+                parameters: vec![KindExpr::Type],
+                result: Box::new(KindExpr::Type),
+            }),
+        },
+    )
+    .unwrap()
+}
+
 fn generic_type(language: &str, parameter_count: usize, bound: bool) -> TypeSpec {
     let field_type = if parameter_count == 0 {
         TypeName::primitive("Value")
@@ -115,23 +122,19 @@ fn generic_type(language: &str, parameter_count: usize, bound: bool) -> TypeSpec
         builder = builder.add_field(FieldSpec::builder("value", field_type).build().unwrap());
     }
     for index in 0..parameter_count {
-        let mut parameter = TypeParamSpec::new(parameter_name(language, index));
+        let mut parameter = GenericParamSpec::single(parameter_name(language, index)).unwrap();
         if bound && index == 0 {
-            parameter = parameter.with_bound(TypeName::primitive("Bound"));
+            parameter = parameter.with_bound(TypeName::primitive("Bound")).unwrap();
         }
-        builder = builder.add_type_param(parameter);
+        builder = builder.add_generic_param(parameter);
     }
     builder.build().unwrap()
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn type_with_where_constraint(language: &str) -> TypeSpec {
     let name = parameter_name(language, 0);
     TypeSpec::builder(type_name(language), TypeKind::Class)
-        .add_type_param(TypeParamSpec::new(name))
+        .add_generic_param(GenericParamSpec::single(name).unwrap())
         .add_where_constraint(
             TypeName::primitive(name),
             vec![TypeName::primitive("Bound")],
@@ -145,18 +148,14 @@ fn type_with_where_constraint(language: &str) -> TypeSpec {
         .unwrap()
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-fn type_with_type_parameter(language: &str, parameter: TypeParamSpec) -> TypeSpec {
-    let field_type = if parameter.is_lifetime() {
+fn type_with_type_parameter(language: &str, parameter: GenericParamSpec) -> TypeSpec {
+    let field_type = if matches!(parameter.domain(), GenericParamDomain::Lifetime) {
         TypeName::primitive("Value")
     } else {
         TypeName::primitive(parameter.name())
     };
     TypeSpec::builder(type_name(language), TypeKind::Class)
-        .add_type_param(parameter)
+        .add_generic_param(parameter)
         .add_field(FieldSpec::builder("value", field_type).build().unwrap())
         .build()
         .unwrap()
@@ -177,17 +176,13 @@ fn imported_constraint_bounds(language: &str) -> (TypeName, TypeName) {
     )
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn type_with_imported_constraints(language: &str) -> TypeSpec {
     let first_name = parameter_name(language, 0);
     let second_name = parameter_name(language, 1);
     let (first_bound, second_bound) = imported_constraint_bounds(language);
     TypeSpec::builder(type_name(language), TypeKind::Class)
-        .add_type_param(TypeParamSpec::new(first_name))
-        .add_type_param(TypeParamSpec::new(second_name))
+        .add_generic_param(GenericParamSpec::single(first_name).unwrap())
+        .add_generic_param(GenericParamSpec::single(second_name).unwrap())
         .add_where_constraint(TypeName::primitive(first_name), vec![first_bound])
         .add_where_constraint(TypeName::primitive(second_name), vec![second_bound])
         .add_field(
@@ -199,17 +194,13 @@ fn type_with_imported_constraints(language: &str) -> TypeSpec {
         .unwrap()
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn function_with_imported_constraints(language: &str) -> FunSpec {
     let first_name = parameter_name(language, 0);
     let second_name = parameter_name(language, 1);
     let (first_bound, second_bound) = imported_constraint_bounds(language);
     FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::new(first_name))
-        .add_type_param(TypeParamSpec::new(second_name))
+        .add_generic_param(GenericParamSpec::single(first_name).unwrap())
+        .add_generic_param(GenericParamSpec::single(second_name).unwrap())
         .add_where_constraint(TypeName::primitive(first_name), vec![first_bound])
         .add_where_constraint(TypeName::primitive(second_name), vec![second_bound])
         .add_param(ParameterSpec::of("value", TypeName::primitive(first_name)))
@@ -236,10 +227,6 @@ fn function_context(language: &str) -> DeclarationContext {
     }
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn generic_function(language: &str, parameter_count: usize, bound: bool) -> FunSpec {
     let mut builder = FunSpec::builder("work").body(CodeBlock::of("body", ()).unwrap());
     if parameter_count == 0 {
@@ -251,12 +238,12 @@ fn generic_function(language: &str, parameter_count: usize, bound: bool) -> FunS
 
     for index in 0..parameter_count {
         let name = parameter_name(language, index);
-        let mut parameter = TypeParamSpec::new(name);
+        let mut parameter = GenericParamSpec::single(name).unwrap();
         if bound && index == 0 {
-            parameter = parameter.with_bound(TypeName::primitive("Bound"));
+            parameter = parameter.with_bound(TypeName::primitive("Bound")).unwrap();
         }
         builder = builder
-            .add_type_param(parameter)
+            .add_generic_param(parameter)
             .add_param(ParameterSpec::of(
                 if index == 0 { "first" } else { "second" },
                 TypeName::primitive(name),
@@ -268,13 +255,9 @@ fn generic_function(language: &str, parameter_count: usize, bound: bool) -> FunS
         .unwrap()
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-fn function_with_type_parameter(parameter: TypeParamSpec) -> FunSpec {
+fn function_with_type_parameter(parameter: GenericParamSpec) -> FunSpec {
     FunSpec::builder("work")
-        .add_type_param(parameter)
+        .add_generic_param(parameter)
         .add_param(ParameterSpec::of("value", TypeName::primitive("Value")))
         .returns(vec![TypeName::primitive("Value")])
         .body(CodeBlock::of("body", ()).unwrap())
@@ -282,14 +265,10 @@ fn function_with_type_parameter(parameter: TypeParamSpec) -> FunSpec {
         .unwrap()
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn function_with_where_constraint(language: &str) -> FunSpec {
     let name = parameter_name(language, 0);
     FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::new(name))
+        .add_generic_param(GenericParamSpec::single(name).unwrap())
         .add_param(ParameterSpec::of("value", TypeName::primitive(name)))
         .returns(vec![TypeName::primitive(name)])
         .add_where_constraint(
@@ -539,10 +518,6 @@ fn append_matrix_result(
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn declaration_generic_matrix_matches_exact_wide_and_narrow_results() {
     let mut report = String::new();
     for language in languages_registry::BUILT_IN_LANGUAGES {
@@ -608,24 +583,25 @@ fn declaration_generic_matrix_matches_exact_wide_and_narrow_results() {
                 "context-bound",
                 type_with_type_parameter(
                     language.id,
-                    TypeParamSpec::new(parameter)
-                        .with_context_bound(TypeName::primitive("Context")),
+                    GenericParamSpec::single(parameter)
+                        .unwrap()
+                        .with_context_bound(TypeName::primitive("Context"))
+                        .unwrap(),
                 ),
             ),
             (
                 "lifetime",
-                type_with_type_parameter(language.id, TypeParamSpec::lifetime("'a")),
+                type_with_type_parameter(language.id, GenericParamSpec::lifetime("'a").unwrap()),
             ),
             (
                 "higher-kinded",
                 type_with_type_parameter(
                     language.id,
-                    TypeParamSpec::new(if language.id == "scala" {
+                    constructor_parameter(if language.id == "scala" {
                         "F"
                     } else {
                         parameter
-                    })
-                    .with_kind(TypeParamKind::Constructor1),
+                    }),
                 ),
             ),
         ];
@@ -646,24 +622,23 @@ fn declaration_generic_matrix_matches_exact_wide_and_narrow_results() {
             (
                 "context-bound",
                 function_with_type_parameter(
-                    TypeParamSpec::new(parameter)
-                        .with_context_bound(TypeName::primitive("Context")),
+                    GenericParamSpec::single(parameter)
+                        .unwrap()
+                        .with_context_bound(TypeName::primitive("Context"))
+                        .unwrap(),
                 ),
             ),
             (
                 "lifetime",
-                function_with_type_parameter(TypeParamSpec::lifetime("'a")),
+                function_with_type_parameter(GenericParamSpec::lifetime("'a").unwrap()),
             ),
             (
                 "higher-kinded",
-                function_with_type_parameter(
-                    TypeParamSpec::new(if language.id == "scala" {
-                        "F"
-                    } else {
-                        parameter
-                    })
-                    .with_kind(TypeParamKind::Constructor1),
-                ),
+                function_with_type_parameter(constructor_parameter(if language.id == "scala" {
+                    "F"
+                } else {
+                    parameter
+                })),
             ),
             (
                 "explicit-constraint",
@@ -722,15 +697,14 @@ fn assert_invalid_function_type_parameter(
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn function_type_parameter_semantics_are_lowered_or_rejected() {
     for language in FUNCTION_GENERIC_LANGUAGES {
         let parameter = parameter_name(language, 0);
         let context_bound = function_with_type_parameter(
-            TypeParamSpec::new(parameter).with_context_bound(TypeName::primitive("Context")),
+            GenericParamSpec::single(parameter)
+                .unwrap()
+                .with_context_bound(TypeName::primitive("Context"))
+                .unwrap(),
         );
         let context_result = render_function(language, &context_bound, 100);
         match language {
@@ -751,7 +725,7 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
             _ => assert_invalid_function_type_parameter(language, context_result),
         }
 
-        let lifetime = function_with_type_parameter(TypeParamSpec::lifetime("'a"));
+        let lifetime = function_with_type_parameter(GenericParamSpec::lifetime("'a").unwrap());
         let lifetime_result = render_function(language, &lifetime, 100);
         if language == "rust" {
             assert_eq!(
@@ -762,7 +736,8 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
             assert_invalid_function_type_parameter(language, lifetime_result);
         }
 
-        let invalid_name = function_with_type_parameter(TypeParamSpec::new("not-valid"));
+        let invalid_name =
+            function_with_type_parameter(GenericParamSpec::single("not-valid").unwrap());
         assert_invalid_function_type_parameter(
             language,
             render_function(language, &invalid_name, 100),
@@ -770,9 +745,12 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     }
 
     let dart_with_two_bounds = function_with_type_parameter(
-        TypeParamSpec::new("T")
+        GenericParamSpec::single("T")
+            .unwrap()
             .with_bound(TypeName::primitive("First"))
-            .with_bound(TypeName::primitive("Second")),
+            .unwrap()
+            .with_bound(TypeName::primitive("Second"))
+            .unwrap(),
     );
     assert_invalid_function_type_parameter(
         "dart",
@@ -780,7 +758,12 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     );
 
     let dart_with_direct_and_explicit_bounds = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("First")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::primitive("First"))
+                .unwrap(),
+        )
         .add_where_constraint(
             TypeName::primitive("T"),
             vec![TypeName::primitive("Second")],
@@ -796,7 +779,12 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     );
 
     let dart_with_duplicate_direct_and_explicit_bound = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("Bound")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::primitive("Bound"))
+                .unwrap(),
+        )
         .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("Bound")])
         .add_param(ParameterSpec::of("value", TypeName::primitive("T")))
         .returns(vec![TypeName::primitive("T")])
@@ -809,9 +797,12 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     );
 
     let haskell_with_direct_and_context_bounds = function_with_type_parameter(
-        TypeParamSpec::new("a")
+        GenericParamSpec::single("a")
+            .unwrap()
             .with_bound(TypeName::primitive("Eq"))
-            .with_context_bound(TypeName::primitive("Ord")),
+            .unwrap()
+            .with_context_bound(TypeName::primitive("Ord"))
+            .unwrap(),
     );
     assert_invalid_function_type_parameter(
         "haskell",
@@ -819,20 +810,29 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     );
 
     for invalid_rust_parameter in [
-        TypeParamSpec::lifetime("a"),
-        TypeParamSpec::lifetime("'static"),
-        TypeParamSpec::lifetime("'_"),
-        TypeParamSpec::lifetime("'self"),
-        TypeParamSpec::lifetime("'a").with_bound(TypeName::primitive("Clone")),
-        TypeParamSpec::lifetime("'a").with_bound(TypeName::array(TypeName::primitive("Clone"))),
-        TypeParamSpec::new("'a"),
+        GenericParamSpec::lifetime("a").unwrap(),
+        GenericParamSpec::lifetime("'static").unwrap(),
+        GenericParamSpec::lifetime("'_").unwrap(),
+        GenericParamSpec::lifetime("'self").unwrap(),
+        GenericParamSpec::lifetime("'a")
+            .unwrap()
+            .with_bound(TypeName::primitive("Clone"))
+            .unwrap(),
+        GenericParamSpec::lifetime("'a")
+            .unwrap()
+            .with_bound(TypeName::array(TypeName::primitive("Clone")))
+            .unwrap(),
+        GenericParamSpec::single("'a").unwrap(),
     ] {
         let function = function_with_type_parameter(invalid_rust_parameter);
         assert_invalid_function_type_parameter("rust", render_function("rust", &function, 100));
     }
 
     let static_lifetime_bound = function_with_type_parameter(
-        TypeParamSpec::lifetime("'a").with_bound(TypeName::primitive("'static")),
+        GenericParamSpec::lifetime("'a")
+            .unwrap()
+            .with_bound(TypeName::primitive("'static"))
+            .unwrap(),
     );
     assert_eq!(
         render_function("rust", &static_lifetime_bound, 100).unwrap(),
@@ -840,8 +840,13 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     );
 
     let declared_lifetime_bound = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::lifetime("'b"))
-        .add_type_param(TypeParamSpec::lifetime("'a").with_bound(TypeName::primitive("'b")))
+        .add_generic_param(GenericParamSpec::lifetime("'b").unwrap())
+        .add_generic_param(
+            GenericParamSpec::lifetime("'a")
+                .unwrap()
+                .with_bound(TypeName::primitive("'b"))
+                .unwrap(),
+        )
         .add_param(ParameterSpec::of("value", TypeName::primitive("Value")))
         .returns(vec![TypeName::primitive("Value")])
         .body(CodeBlock::of("body", ()).unwrap())
@@ -853,7 +858,7 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     );
 
     let explicit_lifetime_bound = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::lifetime("'a"))
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
         .add_where_constraint(
             TypeName::primitive("'a"),
             vec![TypeName::primitive("'static")],
@@ -868,7 +873,7 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     );
 
     let invalid_lifetime_constraint = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::lifetime("'a"))
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
         .add_where_constraint(
             TypeName::primitive("'a"),
             vec![TypeName::primitive("Clone")],
@@ -897,9 +902,12 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
     ));
 
     let compound_type_constraint = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(
-            TypeName::generic(TypeName::primitive("Vec"), vec![TypeName::primitive("T")]),
+            TypeName::application(
+                TypeName::primitive("Vec"),
+                vec![TypeArgument::Single(TypeName::primitive("T"))],
+            ),
             vec![TypeName::primitive("Clone")],
         )
         .body(CodeBlock::of("body", ()).unwrap())
@@ -913,16 +921,12 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn haskell_function_type_parameters_must_occur_in_the_signature() {
-    let unused = function_with_type_parameter(TypeParamSpec::new("a"));
+    let unused = function_with_type_parameter(GenericParamSpec::single("a").unwrap());
     assert_invalid_function_type_parameter("haskell", render_function("haskell", &unused, 100));
 
     let nested_use = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::new("a"))
+        .add_generic_param(GenericParamSpec::single("a").unwrap())
         .add_param(ParameterSpec::of(
             "values",
             TypeName::array(TypeName::primitive("a")),
@@ -938,18 +942,17 @@ fn haskell_function_type_parameters_must_occur_in_the_signature() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn java_declaration_constraints_deduplicate_exact_direct_bounds() {
     let parameter = || {
-        TypeParamSpec::new("T")
+        GenericParamSpec::single("T")
+            .unwrap()
             .with_bound(TypeName::primitive("Bound"))
+            .unwrap()
             .with_bound(TypeName::primitive("Bound"))
+            .unwrap()
     };
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(parameter())
+        .add_generic_param(parameter())
         .add_field(
             FieldSpec::builder("value", TypeName::primitive("T"))
                 .build()
@@ -958,7 +961,7 @@ fn java_declaration_constraints_deduplicate_exact_direct_bounds() {
         .build()
         .unwrap();
     let function = FunSpec::builder("work")
-        .add_type_param(parameter())
+        .add_generic_param(parameter())
         .add_param(ParameterSpec::of("value", TypeName::primitive("T")))
         .returns(vec![TypeName::primitive("T")])
         .body(CodeBlock::of("body", ()).unwrap())
@@ -976,24 +979,30 @@ fn java_declaration_constraints_deduplicate_exact_direct_bounds() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn java_declaration_constraints_reject_duplicate_bound_erasures() {
     let container = |element| {
-        TypeName::generic(
+        TypeName::application(
             TypeName::importable("constraints", "Container"),
-            vec![TypeName::primitive(element)],
+            vec![TypeArgument::Single(TypeName::primitive(element))],
         )
     };
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("T").with_bound(container("String")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(container("String"))
+                .unwrap(),
+        )
         .add_where_constraint(TypeName::primitive("T"), vec![container("Integer")])
         .build()
         .unwrap();
     let function = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::new("T").with_bound(container("String")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(container("String"))
+                .unwrap(),
+        )
         .add_where_constraint(TypeName::primitive("T"), vec![container("Integer")])
         .add_param(ParameterSpec::of("value", TypeName::primitive("T")))
         .returns(vec![TypeName::primitive("T")])
@@ -1020,13 +1029,14 @@ fn java_declaration_constraints_reject_duplicate_bound_erasures() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_type_constraints_deduplicate_exact_bounds() {
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("Bound")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::primitive("Bound"))
+                .unwrap(),
+        )
         .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("Bound")])
         .add_field(
             FieldSpec::builder("value", TypeName::primitive("T"))
@@ -1043,14 +1053,15 @@ fn csharp_type_constraints_deduplicate_exact_bounds() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_type_constraints_deduplicate_semantic_imports() {
     let bound = TypeName::importable("constraints", "Bound");
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("T").with_bound(bound.clone()))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(bound.clone())
+                .unwrap(),
+        )
         .add_where_constraint(
             TypeName::primitive("T"),
             vec![bound.with_alias("PreferredBound")],
@@ -1070,14 +1081,15 @@ fn csharp_type_constraints_deduplicate_semantic_imports() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_function_constraints_deduplicate_semantic_imports() {
     let bound = TypeName::importable("constraints", "Bound");
     let method = FunSpec::builder("Work")
-        .add_type_param(TypeParamSpec::new("T").with_bound(bound.clone()))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(bound.clone())
+                .unwrap(),
+        )
         .add_where_constraint(
             TypeName::primitive("T"),
             vec![bound.with_alias("PreferredBound")],
@@ -1105,21 +1117,22 @@ fn csharp_function_constraints_deduplicate_semantic_imports() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_constraint_deduplication_preserves_qualified_references() {
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::generic(
-            TypeName::importable("constraints", "Container"),
-            vec![TypeName::qualified("models", "Item")],
-        )))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::application(
+                    TypeName::importable("constraints", "Container"),
+                    vec![TypeArgument::Single(TypeName::qualified("models", "Item"))],
+                ))
+                .unwrap(),
+        )
         .add_where_constraint(
             TypeName::primitive("T"),
-            vec![TypeName::generic(
+            vec![TypeName::application(
                 TypeName::qualified("constraints", "Container"),
-                vec![TypeName::importable("models", "Item")],
+                vec![TypeArgument::Single(TypeName::importable("models", "Item"))],
             )],
         )
         .build()
@@ -1139,13 +1152,14 @@ fn csharp_constraint_deduplication_preserves_qualified_references() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_constraints_deduplicate_equivalent_terminal_spellings() {
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::raw("IDisposable")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::raw("IDisposable"))
+                .unwrap(),
+        )
         .add_where_constraint(
             TypeName::primitive("T"),
             vec![TypeName::primitive("IDisposable")],
@@ -1160,23 +1174,22 @@ fn csharp_constraints_deduplicate_equivalent_terminal_spellings() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_constraint_sources_share_target_order() {
     let parameter = || {
-        TypeParamSpec::new("T")
+        GenericParamSpec::single("T")
+            .unwrap()
             .with_bound(TypeName::primitive("new()"))
+            .unwrap()
             .with_context_bound(TypeName::primitive("IDisposable"))
+            .unwrap()
     };
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(parameter())
+        .add_generic_param(parameter())
         .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("class")])
         .build()
         .unwrap();
     let function = FunSpec::builder("Work")
-        .add_type_param(parameter())
+        .add_generic_param(parameter())
         .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("class")])
         .returns(vec![TypeName::primitive("void")])
         .body(CodeBlock::of("body", ()).unwrap())
@@ -1194,10 +1207,6 @@ fn csharp_constraint_sources_share_target_order() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_conflicting_special_constraints_fail_closed() {
     let conflicting_bounds = [
         vec![TypeName::primitive("class"), TypeName::primitive("struct")],
@@ -1217,18 +1226,18 @@ fn csharp_conflicting_special_constraints_fail_closed() {
     ];
 
     for bounds in conflicting_bounds {
-        let mut type_parameter = TypeParamSpec::new("T");
-        let mut function_parameter = TypeParamSpec::new("T");
+        let mut type_parameter = GenericParamSpec::single("T").unwrap();
+        let mut function_parameter = GenericParamSpec::single("T").unwrap();
         for bound in bounds {
-            type_parameter = type_parameter.with_bound(bound.clone());
-            function_parameter = function_parameter.with_bound(bound);
+            type_parameter = type_parameter.with_bound(bound.clone()).unwrap();
+            function_parameter = function_parameter.with_bound(bound).unwrap();
         }
         let type_ = TypeSpec::builder("Box", TypeKind::Class)
-            .add_type_param(type_parameter)
+            .add_generic_param(type_parameter)
             .build()
             .unwrap();
         let function = FunSpec::builder("Work")
-            .add_type_param(function_parameter)
+            .add_generic_param(function_parameter)
             .returns(vec![TypeName::primitive("void")])
             .body(CodeBlock::of("body", ()).unwrap())
             .build()
@@ -1250,34 +1259,48 @@ fn csharp_conflicting_special_constraints_fail_closed() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_default_constraint_requires_an_override_and_stands_alone() {
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("default")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::primitive("default"))
+                .unwrap(),
+        )
         .build()
         .unwrap();
     let ordinary_function = FunSpec::builder("Work")
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("default")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::primitive("default"))
+                .unwrap(),
+        )
         .returns(vec![TypeName::primitive("void")])
         .body(CodeBlock::of("body", ()).unwrap())
         .build()
         .unwrap();
     let override_function = FunSpec::builder("Work")
         .is_override()
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("default")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::primitive("default"))
+                .unwrap(),
+        )
         .returns(vec![TypeName::primitive("void")])
         .body(CodeBlock::of("body", ()).unwrap())
         .build()
         .unwrap();
     let constrained_override = FunSpec::builder("Work")
         .is_override()
-        .add_type_param(
-            TypeParamSpec::new("T")
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
                 .with_bound(TypeName::primitive("default"))
-                .with_bound(TypeName::primitive("IDisposable")),
+                .unwrap()
+                .with_bound(TypeName::primitive("IDisposable"))
+                .unwrap(),
         )
         .returns(vec![TypeName::primitive("void")])
         .body(CodeBlock::of("body", ()).unwrap())
@@ -1309,10 +1332,6 @@ fn csharp_default_constraint_requires_an_override_and_stands_alone() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_override_constraints_follow_target_rules() {
     for bound in [
         TypeName::primitive("class?"),
@@ -1324,7 +1343,12 @@ fn csharp_override_constraints_follow_target_rules() {
     ] {
         let function = FunSpec::builder("Work")
             .is_override()
-            .add_type_param(TypeParamSpec::new("T").with_bound(bound))
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_bound(bound)
+                    .unwrap(),
+            )
             .returns(vec![TypeName::primitive("void")])
             .body(CodeBlock::of("body", ()).unwrap())
             .build()
@@ -1341,7 +1365,12 @@ fn csharp_override_constraints_follow_target_rules() {
     for bound in ["class", "struct"] {
         let function = FunSpec::builder("Work")
             .is_override()
-            .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive(bound)))
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_bound(TypeName::primitive(bound))
+                    .unwrap(),
+            )
             .returns(vec![TypeName::primitive("void")])
             .body(CodeBlock::of("body", ()).unwrap())
             .build()
@@ -1355,10 +1384,6 @@ fn csharp_override_constraints_follow_target_rules() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_constraints_reject_invalid_type_shapes() {
     for bound in [
         TypeName::primitive("int"),
@@ -1368,11 +1393,21 @@ fn csharp_constraints_reject_invalid_type_shapes() {
         TypeName::optional(TypeName::optional(TypeName::primitive("IDisposable"))),
     ] {
         let type_ = TypeSpec::builder("Box", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("T").with_bound(bound.clone()))
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_bound(bound.clone())
+                    .unwrap(),
+            )
             .build()
             .unwrap();
         let function = FunSpec::builder("Work")
-            .add_type_param(TypeParamSpec::new("T").with_bound(bound))
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_bound(bound)
+                    .unwrap(),
+            )
             .returns(vec![TypeName::primitive("void")])
             .body(CodeBlock::of("body", ()).unwrap())
             .build()
@@ -1394,26 +1429,25 @@ fn csharp_constraints_reject_invalid_type_shapes() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_nullable_and_non_nullable_constraints_cannot_repeat() {
     for nullable in [
         TypeName::optional(TypeName::primitive("IDisposable")),
         TypeName::raw("IDisposable?"),
     ] {
         let parameter = || {
-            TypeParamSpec::new("T")
+            GenericParamSpec::single("T")
+                .unwrap()
                 .with_bound(TypeName::primitive("IDisposable"))
+                .unwrap()
                 .with_bound(nullable.clone())
+                .unwrap()
         };
         let type_ = TypeSpec::builder("Box", TypeKind::Class)
-            .add_type_param(parameter())
+            .add_generic_param(parameter())
             .build()
             .unwrap();
         let function = FunSpec::builder("Work")
-            .add_type_param(parameter())
+            .add_generic_param(parameter())
             .returns(vec![TypeName::primitive("void")])
             .body(CodeBlock::of("body", ()).unwrap())
             .build()
@@ -1435,22 +1469,22 @@ fn csharp_nullable_and_non_nullable_constraints_cannot_repeat() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn rust_lifetime_constraints_reject_compound_subjects() {
-    let compound_lifetime =
-        || TypeName::generic(TypeName::primitive("'a"), vec![TypeName::primitive("T")]);
+    let compound_lifetime = || {
+        TypeName::application(
+            TypeName::primitive("'a"),
+            vec![TypeArgument::Single(TypeName::primitive("T"))],
+        )
+    };
     let type_ = TypeSpec::builder("Borrowed", TypeKind::Class)
-        .add_type_param(TypeParamSpec::lifetime("'a"))
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(compound_lifetime(), vec![TypeName::primitive("'static")])
         .build()
         .unwrap();
     let function = FunSpec::builder("borrow")
-        .add_type_param(TypeParamSpec::lifetime("'a"))
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(compound_lifetime(), vec![TypeName::primitive("'static")])
         .body(CodeBlock::of("body", ()).unwrap())
         .build()
@@ -1470,15 +1504,11 @@ fn rust_lifetime_constraints_reject_compound_subjects() {
     ));
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn structured_constraint_subjects(parameter: &str) -> [TypeName; 3] {
     [
-        TypeName::generic(
+        TypeName::application(
             TypeName::primitive(parameter),
-            vec![TypeName::primitive("U")],
+            vec![TypeArgument::Single(TypeName::primitive("U"))],
         ),
         TypeName::importable("alpha", parameter),
         TypeName::raw(parameter),
@@ -1486,10 +1516,6 @@ fn structured_constraint_subjects(parameter: &str) -> [TypeName; 3] {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn inline_type_constraints_require_primitive_declared_parameter_subjects() {
     for language in BOUNDED_TYPE_LANGUAGES
         .into_iter()
@@ -1498,7 +1524,7 @@ fn inline_type_constraints_require_primitive_declared_parameter_subjects() {
         let parameter = parameter_name(language, 0);
         for subject in structured_constraint_subjects(parameter) {
             let type_ = TypeSpec::builder(type_name(language), TypeKind::Class)
-                .add_type_param(TypeParamSpec::new(parameter))
+                .add_generic_param(GenericParamSpec::single(parameter).unwrap())
                 .add_where_constraint(subject, vec![TypeName::primitive("Bound")])
                 .add_field(
                     FieldSpec::builder("value", TypeName::primitive(parameter))
@@ -1522,10 +1548,6 @@ fn inline_type_constraints_require_primitive_declared_parameter_subjects() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn inline_function_constraints_require_primitive_declared_parameter_subjects() {
     for language in FUNCTION_GENERIC_LANGUAGES
         .into_iter()
@@ -1534,7 +1556,7 @@ fn inline_function_constraints_require_primitive_declared_parameter_subjects() {
         let parameter = parameter_name(language, 0);
         for subject in structured_constraint_subjects(parameter) {
             let function = FunSpec::builder("work")
-                .add_type_param(TypeParamSpec::new(parameter))
+                .add_generic_param(GenericParamSpec::single(parameter).unwrap())
                 .add_where_constraint(subject, vec![TypeName::primitive("Bound")])
                 .add_param(ParameterSpec::of("value", TypeName::primitive(parameter)))
                 .returns(vec![TypeName::primitive(parameter)])
@@ -1556,14 +1578,10 @@ fn inline_function_constraints_require_primitive_declared_parameter_subjects() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn duplicate_function_type_parameters_are_intrinsically_invalid() {
     let function = FunSpec::builder("work")
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_param(ParameterSpec::of("value", TypeName::primitive("T")))
         .returns(vec![TypeName::primitive("T")])
         .body(CodeBlock::of("body", ()).unwrap())
@@ -1586,26 +1604,22 @@ fn duplicate_function_type_parameters_are_intrinsically_invalid() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn strict_function_constraints_reject_empty_subjects_and_bounds() {
     for function in [
         FunSpec::builder("work")
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .add_where_constraint(TypeName::primitive(""), vec![TypeName::primitive("Bound")])
             .body(CodeBlock::of("body", ()).unwrap())
             .build()
             .unwrap(),
         FunSpec::builder("work")
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .add_where_constraint(TypeName::primitive("T"), Vec::new())
             .body(CodeBlock::of("body", ()).unwrap())
             .build()
             .unwrap(),
         FunSpec::builder("work")
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("")])
             .body(CodeBlock::of("body", ()).unwrap())
             .build()
@@ -1688,14 +1702,10 @@ fn bounded_function_parameters_use_language_owned_grammar() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn lifetimes_kinds_context_bounds_and_where_constraints_remain_target_local() {
     let rust = TypeSpec::builder("Borrowed", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::lifetime("'a"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
         .add_field(
             FieldSpec::builder("value", TypeName::primitive("T"))
                 .build()
@@ -1715,8 +1725,13 @@ fn lifetimes_kinds_context_bounds_and_where_constraints_remain_target_local() {
     assert!(output.contains("impl<'a, T> Borrowed<'a, T>"), "{output}");
 
     let scala = TypeSpec::builder("Context", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("F").with_kind(TypeParamKind::Constructor1))
-        .add_type_param(TypeParamSpec::new("T").with_context_bound(TypeName::primitive("Ordering")))
+        .add_generic_param(constructor_parameter("F"))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_context_bound(TypeName::primitive("Ordering"))
+                .unwrap(),
+        )
         .add_field(
             FieldSpec::builder("value", TypeName::primitive("T"))
                 .build()
@@ -1731,7 +1746,12 @@ fn lifetimes_kinds_context_bounds_and_where_constraints_remain_target_local() {
     );
 
     let haskell_context = TypeSpec::builder("Context", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("a").with_context_bound(TypeName::primitive("Ordering")))
+        .add_generic_param(
+            GenericParamSpec::single("a")
+                .unwrap()
+                .with_context_bound(TypeName::primitive("Ordering"))
+                .unwrap(),
+        )
         .add_field(
             FieldSpec::builder("value", TypeName::primitive("a"))
                 .build()
@@ -1750,7 +1770,7 @@ fn lifetimes_kinds_context_bounds_and_where_constraints_remain_target_local() {
             parameter_name(language.id, 0)
         };
         let hkt = TypeSpec::builder(name, TypeKind::Class)
-            .add_type_param(TypeParamSpec::new(parameter).with_kind(TypeParamKind::Constructor1))
+            .add_generic_param(constructor_parameter(parameter))
             .add_field(
                 FieldSpec::builder("value", TypeName::primitive(parameter))
                     .build()
@@ -1772,7 +1792,7 @@ fn lifetimes_kinds_context_bounds_and_where_constraints_remain_target_local() {
     }
 
     let rust_where = FunSpec::builder("copy")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_param(ParameterSpec::of("value", TypeName::primitive("T")))
         .returns(vec![TypeName::primitive("T")])
         .add_where_constraint(
@@ -1787,24 +1807,30 @@ fn lifetimes_kinds_context_bounds_and_where_constraints_remain_target_local() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn imported_bound_aliases_survive_type_and_function_lowering() {
     let first = TypeName::importable("./alpha", "Constraint");
     let second = TypeName::importable("./beta", "Constraint").with_alias("SecondConstraint");
     let type_ = TypeSpec::builder("Pair", TypeKind::TypeAlias)
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::new("U"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(GenericParamSpec::single("U").unwrap())
         .add_where_constraint(TypeName::primitive("T"), vec![first.clone()])
         .add_where_constraint(TypeName::primitive("U"), vec![second.clone()])
         .extends(TypeName::primitive("T"))
         .build()
         .unwrap();
     let function = FunSpec::builder("convert")
-        .add_type_param(TypeParamSpec::new("T").with_bound(first))
-        .add_type_param(TypeParamSpec::new("U").with_bound(second))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(first)
+                .unwrap(),
+        )
+        .add_generic_param(
+            GenericParamSpec::single("U")
+                .unwrap()
+                .with_bound(second)
+                .unwrap(),
+        )
         .add_param(ParameterSpec::of("value", TypeName::primitive("T")))
         .returns(vec![TypeName::primitive("U")])
         .body(CodeBlock::of("value as U", ()).unwrap())

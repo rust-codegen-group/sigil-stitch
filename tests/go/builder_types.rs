@@ -6,11 +6,7 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::TypeKind;
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::GenericParamSpec;
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
@@ -133,12 +129,11 @@ fn test_interface() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_generic_function() {
-    let tp = TypeParamSpec::new("T").with_bound(TypeName::primitive("comparable"));
+    let tp = GenericParamSpec::single("T")
+        .unwrap()
+        .with_bound(TypeName::primitive("comparable"))
+        .unwrap();
 
     let mut body_b = CodeBlock::builder();
     body_b.begin_control_flow("if a > b", ());
@@ -148,7 +143,7 @@ fn test_generic_function() {
     let body = body_b.build().unwrap();
 
     let fb = FunSpec::builder("Max")
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .add_param(ParameterSpec::new("a", TypeName::primitive("T")).unwrap())
         .add_param(ParameterSpec::new("b", TypeName::primitive("T")).unwrap())
         .returns(vec![TypeName::primitive("T")])

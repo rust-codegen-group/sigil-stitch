@@ -465,27 +465,6 @@ pub enum CodeNode {
     StatementEnd,
     /// Hard newline.
     Newline,
-    /// Legacy block open delimiter carrying only condition text.
-    ///
-    /// Retained for source construction and rendering compatibility, including
-    /// unchanged external adapters. Its Serde representation is not versioned.
-    /// New code should use [`CodeNode::BlockOpenIntent`].
-    #[deprecated(note = "use CodeNode::BlockOpenIntent")]
-    BlockOpen(String),
-    /// Legacy terminal block close delimiter carrying only condition text.
-    ///
-    /// Retained for source construction and rendering compatibility, including
-    /// unchanged external adapters. Its Serde representation is not versioned.
-    /// New code should use [`CodeNode::BlockCloseIntent`].
-    #[deprecated(note = "use CodeNode::BlockCloseIntent")]
-    BlockClose(String),
-    /// Legacy non-terminal block close before a branch keyword.
-    ///
-    /// Retained for source construction and rendering compatibility, including
-    /// unchanged external adapters. Its Serde representation is not versioned.
-    /// New code should use [`CodeNode::BranchCloseIntent`].
-    #[deprecated(note = "use CodeNode::BranchCloseIntent")]
-    BranchClose(String),
     /// Block open delimiter carrying the condition text and its structural
     /// intent. At render time the renderer calls
     /// [`crate::lang::RendererLang::render_block_open`] for the complete
@@ -527,11 +506,7 @@ pub enum CodeNode {
     FloatValue(FloatValue),
 }
 
-/// Convert legacy `(FormatPart, Arg)` parallel vectors into `Vec<CodeNode>`.
-///
-/// Used by `CodeBlockBuilder::add()` which still calls `parse_format()` to get
-/// `Vec<FormatPart>`, then zips with args into self-contained nodes.
-#[allow(deprecated)]
+/// Validate format arguments and combine them with parsed parts into source nodes.
 pub(crate) fn parts_args_to_nodes(
     format: &str,
     parts: &[FormatPart],
@@ -592,9 +567,6 @@ pub(crate) fn parts_args_to_nodes(
             FormatPart::StatementBegin => CodeNode::StatementBegin,
             FormatPart::StatementEnd => CodeNode::StatementEnd,
             FormatPart::Newline => CodeNode::Newline,
-            FormatPart::BlockOpen(s) => CodeNode::BlockOpen(s.clone()),
-            FormatPart::BlockClose(s) => CodeNode::BlockClose(s.clone()),
-            FormatPart::BranchClose(s) => CodeNode::BranchClose(s.clone()),
         };
         nodes.push(node);
     }
@@ -673,23 +645,6 @@ mod tests {
     }
 
     #[test]
-    fn test_block_open_close_conversion() {
-        let parts = vec![
-            FormatPart::BlockOpen("if x".to_string()),
-            FormatPart::BlockClose("if x".to_string()),
-            FormatPart::BranchClose("if x".to_string()),
-        ];
-        let nodes = parts_args_to_nodes("block delimiters", &parts, &[]).unwrap();
-        assert_eq!(nodes.len(), 3);
-        #[allow(deprecated)]
-        {
-            assert!(matches!(&nodes[0], CodeNode::BlockOpen(s) if s == "if x"));
-            assert!(matches!(&nodes[1], CodeNode::BlockClose(s) if s == "if x"));
-            assert!(matches!(&nodes[2], CodeNode::BranchClose(s) if s == "if x"));
-        }
-    }
-
-    #[test]
     fn classify_condition_uses_static_leading_tokens() {
         let cases = [
             ("if (x > 0)", BlockIntent::If),
@@ -740,6 +695,10 @@ mod tests {
                 condition: "if x".to_string(),
                 intent: BlockIntent::If,
             },
+            CodeNode::BranchCloseIntent {
+                condition: "if x".to_string(),
+                intent: BlockIntent::If,
+            },
             CodeNode::BlockCloseIntent {
                 condition: "if x".to_string(),
                 intent: BlockIntent::If,
@@ -756,27 +715,18 @@ mod tests {
         ));
         assert!(matches!(
             &decoded[1],
+            CodeNode::BranchCloseIntent {
+                condition,
+                intent: BlockIntent::If,
+            } if condition == "if x"
+        ));
+        assert!(matches!(
+            &decoded[2],
             CodeNode::BlockCloseIntent {
                 condition,
                 intent: BlockIntent::If,
             } if condition == "if x"
         ));
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn legacy_block_nodes_round_trip_through_current_serde() {
-        // This verifies the current derives, not a versioned representation.
-        let nodes = vec![
-            CodeNode::BlockOpen("if x".to_string()),
-            CodeNode::BranchClose("if x".to_string()),
-            CodeNode::BlockClose("if x".to_string()),
-        ];
-        let json = serde_json::to_string(&nodes).unwrap();
-        let decoded: Vec<CodeNode> = serde_json::from_str(&json).unwrap();
-        assert!(matches!(&decoded[0], CodeNode::BlockOpen(s) if s == "if x"));
-        assert!(matches!(&decoded[1], CodeNode::BranchClose(s) if s == "if x"));
-        assert!(matches!(&decoded[2], CodeNode::BlockClose(s) if s == "if x"));
     }
 
     #[test]

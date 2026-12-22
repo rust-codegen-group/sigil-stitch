@@ -21,19 +21,21 @@ sigil-stitch/
 │   ├── code_node.rs        # Structured source-tree nodes for CodeBlock
 │   ├── code_renderer.rs    # Prepared-tree semantic renderer
 │   ├── code_template.rs    # Named-parameter templates
-│   ├── type_name.rs        # Semantic TypeName enum + legacy presentation data
-│   ├── type_name_render.rs # TypeName renderer retiring to the 0.6.8 bridge
+│   ├── type_name.rs        # Semantic TypeName expressions
+│   ├── type_name_lowering/ # Shared type validation and structured source helpers
+│   ├── source_preparation.rs # Rewrite and lower source before import collection
 │   ├── import.rs           # Import types and complete-set conflict resolution
 │   ├── import_collector.rs # Import extraction from CodeBlock trees
 │   ├── error.rs            # Error types (snafu)
-│   ├── lang/               # Language traits, adapters, and compatibility seams
+│   ├── lang/               # Language traits, adapters, and target grammar
 │   │   ├── mod.rs          # RendererLang and CodeLang traits
-│   │   ├── config.rs       # Shared grammar types retiring to compatibility
+│   │   ├── type_name_lowering/ # Per-language type expressions
+│   │   ├── type_lowering/  # Per-language type declarations
 │   │   ├── rewrite.rs      # Runtime node rewrite walker
 │   │   ├── typescript.rs   # One file per language: typescript, javascript,
 │   │   └── ...             # rust, go, python, java, kotlin,
 │   │                       # swift, dart, scala, haskell, ocaml, c,
-│   │                       # cpp, bash, zsh, lua, csharp
+│   │                       # cpp, bash, zsh, lua, csharp, php, ruby
 │   └── spec/               # Structural builders (emit CodeBlocks)
 │       ├── type_spec.rs    # Class, struct, interface, trait, enum, type alias, newtype
 │       ├── closed_sum_spec.rs      # Complete closed-sum declarations

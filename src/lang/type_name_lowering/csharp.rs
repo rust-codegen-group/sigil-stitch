@@ -2,29 +2,11 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::spec::where_spec::TypeArgument;
 use crate::type_name::TypeName;
 use crate::type_name_lowering::structure::{
     concat, delimited_soft, join, literal, name, qualified, surround, terminal,
 };
-
-fn terminal_type(type_name: &TypeName, qualified_separator: Option<&str>) -> Option<CodeBlock> {
-    match type_name {
-        TypeName::Importable {
-            module,
-            name: imported_name,
-            qualified: true,
-            ..
-        } => Some(match qualified_separator {
-            Some(separator) => qualified(module, separator, imported_name),
-            None => name(imported_name.clone()),
-        }),
-        TypeName::Parameter(value) => Some(literal(value.clone())),
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            Some(terminal(type_name))
-        }
-        _ => None,
-    }
-}
 
 fn generic_delimited(
     base: CodeBlock,
@@ -55,15 +37,18 @@ fn collections_generic(name: &str) -> CodeBlock {
     terminal(&TypeName::importable("System.Collections.Generic", name))
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    if let Some(terminal) = terminal_type(type_name, Some(".")) {
-        return Ok(terminal);
-    }
     Ok(match type_name {
+        TypeName::Importable {
+            module,
+            name,
+            qualified: true,
+            ..
+        } => qualified(module, ".", name),
+        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
+            terminal(type_name)
+        }
+        TypeName::Parameter(value) => literal(value.clone()),
         TypeName::Array(inner) => concat([
             collections_generic("List"),
             delimited_soft("<", vec![lower(inner)?], ",", ">"),
@@ -72,9 +57,9 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             collections_generic("IReadOnlyList"),
             delimited_soft("<", vec![lower(inner)?], ",", ">"),
         ]),
-        TypeName::Generic { base, .. } | TypeName::Application { base, .. } => generic_delimited(
+        TypeName::Application { base, arguments } => generic_delimited(
             lower(base)?,
-            lower_application_arguments(type_name)?,
+            lower_application_arguments(arguments)?,
             "<",
             ">",
         ),
@@ -103,7 +88,7 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Reference { .. } => Err(unsupported(
             "C# reference modifiers are declaration syntax, not type expressions",
         ))?,
-        TypeName::Function { .. } | TypeName::Callable { .. } => Err(unsupported(
+        TypeName::Callable { .. } => Err(unsupported(
             "C# function types require a selected delegate type",
         ))?,
         TypeName::AssociatedType {
@@ -123,40 +108,25 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::StringLiteral(_) => {
             Err(unsupported("C# has no string singleton type expression"))?
         }
-        TypeName::Parameter(_) => Err(unsupported(
-            "C# modern type expressions are not supported in this position",
-        ))?,
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            unreachable!("terminal variants returned above")
-        }
     })
 }
 
 #[cfg(test)]
 assert_string_literal_rejection!("cs", "C# has no string singleton type expression");
 
-#[expect(
-    deprecated,
-    reason = "borrow released and modern application inputs without conversion"
-)]
-fn lower_application_arguments(type_name: &TypeName) -> Result<Vec<CodeBlock>, SigilStitchError> {
-    let values = match type_name {
-        TypeName::Generic { params, .. } => {
-            params.iter().map(lower).collect::<Result<Vec<_>, _>>()?
-        }
-        TypeName::Application { arguments, .. } => arguments
-            .iter()
-            .map(|argument| match argument {
-                crate::spec::where_spec::TypeArgument::Single(value) => lower(value),
-                crate::spec::where_spec::TypeArgument::Expansion { .. } => Err(unsupported(
-                    "argument-pack expansion is not supported in this type application",
-                )),
-            })
-            .collect::<Result<Vec<_>, _>>()?,
-        _ => unreachable!("application helper receives only application inputs"),
-    };
-    if values.is_empty() {
+fn lower_application_arguments(
+    arguments: &[TypeArgument],
+) -> Result<Vec<CodeBlock>, SigilStitchError> {
+    if arguments.is_empty() {
         return Err(unsupported("this target has no empty type-argument syntax"));
     }
-    Ok(values)
+    arguments
+        .iter()
+        .map(|argument| match argument {
+            TypeArgument::Single(value) => lower(value),
+            TypeArgument::Expansion { .. } => Err(unsupported(
+                "argument-pack expansion is not supported in this type application",
+            )),
+        })
+        .collect()
 }

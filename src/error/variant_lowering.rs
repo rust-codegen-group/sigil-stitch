@@ -8,17 +8,6 @@ use crate::spec::modifiers::TypeKind;
 #[snafu(visibility(pub(crate)))]
 #[non_exhaustive]
 pub enum VariantLoweringError {
-    /// A strict language needs an owning declaration to validate enum variants.
-    #[snafu(display(
-        "language {language:?} cannot emit variant {variant_name:?} without its owning type and complete variant sequence"
-    ))]
-    VariantOwnerRequired {
-        /// The language file extension.
-        language: String,
-        /// The ownerless variant being emitted.
-        variant_name: String,
-    },
-
     /// A language does not support variant declarations for this owner kind.
     #[snafu(display(
         "language {language:?} does not support variants owned by {owner_kind:?} type {type_name:?}"
@@ -56,17 +45,6 @@ pub enum VariantLoweringError {
         variant_name: String,
         /// The mutually exclusive capabilities.
         capabilities: Vec<VariantCapability>,
-    },
-
-    /// A legacy `.value()` request has no validity-preserving interpretation.
-    #[snafu(display(
-        "language {language:?} cannot safely interpret legacy value on variant {variant_name:?}; use discriminant() or constructor_argument()"
-    ))]
-    UnsupportedLegacyVariantValue {
-        /// The language file extension.
-        language: String,
-        /// The variant carrying the ambiguous value.
-        variant_name: String,
     },
 
     /// A named variant payload field uses semantics the target cannot represent.

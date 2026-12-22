@@ -1,9 +1,4 @@
 //! Complete field-sequence lowering.
-//!
-//! The compatibility module is the sole interpreter of the pre-0.6.8 shared
-//! field grammar. Built-in adapters use language-local modules alongside it.
-
-mod compatibility;
 
 pub(crate) mod c;
 pub(crate) mod cpp;
@@ -22,10 +17,6 @@ pub(crate) mod rust;
 pub(crate) mod scala;
 pub(crate) mod swift;
 pub(crate) mod typescript;
-
-pub(crate) use compatibility::{
-    lower as lower_compatibility, lower_one as lower_compatibility_one,
-};
 
 use crate::code_block::CodeBlockBuilder;
 use crate::lang::CodeLang;

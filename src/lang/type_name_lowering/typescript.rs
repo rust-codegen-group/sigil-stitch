@@ -3,19 +3,11 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::type_lowering::typescript::is_identifier;
+use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
 use crate::type_name_lowering::structure::{
     concat, delimited_soft, join_soft, literal, name, qualified, string_literal, surround, terminal,
 };
-
-fn terminal_type(type_name: &TypeName) -> Option<CodeBlock> {
-    match type_name {
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            Some(terminal(type_name))
-        }
-        _ => None,
-    }
-}
 
 fn lower_qualified(module: &str, imported_name: &str) -> Result<CodeBlock, SigilStitchError> {
     if !module.split('.').all(is_identifier) || !is_identifier(imported_name) {
@@ -104,13 +96,9 @@ enum Precedence {
     Primary,
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 fn precedence(type_name: &TypeName) -> Precedence {
     match type_name {
-        TypeName::Function { .. } | TypeName::Callable { .. } => Precedence::Function,
+        TypeName::Callable { .. } => Precedence::Function,
         TypeName::Union(_) | TypeName::Optional(_) => Precedence::Union,
         TypeName::Intersection(_) => Precedence::Intersection,
         TypeName::StringLiteral(_) | TypeName::IntegerLiteral(_) => Precedence::Literal,
@@ -143,29 +131,16 @@ fn supports_generic_application(type_name: &TypeName) -> bool {
     )
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    if let TypeName::Importable {
-        module,
-        name: imported_name,
-        qualified: true,
-        ..
-    } = type_name
-    {
-        return lower_qualified(module, imported_name);
-    }
-    if let Some(terminal) = terminal_type(type_name) {
-        return Ok(terminal);
-    }
-
     Ok(match type_name {
-        TypeName::Generic { params, .. } if params.is_empty() => {
-            return Err(unsupported(
-                "TypeScript type argument lists must not be empty",
-            ));
+        TypeName::Importable {
+            module,
+            name,
+            qualified: true,
+            ..
+        } => lower_qualified(module, name)?,
+        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
+            terminal(type_name)
         }
         TypeName::Application { arguments, .. } if arguments.is_empty() => {
             return Err(unsupported(
@@ -177,28 +152,12 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
             "readonly ",
             postfix(lower_at(inner, Precedence::Postfix)?, "[]"),
         ),
-        TypeName::Generic { base, params } if supports_generic_application(base) => {
-            generic_delimited(
-                lower_at(base, Precedence::Postfix)?,
-                params
-                    .iter()
-                    .map(|parameter| lower_at(parameter, Precedence::Function))
-                    .collect::<Result<_, _>>()?,
-                "<",
-                ">",
-            )
-        }
-        TypeName::Generic { .. } => Err(unsupported(
-            "TypeScript generic application requires a named generic base",
-        ))?,
         TypeName::Application { base, arguments } if supports_generic_application(base) => {
             let mut rendered = Vec::with_capacity(arguments.len());
             for argument in arguments {
                 rendered.push(match argument {
-                    crate::spec::where_spec::TypeArgument::Single(value) => {
-                        lower_at(value, Precedence::Function)?
-                    }
-                    crate::spec::where_spec::TypeArgument::Expansion { .. } => {
+                    TypeArgument::Single(value) => lower_at(value, Precedence::Function)?,
+                    TypeArgument::Expansion { .. } => {
                         return Err(unsupported(
                             "TypeScript has no expansion syntax in a generic argument list",
                         ));
@@ -257,27 +216,6 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
         TypeName::Reference { .. } => {
             Err(unsupported("TypeScript has no reference type modifier"))?
         }
-        TypeName::Function {
-            params,
-            return_type,
-        } => {
-            let params = params
-                .iter()
-                .enumerate()
-                .map(|(index, parameter)| {
-                    Ok(concat([
-                        name(format!("arg{index}")),
-                        literal(": "),
-                        lower_at(parameter, Precedence::Function)?,
-                    ]))
-                })
-                .collect::<Result<_, SigilStitchError>>()?;
-            concat([
-                delimited_soft("(", params, ",", ")"),
-                literal(" => "),
-                lower_at(return_type, Precedence::Function)?,
-            ])
-        }
         TypeName::Callable {
             parameters,
             returns,
@@ -291,7 +229,6 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
                     ));
                 }
             };
-            use crate::spec::where_spec::{CallableParam, CallableParamPresence};
             let mut labels = std::collections::HashSet::new();
             for parameter in parameters {
                 let label = match parameter {
@@ -343,23 +280,20 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
                     }
                     labels.insert(generated.clone());
                     match parameter {
-                        crate::spec::where_spec::CallableParam::Single {
+                        CallableParam::Single {
                             name: label,
                             type_name,
                             presence,
                         } => {
                             let label = label.clone().unwrap_or_else(|| generated.clone());
-                            let optional = matches!(
-                                presence,
-                                crate::spec::where_spec::CallableParamPresence::Optional
-                            );
+                            let optional = matches!(presence, CallableParamPresence::Optional);
                             Ok(concat([
                                 name(label),
                                 literal(if optional { "?: " } else { ": " }),
                                 lower_at(type_name, Precedence::Function)?,
                             ]))
                         }
-                        crate::spec::where_spec::CallableParam::Repeated {
+                        CallableParam::Repeated {
                             name: label,
                             element_type,
                         } => {
@@ -372,7 +306,7 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
                                 literal("[]"),
                             ]))
                         }
-                        crate::spec::where_spec::CallableParam::Expansion {
+                        CallableParam::Expansion {
                             name: label,
                             pattern,
                         } => {
@@ -414,9 +348,6 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
         }
         TypeName::StringLiteral(value) => string_literal(value.clone()),
         TypeName::IntegerLiteral(value) => integer_literal(value)?,
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            unreachable!("terminal variants returned above")
-        }
     })
 }
 

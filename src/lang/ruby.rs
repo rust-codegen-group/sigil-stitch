@@ -32,11 +32,6 @@ use crate::lang::capability::{
     FunctionForm, LanguageCapabilities, TypeCapability, TypeDeclarationCapability,
     TypeKindCapabilityProfile, VariantCapability, VariantCapabilityProfile,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, TypeDeclSyntaxConfig,
-    TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
@@ -128,10 +123,6 @@ impl RendererLang for Ruby {
         RUBY_RESERVED
     }
 
-    fn module_separator(&self) -> Option<&str> {
-        Some("::")
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -162,27 +153,6 @@ impl RendererLang for Ruby {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok(String::new())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            block_open: "",
-            block_close: "end",
-            close_on_transition: false,
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: "",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            optional_absent_literal: "nil",
-            ..Default::default()
-        }
     }
 }
 
@@ -252,6 +222,7 @@ const RUBY_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_body_policy(FunctionBodyPolicy::Required),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Ruby {
     fn validate_resolved_imports(
         &self,
@@ -347,23 +318,6 @@ impl CodeLang for Ruby {
         }
     }
 
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "def"
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class | TypeKind::Struct => "class",
-            TypeKind::Trait | TypeKind::Interface => "module",
-            TypeKind::Enum => "class",
-            TypeKind::TypeAlias | TypeKind::Newtype => "class",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
     fn render_imports(&self, imports: &ImportGroup) -> String {
         let mut lines = Vec::new();
         for entry in imports.entries() {
@@ -395,49 +349,9 @@ impl CodeLang for Ruby {
         }
         out
     }
-
-    fn fun_block_open(&self) -> &str {
-        "" // Method bodies start on next line after `def`
-    }
-
-    fn type_header_block_open(&self, _kind: TypeKind) -> &str {
-        "" // Class/module bodies start on next line
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            type_before_name: false,
-            return_type_is_prefix: false,
-            type_annotation_separator: "", // Ruby has no type annotations
-            super_type_keyword: " < ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: "", // No return type syntax in Ruby
-            empty_body: "",
-            static_keyword: "self.",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            readonly_keyword: "",
-            annotation_prefix: "# ",
-            annotation_suffix: "",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use crate::import::ImportEntry;
 
@@ -530,13 +444,24 @@ mod tests {
     }
 
     #[test]
-    fn test_block_syntax() {
+    fn test_block_rendering() {
         let ruby = Ruby::new();
-        let bs = ruby.block_syntax();
-        assert_eq!(bs.block_open, "");
-        assert_eq!(bs.block_close, "end");
-        assert!(!bs.uses_semicolons);
-        assert!(!bs.close_on_transition);
+        assert_eq!(
+            ruby.render_block_open(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            ruby.render_block_close(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            "end"
+        );
+        assert_eq!(ruby.render_statement_end().unwrap(), "");
+        assert_eq!(
+            ruby.render_branch_transition(crate::code_node::BlockIntent::If, "if x")
+                .unwrap(),
+            ""
+        );
     }
 
     #[test]
@@ -557,35 +482,9 @@ mod tests {
     }
 
     #[test]
-    fn test_function_keyword() {
-        let ruby = Ruby::new();
-        assert_eq!(ruby.function_keyword(DeclarationContext::TopLevel), "def");
-    }
-
-    #[test]
-    fn test_type_keyword() {
-        let ruby = Ruby::new();
-        assert_eq!(ruby.type_keyword(TypeKind::Class), "class");
-        assert_eq!(ruby.type_keyword(TypeKind::Interface), "module");
-        assert_eq!(ruby.type_keyword(TypeKind::Trait), "module");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let ruby = Ruby::new();
-        assert_eq!(ruby.module_separator(), Some("::"));
-    }
-
-    #[test]
-    fn test_static_keyword() {
-        let ruby = Ruby::new();
-        assert_eq!(ruby.function_syntax().static_keyword, "self.");
-    }
-
-    #[test]
     fn test_builder_fluent() {
         let ruby = Ruby::new().with_indent("\t").with_extension("rb");
         assert_eq!(ruby.file_extension(), "rb");
-        assert_eq!(ruby.block_syntax().indent_unit, "\t");
+        assert_eq!(ruby.indent_unit(), "\t");
     }
 }

@@ -5,10 +5,33 @@ use crate::import::module_path_violation;
 use crate::type_name::TypeName;
 use crate::type_name_lowering::DiagnosticPath;
 
-#[expect(
-    deprecated,
-    reason = "validate released compatibility variants in the same semantic walker"
-)]
+/// References that may reach the renderer without target-specific grammar.
+pub(crate) fn is_terminal_type(type_name: &TypeName) -> bool {
+    match type_name {
+        TypeName::Primitive(_) | TypeName::Raw(_) => true,
+        TypeName::Importable { qualified, .. } => !qualified,
+        TypeName::Array(_)
+        | TypeName::ReadonlyArray(_)
+        | TypeName::Parameter(_)
+        | TypeName::Application { .. }
+        | TypeName::Union(_)
+        | TypeName::Intersection(_)
+        | TypeName::Pointer(_)
+        | TypeName::Slice(_)
+        | TypeName::Map { .. }
+        | TypeName::Optional(_)
+        | TypeName::Tuple(_)
+        | TypeName::Reference { .. }
+        | TypeName::AssociatedType { .. }
+        | TypeName::ImplTrait { .. }
+        | TypeName::DynTrait { .. }
+        | TypeName::Wildcard { .. }
+        | TypeName::Callable { .. }
+        | TypeName::StringLiteral(_)
+        | TypeName::IntegerLiteral(_) => false,
+    }
+}
+
 pub(crate) fn validate_type_name(
     type_name: &TypeName,
     path: &DiagnosticPath,
@@ -127,12 +150,6 @@ pub(crate) fn validate_type_name(
                 no_controls(lifetime, path, "lifetime")?;
             }
         }
-        TypeName::Generic { base, params } => {
-            validate_type_name(base, &path.child("generic.base"))?;
-            for (index, parameter) in params.iter().enumerate() {
-                validate_type_name(parameter, &path.indexed("generic.params", index))?;
-            }
-        }
         TypeName::Parameter(name) => {
             non_blank(name, path, "type parameter reference")?;
             no_controls(name, path, "type parameter reference")?;
@@ -163,15 +180,6 @@ pub(crate) fn validate_type_name(
         TypeName::Map { key, value } => {
             validate_type_name(key, &path.child("map.key"))?;
             validate_type_name(value, &path.child("map.value"))?;
-        }
-        TypeName::Function {
-            params,
-            return_type,
-        } => {
-            for (index, parameter) in params.iter().enumerate() {
-                validate_type_name(parameter, &path.indexed("function.params", index))?;
-            }
-            validate_type_name(return_type, &path.child("function.return"))?;
         }
         TypeName::Callable {
             parameters,
@@ -254,10 +262,6 @@ fn validate_non_empty_types(
     Ok(())
 }
 
-#[expect(
-    deprecated,
-    reason = "validator must classify frozen node variants exhaustively"
-)]
 pub(crate) fn validate_lowered_block(
     block: &CodeBlock,
     language: &str,
@@ -324,18 +328,12 @@ pub(crate) fn validate_lowered_block(
                 | CodeNode::Dedent => {}
                 CodeNode::TypeRef(type_name) => {
                     validate_type_name(type_name, &node_path)?;
-                    match type_name {
-                        TypeName::Primitive(_) | TypeName::Raw(_) => {}
-                        TypeName::Importable {
-                            qualified: false, ..
-                        } => {}
-                        _ => {
-                            return Err(invalid(
-                                language,
-                                &node_path,
-                                "only primitive, raw, and unqualified importable terminal references may remain",
-                            ));
-                        }
+                    if !is_terminal_type(type_name) {
+                        return Err(invalid(
+                            language,
+                            &node_path,
+                            "only primitive, raw, and unqualified importable terminal references may remain",
+                        ));
                     }
                 }
                 CodeNode::Nested(block) => {
@@ -381,9 +379,6 @@ pub(crate) fn validate_lowered_block(
                 | CodeNode::StatementBegin
                 | CodeNode::StatementEnd
                 | CodeNode::Newline
-                | CodeNode::BlockOpen(_)
-                | CodeNode::BlockClose(_)
-                | CodeNode::BranchClose(_)
                 | CodeNode::BlockOpenIntent { .. }
                 | CodeNode::BlockCloseIntent { .. }
                 | CodeNode::BranchCloseIntent { .. } => {
@@ -415,10 +410,6 @@ mod tests {
         validate_lowered_block(block, "test", &DiagnosticPath::root("root"))
     }
 
-    #[expect(
-        deprecated,
-        reason = "validator contract includes frozen node variants"
-    )]
     fn representative_nodes() -> Vec<CodeNode> {
         vec![
             CodeNode::Literal("literal".to_string()),
@@ -436,9 +427,6 @@ mod tests {
             CodeNode::StatementBegin,
             CodeNode::StatementEnd,
             CodeNode::Newline,
-            CodeNode::BlockOpen("if value".to_string()),
-            CodeNode::BlockClose("if value".to_string()),
-            CodeNode::BranchClose("else".to_string()),
             CodeNode::BlockOpenIntent {
                 condition: "if value".to_string(),
                 intent: BlockIntent::If,
@@ -456,10 +444,6 @@ mod tests {
         ]
     }
 
-    #[expect(
-        deprecated,
-        reason = "validator contract classifies frozen node variants"
-    )]
     fn allowed_inside_type_expression(node: &CodeNode) -> bool {
         match node {
             CodeNode::Literal(_)
@@ -480,9 +464,6 @@ mod tests {
             | CodeNode::StatementBegin
             | CodeNode::StatementEnd
             | CodeNode::Newline
-            | CodeNode::BlockOpen(_)
-            | CodeNode::BlockClose(_)
-            | CodeNode::BranchClose(_)
             | CodeNode::BlockOpenIntent { .. }
             | CodeNode::BlockCloseIntent { .. }
             | CodeNode::BranchCloseIntent { .. } => false,

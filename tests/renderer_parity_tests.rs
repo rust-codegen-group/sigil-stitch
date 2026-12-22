@@ -761,7 +761,6 @@ enum TypeNameExampleKind {
     Parameter,
     Array,
     ReadonlyArray,
-    Generic,
     Application,
     Union,
     Intersection,
@@ -781,7 +780,6 @@ enum TypeNameExampleKind {
     Wildcard,
     UpperWildcard,
     LowerWildcard,
-    Function,
     Callable,
     Raw,
     StringLiteral,
@@ -881,7 +879,6 @@ fn expected_type_name(language: &str, kind: TypeNameExampleKind) -> ExpectedType
                 ("typescript", "readonly Value[]"),
             ],
         ),
-        Application => expected_type_name(language, Generic),
         Parameter => output_for(
             language,
             &[
@@ -902,8 +899,7 @@ fn expected_type_name(language: &str, kind: TypeNameExampleKind) -> ExpectedType
                 ("typescript", "Value"),
             ],
         ),
-        Callable => expected_type_name(language, Function),
-        Generic => output_for(
+        Application => output_for(
             language,
             &[
                 ("cpp", "Value<Item>"),
@@ -1089,7 +1085,7 @@ fn expected_type_name(language: &str, kind: TypeNameExampleKind) -> ExpectedType
                 ("scala", "? >: Value"),
             ],
         ),
-        Function => output_for(
+        Callable => output_for(
             language,
             &[
                 ("cpp", "std::function<Result(Value, Other)>"),
@@ -1124,10 +1120,6 @@ fn expected_type_name(language: &str, kind: TypeNameExampleKind) -> ExpectedType
     }
 }
 
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn every_existing_type_name_variant() -> Vec<TypeNameExample> {
     use TypeNameExampleKind::*;
 
@@ -1187,11 +1179,6 @@ fn every_existing_type_name_variant() -> Vec<TypeNameExample> {
             kind: ReadonlyArray,
             label: "readonly array",
             value: TypeName::readonly_array(value()),
-        },
-        TypeNameExample {
-            kind: Generic,
-            label: "generic",
-            value: TypeName::generic(value(), vec![TypeName::primitive("Item")]),
         },
         TypeNameExample {
             kind: Union,
@@ -1286,14 +1273,6 @@ fn every_existing_type_name_variant() -> Vec<TypeNameExample> {
             kind: LowerWildcard,
             label: "lower wildcard",
             value: TypeName::wildcard_super(value()),
-        },
-        TypeNameExample {
-            kind: Function,
-            label: "function",
-            value: TypeName::function(
-                vec![value(), TypeName::primitive("Other")],
-                TypeName::primitive("Result"),
-            ),
         },
         TypeNameExample {
             kind: Raw,
@@ -1858,7 +1837,6 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
     #[derive(Debug)]
     struct CheckedParityLang {
         try_rewrite_calls: Rc<std::cell::Cell<usize>>,
-        legacy_rewrite_calls: Rc<std::cell::Cell<usize>>,
         downstream_events: Rc<RefCell<Vec<&'static str>>>,
     }
 
@@ -1873,11 +1851,6 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
 
         fn indent_unit(&self) -> &str {
             "  "
-        }
-
-        fn rewrite_nodes(&self, _nodes: &mut Vec<CodeNode>) {
-            self.legacy_rewrite_calls
-                .set(self.legacy_rewrite_calls.get() + 1);
         }
 
         fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
@@ -1999,11 +1972,9 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
     };
 
     let try_rewrite_calls = Rc::new(std::cell::Cell::new(0));
-    let legacy_rewrite_calls = Rc::new(std::cell::Cell::new(0));
     let downstream_events = Rc::new(RefCell::new(Vec::new()));
     let lang = CheckedParityLang {
         try_rewrite_calls: try_rewrite_calls.clone(),
-        legacy_rewrite_calls: legacy_rewrite_calls.clone(),
         downstream_events: downstream_events.clone(),
     };
     let imports = ImportGroup::new();
@@ -2028,7 +1999,6 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
                 "position={position}, pretty={pretty}: unexpected error {err:?}"
             );
             assert_eq!(try_rewrite_calls.get(), 1);
-            assert_eq!(legacy_rewrite_calls.get(), 0);
             assert!(
                 downstream_events.borrow().is_empty(),
                 "position={position}, pretty={pretty}: unexpected downstream events {:?}",

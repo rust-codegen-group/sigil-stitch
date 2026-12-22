@@ -205,43 +205,6 @@ impl RendererLang for Swift {
         "//"
     }
 
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> {
-        crate::lang::config::TypePresentationConfig {
-            array: crate::type_name::TypePresentation::Delimited {
-                open: "[",
-                sep: "",
-                close: "]",
-            },
-            readonly_array: Some(crate::type_name::TypePresentation::Delimited {
-                open: "[",
-                sep: "",
-                close: "]",
-            }),
-            optional: crate::type_name::TypePresentation::Postfix { suffix: "?" },
-            map: crate::type_name::TypePresentation::Delimited {
-                open: "[",
-                sep: ": ",
-                close: "]",
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-        crate::lang::config::GenericSyntaxConfig {
-            constraint_keyword: ": ",
-            constraint_separator: " & ",
-            context_bound_keyword: ": ",
-            ..Default::default()
-        }
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -272,16 +235,6 @@ impl RendererLang for Swift {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> {
-        crate::lang::config::BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: "",
-            ..Default::default()
-        }
     }
 }
 
@@ -479,6 +432,7 @@ const SWIFT_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_body_policy(FunctionBodyPolicy::Forbidden),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Swift {
     fn validate_function(
         &self,
@@ -602,21 +556,6 @@ impl CodeLang for Swift {
         crate::lang::type_members_validation::swift::collect_validation_errors(
             self, members, errors,
         );
-    }
-
-    fn validate_variants(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-    ) -> Result<(), SigilStitchError> {
-        crate::lang::variant_lowering::swift::validate(self, variants)
-    }
-
-    fn collect_variant_validation_errors(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-        errors: &mut Vec<SigilStitchError>,
-    ) {
-        crate::lang::variant_lowering::swift::collect_validation_errors(self, variants, errors);
     }
 
     fn lower_variants(
@@ -770,64 +709,9 @@ impl CodeLang for Swift {
             Visibility::Inherited => "",
         }
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "func"
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class => "class",
-            TypeKind::Struct => "struct",
-            TypeKind::Interface | TypeKind::Trait => "protocol",
-            TypeKind::Enum => "enum",
-            TypeKind::TypeAlias | TypeKind::Newtype => "typealias",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::TypeSuffix("?")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> {
-        crate::lang::config::FunctionSyntaxConfig {
-            return_type_separator: " -> ",
-            abstract_keyword: "",
-            async_keyword: "",
-            async_suffix: " async",
-            async_suffix_before_return: true,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> {
-        crate::lang::config::TypeDeclSyntaxConfig {
-            super_type_keyword: ": ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> {
-        crate::lang::config::EnumAndAnnotationConfig {
-            variant_prefix: "case ",
-            variant_separator: "",
-            readonly_keyword: "let ",
-            mutable_field_keyword: "var ",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
     use crate::import::ImportEntry;
@@ -960,16 +844,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_keyword() {
-        let sw = Swift::new();
-        assert_eq!(sw.type_keyword(TypeKind::Class), "class");
-        assert_eq!(sw.type_keyword(TypeKind::Struct), "struct");
-        assert_eq!(sw.type_keyword(TypeKind::Interface), "protocol");
-        assert_eq!(sw.type_keyword(TypeKind::Trait), "protocol");
-        assert_eq!(sw.type_keyword(TypeKind::Enum), "enum");
-    }
-
-    #[test]
     fn test_visibility() {
         let sw = Swift::new();
         assert_eq!(
@@ -993,27 +867,7 @@ mod tests {
     #[test]
     fn test_no_semicolons() {
         let sw = Swift::new();
-        assert!(!sw.block_syntax().uses_semicolons);
-    }
-
-    #[test]
-    fn test_return_type_separator() {
-        let sw = Swift::new();
-        assert_eq!(sw.function_syntax().return_type_separator, " -> ");
-    }
-
-    #[test]
-    fn test_field_keywords() {
-        let sw = Swift::new();
-        assert_eq!(sw.enum_and_annotation().readonly_keyword, "let ");
-        assert_eq!(sw.enum_and_annotation().mutable_field_keyword, "var ");
-    }
-
-    #[test]
-    fn test_function_keyword() {
-        let sw = Swift::new();
-        assert_eq!(sw.function_keyword(DeclarationContext::TopLevel), "func");
-        assert_eq!(sw.function_keyword(DeclarationContext::Member), "func");
+        assert_eq!(sw.render_statement_end().unwrap(), "");
     }
 
     #[test]
@@ -1027,31 +881,11 @@ mod tests {
     }
 
     #[test]
-    fn test_abstract_keyword_empty() {
-        let sw = Swift::new();
-        assert_eq!(sw.function_syntax().abstract_keyword, "");
-    }
-
-    #[test]
     fn test_swift_builder_fluent() {
         let sw = Swift::new()
             .with_indent("  ")
             .with_extension("swiftinterface");
         assert_eq!(sw.file_extension(), "swiftinterface");
-        assert_eq!(sw.block_syntax().indent_unit, "  ");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let sw = Swift::new();
-        assert_eq!(sw.module_separator(), Some("."));
-    }
-
-    #[test]
-    fn test_async_suffix_position() {
-        let sw = Swift::new();
-        let fs = sw.function_syntax();
-        assert_eq!(fs.async_keyword, "");
-        assert_eq!(fs.async_suffix, " async");
+        assert_eq!(sw.indent_unit(), "  ");
     }
 }

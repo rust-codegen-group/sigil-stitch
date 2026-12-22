@@ -103,5 +103,5 @@ pub mod adding_a_language {}
 #[doc = include_str!("src/code_generation_vocabulary.md")]
 pub mod code_generation_vocabulary {}
 
-#[doc = include_str!("src/legacy_compatibility_and_migration.md")]
-pub mod legacy_compatibility_and_migration {}
+#[doc = include_str!("src/migration.md")]
+pub mod migration {}

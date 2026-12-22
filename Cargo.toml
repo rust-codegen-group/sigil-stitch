@@ -57,10 +57,6 @@ name = "integration"
 path = "tests/integration.rs"
 
 [[test]]
-name = "compatibility_0_6_8"
-path = "tests/compatibility_0_6_8.rs"
-
-[[test]]
 name = "compatibility_semver_script"
 path = "tests/compatibility_semver_script.rs"
 

@@ -3,26 +3,7 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{concat, join_soft, literal, name, qualified, terminal};
-
-fn terminal_type(type_name: &TypeName, qualified_separator: Option<&str>) -> Option<CodeBlock> {
-    match type_name {
-        TypeName::Importable {
-            module,
-            name: imported_name,
-            qualified: true,
-            ..
-        } => Some(match qualified_separator {
-            Some(separator) => qualified(module, separator, imported_name),
-            None => name(imported_name.clone()),
-        }),
-        TypeName::Parameter(value) => Some(literal(value.clone())),
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            Some(terminal(type_name))
-        }
-        _ => None,
-    }
-}
+use crate::type_name_lowering::structure::{concat, join_soft, literal, qualified, terminal};
 
 fn infix(items: Vec<CodeBlock>, separator: &str) -> CodeBlock {
     join_soft(items, separator.trim_start())
@@ -56,20 +37,20 @@ fn unsupported(reason: &str) -> SigilStitchError {
     super::unsupported_type_name("php", reason)
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    if let Some(terminal) = terminal_type(type_name, Some("\\")) {
-        return Ok(terminal);
-    }
     Ok(match type_name {
+        TypeName::Importable {
+            module,
+            name,
+            qualified: true,
+            ..
+        } => qualified(module, "\\", name),
+        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
+            terminal(type_name)
+        }
+        TypeName::Parameter(value) => literal(value.clone()),
         TypeName::Array(_) | TypeName::ReadonlyArray(_) => Err(unsupported(
             "PHP array element types require a documentation-type context",
-        ))?,
-        TypeName::Generic { .. } => Err(unsupported(
-            "PHP has no native generic type application syntax",
         ))?,
         TypeName::Union(members) => infix(
             members.iter().map(union_member).collect::<Result<_, _>>()?,
@@ -103,9 +84,6 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Reference { .. } => Err(unsupported(
             "PHP references are declaration syntax, not type expressions",
         ))?,
-        TypeName::Function { .. } => Err(unsupported(
-            "PHP has no native callable signature type expression",
-        ))?,
         TypeName::AssociatedType { .. } => {
             Err(unsupported("PHP has no associated-type expression"))?
         }
@@ -118,12 +96,9 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::StringLiteral(_) => {
             Err(unsupported("PHP has no string singleton type expression"))?
         }
-        TypeName::Parameter(_) | TypeName::Application { .. } | TypeName::Callable { .. } => Err(
-            unsupported("PHP modern type expressions are not supported in this position"),
-        )?,
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            unreachable!("terminal variants returned above")
-        }
+        TypeName::Application { .. } | TypeName::Callable { .. } => Err(unsupported(
+            "PHP modern type expressions are not supported in this position",
+        ))?,
     })
 }
 

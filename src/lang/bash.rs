@@ -6,13 +6,8 @@ use crate::lang::capability::{
     FunctionBodyPolicy, FunctionCapabilityProfile, FunctionContext, FunctionForm,
     LanguageCapabilities,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
-use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
+use crate::spec::modifiers::{DeclarationContext, Visibility};
 
 fn bash_block_open_for_intent(intent: BlockIntent, condition: &str) -> Option<&'static str> {
     let raw = condition.trim();
@@ -58,7 +53,7 @@ fn bash_block_close_for_intent(intent: BlockIntent) -> Option<&'static str> {
 }
 
 /// Language-local opener fallback inferred from condition text for Generic
-/// intents and source-constructed legacy nodes.
+/// intents.
 fn bash_block_open_from_condition_text(condition: &str) -> Option<&'static str> {
     let raw = condition.trim();
     let t = raw.trim_end_matches(';').trim();
@@ -89,7 +84,7 @@ fn bash_block_open_from_condition_text(condition: &str) -> Option<&'static str> 
 }
 
 /// Language-local closer fallback inferred from condition text for Generic
-/// intents and source-constructed legacy nodes.
+/// intents.
 fn bash_block_close_from_condition_text(condition: &str) -> Option<&'static str> {
     let t = condition.trim().trim_end_matches(';').trim();
     if t.starts_with("if ") || t.starts_with("elif ") || t == "else" {
@@ -226,22 +221,6 @@ impl RendererLang for Bash {
         "#"
     }
 
-    // --- Deprecated 0.6.8 config accessors ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig::default()
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig {
-            constraint_keyword: "",
-            constraint_separator: "",
-            ..Default::default()
-        }
-    }
-
     // --- Language-owned renderer events ---
 
     fn indent_unit(&self) -> &str {
@@ -285,35 +264,6 @@ impl RendererLang for Bash {
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok(String::new())
     }
-
-    // --- Deprecated 0.6.8 renderer compatibility hooks ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: "",
-            close_on_transition: false,
-            ..Default::default()
-        }
-    }
-
-    fn block_open_for(&self, condition: &str) -> Option<&str> {
-        bash_block_open_from_condition_text(condition)
-    }
-
-    fn block_close_for(&self, condition: &str) -> Option<&str> {
-        bash_block_close_from_condition_text(condition)
-    }
-
-    fn block_open_for_intent(&self, intent: BlockIntent, condition: &str) -> Option<&str> {
-        bash_block_open_for_intent(intent, condition)
-    }
-
-    fn block_close_for_intent(&self, intent: BlockIntent, _condition: &str) -> Option<&str> {
-        bash_block_close_for_intent(intent)
-    }
 }
 
 const BASH_FUNCTIONS: &[FunctionCapabilityProfile] =
@@ -323,6 +273,7 @@ const BASH_FUNCTIONS: &[FunctionCapabilityProfile] =
             .with_maximum_parameters(0),
     ];
 
+#[deny(deprecated)]
 impl CodeLang for Bash {
     fn validate_resolved_imports(
         &self,
@@ -387,40 +338,9 @@ impl CodeLang for Bash {
     fn render_visibility(&self, _vis: Visibility, _ctx: DeclarationContext) -> &str {
         ""
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "function"
-    }
-
-    fn type_keyword(&self, _kind: TypeKind) -> &str {
-        ""
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: "",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig::default()
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig::default()
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -558,7 +478,7 @@ mod tests {
     #[test]
     fn test_no_semicolons() {
         let bash = Bash::new();
-        assert!(!bash.block_syntax().uses_semicolons);
+        assert_eq!(bash.render_statement_end().unwrap(), "");
     }
 
     #[test]
@@ -568,72 +488,73 @@ mod tests {
     }
 
     #[test]
-    fn test_function_keyword() {
-        let bash = Bash::new();
-        assert_eq!(
-            bash.function_keyword(DeclarationContext::TopLevel),
-            "function"
-        );
-    }
-
-    #[test]
     fn test_block_delimiters() {
         let bash = Bash::new();
-        assert_eq!(bash.block_syntax().block_open, " {");
-        assert_eq!(bash.block_syntax().block_close, "}");
+        assert_eq!(
+            bash.render_block_open(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            " {"
+        );
+        assert_eq!(
+            bash.render_block_close(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            "}"
+        );
     }
 
     #[test]
     fn test_bash_builder_fluent() {
         let bash = Bash::new().with_indent("  ").with_extension("sh");
         assert_eq!(bash.file_extension(), "sh");
-        assert_eq!(bash.block_syntax().indent_unit, "  ");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let bash = Bash::new();
-        assert_eq!(bash.module_separator(), None);
+        assert_eq!(bash.indent_unit(), "  ");
     }
 
     #[test]
     fn test_block_intent_delimiters() {
         let bash = Bash::new();
         assert_eq!(
-            bash.block_open_for_intent(BlockIntent::If, "if [ -f x ]"),
-            Some("; then")
+            bash.render_block_open(BlockIntent::If, "if [ -f x ]")
+                .unwrap(),
+            "; then"
         );
         assert_eq!(
-            bash.block_open_for_intent(BlockIntent::If, "if [ -f x ];"),
-            Some(" then")
+            bash.render_block_open(BlockIntent::If, "if [ -f x ];")
+                .unwrap(),
+            " then"
         );
         assert_eq!(
-            bash.block_open_for_intent(BlockIntent::If, "if [ -f x ]; then"),
-            Some("")
+            bash.render_block_open(BlockIntent::If, "if [ -f x ]; then")
+                .unwrap(),
+            ""
         );
         assert_eq!(
-            bash.block_close_for_intent(BlockIntent::If, "if [ -f x ]"),
-            Some("fi")
+            bash.render_block_close(BlockIntent::If, "if [ -f x ]")
+                .unwrap(),
+            "fi"
         );
         assert_eq!(
-            bash.block_open_for_intent(BlockIntent::For, "for f in *.txt"),
-            Some("; do")
+            bash.render_block_open(BlockIntent::For, "for f in *.txt")
+                .unwrap(),
+            "; do"
         );
         assert_eq!(
-            bash.block_close_for_intent(BlockIntent::For, "for f in *.txt"),
-            Some("done")
+            bash.render_block_close(BlockIntent::For, "for f in *.txt")
+                .unwrap(),
+            "done"
         );
         assert_eq!(
-            bash.block_open_for_intent(BlockIntent::Case, "case $x in"),
-            Some("")
+            bash.render_block_open(BlockIntent::Case, "case $x in")
+                .unwrap(),
+            ""
         );
         assert_eq!(
-            bash.block_close_for_intent(BlockIntent::Case, "case $x in"),
-            Some("esac")
+            bash.render_block_close(BlockIntent::Case, "case $x in")
+                .unwrap(),
+            "esac"
         );
         assert_eq!(
-            bash.block_open_for_intent(BlockIntent::Else, "else"),
-            Some("")
+            bash.render_block_open(BlockIntent::Else, "else").unwrap(),
+            ""
         );
     }
 
@@ -642,17 +563,17 @@ mod tests {
         let bash = Bash::new();
         for condition in ["if [ $x = in ]", "if [ $x = do ]", "if [ $x = in ];"] {
             assert_eq!(
-                bash.block_close_for_intent(BlockIntent::If, condition),
-                Some("fi"),
+                bash.render_block_close(BlockIntent::If, condition).unwrap(),
+                "fi",
                 "condition {condition:?} must keep If intent"
             );
             assert_ne!(
-                bash.block_close_for_intent(BlockIntent::If, condition),
-                Some("done")
+                bash.render_block_close(BlockIntent::If, condition).unwrap(),
+                "done"
             );
             assert_ne!(
-                bash.block_close_for_intent(BlockIntent::If, condition),
-                Some("esac")
+                bash.render_block_close(BlockIntent::If, condition).unwrap(),
+                "esac"
             );
         }
     }

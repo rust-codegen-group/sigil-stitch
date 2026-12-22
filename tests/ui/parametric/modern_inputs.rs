@@ -14,9 +14,9 @@ fn main() {
             name: Some("value".into()),
             type_name: application,
             presence: CallableParamPresence::Required,
-        }],vec![
-        value,
-    ]);
+        }],
+        vec![value],
+    );
     let _ = FunSpec::builder("work")
         .add_generic_param(binding.clone())
         .returns(vec![callable])

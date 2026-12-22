@@ -140,7 +140,7 @@ pub(crate) fn lower(
         block.add("%L", case.name());
         if !case.positional_payload().is_empty() {
             for payload in case.positional_payload() {
-                if crate::type_name_render::is_compound_type(payload) {
+                if crate::type_name::is_compound_type(payload) {
                     block.add(" (%T)", payload.clone());
                 } else {
                     block.add(" %T", payload.clone());

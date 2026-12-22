@@ -7,11 +7,7 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::{GenericParamDomain, GenericParamSpec};
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
@@ -74,16 +70,12 @@ fn test_class_with_methods() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_interface() {
-    let tp = TypeParamSpec::new("T");
+    let tp = GenericParamSpec::single("T").unwrap();
 
     let ts = TypeSpec::builder("Repository", TypeKind::Interface)
         .visibility(Visibility::Public)
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .doc("Generic data repository.")
         .add_method(
             FunSpec::builder("findById")
@@ -265,19 +257,17 @@ fn test_enum_with_values() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_generic_class() {
-    let tp = TypeParamSpec::new("T")
+    let tp = GenericParamSpec::builder("T", GenericParamDomain::Single { kind: None })
         .with_bound(TypeName::primitive("Comparable"))
-        .with_bound(TypeName::primitive("Serializable"));
+        .with_bound(TypeName::primitive("Serializable"))
+        .build()
+        .unwrap();
 
     let add_body = CodeBlock::of("this.items.add(item);", ()).unwrap();
     let ts = TypeSpec::builder("SortedContainer", TypeKind::Class)
         .visibility(Visibility::Public)
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .doc("A sorted container with bounded type parameter.")
         .add_field(
             FieldSpec::builder("items", TypeName::primitive("List<T>"))

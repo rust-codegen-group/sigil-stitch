@@ -5,6 +5,7 @@ use sigil_stitch::lang::haskell::Haskell;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
+use sigil_stitch::spec::where_spec::{GenericParamDomain, GenericParamSpec, TypeArgument};
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
@@ -51,15 +52,17 @@ fn test_function_with_import() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_split_signature_preserves_compound_param_and_return_types() {
     let text = TypeName::importable("Data.Text", "Text");
     let user = TypeName::importable("Domain.User", "User");
     let map = TypeName::importable("Data.Map", "Map");
-    let return_type = TypeName::generic(map, vec![text.clone(), TypeName::optional(user)]);
+    let return_type = TypeName::application(
+        map,
+        vec![
+            TypeArgument::Single(text.clone()),
+            TypeArgument::Single(TypeName::optional(user)),
+        ],
+    );
     let fun = FunSpec::builder("transform")
         .add_param(ParameterSpec::new("value", TypeName::optional(text)).unwrap())
         .returns(vec![return_type])
@@ -166,18 +169,16 @@ fn test_split_signature_qualifies_conflicting_import_names() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_split_signature_preserves_imported_context_bounds() {
     let fun = FunSpec::builder("forceDisplay")
-        .add_type_param(
-            sigil_stitch::spec::where_spec::TypeParamSpec::new("a")
+        .add_generic_param(
+            GenericParamSpec::builder("a", GenericParamDomain::Single { kind: None })
                 .with_bound(TypeName::importable("Control.DeepSeq", "NFData"))
                 .with_bound(
                     TypeName::importable("Domain.DeepSeq", "NFData").with_alias("DomainNFData"),
-                ),
+                )
+                .build()
+                .unwrap(),
         )
         .add_param(ParameterSpec::new("value", TypeName::primitive("a")).unwrap())
         .returns(vec![TypeName::primitive("String")])
@@ -207,16 +208,14 @@ fn test_split_signature_preserves_imported_context_bounds() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_function_with_context() {
     let body = CodeBlock::of("show x", ()).unwrap();
     let fun = FunSpec::builder("display")
-        .add_type_param(
-            sigil_stitch::spec::where_spec::TypeParamSpec::new("a")
-                .with_bound(TypeName::primitive("Show")),
+        .add_generic_param(
+            GenericParamSpec::single("a")
+                .unwrap()
+                .with_bound(TypeName::primitive("Show"))
+                .unwrap(),
         )
         .add_param(ParameterSpec::new("x", TypeName::primitive("a")).unwrap())
         .returns(vec![TypeName::primitive("String")])
@@ -277,17 +276,15 @@ fn test_function_with_doc() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_multi_constraint_context() {
     let body = CodeBlock::of("show x", ()).unwrap();
     let fun = FunSpec::builder("display")
-        .add_type_param(
-            sigil_stitch::spec::where_spec::TypeParamSpec::new("a")
+        .add_generic_param(
+            GenericParamSpec::builder("a", GenericParamDomain::Single { kind: None })
                 .with_bound(TypeName::primitive("Show"))
-                .with_bound(TypeName::primitive("Eq")),
+                .with_bound(TypeName::primitive("Eq"))
+                .build()
+                .unwrap(),
         )
         .add_param(ParameterSpec::new("x", TypeName::primitive("a")).unwrap())
         .returns(vec![TypeName::primitive("String")])

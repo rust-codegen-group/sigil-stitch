@@ -606,7 +606,7 @@ sigil_quote!(Cpp {
 # }
 ```
 
-Each language defines its own prefix/suffix via `attribute_syntax()`. Stacking
+Each language renders the attribute via `render_attribute()`. Stacking
 multiple `$attr` lines is common:
 
 ```rust
@@ -763,11 +763,8 @@ sigil_quote!(TypeScript {
 The parser classifies each `{ ... }` header into a language-neutral
 `BlockIntent`. The selected adapter maps that intent through complete
 `render_block_open()`, `render_block_close()`, and
-`render_branch_transition()` operations. The frozen `block_syntax()` and
-block-hook bridge remains only behind the provided defaults for unchanged 0.6.8
-external adapters. Legacy nodes remain renderable through the selected
-adapter's complete operations; built-ins do not use those defaults. For
-example, Bash maps `if` to `then`/`fi` and `for` to `do`/`done`, while Haskell
+`render_branch_transition()` operations. For example, Bash maps `if` to
+`then`/`fi` and `for` to `do`/`done`, while Haskell
 maps `class` to `where`:
 
 ```rust

@@ -190,6 +190,7 @@ The [sigil-stitch book](docs/src/SUMMARY.md) covers everything in depth:
 - [Declaration Specs and Language Lowering](docs/src/declaration_lowering.md) -- declaration intent, capabilities, and language-owned grammar
 - [TypeName Validation and Lowering](docs/src/type_name_lowering.md) -- fallible language-owned type-expression lowering
 - [Adding a Language](docs/src/adding_a_language.md) -- implementing the CodeLang trait step by step
+- [Migrating to 0.8](docs/src/migration.md) -- updating generators and external language adapters
 
 ## MSRV
 

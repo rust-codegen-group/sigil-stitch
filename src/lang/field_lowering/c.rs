@@ -73,22 +73,11 @@ fn is_valid_identifier(name: &str) -> bool {
         && chars.all(unicode_ident::is_xid_continue)
 }
 
-#[expect(
-    deprecated,
-    reason = "classify released compatibility declarators alongside modern values"
-)]
 fn requires_interleaved_declarator(field_type: &crate::type_name::TypeName) -> bool {
     use crate::type_name::TypeName;
 
     match field_type {
-        TypeName::Array(_)
-        | TypeName::ReadonlyArray(_)
-        | TypeName::Slice(_)
-        | TypeName::Function { .. } => true,
-        TypeName::Generic { base, params } => {
-            requires_interleaved_declarator(base)
-                || params.iter().any(requires_interleaved_declarator)
-        }
+        TypeName::Array(_) | TypeName::ReadonlyArray(_) | TypeName::Slice(_) => true,
         TypeName::Application { base, arguments } => {
             requires_interleaved_declarator(base)
                 || arguments.iter().any(|argument| match argument {

@@ -6,13 +6,8 @@ use crate::lang::capability::{
     FunctionBodyPolicy, FunctionCapabilityProfile, FunctionContext, FunctionForm,
     LanguageCapabilities,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
-use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
+use crate::spec::modifiers::{DeclarationContext, Visibility};
 
 fn zsh_block_open_for_intent(intent: BlockIntent, condition: &str) -> Option<&'static str> {
     let raw = condition.trim();
@@ -58,7 +53,7 @@ fn zsh_block_close_for_intent(intent: BlockIntent) -> Option<&'static str> {
 }
 
 /// Language-local opener fallback inferred from condition text for Generic
-/// intents and source-constructed legacy nodes.
+/// intents.
 fn zsh_block_open_from_condition_text(condition: &str) -> Option<&'static str> {
     let raw = condition.trim();
     let t = raw.trim_end_matches(';').trim();
@@ -89,7 +84,7 @@ fn zsh_block_open_from_condition_text(condition: &str) -> Option<&'static str> {
 }
 
 /// Language-local closer fallback inferred from condition text for Generic
-/// intents and source-constructed legacy nodes.
+/// intents.
 fn zsh_block_close_from_condition_text(condition: &str) -> Option<&'static str> {
     let t = condition.trim().trim_end_matches(';').trim();
     if t.starts_with("if ") || t.starts_with("elif ") || t == "else" {
@@ -209,22 +204,6 @@ impl RendererLang for Zsh {
         "#"
     }
 
-    // --- Deprecated 0.6.8 config accessors ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig::default()
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig {
-            constraint_keyword: "",
-            constraint_separator: "",
-            ..Default::default()
-        }
-    }
-
     // --- Language-owned renderer events ---
 
     fn indent_unit(&self) -> &str {
@@ -268,35 +247,6 @@ impl RendererLang for Zsh {
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok(String::new())
     }
-
-    // --- Deprecated 0.6.8 renderer compatibility hooks ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: "",
-            close_on_transition: false,
-            ..Default::default()
-        }
-    }
-
-    fn block_open_for(&self, condition: &str) -> Option<&str> {
-        zsh_block_open_from_condition_text(condition)
-    }
-
-    fn block_close_for(&self, condition: &str) -> Option<&str> {
-        zsh_block_close_from_condition_text(condition)
-    }
-
-    fn block_open_for_intent(&self, intent: BlockIntent, condition: &str) -> Option<&str> {
-        zsh_block_open_for_intent(intent, condition)
-    }
-
-    fn block_close_for_intent(&self, intent: BlockIntent, _condition: &str) -> Option<&str> {
-        zsh_block_close_for_intent(intent)
-    }
 }
 
 const ZSH_FUNCTIONS: &[FunctionCapabilityProfile] =
@@ -306,6 +256,7 @@ const ZSH_FUNCTIONS: &[FunctionCapabilityProfile] =
             .with_maximum_parameters(0),
     ];
 
+#[deny(deprecated)]
 impl CodeLang for Zsh {
     fn validate_resolved_imports(
         &self,
@@ -365,40 +316,9 @@ impl CodeLang for Zsh {
     fn render_visibility(&self, _vis: Visibility, _ctx: DeclarationContext) -> &str {
         ""
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "function"
-    }
-
-    fn type_keyword(&self, _kind: TypeKind) -> &str {
-        ""
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: "",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig::default()
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig::default()
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -504,61 +424,53 @@ mod tests {
     #[test]
     fn test_no_semicolons() {
         let zsh = Zsh::new();
-        assert!(!zsh.block_syntax().uses_semicolons);
-    }
-
-    #[test]
-    fn test_function_keyword() {
-        let zsh = Zsh::new();
-        assert_eq!(
-            zsh.function_keyword(DeclarationContext::TopLevel),
-            "function"
-        );
+        assert_eq!(zsh.render_statement_end().unwrap(), "");
     }
 
     #[test]
     fn test_zsh_builder_fluent() {
         let zsh = Zsh::new().with_indent("\t").with_extension("sh");
         assert_eq!(zsh.file_extension(), "sh");
-        assert_eq!(zsh.block_syntax().indent_unit, "\t");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let zsh = Zsh::new();
-        assert_eq!(zsh.module_separator(), None);
+        assert_eq!(zsh.indent_unit(), "\t");
     }
 
     #[test]
     fn test_block_intent_delimiters() {
         let zsh = Zsh::new();
         assert_eq!(
-            zsh.block_open_for_intent(BlockIntent::If, "if [[ -f $1 ]]"),
-            Some("; then")
+            zsh.render_block_open(BlockIntent::If, "if [[ -f $1 ]]")
+                .unwrap(),
+            "; then"
         );
         assert_eq!(
-            zsh.block_open_for_intent(BlockIntent::If, "if [[ -f $1 ]];"),
-            Some(" then")
+            zsh.render_block_open(BlockIntent::If, "if [[ -f $1 ]];")
+                .unwrap(),
+            " then"
         );
         assert_eq!(
-            zsh.block_close_for_intent(BlockIntent::If, "if [[ -f $1 ]]"),
-            Some("fi")
+            zsh.render_block_close(BlockIntent::If, "if [[ -f $1 ]]")
+                .unwrap(),
+            "fi"
         );
         assert_eq!(
-            zsh.block_open_for_intent(BlockIntent::For, "for f in *.txt"),
-            Some("; do")
+            zsh.render_block_open(BlockIntent::For, "for f in *.txt")
+                .unwrap(),
+            "; do"
         );
         assert_eq!(
-            zsh.block_close_for_intent(BlockIntent::For, "for f in *.txt"),
-            Some("done")
+            zsh.render_block_close(BlockIntent::For, "for f in *.txt")
+                .unwrap(),
+            "done"
         );
         assert_eq!(
-            zsh.block_open_for_intent(BlockIntent::Until, "until ready"),
-            Some("; do")
+            zsh.render_block_open(BlockIntent::Until, "until ready")
+                .unwrap(),
+            "; do"
         );
         assert_eq!(
-            zsh.block_close_for_intent(BlockIntent::Case, "case $x in"),
-            Some("esac")
+            zsh.render_block_close(BlockIntent::Case, "case $x in")
+                .unwrap(),
+            "esac"
         );
     }
 
@@ -567,8 +479,8 @@ mod tests {
         let zsh = Zsh::new();
         for condition in ["if [[ $x = in ]]", "if [[ $x = do ]]"] {
             assert_eq!(
-                zsh.block_close_for_intent(BlockIntent::If, condition),
-                Some("fi"),
+                zsh.render_block_close(BlockIntent::If, condition).unwrap(),
+                "fi",
                 "condition {condition:?} must keep If intent"
             );
         }

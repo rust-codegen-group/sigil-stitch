@@ -1,13 +1,11 @@
 # TypeName
 
-This chapter describes the implemented 0.7 type-name-lowering contract.
-
 `TypeName` is the type reference enum at the heart of sigil-stitch's import tracking. When you use a `TypeName` with the `%T` format specifier in a `CodeBlock`, the library renders the type name in the output *and* records the import. At render time, `FileSpec` collects all recorded imports, deduplicates them, resolves naming conflicts, and emits the import header automatically.
 
 `TypeName` carries semantic type structure and has no language generic
 parameter. At `FileSpec::render()` time, the selected `RendererLang` lowers one
 complete type name into structured target-language output or rejects it.
-`Primitive`, `Qualified`, and especially `Raw` values may still contain
+`Primitive`, qualified references and especially `Raw` values may still contain
 target-specific names or syntax.
 
 Public type rendering is always language-aware. For normal generation, place a
@@ -170,8 +168,7 @@ not escaped source snippets or `import('./models').Item` expressions.
 Only the qualified reference skips imports. Its structured application
 arguments still collect imports, resolve aliases, and wrap at the requested
 width. Qualification does not automatically change unqualified references or
-the existing `TypeName::Map` spelling `Record<K, V>`. The deprecated document
-facades retain their frozen compatibility behavior.
+the existing `TypeName::Map` spelling `Record<K, V>`.
 
 ## Collections
 
@@ -256,8 +253,7 @@ let tuple = TypeName::application(
 
 An empty application argument sequence is valid shared data. A language may
 express it, as C++ does with `Bundle<>`, or reject it. The library performs no
-arity inference or pack evaluation. The older `Generic` representation remains
-a compatibility input with its existing fields.
+arity inference or pack evaluation.
 
 Wrap a base type with type parameters:
 
@@ -356,27 +352,31 @@ let callback = TypeName::callable(
         name: Some("value".into()),
         type_name: TypeName::primitive("string"),
         presence: CallableParamPresence::Optional,
-    }],vec![
-    TypeName::primitive("void"),
-]);
+    }],
+    vec![TypeName::primitive("void")],
+);
 // TypeScript: (value?: string) => void
 ```
 
 Optional presence differs from `TypeName::Optional`, which describes the
 value in a supplied slot. A target must preserve all supplied labels and
 segment intent or reject the complete expression; it cannot silently drop
-them. The older `Function` representation remains a compatibility input.
+them. TypeScript supplies names for unnamed parameters:
 
 ```rust
 # extern crate sigil_stitch;
 # use sigil_stitch::prelude::*;
 # fn main() {
-// TypeScript: (string, number) => boolean
-// Rust:       fn(String, i32) -> bool
-// Python:     Callable[[str, int], bool]
-// C++:        std::function<bool(string, int)>
-// Dart:       bool Function(String, int)
-let f = TypeName::callable(vec![CallableParam::Single { name: None, type_name: TypeName::primitive("string"), presence: CallableParamPresence::Required }, CallableParam::Single { name: None, type_name: TypeName::primitive("number"), presence: CallableParamPresence::Required }],vec![ TypeName::primitive("boolean")]);
+// TypeScript: (arg0: string, arg1: number) => boolean
+let required = |ty: &str| CallableParam::Single {
+    name: None,
+    type_name: TypeName::primitive(ty),
+    presence: CallableParamPresence::Required,
+};
+let f = TypeName::callable(
+    vec![required("string"), required("number")],
+    vec![TypeName::primitive("boolean")],
+);
 # }
 ```
 
@@ -391,12 +391,11 @@ supports multiple slots, for example
 lowers to `func() (int, bool)`. Other supported callable targets reject multiple
 slots rather than turning them into a tuple. A tuple type supplied as one
 entry remains one result. Existing parameter and nullary restrictions still
-apply, and targets without callable support remain unsupported. The released
-`Function` / `function(...)` compatibility input keeps its scalar return type.
+apply, and targets without callable support remain unsupported.
 
 ## String literal types
 
-0.7 adds one focused singleton type:
+Use a string singleton type to represent one specific string:
 
 ```text
 TypeName::StringLiteral("active".to_owned())
@@ -417,7 +416,7 @@ grammar; this special case does not flatten nested unions.
 Several accepted values use ordinary union composition:
 
 ```text
-TypeName::Union([
+TypeName::union(vec![
     TypeName::StringLiteral("active".to_owned()),
     TypeName::StringLiteral("inactive".to_owned()),
 ])
@@ -512,10 +511,10 @@ source rewrite and are not rewritten a second time.
 | `reference(T)` | `T` | `&T` | `T` | `const T&` |
 | `reference_mut(T)` | `T` | `&mut T` | `*T` | `T&` |
 | `map(K, V)` | `Record<K, V>` | `HashMap<K, V>` | `map[K]V` | `std::map<K, V>` |
-| `function(A) -> R` | `(A) => R` | `fn(A) -> R` | `func(A) R` | `std::function<R(A)>` |
+| `callable` with one unnamed required `A` and one result `R` | `(arg0: A) => R` | `fn(A) -> R` | `func(A) R` | `std::function<R(A)>` |
 
 See [TypeName Validation and Lowering](type_name_lowering.md) for ownership,
-output validation, compatibility, and import behavior.
+output validation and import behavior.
 
 ## Inspection methods
 

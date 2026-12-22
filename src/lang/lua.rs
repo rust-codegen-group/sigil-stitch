@@ -15,13 +15,8 @@ use crate::lang::capability::{
     FunctionBodyPolicy, FunctionCapabilityProfile, FunctionContext, FunctionForm,
     LanguageCapabilities,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
-use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
+use crate::spec::modifiers::{DeclarationContext, Visibility};
 
 fn lua_block_open_for_intent(intent: BlockIntent, condition: &str) -> Option<&'static str> {
     let t = condition.trim();
@@ -402,10 +397,6 @@ impl RendererLang for Lua {
         LUA_RESERVED
     }
 
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
     // ── Language-owned renderer events ──
 
     fn indent_unit(&self) -> &str {
@@ -445,50 +436,6 @@ impl RendererLang for Lua {
         Ok(String::new())
     }
 
-    // ── Deprecated 0.6.8 config accessors ──
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            block_open: "",
-            block_close: "end",
-            close_on_transition: false,
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: ",",
-            ..Default::default()
-        }
-    }
-
-    fn block_open_for(&self, condition: &str) -> Option<&str> {
-        lua_block_open_from_condition_text(condition)
-    }
-
-    fn block_open_for_intent(&self, intent: BlockIntent, condition: &str) -> Option<&str> {
-        lua_block_open_for_intent(intent, condition)
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig {
-            open: "",
-            close: "",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            optional_absent_literal: "nil",
-            ..Default::default()
-        }
-    }
-
-    fn rewrite_nodes(&self, nodes: &mut Vec<crate::code_node::CodeNode>) {
-        Self::rewrite_method_colon(nodes);
-    }
-
     fn try_rewrite_nodes(
         &self,
         nodes: &mut Vec<crate::code_node::CodeNode>,
@@ -504,6 +451,7 @@ const LUA_FUNCTIONS: &[FunctionCapabilityProfile] =
             .with_body_policy(FunctionBodyPolicy::Required),
     ];
 
+#[deny(deprecated)]
 impl CodeLang for Lua {
     fn validate_resolved_imports(
         &self,
@@ -540,19 +488,6 @@ impl CodeLang for Lua {
         ""
     }
 
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "function"
-    }
-
-    fn type_keyword(&self, _kind: TypeKind) -> &str {
-        // Lua has no class/struct/enum keywords — tables and metatables fill
-        // that role. TypeSpec should not be used with Lua; use CodeBlock
-        // directly for table constructors and function definitions instead.
-        // If TypeSpec IS used, this returns "" so the name emits as a bare
-        // identifier block (valid Lua, treated as a scope by the interpreter).
-        ""
-    }
-
     fn render_imports(&self, imports: &ImportGroup) -> String {
         let mut lines = Vec::new();
         for entry in imports.entries() {
@@ -578,45 +513,9 @@ impl CodeLang for Lua {
         }
         out
     }
-
-    fn fun_block_open(&self) -> &str {
-        "" // Function bodies start on the next line
-    }
-
-    fn type_header_block_open(&self, _kind: TypeKind) -> &str {
-        "" // Type bodies start on the next line
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            type_before_name: false,
-            return_type_is_prefix: false,
-            type_annotation_separator: "", // Lua has no type annotations
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: "", // No return type syntax in Lua
-            empty_body: "",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            readonly_keyword: "",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use crate::import::ImportEntry;
 
@@ -688,13 +587,24 @@ mod tests {
     }
 
     #[test]
-    fn test_block_syntax() {
+    fn test_block_rendering() {
         let lua = Lua::new();
-        let bs = lua.block_syntax();
-        assert_eq!(bs.block_open, "");
-        assert_eq!(bs.block_close, "end");
-        assert!(!bs.uses_semicolons);
-        assert!(!bs.close_on_transition);
+        assert_eq!(
+            lua.render_block_open(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_close(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            "end"
+        );
+        assert_eq!(lua.render_statement_end().unwrap(), "");
+        assert_eq!(
+            lua.render_branch_transition(crate::code_node::BlockIntent::If, "if x")
+                .unwrap(),
+            ""
+        );
     }
 
     #[test]
@@ -707,44 +617,40 @@ mod tests {
     }
 
     #[test]
-    fn test_function_keyword() {
-        let lua = Lua::new();
-        assert_eq!(
-            lua.function_keyword(DeclarationContext::TopLevel),
-            "function"
-        );
-    }
-
-    #[test]
     fn test_block_intent_openers() {
         let lua = Lua::new();
         assert_eq!(
-            lua.block_open_for_intent(BlockIntent::If, "if x > 0"),
-            Some(" then")
+            lua.render_block_open(BlockIntent::If, "if x > 0").unwrap(),
+            " then"
         );
         assert_eq!(
-            lua.block_open_for_intent(BlockIntent::If, "if x > 0 then"),
-            Some("")
+            lua.render_block_open(BlockIntent::If, "if x > 0 then")
+                .unwrap(),
+            ""
         );
         assert_eq!(
-            lua.block_open_for_intent(BlockIntent::ElseIf, "elseif x < 0 then"),
-            Some("")
+            lua.render_block_open(BlockIntent::ElseIf, "elseif x < 0 then")
+                .unwrap(),
+            ""
         );
         assert_eq!(
-            lua.block_open_for_intent(BlockIntent::Else, "else"),
-            Some("")
+            lua.render_block_open(BlockIntent::Else, "else").unwrap(),
+            ""
         );
         assert_eq!(
-            lua.block_open_for_intent(BlockIntent::For, "for i = 1, 10"),
-            Some(" do")
+            lua.render_block_open(BlockIntent::For, "for i = 1, 10")
+                .unwrap(),
+            " do"
         );
         assert_eq!(
-            lua.block_open_for_intent(BlockIntent::While, "while x > 0 do"),
-            Some("")
+            lua.render_block_open(BlockIntent::While, "while x > 0 do")
+                .unwrap(),
+            ""
         );
         assert_eq!(
-            lua.block_open_for_intent(BlockIntent::Generic, "if_x > 0"),
-            None
+            lua.render_block_open(BlockIntent::Generic, "if_x > 0")
+                .unwrap(),
+            ""
         );
     }
 

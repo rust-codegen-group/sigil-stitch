@@ -171,33 +171,6 @@ impl RendererLang for CSharp {
         "//"
     }
 
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> {
-        crate::lang::config::TypePresentationConfig {
-            array: crate::type_name::TypePresentation::GenericWrap { name: "List" },
-            readonly_array: Some(crate::type_name::TypePresentation::GenericWrap {
-                name: "IReadOnlyList",
-            }),
-            optional: crate::type_name::TypePresentation::Postfix { suffix: "?" },
-            associated_type: crate::type_name::AssociatedTypeStyle::DotAccess,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-        crate::lang::config::GenericSyntaxConfig {
-            constraint_keyword: " : ",
-            constraint_separator: ", ",
-            context_bound_keyword: " : ",
-            ..Default::default()
-        }
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -228,15 +201,6 @@ impl RendererLang for CSharp {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> {
-        crate::lang::config::BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            field_terminator: ";",
-            ..Default::default()
-        }
     }
 }
 
@@ -384,6 +348,7 @@ const CS_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_required_capabilities(CS_REQUIRED_FUNCTION_CAPABILITIES),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for CSharp {
     fn validate_resolved_imports(
         &self,
@@ -549,10 +514,6 @@ impl CodeLang for CSharp {
         declaring_type.is_none_or(|declaring_type| name == declaring_type)
     }
 
-    fn abstract_type_modifier_is_valid(&self, kind: TypeKind) -> bool {
-        kind == TypeKind::Class
-    }
-
     fn function_body_policy(
         &self,
         context: FunctionContext,
@@ -697,65 +658,9 @@ impl CodeLang for CSharp {
             },
         }
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        ""
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class => "class",
-            TypeKind::Struct => "struct",
-            TypeKind::Interface | TypeKind::Trait => "interface",
-            TypeKind::Enum => "enum",
-            TypeKind::TypeAlias => "class",
-            TypeKind::Newtype => "record",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::TypeSuffix("?")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> {
-        crate::lang::config::FunctionSyntaxConfig {
-            return_type_separator: " ",
-            async_keyword: "async ",
-            suppress_async_in_interface: true,
-            where_clause_style: crate::spec::where_spec::WhereClauseStyle::SeparateWhere,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> {
-        crate::lang::config::TypeDeclSyntaxConfig {
-            type_before_name: true,
-            return_type_is_prefix: true,
-            super_type_keyword: " : ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> {
-        crate::lang::config::EnumAndAnnotationConfig {
-            annotation_prefix: "[",
-            annotation_suffix: "]",
-            readonly_keyword: "readonly ",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
     use crate::import::ImportEntry;
@@ -925,17 +830,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_keyword() {
-        let cs = CSharp::new();
-        assert_eq!(cs.type_keyword(TypeKind::Class), "class");
-        assert_eq!(cs.type_keyword(TypeKind::Struct), "struct");
-        assert_eq!(cs.type_keyword(TypeKind::Interface), "interface");
-        assert_eq!(cs.type_keyword(TypeKind::Trait), "interface");
-        assert_eq!(cs.type_keyword(TypeKind::Enum), "enum");
-        assert_eq!(cs.type_keyword(TypeKind::Newtype), "record");
-    }
-
-    #[test]
     fn test_visibility() {
         let cs = CSharp::new();
         assert_eq!(
@@ -953,30 +847,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_before_name() {
-        let cs = CSharp::new();
-        assert!(cs.type_decl_syntax().type_before_name);
-    }
-
-    #[test]
-    fn test_return_type_is_prefix() {
-        let cs = CSharp::new();
-        assert!(cs.type_decl_syntax().return_type_is_prefix);
-    }
-
-    #[test]
-    fn test_readonly_keyword() {
-        let cs = CSharp::new();
-        assert_eq!(cs.enum_and_annotation().readonly_keyword, "readonly ");
-    }
-
-    #[test]
-    fn test_async_keyword() {
-        let cs = CSharp::new();
-        assert_eq!(cs.function_syntax().async_keyword, "async ");
-    }
-
-    #[test]
     fn test_import_group_order() {
         assert_eq!(import_group_order("System.Collections.Generic"), 0);
         assert_eq!(import_group_order("System.Linq"), 0);
@@ -990,21 +860,6 @@ mod tests {
     fn test_csharp_builder_fluent() {
         let cs = CSharp::new().with_indent("\t").with_extension("csx");
         assert_eq!(cs.file_extension(), "csx");
-        assert_eq!(cs.block_syntax().indent_unit, "\t");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let cs = CSharp::new();
-        assert_eq!(cs.module_separator(), Some("."));
-    }
-
-    #[test]
-    fn test_nullable_suffix() {
-        let cs = CSharp::new();
-        assert_eq!(
-            cs.optional_field_style(),
-            crate::lang::config::OptionalFieldStyle::TypeSuffix("?")
-        );
+        assert_eq!(cs.indent_unit(), "\t");
     }
 }

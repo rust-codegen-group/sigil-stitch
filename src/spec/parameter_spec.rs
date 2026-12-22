@@ -1,7 +1,6 @@
 //! Parameter specification for function/method signatures.
 
-use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
-use crate::lang::CodeLang;
+use crate::code_block::CodeBlock;
 use crate::spec::annotation_spec::AnnotationSpec;
 use crate::spec::modifiers::Visibility;
 use crate::type_name::TypeName;
@@ -17,7 +16,6 @@ use crate::type_name::TypeName;
 ///
 /// ```
 /// use sigil_stitch::prelude::*;
-/// use sigil_stitch::lang::typescript::TypeScript;
 ///
 /// // Simple parameter:
 /// let param = ParameterSpec::new("id", TypeName::primitive("string")).unwrap();
@@ -136,68 +134,6 @@ impl ParameterSpec {
     pub(crate) fn has_storage_visibility(&self) -> bool {
         self.storage_visibility != Visibility::default()
     }
-
-    /// Emit this parameter with the pre-0.6.8 shared declaration grammar.
-    ///
-    /// Complete function and type lowerers should read the semantic accessors
-    /// on `ParameterSpec` and own their target-language parameter grammar.
-    #[deprecated(
-        note = "legacy 0.6.8 parameter grammar; use CodeLang::lower_function or CodeLang::lower_type"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility facade")]
-    pub fn emit_into(&self, cb: &mut CodeBlockBuilder, lang: &dyn CodeLang) {
-        let mut fmt = String::new();
-        let mut args: Vec<Arg> = Vec::new();
-
-        if lang.type_decl_syntax().type_before_name {
-            // C-style: type name
-            if !self.param_type.is_empty() {
-                fmt.push_str("%T");
-                args.push(Arg::TypeName(self.param_type.clone()));
-                fmt.push(' ');
-            }
-            if self.is_property {
-                fmt.push_str(lang.enum_and_annotation().readonly_keyword);
-            } else if self.is_mutable_property {
-                let mk = lang.enum_and_annotation().mutable_field_keyword;
-                if !mk.is_empty() {
-                    fmt.push_str(mk);
-                }
-            }
-            fmt.push_str(lang.variable_prefix());
-            fmt.push_str(&lang.escape_reserved(&self.name));
-        } else {
-            // TS/Rust/Go/Python-style: name sep type
-            if self.is_variadic {
-                fmt.push_str("...");
-            }
-            if self.is_property {
-                fmt.push_str(lang.enum_and_annotation().readonly_keyword);
-            } else if self.is_mutable_property {
-                let mk = lang.enum_and_annotation().mutable_field_keyword;
-                if !mk.is_empty() {
-                    fmt.push_str(mk);
-                }
-            }
-            fmt.push_str(lang.variable_prefix());
-            fmt.push_str(&lang.escape_reserved(&self.name));
-
-            // Skip type annotation when the type is empty (e.g., Python's bare `self`).
-            if !self.param_type.is_empty() {
-                let sep = lang.type_decl_syntax().type_annotation_separator;
-                fmt.push_str(sep);
-                fmt.push_str("%T");
-                args.push(Arg::TypeName(self.param_type.clone()));
-            }
-        }
-
-        if let Some(default) = &self.default_value {
-            fmt.push_str(" = %L");
-            args.push(Arg::Code(default.clone().for_inline_composition()));
-        }
-
-        cb.add(&fmt, args);
-    }
 }
 
 /// Builder for [`ParameterSpec`].
@@ -307,19 +243,22 @@ impl ParameterSpecBuilder {
 }
 
 #[cfg(test)]
-#[allow(deprecated)] // Direct coverage for the frozen pre-0.6.8 compatibility helper.
 mod tests {
     use super::*;
-    use crate::code_block::CodeBlock;
     use crate::lang::typescript::TypeScript;
+    use crate::spec::fun_spec::FunSpec;
+    use crate::spec::modifiers::{DeclarationContext, TypeKind};
+    use crate::spec::type_spec::TypeSpec;
 
-    fn emit_param(spec: &ParameterSpec) -> String {
+    fn emit_param(spec: ParameterSpec) -> String {
         let lang = TypeScript::new();
-        let mut cb = CodeBlock::builder();
-        spec.emit_into(&mut cb, &lang);
-        // Build and render the parts to a simple string for testing.
-        let block = cb.build().unwrap();
-        // Use a basic renderer to get the output.
+        let block = FunSpec::builder("run")
+            .add_param(spec)
+            .body(CodeBlock::of("return;", ()).unwrap())
+            .build()
+            .unwrap()
+            .emit(&lang, DeclarationContext::TopLevel)
+            .unwrap();
         let imports = crate::import::ImportGroup::new();
         let renderer = crate::code_renderer::CodeRenderer::new(&lang, &imports, 80);
         renderer.render(&block).unwrap()
@@ -328,18 +267,21 @@ mod tests {
     #[test]
     fn test_simple_param() {
         let param = ParameterSpec::new("id", TypeName::primitive("string")).unwrap();
-        let output = emit_param(&param);
-        assert_eq!(output, "id: string");
+        let output = emit_param(param);
+        assert!(output.contains("function run(id: string)"), "{output}");
     }
 
     #[test]
     fn test_variadic_param() {
-        let param = ParameterSpec::builder("args", TypeName::primitive("string"))
+        let param = ParameterSpec::builder("args", TypeName::array(TypeName::primitive("string")))
             .variadic()
             .build()
             .unwrap();
-        let output = emit_param(&param);
-        assert_eq!(output, "...args: string");
+        let output = emit_param(param);
+        assert!(
+            output.contains("function run(...args: string[])"),
+            "{output}"
+        );
     }
 
     #[test]
@@ -349,8 +291,11 @@ mod tests {
             .default_value(default)
             .build()
             .unwrap();
-        let output = emit_param(&param);
-        assert_eq!(output, "count: number = 0");
+        let output = emit_param(param);
+        assert!(
+            output.contains("function run(count: number = 0)"),
+            "{output}"
+        );
     }
 
     #[test]
@@ -363,8 +308,11 @@ mod tests {
             .build()
             .unwrap();
 
-        let output = emit_param(&param);
-        assert_eq!(output, "count: number = 0");
+        let output = emit_param(param);
+        assert!(
+            output.contains("function run(count: number = 0)"),
+            "{output}"
+        );
     }
 
     #[test]
@@ -379,35 +327,35 @@ mod tests {
         );
     }
 
+    fn emit_constructor(parameter: ParameterSpec) -> String {
+        let kt = crate::lang::kotlin::Kotlin::new();
+        let blocks = TypeSpec::builder("Record", TypeKind::Class)
+            .add_primary_constructor_param(parameter)
+            .build()
+            .unwrap()
+            .emit(&kt)
+            .unwrap();
+        let imports = crate::import::ImportGroup::new();
+        crate::code_renderer::CodeRenderer::new(&kt, &imports, 80)
+            .render(&blocks[0])
+            .unwrap()
+    }
+
     #[test]
     fn test_property_param_kotlin() {
-        let kt = crate::lang::kotlin::Kotlin::new();
         let param = ParameterSpec::builder("name", TypeName::primitive("String"))
             .is_property()
             .build()
             .unwrap();
-        let mut cb = CodeBlock::builder();
-        param.emit_into(&mut cb, &kt);
-        let block = cb.build().unwrap();
-        let imports = crate::import::ImportGroup::new();
-        let renderer = crate::code_renderer::CodeRenderer::new(&kt, &imports, 80);
-        let output = renderer.render(&block).unwrap();
-        assert_eq!(output, "val name: String");
+        assert!(emit_constructor(param).contains("val name: String"));
     }
 
     #[test]
     fn test_mutable_property_param_kotlin() {
-        let kt = crate::lang::kotlin::Kotlin::new();
         let param = ParameterSpec::builder("name", TypeName::primitive("String"))
             .is_mutable_property()
             .build()
             .unwrap();
-        let mut cb = CodeBlock::builder();
-        param.emit_into(&mut cb, &kt);
-        let block = cb.build().unwrap();
-        let imports = crate::import::ImportGroup::new();
-        let renderer = crate::code_renderer::CodeRenderer::new(&kt, &imports, 80);
-        let output = renderer.render(&block).unwrap();
-        assert_eq!(output, "var name: String");
+        assert!(emit_constructor(param).contains("var name: String"));
     }
 }

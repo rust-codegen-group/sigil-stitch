@@ -10,12 +10,6 @@ use crate::lang::capability::{
 };
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::TypeParamSpec;
-use crate::type_name::TypeName;
 
 /// C language implementation.
 ///
@@ -175,35 +169,6 @@ impl RendererLang for C {
         "//"
     }
 
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> {
-        crate::lang::config::TypePresentationConfig {
-            optional: crate::type_name::TypePresentation::Postfix { suffix: "*" },
-            pointer: crate::type_name::TypePresentation::Postfix { suffix: "*" },
-            reference: crate::type_name::TypePresentation::Surround {
-                prefix: "const ",
-                suffix: "*",
-            },
-            reference_mut: crate::type_name::TypePresentation::Postfix { suffix: "*" },
-            function: crate::type_name::FunctionPresentation {
-                arrow: "",
-                return_first: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-        crate::lang::config::GenericSyntaxConfig {
-            constraint_keyword: "",
-            constraint_separator: "",
-            context_bound_keyword: "",
-            ..Default::default()
-        }
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -234,16 +199,6 @@ impl RendererLang for C {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> {
-        crate::lang::config::BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            field_terminator: ";",
-            type_close_terminator: ";",
-            ..Default::default()
-        }
     }
 }
 
@@ -312,6 +267,7 @@ const C_FUNCTIONS: &[FunctionCapabilityProfile] = &[FunctionCapabilityProfile::n
     FunctionCapability::TypedParameters,
 ])];
 
+#[deny(deprecated)]
 impl CodeLang for C {
     fn validate_function(
         &self,
@@ -465,79 +421,9 @@ impl CodeLang for C {
         // C has no visibility keywords.
         ""
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        // C has no function keyword.
-        ""
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Struct | TypeKind::Class => "struct",
-            TypeKind::Enum => "enum",
-            TypeKind::Interface | TypeKind::Trait => "struct",
-            TypeKind::TypeAlias => "typedef",
-            TypeKind::Newtype => "typedef",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        false
-    }
-
-    fn render_newtype_line(&self, _visibility: &str, name: &str, inner: &str) -> String {
-        format!("typedef {inner} {name};")
-    }
-
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_newtype_decl(
-        &self,
-        _visibility: &str,
-        name: &str,
-        _type_params: &[TypeParamSpec],
-        inner: &TypeName,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        CodeBlock::of(&format!("typedef %T {name};"), inner.clone())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::TypePrefix("*")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> {
-        crate::lang::config::FunctionSyntaxConfig {
-            return_type_separator: " ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> {
-        crate::lang::config::TypeDeclSyntaxConfig {
-            type_before_name: true,
-            return_type_is_prefix: true,
-            type_alias_target_first: true,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> {
-        crate::lang::config::EnumAndAnnotationConfig {
-            annotation_prefix: "__attribute__((",
-            annotation_suffix: "))",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -680,24 +566,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_before_name() {
-        let c = C::new();
-        assert!(c.type_decl_syntax().type_before_name);
-    }
-
-    #[test]
-    fn test_return_type_is_prefix() {
-        let c = C::new();
-        assert!(c.type_decl_syntax().return_type_is_prefix);
-    }
-
-    #[test]
-    fn test_type_close_terminator() {
-        let c = C::new();
-        assert_eq!(c.block_syntax().type_close_terminator, ";");
-    }
-
-    #[test]
     fn test_is_system_header() {
         assert!(is_system_header("stdio.h"));
         assert!(is_system_header("stdlib.h"));
@@ -710,12 +578,6 @@ mod tests {
     fn test_c_builder_fluent() {
         let c = C::new().with_indent("\t").with_extension("h");
         assert_eq!(c.file_extension(), "h");
-        assert_eq!(c.block_syntax().indent_unit, "\t");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let c = C::new();
-        assert_eq!(c.module_separator(), None);
+        assert_eq!(c.indent_unit(), "\t");
     }
 }

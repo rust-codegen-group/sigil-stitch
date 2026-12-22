@@ -168,12 +168,8 @@ pub(crate) fn function_body(body: &CodeBlock) -> CodeBlock {
         UnterminatedClose { newlines: usize },
     }
 
-    #[allow(deprecated)]
     fn is_block_close(node: &CodeNode) -> bool {
-        matches!(
-            node,
-            CodeNode::BlockCloseIntent { .. } | CodeNode::BlockClose(_)
-        )
+        matches!(node, CodeNode::BlockCloseIntent { .. })
     }
 
     fn scan_line_break_precedes_close(nodes: &[CodeNode]) -> TailScan {

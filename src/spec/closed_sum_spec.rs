@@ -8,13 +8,7 @@ use crate::spec::annotation_spec::{AnnotationNameRef, AnnotationSpec};
 use crate::spec::closed_sum_case_spec::ClosedSumCaseSpec;
 use crate::spec::field_spec::ValidatedFields;
 use crate::spec::modifiers::{Modifiers, Visibility};
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::{
-    GenericParamEntry, GenericParamIter, GenericParamSpec, TypeParamSpec, WhereConstraint,
-};
+use crate::spec::where_spec::{GenericParamSpec, GenericParamView, WhereConstraint};
 use crate::type_name::TypeName;
 
 /// Read-only semantic intent for a complete ClosedSum declaration.
@@ -41,14 +35,12 @@ impl<'a> ClosedSumIntent<'a> {
         &self.spec.doc
     }
     /// Type parameters.
-    pub(crate) fn type_params(self) -> Vec<crate::spec::where_spec::GenericParamView<'a>> {
+    pub(crate) fn type_params(self) -> Vec<GenericParamView<'a>> {
         self.generic_params().collect()
     }
-    /// Ordered modern and compatibility generic-parameter view.
-    pub fn generic_params(
-        self,
-    ) -> impl Iterator<Item = crate::spec::where_spec::GenericParamView<'a>> {
-        GenericParamIter::new(&self.spec.generic_entries)
+    /// Generic parameters in declaration order.
+    pub fn generic_params(self) -> impl Iterator<Item = GenericParamView<'a>> {
+        self.spec.generic_params()
     }
     /// Explicit declaration constraints.
     pub fn where_constraints(self) -> &'a [WhereConstraint] {
@@ -178,13 +170,11 @@ impl<'a> ValidatedClosedSum<'a> {
         self.intent.doc()
     }
     /// Type parameters.
-    pub(crate) fn type_params(&self) -> Vec<crate::spec::where_spec::GenericParamView<'a>> {
+    pub(crate) fn type_params(&self) -> Vec<GenericParamView<'a>> {
         self.intent.type_params()
     }
-    /// Ordered modern and compatibility generic-parameter view.
-    pub fn generic_params(
-        &self,
-    ) -> impl Iterator<Item = crate::spec::where_spec::GenericParamView<'a>> {
+    /// Generic parameters in declaration order.
+    pub fn generic_params(&self) -> impl Iterator<Item = GenericParamView<'a>> {
         self.intent.generic_params()
     }
     /// Explicit declaration constraints.
@@ -212,7 +202,7 @@ pub struct ClosedSumSpec {
     pub(crate) modifiers: Modifiers,
     pub(crate) doc: Vec<String>,
     #[serde(default)]
-    pub(crate) generic_entries: Vec<GenericParamEntry>,
+    pub(crate) generic_entries: Vec<GenericParamSpec>,
     pub(crate) where_constraints: Vec<WhereConstraint>,
     pub(crate) annotations: Vec<CodeBlock>,
     pub(crate) annotation_specs: Vec<AnnotationSpec>,
@@ -220,10 +210,8 @@ pub struct ClosedSumSpec {
 }
 
 impl ClosedSumSpec {
-    pub(crate) fn generic_params(
-        &self,
-    ) -> impl Iterator<Item = crate::spec::where_spec::GenericParamView<'_>> {
-        GenericParamIter::new(&self.generic_entries)
+    pub(crate) fn generic_params(&self) -> impl Iterator<Item = GenericParamView<'_>> {
+        self.generic_entries.iter().map(GenericParamView::new)
     }
     /// Start building a ClosedSum declaration.
     pub fn builder(name: &str) -> ClosedSumSpecBuilder {
@@ -253,13 +241,7 @@ impl ClosedSumSpec {
     }
 
     fn collect_intrinsic_validation_errors(&self, errors: &mut Vec<SigilStitchError>) {
-        for entry in &self.generic_entries {
-            if let GenericParamEntry::Modern(parameter) = entry
-                && let Err(error) = parameter.validate()
-            {
-                errors.push(error);
-            }
-        }
+        GenericParamSpec::collect_validation_errors(&self.generic_entries, &self.name, errors);
         if self.name.is_empty() {
             errors.push(SigilStitchError::EmptyName {
                 builder: "ClosedSumSpec",
@@ -322,16 +304,6 @@ impl ClosedSumSpec {
         let mut seen_type_params = std::collections::HashSet::new();
         let mut reported_type_params = std::collections::HashSet::new();
         for parameter in self.generic_params() {
-            if parameter.name().is_empty() {
-                errors.push(
-                    TypeDeclarationError::InvalidTypeParameter {
-                        type_name: self.name.clone(),
-                        parameter_name: String::new(),
-                        reason: "parameter name is empty".to_string(),
-                    }
-                    .into(),
-                );
-            }
             if !seen_type_params.insert(parameter.name())
                 && reported_type_params.insert(parameter.name())
             {
@@ -584,7 +556,7 @@ pub struct ClosedSumSpecBuilder {
     name: String,
     modifiers: Modifiers,
     doc: Vec<String>,
-    generic_entries: Vec<GenericParamEntry>,
+    generic_entries: Vec<GenericParamSpec>,
     where_constraints: Vec<WhereConstraint>,
     annotations: Vec<CodeBlock>,
     annotation_specs: Vec<AnnotationSpec>,
@@ -602,20 +574,9 @@ impl ClosedSumSpecBuilder {
         self.doc.push(line.to_string());
         self
     }
-    /// Add a type parameter.
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    pub fn add_type_param(mut self, parameter: TypeParamSpec) -> Self {
-        self.generic_entries
-            .push(GenericParamEntry::Legacy(parameter));
-        self
-    }
-    /// Add a modern semantic generic parameter.
+    /// Add a generic parameter.
     pub fn add_generic_param(mut self, parameter: GenericParamSpec) -> Self {
-        self.generic_entries
-            .push(GenericParamEntry::Modern(parameter));
+        self.generic_entries.push(parameter);
         self
     }
     /// Add a where constraint.

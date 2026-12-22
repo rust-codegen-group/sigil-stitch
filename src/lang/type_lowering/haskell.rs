@@ -122,7 +122,7 @@ fn lower_newtype(lang: &Haskell, type_: &ValidatedType<'_>) -> Result<CodeBlock,
     let target = type_
         .target_type()
         .expect("validated newtypes have a target");
-    if crate::type_name_render::is_compound_type(target) {
+    if crate::type_name::is_compound_type(target) {
         block.add("(%T)", target.clone());
     } else {
         block.add("%T", target.clone());

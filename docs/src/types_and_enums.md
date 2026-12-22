@@ -450,9 +450,8 @@ let outcome = ClosedSumSpec::builder("Outcome")
 ```
 
 `TypeSpec::builder(name, TypeKind::Enum)` remains the ordinary value-enum
-entry point. Closed-sum cases intentionally have no discriminant, legacy
-variant value, or enum constructor-argument fields: those concepts belong to
-ordinary enum entries rather than named sum cases. Wire discriminator values
+entry point. Discriminants and enum constructor arguments belong to ordinary
+enum entries rather than named sum cases. Wire discriminator values
 and serialization tags remain caller data or annotations; they do not change
 which case declaration is generated.
 
@@ -529,14 +528,11 @@ let prop = PropertySpec::builder("name", TypeName::primitive("string"))
 # }
 ```
 
-`PropertySpec::emit()` retains its pre-0.6.8 direct facade and accepts a
-`DeclarationContext`. Adding the property to `TypeSpec` supplies the owning
-`TypeKind`, which lets the adapter reject invalid contract or declaration
-contexts before lowering. External adapters written against 0.6.8 retain the
-deprecated `PropertyStyle` compatibility behavior; new adapters implement
-`validate_property()` and `lower_property()` instead. The complete deprecated
-surface and migration paths are listed in [0.6.8 Legacy Compatibility and
-Migration](legacy_compatibility_and_migration.md).
+`PropertySpec::emit()` accepts a `DeclarationContext`. Adding the property
+to `TypeSpec` supplies the owning `TypeKind`, which lets the adapter reject
+invalid contract or declaration
+contexts before lowering. Adapters implement `validate_property()` and
+`lower_property()` for the forms they support.
 
 When a target lowers properties into a namespace shared with other members,
 `TypeSpec` also supplies one validation-only `TypeMembersIntent` after all
@@ -610,12 +606,7 @@ If `AnnotationSpec` does not cover your annotation format, every builder also ha
 Variants are validated and lowered as one owner-aware sequence through
 `TypeSpec`. This lets the selected language derive first/last position, choose
 valid separators, and terminate the variant section when fields or methods
-follow. Direct positional emission with `VariantContext` is deprecated and is
-rejected by strict built-in adapters. See [0.6.8 Legacy Compatibility and
-Migration](legacy_compatibility_and_migration.md) for direct-facade and builder
-replacements.
-
-Individual enum variants. Five forms are supported:
+follow. Choose one of five forms for each variant:
 
 ### Simple variant
 
@@ -649,9 +640,7 @@ let variant = EnumVariantSpec::builder("Up")
 Use `.constructor_argument(...)` instead when an enum entry invokes its
 declaring enum's constructor, as in Java or Kotlin. Discriminants, constructor
 arguments, positional payload types, and record payload fields are distinct
-semantic forms and cannot be combined on one variant. The deprecated
-`.value(...)` builder remains only for 0.6.8 compatibility and is rejected when
-the selected language cannot give it one validity-preserving meaning.
+semantic forms and cannot be combined on one variant.
 
 ### Enum-entry constructor arguments (Java, Kotlin)
 
@@ -731,6 +720,4 @@ let variant = EnumVariantSpec::builder("Move")
 
 Variants are added to a `TypeSpec` via `add_variant()`. The language adapter
 owns their complete grammar, including separators, trailing punctuation, and
-prefixes such as Swift's `case`. The pre-0.6.8 builder names
-`.associated_type(...)` and `.add_field(...)` remain as deprecated aliases for
-`.positional_payload(...)` and `.record_payload_field(...)`, respectively.
+prefixes such as Swift's `case`.

@@ -17,7 +17,7 @@ pub(crate) fn lower(
     for variant in variants.variants() {
         emit_doc(&mut block, lang, variant);
         block.add("%L", variant.name());
-        if let Some(discriminant) = variant.discriminant().or_else(|| variant.legacy_value()) {
+        if let Some(discriminant) = variant.discriminant() {
             block.add(" = %L", discriminant.clone());
         }
         block.add(",", ());

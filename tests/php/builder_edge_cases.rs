@@ -1,5 +1,4 @@
 use sigil_stitch::code_block::{CodeBlock, NameArg};
-use sigil_stitch::lang::CodeLang;
 use sigil_stitch::lang::php::Php;
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
 use sigil_stitch::spec::field_spec::FieldSpec;
@@ -37,13 +36,16 @@ fn test_name_escapes_php_keywords() {
 }
 
 #[test]
-#[allow(deprecated)] // Direct coverage for the frozen type-hook compatibility surface.
 fn test_newtype_line() {
-    let php = Php::new();
-    let line = php
-        .emit_newtype_decl("", "Name", &[], &TypeName::primitive("string"))
+    let name = TypeSpec::builder("Name", TypeKind::Newtype)
+        .extends(TypeName::primitive("string"))
+        .build()
+        .unwrap();
+    let line = FileSpec::builder_with("Name.php", Php::new())
+        .add_type(name)
+        .build()
         .unwrap()
-        .render_standalone(&php, 80)
+        .render(80)
         .unwrap();
     assert!(line.contains("class Name"));
     assert!(line.contains("__construct"));
