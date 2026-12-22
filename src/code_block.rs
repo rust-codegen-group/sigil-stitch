@@ -997,6 +997,7 @@ fn unresolved_indent_marker(nodes: &[CodeNode]) -> Option<(&'static str, &'stati
             .or_else(|| check_text(layout.flat_suffix(), "layout flat suffix"))
             .or_else(|| check_text(layout.broken_prefix(), "layout broken prefix"))
             .or_else(|| check_text(layout.broken_suffix(), "layout broken suffix"))
+            .or_else(|| check_text(layout.trailing_separator(), "layout trailing separator"))
             .or_else(|| unresolved_indent_marker(layout.nodes())),
         CodeNode::Sequence(children) => unresolved_indent_marker(children),
         _ => None,
@@ -1358,6 +1359,26 @@ mod tests {
             independent_empty.nodes.as_slice(),
             [CodeNode::Layout(_)]
         ));
+    }
+
+    #[test]
+    fn structure_violation_rejects_unresolved_indent_marker_in_layout_trailing_separator() {
+        let layout = LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "{ ",
+            " }",
+            "{",
+            "}",
+            vec![CodeNode::Literal("status: 201".to_string())],
+        )
+        .with_trailing_separator(TrailingCommaPolicy::IfBroken, "%>");
+        assert_eq!(
+            structure_violation(&[CodeNode::Layout(layout)]),
+            Some(crate::error::StructureViolation::UnresolvedIndentMarker {
+                marker: "%>".to_owned(),
+                context: "layout trailing separator".to_owned(),
+            })
+        );
     }
 
     #[test]

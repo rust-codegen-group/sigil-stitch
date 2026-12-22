@@ -53,22 +53,19 @@ pub fn collect_imports(tn: &TypeName, out: &mut Vec<ImportRef>) {
         TypeName::Callable {
             parameters,
             returns,
-        } => {
-            for parameter in parameters {
-                match parameter {
-                    crate::spec::where_spec::CallableParam::Single { type_name, .. } => {
-                        collect_imports(type_name, out)
+        } => collect_callable_imports(parameters, returns, out),
+        TypeName::StructuralObject(members) => {
+            for member in members {
+                match member {
+                    crate::type_name::StructuralObjectMember::Property { type_name, .. } => {
+                        collect_imports(type_name, out);
                     }
-                    crate::spec::where_spec::CallableParam::Repeated { element_type, .. } => {
-                        collect_imports(element_type, out)
-                    }
-                    crate::spec::where_spec::CallableParam::Expansion { pattern, .. } => {
-                        collect_imports(pattern, out)
-                    }
+                    crate::type_name::StructuralObjectMember::Method {
+                        parameters,
+                        returns,
+                        ..
+                    } => collect_callable_imports(parameters, returns, out),
                 }
-            }
-            for return_type in returns {
-                collect_imports(return_type, out);
             }
         }
         TypeName::AssociatedType {
@@ -100,6 +97,29 @@ pub fn collect_imports(tn: &TypeName, out: &mut Vec<ImportRef>) {
         | TypeName::Raw(_)
         | TypeName::StringLiteral(_)
         | TypeName::IntegerLiteral(_) => {}
+    }
+}
+
+fn collect_callable_imports(
+    parameters: &[crate::spec::where_spec::CallableParam],
+    returns: &[TypeName],
+    out: &mut Vec<ImportRef>,
+) {
+    for parameter in parameters {
+        match parameter {
+            crate::spec::where_spec::CallableParam::Single { type_name, .. } => {
+                collect_imports(type_name, out);
+            }
+            crate::spec::where_spec::CallableParam::Repeated { element_type, .. } => {
+                collect_imports(element_type, out);
+            }
+            crate::spec::where_spec::CallableParam::Expansion { pattern, .. } => {
+                collect_imports(pattern, out);
+            }
+        }
+    }
+    for return_type in returns {
+        collect_imports(return_type, out);
     }
 }
 
@@ -144,6 +164,39 @@ mod tests {
                 .map(|import| import.name.as_str())
                 .collect::<Vec<_>>(),
             ["Input", "Item", "Container", "Pattern", "Result", "Failure"]
+        );
+    }
+
+    #[test]
+    fn collects_imports_inside_structural_object_properties_and_methods() {
+        use crate::type_name::StructuralObjectMember;
+
+        let ty = TypeName::structural_object(vec![
+            StructuralObjectMember::property("body", TypeName::importable("./models", "Body")),
+            StructuralObjectMember::method(
+                "handle",
+                vec![
+                    CallableParam::Single {
+                        name: None,
+                        type_name: TypeName::importable("./models", "Input"),
+                        presence: CallableParamPresence::Required,
+                    },
+                    CallableParam::Repeated {
+                        name: None,
+                        element_type: TypeName::importable("./models", "Tag"),
+                    },
+                ],
+                vec![TypeName::importable("./models", "Output")],
+            ),
+        ]);
+        let mut imports = Vec::new();
+        collect_imports(&ty, &mut imports);
+        assert_eq!(
+            imports
+                .iter()
+                .map(|import| import.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Body", "Input", "Tag", "Output"]
         );
     }
 }

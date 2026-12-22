@@ -303,7 +303,7 @@ impl PrettyAdapter {
                     .ok_or(RenderError::ContinuationIndentOverflow)?;
                 wrapped = wrapped.append(self.indentation(comma_depth));
             }
-            wrapped = wrapped.append(BoxDoc::text(","));
+            wrapped = wrapped.append(BoxDoc::text(layout.trailing_separator().to_owned()));
         }
         let wrapped = wrapped.append(close).append(self.structured_doc(
             broken_suffix_text,
@@ -684,10 +684,13 @@ impl RenderAdapter for PrettyAdapter {
                 match layout.trailing_comma() {
                     TrailingCommaPolicy::Never => {}
                     TrailingCommaPolicy::IfBroken if !force_break => {
-                        self.append_doc(BoxDoc::text(",").flat_alt(BoxDoc::nil()))?;
+                        self.append_doc(
+                            BoxDoc::text(layout.trailing_separator().to_owned())
+                                .flat_alt(BoxDoc::nil()),
+                        )?;
                     }
                     TrailingCommaPolicy::IfBroken | TrailingCommaPolicy::Always => {
-                        self.append_doc(BoxDoc::text(","))?;
+                        self.append_doc(BoxDoc::text(layout.trailing_separator().to_owned()))?;
                     }
                 }
                 let indent_if_broken = !broken_suffix.starts_with('\n');
@@ -738,7 +741,8 @@ impl RenderAdapter for PrettyAdapter {
                     let leading_indent = self.at_line_start.then_some(depth);
                     let broken_tail_text;
                     let broken_text = if broken_has_comma {
-                        broken_tail_text = format!(",{broken_suffix}");
+                        broken_tail_text =
+                            format!("{}{broken_suffix}", layout.trailing_separator());
                         broken_tail_text.as_str()
                     } else {
                         broken_suffix

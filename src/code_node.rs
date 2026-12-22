@@ -202,6 +202,8 @@ pub(crate) struct LayoutRecipe {
     break_mode: LayoutBreakMode,
     trailing_comma: TrailingCommaPolicy,
     #[serde(default)]
+    trailing_separator: Option<String>,
+    #[serde(default)]
     force_break: bool,
     #[serde(default)]
     edges: LayoutEdges,
@@ -267,6 +269,7 @@ impl LayoutRecipe {
             group_mode,
             break_mode,
             trailing_comma: TrailingCommaPolicy::Never,
+            trailing_separator: None,
             force_break: false,
             edges: LayoutEdges::Ordinary,
             flat_prefix: flat_prefix.into(),
@@ -321,7 +324,25 @@ impl LayoutBlock {
 
     pub(crate) fn with_trailing_comma(mut self, trailing_comma: TrailingCommaPolicy) -> Self {
         self.recipe.trailing_comma = trailing_comma;
+        if trailing_comma == TrailingCommaPolicy::Never {
+            self.recipe.trailing_separator = None;
+        }
         self
+    }
+
+    pub(crate) fn with_trailing_separator(
+        mut self,
+        policy: TrailingCommaPolicy,
+        separator: &str,
+    ) -> Self {
+        self.recipe.trailing_comma = policy;
+        self.recipe.trailing_separator =
+            (policy != TrailingCommaPolicy::Never).then(|| separator.to_owned());
+        self
+    }
+
+    pub(crate) fn trailing_separator(&self) -> &str {
+        self.recipe.trailing_separator.as_deref().unwrap_or(",")
     }
 
     pub(crate) fn with_force_break(mut self, force_break: bool) -> Self {

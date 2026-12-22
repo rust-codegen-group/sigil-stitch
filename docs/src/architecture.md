@@ -242,6 +242,7 @@ from floating singleton types and quantization.
 | `Parameter` | A supplied binder reference such as `n` | No |
 | `Application` | `Promise<User>` or a constructor with expanded arguments | Base and complete argument patterns tracked |
 | `Callable` | `(x: string) => void`, repeated or expanded segments | Parameters and returns tracked |
+| `StructuralObject` | `{ status: 201; value(): Promise<Problem> }` | Property types, method parameters, and method returns tracked |
 | `Array` | `User[]`, `Vec<User>` | Inner type tracked |
 | `ReadonlyArray` | `readonly User[]` | Inner type tracked |
 | `Optional` | `User?`, `Option<User>` | Inner type tracked |

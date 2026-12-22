@@ -55,6 +55,12 @@ fn default_type_lowering_preserves_terminals_and_rejects_unsupported_grammar() {
     for ty in [
         TypeName::qualified("models", "User"),
         TypeName::array(TypeName::primitive("int")),
+        TypeName::structural_object(vec![
+            sigil_stitch::prelude::StructuralObjectMember::property(
+                "status",
+                TypeName::primitive("number"),
+            ),
+        ]),
     ] {
         let error = CodeBlock::of("%T", ty)
             .unwrap()

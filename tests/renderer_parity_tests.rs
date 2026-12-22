@@ -784,6 +784,8 @@ enum TypeNameExampleKind {
     Raw,
     StringLiteral,
     IntegerLiteral,
+    StructuralObject,
+    EmptyStructuralObject,
 }
 
 struct TypeNameExample {
@@ -1117,6 +1119,11 @@ fn expected_type_name(language: &str, kind: TypeNameExampleKind) -> ExpectedType
                 ("typescript", "200"),
             ],
         ),
+        StructuralObject => output_for(
+            language,
+            &[("typescript", "{ status: 201; value(): Value }")],
+        ),
+        EmptyStructuralObject => output_for(language, &[("typescript", "{}")]),
     }
 }
 
@@ -1288,6 +1295,26 @@ fn every_existing_type_name_variant() -> Vec<TypeNameExample> {
             kind: IntegerLiteral,
             label: "integer literal",
             value: TypeName::integer_literal("200"),
+        },
+        TypeNameExample {
+            kind: StructuralObject,
+            label: "structural object",
+            value: TypeName::structural_object(vec![
+                sigil_stitch::prelude::StructuralObjectMember::property(
+                    "status",
+                    TypeName::integer_literal("201"),
+                ),
+                sigil_stitch::prelude::StructuralObjectMember::method(
+                    "value",
+                    vec![],
+                    vec![value()],
+                ),
+            ]),
+        },
+        TypeNameExample {
+            kind: EmptyStructuralObject,
+            label: "empty structural object",
+            value: TypeName::structural_object(vec![]),
         },
     ]
 }

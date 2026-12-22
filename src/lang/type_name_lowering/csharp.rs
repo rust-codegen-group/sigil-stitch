@@ -108,6 +108,9 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::StringLiteral(_) => {
             Err(unsupported("C# has no string singleton type expression"))?
         }
+        TypeName::StructuralObject(_) => Err(unsupported(
+            "structural object types are not supported by this language adapter",
+        ))?,
     })
 }
 

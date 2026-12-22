@@ -2298,3 +2298,78 @@ fn layout_leading_probes_coupled_always_comma_and_preferred_suffix_edges_are_cov
         "  (\n\n    item\n  )"
     );
 }
+
+#[test]
+fn coupled_layout_supports_custom_trailing_separator() {
+    let make_object = |nodes| CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(LayoutBreakMode::Space, "{ ", " }", "{", "}", nodes)
+                .with_coupled_edges()
+                .with_trailing_separator(TrailingCommaPolicy::IfBroken, ";"),
+        )],
+    };
+
+    let flat_or_broken = make_object(vec![
+        CodeNode::Literal("status: 201".to_string()),
+        CodeNode::Literal(";".to_string()),
+        CodeNode::SoftBreak,
+        CodeNode::Literal("value(): Promise<Problem>".to_string()),
+    ]);
+    assert_eq!(
+        render_block(&flat_or_broken, 80),
+        "{ status: 201; value(): Promise<Problem> }"
+    );
+    assert_eq!(
+        render_block(&flat_or_broken, 30),
+        "{\n  status: 201;\n  value(): Promise<Problem>;\n}"
+    );
+
+    let nested = make_object(vec![
+        CodeNode::Literal("meta: ".to_string()),
+        make_object(vec![
+            CodeNode::Literal("status: 201".to_string()),
+            CodeNode::Literal(";".to_string()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("ok: true".to_string()),
+        ])
+        .nodes
+        .into_iter()
+        .next()
+        .unwrap(),
+        CodeNode::Literal(";".to_string()),
+        CodeNode::SoftBreak,
+        CodeNode::Literal("body: User".to_string()),
+    ]);
+    assert_eq!(
+        render_block(&nested, 80),
+        "{ meta: { status: 201; ok: true }; body: User }"
+    );
+    assert_eq!(
+        render_block(&nested, 40),
+        "{\n  meta: { status: 201; ok: true };\n  body: User;\n}"
+    );
+    assert_eq!(
+        render_block(&nested, 20),
+        "{\n  meta: {\n    status: 201;\n    ok: true;\n  };\n  body: User;\n}"
+    );
+
+    let single_long = make_object(vec![CodeNode::Literal(
+        "veryLongPropertyName: VeryLongValueType".to_string(),
+    )]);
+    assert_eq!(
+        render_block(&single_long, 25),
+        "{\n  veryLongPropertyName: VeryLongValueType;\n}"
+    );
+
+    let serialized = serde_json::to_value(&flat_or_broken).unwrap();
+    let mut without_separator = serialized.clone();
+    without_separator["nodes"][0]["Layout"]["recipe"]
+        .as_object_mut()
+        .unwrap()
+        .remove("trailing_separator");
+    let decoded: CodeBlock = serde_json::from_value(without_separator).unwrap();
+    assert_eq!(
+        render_block(&decoded, 30),
+        "{\n  status: 201;\n  value(): Promise<Problem>,\n}"
+    );
+}

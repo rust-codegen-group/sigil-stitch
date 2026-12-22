@@ -1,7 +1,8 @@
 # TypeName Validation and Lowering
 
 Status: implemented for every current `TypeName` variant, including string and
-integer literal types, parameter references, applications, and callable sequences.
+integer literal types, parameter references, applications, callable sequences,
+and structural object types.
 
 `TypeName` records semantic type-reference structure. It does not describe a
 shared target grammar. One selected language adapter must either lower the
@@ -251,6 +252,54 @@ resource limits still apply; the shared mathematical domain is not an unlimited
 input-resource guarantee. The derived JSON payload is a string, not a numeric
 token. It adds no cross-version wire/binary compatibility promise.
 
+## Structural Object Types
+
+`TypeName::StructuralObject(Vec<StructuralObjectMember>)` and
+`TypeName::structural_object(...)` represent an anonymous structural object type
+with ordered named property and method members. Member names are decoded UTF-8
+strings (neither pre-quoted nor escaped target syntax), and an empty member list
+is valid.
+
+- `StructuralObjectMember::Property` carries `name`, `type_name`,
+  `presence: StructuralObjectMemberPresence`, and `readonly: bool`.
+  `Optional` presence permits omitting the key and stays distinct from
+  `TypeName::Optional` (a nullable value).
+- `StructuralObjectMember::Method` carries `name`, `parameters: Vec<CallableParam>`,
+  `returns: Vec<TypeName>`, and `presence: StructuralObjectMemberPresence`.
+  Methods remain distinct from properties whose value type is
+  `TypeName::Callable` because targets such as TypeScript give method signatures
+  and function-typed properties different syntax and variance rules.
+
+Intrinsic validation recurses into every property type and method signature
+without restricting member-name characters, leaving identifier-versus-quoted-key
+spelling to the selected adapter. Import collection walks every property type,
+method parameter, and method return slot.
+
+| Built-in targets | Structural object representation |
+| ---------------- | -------------------------------- |
+| TypeScript | Inline `{ a: T; b(): R }` or multiline broken `{ ... }` with trailing `;` on broken lines; `{}` when empty |
+| Bash, C, C++, C#, Dart, Go, Haskell, Java, JavaScript, Kotlin, Lua, OCaml, PHP, Python, Ruby, Rust, Scala, Swift, Zsh | Unsupported in the current adapter profile |
+
+TypeScript lowering:
+
+- emits `{}` for an empty member list;
+- rejects duplicate member names (including property/method collisions) with
+  `UnsupportedTypeName`;
+- emits valid ECMAScript `IdentifierName` keys bare (including member keywords
+  such as `default`, `type`, and `delete`), quotes `new` in method position
+  (using the adapter's quote style, e.g. `'new'()` or `"new"()`) so TypeScript
+  does not parse it as a construct signature, and quotes/escapes all other names
+  with the adapter's configured quote style via `CodeNode::StringLit`;
+- reuses callable parameter validation and lowering for method signatures;
+- renders single-line objects without a trailing semicolon (`{ status: 201; value(): Promise<Problem> }`)
+  and wraps over-width objects consistently with one indentation level and a
+  trailing semicolon on the final member; and
+- keeps primary precedence so embedding inside unions, intersections, arrays,
+  readonly arrays, optionals, and applications does not add spurious parentheses.
+
+Other built-in adapters and the default `RendererLang::lower_type_name()` reject
+`StructuralObject` with `UnsupportedTypeName`.
+
 ## Matching and serialization
 
 `TypeName` is `#[non_exhaustive]`. External adapters need a wildcard arm:
@@ -276,5 +325,10 @@ The implementation must prove:
   and decoded data, and TypeScript accepts exact values above its safe-integer
   range while rejecting rounded and overflowing values;
 - Scala preserves signed Int/Long boundaries and rejects values outside its
-  native integer-literal range on both renderer paths; and
+  native integer-literal range on both renderer paths;
+- TypeScript lowers `StructuralObject` properties, methods, optional presence,
+  `readonly`, decoded names, nested imports/aliases, empty `{}`, primary
+  precedence, and flat/broken layout with trailing `;`, rejects duplicate names
+  and invalid method signatures, and all other built-in adapters reject
+  `StructuralObject` explicitly on both renderer paths; and
 - empty, statement-bearing, or unresolved adapter output fails closed.
