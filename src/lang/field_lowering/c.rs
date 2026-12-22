@@ -123,7 +123,8 @@ fn requires_interleaved_declarator(field_type: &crate::type_name::TypeName) -> b
         | TypeName::Primitive(_)
         | TypeName::Raw(_)
         | TypeName::StringLiteral(_)
-        | TypeName::IntegerLiteral(_) => false,
+        | TypeName::IntegerLiteral(_)
+        | TypeName::StructuralObject(_) => false,
     }
 }
 

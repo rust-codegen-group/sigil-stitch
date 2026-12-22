@@ -209,21 +209,17 @@ fn contains_parameter(ty: &crate::type_name::TypeName, name: &str) -> bool {
         TypeName::Callable {
             parameters,
             returns,
-        } => {
-            parameters.iter().any(|parameter| match parameter {
-                crate::spec::where_spec::CallableParam::Single { type_name, .. } => {
-                    contains_parameter(type_name, name)
-                }
-                crate::spec::where_spec::CallableParam::Repeated { element_type, .. } => {
-                    contains_parameter(element_type, name)
-                }
-                crate::spec::where_spec::CallableParam::Expansion { pattern, .. } => {
-                    contains_parameter(pattern, name)
-                }
-            }) || returns
-                .iter()
-                .any(|return_type| contains_parameter(return_type, name))
-        }
+        } => callable_contains_parameter(parameters, returns, name),
+        TypeName::StructuralObject(members) => members.iter().any(|member| match member {
+            crate::type_name::StructuralObjectMember::Property { type_name, .. } => {
+                contains_parameter(type_name, name)
+            }
+            crate::type_name::StructuralObjectMember::Method {
+                parameters,
+                returns,
+                ..
+            } => callable_contains_parameter(parameters, returns, name),
+        }),
         TypeName::AssociatedType {
             base, qualifier, ..
         } => {
@@ -247,6 +243,26 @@ fn contains_parameter(ty: &crate::type_name::TypeName, name: &str) -> bool {
             false
         }
     }
+}
+
+fn callable_contains_parameter(
+    parameters: &[crate::spec::where_spec::CallableParam],
+    returns: &[crate::type_name::TypeName],
+    name: &str,
+) -> bool {
+    parameters.iter().any(|parameter| match parameter {
+        crate::spec::where_spec::CallableParam::Single { type_name, .. } => {
+            contains_parameter(type_name, name)
+        }
+        crate::spec::where_spec::CallableParam::Repeated { element_type, .. } => {
+            contains_parameter(element_type, name)
+        }
+        crate::spec::where_spec::CallableParam::Expansion { pattern, .. } => {
+            contains_parameter(pattern, name)
+        }
+    }) || returns
+        .iter()
+        .any(|return_type| contains_parameter(return_type, name))
 }
 
 pub(crate) fn lower(
@@ -396,5 +412,22 @@ mod occurrence_tests {
             }],
         );
         assert!(contains_parameter(&ty, "T"));
+
+        let obj = TypeName::structural_object(vec![
+            crate::type_name::StructuralObjectMember::property("p", TypeName::parameter("T")),
+            crate::type_name::StructuralObjectMember::method(
+                "m",
+                vec![CallableParam::Single {
+                    name: None,
+                    type_name: TypeName::parameter("U"),
+                    presence: CallableParamPresence::Required,
+                }],
+                vec![TypeName::parameter("R")],
+            ),
+        ]);
+        for name in ["T", "U", "R"] {
+            assert!(contains_parameter(&obj, name));
+        }
+        assert!(!contains_parameter(&obj, "Missing"));
     }
 }

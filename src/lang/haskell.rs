@@ -1101,21 +1101,17 @@ fn type_name_contains_parameter(type_name: &TypeName, parameter_name: &str) -> b
         TypeName::Callable {
             parameters,
             returns,
-        } => {
-            parameters.iter().any(|parameter| match parameter {
-                crate::spec::where_spec::CallableParam::Single { type_name, .. } => {
-                    type_name_contains_parameter(type_name, parameter_name)
-                }
-                crate::spec::where_spec::CallableParam::Repeated { element_type, .. } => {
-                    type_name_contains_parameter(element_type, parameter_name)
-                }
-                crate::spec::where_spec::CallableParam::Expansion { pattern, .. } => {
-                    type_name_contains_parameter(pattern, parameter_name)
-                }
-            }) || returns
-                .iter()
-                .any(|return_type| type_name_contains_parameter(return_type, parameter_name))
-        }
+        } => callable_contains_parameter(parameters, returns, parameter_name),
+        TypeName::StructuralObject(members) => members.iter().any(|member| match member {
+            crate::type_name::StructuralObjectMember::Property { type_name, .. } => {
+                type_name_contains_parameter(type_name, parameter_name)
+            }
+            crate::type_name::StructuralObjectMember::Method {
+                parameters,
+                returns,
+                ..
+            } => callable_contains_parameter(parameters, returns, parameter_name),
+        }),
         TypeName::AssociatedType {
             base, qualifier, ..
         } => {
@@ -1139,6 +1135,26 @@ fn type_name_contains_parameter(type_name: &TypeName, parameter_name: &str) -> b
             false
         }
     }
+}
+
+fn callable_contains_parameter(
+    parameters: &[crate::spec::where_spec::CallableParam],
+    returns: &[TypeName],
+    parameter_name: &str,
+) -> bool {
+    parameters.iter().any(|parameter| match parameter {
+        crate::spec::where_spec::CallableParam::Single { type_name, .. } => {
+            type_name_contains_parameter(type_name, parameter_name)
+        }
+        crate::spec::where_spec::CallableParam::Repeated { element_type, .. } => {
+            type_name_contains_parameter(element_type, parameter_name)
+        }
+        crate::spec::where_spec::CallableParam::Expansion { pattern, .. } => {
+            type_name_contains_parameter(pattern, parameter_name)
+        }
+    }) || returns
+        .iter()
+        .any(|return_type| type_name_contains_parameter(return_type, parameter_name))
 }
 
 #[cfg(test)]
@@ -1169,6 +1185,15 @@ mod tests {
             TypeName::dyn_trait(vec![other(), parameter()]),
             TypeName::map(other(), parameter()),
             TypeName::callable(vec![], vec![parameter()]),
+            TypeName::structural_object(vec![crate::type_name::StructuralObjectMember::property(
+                "value",
+                parameter(),
+            )]),
+            TypeName::structural_object(vec![crate::type_name::StructuralObjectMember::method(
+                "value",
+                vec![],
+                vec![parameter()],
+            )]),
             TypeName::associated_type(other(), Some(parameter()), "Member"),
             TypeName::wildcard_extends(parameter()),
             TypeName::wildcard_super(parameter()),
@@ -1186,6 +1211,10 @@ mod tests {
             TypeName::importable("Data.Text", "Text"),
             TypeName::string_literal("a"),
             TypeName::integer_literal("200"),
+            TypeName::structural_object(vec![crate::type_name::StructuralObjectMember::property(
+                "a",
+                other(),
+            )]),
             TypeName::wildcard(),
         ] {
             assert!(

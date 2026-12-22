@@ -96,6 +96,9 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::StringLiteral(_) => {
             Err(unsupported("PHP has no string singleton type expression"))?
         }
+        TypeName::StructuralObject(_) => Err(unsupported(
+            "structural object types are not supported by this language adapter",
+        ))?,
         TypeName::Application { .. } | TypeName::Callable { .. } => Err(unsupported(
             "PHP modern type expressions are not supported in this position",
         ))?,

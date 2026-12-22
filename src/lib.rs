@@ -136,6 +136,6 @@ pub mod prelude {
         CallableParam, CallableParamPresence, GenericParamDomain, GenericParamSpec,
         GenericParamSpecBuilder, GenericParamView, KindExpr, TypeArgument, WhereConstraint,
     };
-    pub use crate::type_name::TypeName;
+    pub use crate::type_name::{StructuralObjectMember, StructuralObjectMemberPresence, TypeName};
     pub use sigil_stitch_macros::sigil_quote;
 }

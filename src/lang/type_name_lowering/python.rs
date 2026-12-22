@@ -173,6 +173,9 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
                 LayoutBreakMode::Space,
             ),
         ]),
+        TypeName::StructuralObject(_) => Err(unsupported(
+            "structural object types are not supported by this language adapter",
+        ))?,
     })
 }
 

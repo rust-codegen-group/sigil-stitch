@@ -1,12 +1,14 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::{CodeNode, LayoutBlock, LayoutBreakMode, TrailingCommaPolicy};
 use crate::error::SigilStitchError;
 use crate::lang::type_lowering::typescript::is_identifier;
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
-use crate::type_name::TypeName;
+use crate::type_name::{StructuralObjectMember, StructuralObjectMemberPresence, TypeName};
 use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join_soft, literal, name, qualified, string_literal, surround, terminal,
+    block, concat, delimited_soft, join_soft, literal, name, qualified, string_literal, surround,
+    terminal,
 };
 
 fn lower_qualified(module: &str, imported_name: &str) -> Result<CodeBlock, SigilStitchError> {
@@ -219,114 +221,12 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
         TypeName::Callable {
             parameters,
             returns,
-        } => {
-            let return_type = match returns.as_slice() {
-                [] => literal("void"),
-                [return_type] => lower_at(return_type, Precedence::Function)?,
-                _ => {
-                    return Err(unsupported(
-                        "TypeScript supports at most one callable return slot",
-                    ));
-                }
-            };
-            let mut labels = std::collections::HashSet::new();
-            for parameter in parameters {
-                let label = match parameter {
-                    CallableParam::Single { name, .. }
-                    | CallableParam::Repeated { name, .. }
-                    | CallableParam::Expansion { name, .. } => name,
-                };
-                if let Some(label) = label
-                    && (!crate::lang::type_lowering::typescript::is_identifier(label)
-                        || crate::lang::typescript::TS_RESERVED.contains(&label.as_str())
-                        || !labels.insert(label.clone()))
-                {
-                    return Err(unsupported(
-                        "TypeScript callable labels must be distinct identifiers",
-                    ));
-                }
-            }
-            let mut optional_seen = false;
-            let mut rest_seen = false;
-            for (index, parameter) in parameters.iter().enumerate() {
-                match parameter {
-                    CallableParam::Single { presence, .. } => {
-                        if rest_seen
-                            || (optional_seen && *presence == CallableParamPresence::Required)
-                        {
-                            return Err(unsupported(
-                                "TypeScript callable parameter order is not representable",
-                            ));
-                        }
-                        optional_seen |= *presence == CallableParamPresence::Optional;
-                    }
-                    CallableParam::Repeated { .. } | CallableParam::Expansion { .. } => {
-                        if rest_seen || index + 1 != parameters.len() {
-                            return Err(unsupported(
-                                "TypeScript callable rest parameters must be final",
-                            ));
-                        }
-                        rest_seen = true;
-                    }
-                }
-            }
-            let params = parameters
-                .iter()
-                .enumerate()
-                .map(|(index, parameter)| {
-                    let mut generated = format!("arg{index}");
-                    while labels.contains(&generated) {
-                        generated.push('_');
-                    }
-                    labels.insert(generated.clone());
-                    match parameter {
-                        CallableParam::Single {
-                            name: label,
-                            type_name,
-                            presence,
-                        } => {
-                            let label = label.clone().unwrap_or_else(|| generated.clone());
-                            let optional = matches!(presence, CallableParamPresence::Optional);
-                            Ok(concat([
-                                name(label),
-                                literal(if optional { "?: " } else { ": " }),
-                                lower_at(type_name, Precedence::Function)?,
-                            ]))
-                        }
-                        CallableParam::Repeated {
-                            name: label,
-                            element_type,
-                        } => {
-                            let label = label.clone().unwrap_or_else(|| generated.clone());
-                            Ok(concat([
-                                literal("..."),
-                                name(label),
-                                literal(": "),
-                                lower_at(element_type, Precedence::Postfix)?,
-                                literal("[]"),
-                            ]))
-                        }
-                        CallableParam::Expansion {
-                            name: label,
-                            pattern,
-                        } => {
-                            let label = label.clone().unwrap_or_else(|| generated.clone());
-                            Ok(concat([
-                                literal("..."),
-                                name(label),
-                                literal(": "),
-                                lower_at(pattern, Precedence::Function)?,
-                            ]))
-                        }
-                    }
-                })
-                .collect::<Result<Vec<_>, SigilStitchError>>()?;
-            concat([
-                delimited_soft("(", params, ",", ")"),
-                literal(" => "),
-                return_type,
-            ])
-        }
+        } => concat([
+            lower_callable_parameters(parameters)?,
+            literal(" => "),
+            lower_callable_return(returns)?,
+        ]),
+        TypeName::StructuralObject(members) => lower_structural_object(members)?,
         TypeName::AssociatedType {
             base,
             qualifier: None,
@@ -349,6 +249,193 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
         TypeName::StringLiteral(value) => string_literal(value.clone()),
         TypeName::IntegerLiteral(value) => integer_literal(value)?,
     })
+}
+
+fn lower_callable_return(returns: &[TypeName]) -> Result<CodeBlock, SigilStitchError> {
+    match returns {
+        [] => Ok(literal("void")),
+        [return_type] => lower_at(return_type, Precedence::Function),
+        _ => Err(unsupported(
+            "TypeScript supports at most one callable return slot",
+        )),
+    }
+}
+
+fn lower_callable_parameters(parameters: &[CallableParam]) -> Result<CodeBlock, SigilStitchError> {
+    let mut labels = std::collections::HashSet::new();
+    for parameter in parameters {
+        let label = match parameter {
+            CallableParam::Single { name, .. }
+            | CallableParam::Repeated { name, .. }
+            | CallableParam::Expansion { name, .. } => name,
+        };
+        if let Some(label) = label
+            && (!is_identifier(label)
+                || crate::lang::typescript::TS_RESERVED.contains(&label.as_str())
+                || !labels.insert(label.clone()))
+        {
+            return Err(unsupported(
+                "TypeScript callable labels must be distinct identifiers",
+            ));
+        }
+    }
+    let mut optional_seen = false;
+    let mut rest_seen = false;
+    for (index, parameter) in parameters.iter().enumerate() {
+        match parameter {
+            CallableParam::Single { presence, .. } => {
+                if rest_seen || (optional_seen && *presence == CallableParamPresence::Required) {
+                    return Err(unsupported(
+                        "TypeScript callable parameter order is not representable",
+                    ));
+                }
+                optional_seen |= *presence == CallableParamPresence::Optional;
+            }
+            CallableParam::Repeated { .. } | CallableParam::Expansion { .. } => {
+                if rest_seen || index + 1 != parameters.len() {
+                    return Err(unsupported(
+                        "TypeScript callable rest parameters must be final",
+                    ));
+                }
+                rest_seen = true;
+            }
+        }
+    }
+    let params = parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| {
+            let mut generated = format!("arg{index}");
+            while labels.contains(&generated) {
+                generated.push('_');
+            }
+            labels.insert(generated.clone());
+            match parameter {
+                CallableParam::Single {
+                    name: label,
+                    type_name,
+                    presence,
+                } => {
+                    let label = label.clone().unwrap_or_else(|| generated.clone());
+                    let optional = matches!(presence, CallableParamPresence::Optional);
+                    Ok(concat([
+                        name(label),
+                        literal(if optional { "?: " } else { ": " }),
+                        lower_at(type_name, Precedence::Function)?,
+                    ]))
+                }
+                CallableParam::Repeated {
+                    name: label,
+                    element_type,
+                } => {
+                    let label = label.clone().unwrap_or_else(|| generated.clone());
+                    Ok(concat([
+                        literal("..."),
+                        name(label),
+                        literal(": "),
+                        lower_at(element_type, Precedence::Postfix)?,
+                        literal("[]"),
+                    ]))
+                }
+                CallableParam::Expansion {
+                    name: label,
+                    pattern,
+                } => {
+                    let label = label.clone().unwrap_or_else(|| generated.clone());
+                    Ok(concat([
+                        literal("..."),
+                        name(label),
+                        literal(": "),
+                        lower_at(pattern, Precedence::Function)?,
+                    ]))
+                }
+            }
+        })
+        .collect::<Result<Vec<_>, SigilStitchError>>()?;
+    Ok(delimited_soft("(", params, ",", ")"))
+}
+
+fn lower_member_name(member_name: &str) -> CodeBlock {
+    if is_identifier(member_name) {
+        literal(member_name)
+    } else {
+        string_literal(member_name)
+    }
+}
+
+fn lower_method_name(method_name: &str) -> CodeBlock {
+    // TypeScript parses `{ new(): T }` as a construct signature; quote `new`
+    // in method position so both required and optional forms remain methods.
+    if method_name == "new" {
+        string_literal(method_name)
+    } else {
+        lower_member_name(method_name)
+    }
+}
+
+fn lower_structural_object(
+    members: &[StructuralObjectMember],
+) -> Result<CodeBlock, SigilStitchError> {
+    if members.is_empty() {
+        return Ok(literal("{}"));
+    }
+    let mut seen_names = std::collections::HashSet::new();
+    let mut nodes = Vec::new();
+    for (index, member) in members.iter().enumerate() {
+        let member_name = match member {
+            StructuralObjectMember::Property { name, .. }
+            | StructuralObjectMember::Method { name, .. } => name.as_str(),
+        };
+        if !seen_names.insert(member_name) {
+            return Err(unsupported(
+                "TypeScript structural object members must have distinct names",
+            ));
+        }
+        if index > 0 {
+            nodes.push(CodeNode::Literal(";".to_owned()));
+            nodes.push(CodeNode::SoftBreak);
+        }
+        let lowered = match member {
+            StructuralObjectMember::Property {
+                name,
+                type_name,
+                presence,
+                readonly,
+            } => {
+                let mut parts = Vec::new();
+                if *readonly {
+                    parts.push(literal("readonly "));
+                }
+                parts.push(lower_member_name(name));
+                parts.push(literal(match presence {
+                    StructuralObjectMemberPresence::Optional => "?: ",
+                    StructuralObjectMemberPresence::Required => ": ",
+                }));
+                parts.push(lower_at(type_name, Precedence::Function)?);
+                concat(parts)
+            }
+            StructuralObjectMember::Method {
+                name,
+                parameters,
+                returns,
+                presence,
+            } => {
+                let mut parts = vec![lower_method_name(name)];
+                if *presence == StructuralObjectMemberPresence::Optional {
+                    parts.push(literal("?"));
+                }
+                parts.push(lower_callable_parameters(parameters)?);
+                parts.push(literal(": "));
+                parts.push(lower_callable_return(returns)?);
+                concat(parts)
+            }
+        };
+        nodes.extend(lowered.nodes);
+    }
+    let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "{ ", " }", "{", "}", nodes)
+        .with_coupled_edges()
+        .with_trailing_separator(TrailingCommaPolicy::IfBroken, ";");
+    Ok(block(vec![CodeNode::Layout(layout)]))
 }
 
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {

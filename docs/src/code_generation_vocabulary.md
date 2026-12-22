@@ -203,6 +203,20 @@ rejects it, Python lowers it through `typing.Literal`, and Scala uses native
 semantic form, and target-specific syntax outside these forms can use the
 [Raw escape hatch](type_name.md#raw-escape-hatch).
 
+### Structural object type
+
+An anonymous type described by ordered named property and method members
+([`TypeName::StructuralObject`](type_name.md#structural-object-types) and
+`StructuralObjectMember`). Member names are decoded strings rather than
+pre-quoted target syntax. Properties carry optional presence
+(`StructuralObjectMemberPresence::Optional`), distinct from a nullable value
+type, and a `readonly` flag. Methods reuse `CallableParam` segments and return
+slots and remain distinct from properties whose value type is
+`TypeName::Callable`. The selected language adapter chooses identifier versus
+quoted-key spelling (including position-sensitive names such as TypeScript's
+method `new`), inline or multiline layout, or explicit rejection; see
+[Structural Object Types](type_name_lowering.md#structural-object-types).
+
 ### Floating value
 
 A machine floating-point value whose identity includes its scalar format and

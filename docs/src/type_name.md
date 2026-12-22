@@ -481,6 +481,60 @@ general type-equivalence check. There is no separate public integer-value type,
 parser, implicit numeric conversion or custom Serde implementation, and no new
 cross-version wire or binary-serialization guarantee.
 
+## Structural object types
+
+`TypeName::StructuralObject(Vec<StructuralObjectMember>)` models an anonymous
+object type with ordered named property and method members. Unlike
+`TypeName::raw()`, every nested property type, method parameter, and method
+return slot participates in validation, import collection, and alias resolution.
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::lang::typescript::TypeScript;
+# use sigil_stitch::prelude::*;
+# fn main() -> Result<(), SigilStitchError> {
+let member = TypeName::structural_object(vec![
+    StructuralObjectMember::readonly_property("status", TypeName::integer_literal("201")),
+    StructuralObjectMember::method(
+        "value",
+        vec![],
+        vec![TypeName::application(
+            TypeName::primitive("Promise"),
+            vec![TypeArgument::Single(TypeName::importable_type(
+                "./models", "Problem",
+            ))],
+        )],
+    ),
+]);
+let ty = TypeName::intersection(vec![TypeName::primitive("Response"), member]);
+let output = FileSpec::builder_with("failure.ts", TypeScript::new())
+    .add_code(CodeBlock::of("export type Failure = %T;", (ty,))?)
+    .build()?
+    .render(100)?;
+assert!(output.contains("import type { Problem } from './models';"));
+assert!(output.contains("export type Failure = Response & { readonly status: 201; value(): Promise<Problem> };"));
+# Ok(())
+# }
+```
+
+- Member names are decoded strings rather than pre-quoted target syntax.
+  TypeScript emits valid ECMAScript identifiers bare (including member keywords
+  such as `default`, `type`, and `delete`), quotes `new` in method position
+  (using the adapter's quote style, e.g. `'new'()` or `"new"()`) so it is not
+  parsed as a construct signature, and quotes/escapes all other keys via
+  `CodeNode::StringLit`.
+- `StructuralObjectMemberPresence::Optional` expresses optional key presence
+  (`?`), distinct from `TypeName::Optional` (a nullable value type).
+- Methods reuse `CallableParam` segments and return slots and stay distinct
+  from properties whose value type is `TypeName::Callable`.
+- An empty member list renders as `{}` in TypeScript. Non-empty objects render
+  inline without a trailing semicolon when they fit, and wrap consistently with
+  a trailing semicolon on the final member when broken.
+- All other built-in adapters and the default `RendererLang::lower_type_name()`
+  reject `StructuralObject` with `UnsupportedTypeName`. See
+  [Structural Object Types](type_name_lowering.md#structural-object-types) for
+  the complete validation and lowering contract.
+
 ## Raw escape hatch
 
 For type expressions not covered by the built-in variants:

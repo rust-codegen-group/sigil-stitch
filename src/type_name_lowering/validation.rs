@@ -27,6 +27,7 @@ pub(crate) fn is_terminal_type(type_name: &TypeName) -> bool {
         | TypeName::DynTrait { .. }
         | TypeName::Wildcard { .. }
         | TypeName::Callable { .. }
+        | TypeName::StructuralObject(_)
         | TypeName::StringLiteral(_)
         | TypeName::IntegerLiteral(_) => false,
     }
@@ -185,22 +186,23 @@ pub(crate) fn validate_type_name(
             parameters,
             returns,
         } => {
-            for (index, parameter) in parameters.iter().enumerate() {
-                let parameter_path = path.indexed("callable.parameters", index);
-                match parameter {
-                    crate::spec::where_spec::CallableParam::Single { type_name, .. } => {
-                        validate_type_name(type_name, &parameter_path.child("type"))?;
+            validate_callable_signature(parameters, returns, path)?;
+        }
+        TypeName::StructuralObject(members) => {
+            for (index, member) in members.iter().enumerate() {
+                let member_path = path.indexed("structural_object.members", index);
+                match member {
+                    crate::type_name::StructuralObjectMember::Property { type_name, .. } => {
+                        validate_type_name(type_name, &member_path.child("type"))?;
                     }
-                    crate::spec::where_spec::CallableParam::Repeated { element_type, .. } => {
-                        validate_type_name(element_type, &parameter_path.child("element"))?;
-                    }
-                    crate::spec::where_spec::CallableParam::Expansion { pattern, .. } => {
-                        validate_type_name(pattern, &parameter_path.child("pattern"))?;
+                    crate::type_name::StructuralObjectMember::Method {
+                        parameters,
+                        returns,
+                        ..
+                    } => {
+                        validate_callable_signature(parameters, returns, &member_path)?;
                     }
                 }
-            }
-            for (index, return_type) in returns.iter().enumerate() {
-                validate_type_name(return_type, &path.indexed("callable.returns", index))?;
             }
         }
         TypeName::AssociatedType {
@@ -240,6 +242,31 @@ pub(crate) fn validate_type_name(
         }
     }
 
+    Ok(())
+}
+
+fn validate_callable_signature(
+    parameters: &[crate::spec::where_spec::CallableParam],
+    returns: &[TypeName],
+    path: &DiagnosticPath,
+) -> Result<(), SigilStitchError> {
+    for (index, parameter) in parameters.iter().enumerate() {
+        let parameter_path = path.indexed("callable.parameters", index);
+        match parameter {
+            crate::spec::where_spec::CallableParam::Single { type_name, .. } => {
+                validate_type_name(type_name, &parameter_path.child("type"))?;
+            }
+            crate::spec::where_spec::CallableParam::Repeated { element_type, .. } => {
+                validate_type_name(element_type, &parameter_path.child("element"))?;
+            }
+            crate::spec::where_spec::CallableParam::Expansion { pattern, .. } => {
+                validate_type_name(pattern, &parameter_path.child("pattern"))?;
+            }
+        }
+    }
+    for (index, return_type) in returns.iter().enumerate() {
+        validate_type_name(return_type, &path.indexed("callable.returns", index))?;
+    }
     Ok(())
 }
 
@@ -355,6 +382,7 @@ pub(crate) fn validate_lowered_block(
                         layout.flat_suffix(),
                         layout.broken_prefix(),
                         layout.broken_suffix(),
+                        layout.trailing_separator(),
                     ] {
                         if text.contains(['\r', '\n', '\0']) {
                             return Err(invalid(
@@ -594,5 +622,31 @@ mod tests {
             )]))
             .is_ok()
         );
+    }
+
+    #[test]
+    fn lowered_output_rejects_invalid_layout_trailing_separator() {
+        use crate::code_node::{LayoutBlock, LayoutBreakMode, TrailingCommaPolicy};
+
+        for separator in [";\n", ";\r", ";\0"] {
+            let layout = LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "{ ",
+                " }",
+                "{",
+                "}",
+                vec![CodeNode::Literal("status: 201".to_string())],
+            )
+            .with_trailing_separator(TrailingCommaPolicy::IfBroken, separator);
+            let error = validate(&block(vec![CodeNode::Layout(layout)])).unwrap_err();
+            assert!(
+                matches!(
+                    error.source_preparation(),
+                    Some(SourcePreparationError::InvalidTypeNameLowering { reason, .. })
+                        if reason.contains("layout text contains a line break")
+                ),
+                "{error}"
+            );
+        }
     }
 }

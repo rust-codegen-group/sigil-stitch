@@ -1,5 +1,97 @@
 use crate::import::ImportRef;
 
+/// Whether a structural object member is required or may be omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub enum StructuralObjectMemberPresence {
+    /// The member must be present on matching values.
+    Required,
+    /// The member may be omitted on matching values.
+    Optional,
+}
+
+/// One named member of a [`TypeName::StructuralObject`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[non_exhaustive]
+pub enum StructuralObjectMember {
+    /// A named property signature with an explicit value type.
+    Property {
+        /// Decoded member name; target adapters choose identifier vs quoted-key spelling.
+        name: String,
+        /// Property value type.
+        type_name: TypeName,
+        /// Whether the property may be omitted (distinct from a [`TypeName::Optional`] value type).
+        presence: StructuralObjectMemberPresence,
+        /// Whether the property is read-only.
+        readonly: bool,
+    },
+    /// A named method signature with ordered callable parameter segments and return slots.
+    Method {
+        /// Decoded method name; target adapters choose identifier vs quoted-key spelling.
+        name: String,
+        /// Ordered [`CallableParam`](crate::spec::where_spec::CallableParam) segments.
+        parameters: Vec<crate::spec::where_spec::CallableParam>,
+        /// Ordered return slots. Empty uses the target's native no-payload convention.
+        returns: Vec<TypeName>,
+        /// Whether the method may be omitted.
+        presence: StructuralObjectMemberPresence,
+    },
+}
+
+impl StructuralObjectMember {
+    /// Create a required mutable property member.
+    pub fn property(name: impl Into<String>, type_name: TypeName) -> Self {
+        Self::Property {
+            name: name.into(),
+            type_name,
+            presence: StructuralObjectMemberPresence::Required,
+            readonly: false,
+        }
+    }
+
+    /// Create a required read-only property member.
+    pub fn readonly_property(name: impl Into<String>, type_name: TypeName) -> Self {
+        Self::Property {
+            name: name.into(),
+            type_name,
+            presence: StructuralObjectMemberPresence::Required,
+            readonly: true,
+        }
+    }
+
+    /// Create a required method member with ordered parameter segments and return slots.
+    pub fn method(
+        name: impl Into<String>,
+        parameters: Vec<crate::spec::where_spec::CallableParam>,
+        returns: Vec<TypeName>,
+    ) -> Self {
+        Self::Method {
+            name: name.into(),
+            parameters,
+            returns,
+            presence: StructuralObjectMemberPresence::Required,
+        }
+    }
+
+    /// Set whether this member is required or optional.
+    pub fn with_presence(mut self, presence: StructuralObjectMemberPresence) -> Self {
+        match &mut self {
+            Self::Property {
+                presence: current, ..
+            }
+            | Self::Method {
+                presence: current, ..
+            } => *current = presence,
+        }
+        self
+    }
+
+    /// Mark this member as optional (may be omitted).
+    pub fn optional(self) -> Self {
+        self.with_presence(StructuralObjectMemberPresence::Optional)
+    }
+}
+
 /// A type name reference in generated code.
 ///
 /// `TypeName` represents a type as it should appear in the output. The
@@ -123,7 +215,7 @@ pub enum TypeName {
     },
     /// A callable type with labelled, optional, repeated, and expanded segments.
     Callable {
-        /// Ordered callable parameter segments.
+        /// Ordered [`CallableParam`](crate::spec::where_spec::CallableParam) segments.
         parameters: Vec<crate::spec::where_spec::CallableParam>,
         /// Ordered return slots. Empty uses the target's native no-payload convention.
         /// A tuple-valued result occupies one slot.
@@ -144,6 +236,12 @@ pub enum TypeName {
     /// spellings before language lowering. The target preserves the integer
     /// exactly or rejects it, without widening or switching to BigInt.
     IntegerLiteral(String),
+    /// An anonymous structural object type with named [`StructuralObjectMember`] entries.
+    ///
+    /// Member names are decoded strings; the selected language adapter chooses
+    /// identifier vs quoted-key spelling and owns layout or rejection. An empty
+    /// member list is valid.
+    StructuralObject(Vec<StructuralObjectMember>),
 }
 
 impl TypeName {
@@ -377,6 +475,13 @@ impl TypeName {
         TypeName::IntegerLiteral(value.into())
     }
 
+    /// Create an anonymous structural object type with named properties and methods.
+    ///
+    /// An empty member list is valid (e.g., `{}` in TypeScript).
+    pub fn structural_object(members: Vec<StructuralObjectMember>) -> Self {
+        TypeName::StructuralObject(members)
+    }
+
     /// Create an associated/path-dependent type with a qualifier.
     ///
     /// Rust: `<base as qualifier>::member` (e.g., `<T as Iterator>::Item`).
@@ -441,7 +546,9 @@ impl TypeName {
             TypeName::Application { base, .. } => base.simple_name(),
             TypeName::Parameter(name) => Some(name),
             TypeName::Raw(s) => Some(s),
-            TypeName::StringLiteral(_) | TypeName::IntegerLiteral(_) => None,
+            TypeName::StringLiteral(_)
+            | TypeName::IntegerLiteral(_)
+            | TypeName::StructuralObject(_) => None,
             _ => None,
         }
     }
@@ -463,6 +570,7 @@ pub(crate) fn is_compound_type(t: &TypeName) -> bool {
             | TypeName::Union(_)
             | TypeName::Intersection(_)
             | TypeName::Callable { .. }
+            | TypeName::StructuralObject(_)
             | TypeName::Tuple(_)
             | TypeName::Optional(_)
     )

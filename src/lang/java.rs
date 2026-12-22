@@ -137,6 +137,7 @@ fn java_erasure_identity(type_name: &TypeName) -> Option<JavaErasureIdentity> {
         | TypeName::Wildcard { .. }
         | TypeName::StringLiteral(_)
         | TypeName::IntegerLiteral(_)
+        | TypeName::StructuralObject(_)
         | TypeName::Callable { .. } => return None,
     })
 }

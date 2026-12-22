@@ -34,6 +34,7 @@ mod property_lowering_tests;
 mod property_spec_tests;
 mod quote_structured_types;
 mod renderer_parity_tests;
+mod structural_object_types;
 mod template_tests;
 mod type_lowering_tests;
 mod type_spec_tests;
