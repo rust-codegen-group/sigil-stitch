@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::cpp::Cpp;
 use crate::lang::{CodeLang, RendererLang};
@@ -125,44 +125,58 @@ pub(crate) fn collect_validation_errors(
     collect_escaped_name_collisions(lang, fields, errors);
     for field in fields.fields() {
         if FIELD_BUILTINS.contains(&field.name()) {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "this name conflicts with a predefined C++ macro or built-in".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "this name conflicts with a predefined C++ macro or built-in"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if fields.context() == FieldContext::Direct(DeclarationContext::TopLevel)
             && field.modifiers().visibility != Visibility::Inherited
         {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "C++ namespace-scope fields do not use access-section visibility"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "C++ namespace-scope fields do not use access-section visibility"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if matches!(
             field.modifiers().visibility,
             Visibility::PublicCrate | Visibility::PublicSuper
         ) {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "C++ data members do not support crate- or superclass-scoped visibility"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason:
+                        "C++ data members do not support crate- or superclass-scoped visibility"
+                            .to_string(),
+                }
+                .into(),
+            );
         }
         if field.tag().is_some() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "the legacy tag escape hatch is only valid for Go struct fields"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "the legacy tag escape hatch is only valid for Go struct fields"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if fields.context() != FieldContext::Direct(DeclarationContext::TopLevel)
             && field.modifiers().is_static
@@ -180,12 +194,15 @@ pub(crate) fn collect_validation_errors(
                 None
             };
             if let Some(reason) = reason {
-                errors.push(SigilStitchError::InvalidField {
-                    language: lang.file_extension().to_string(),
-                    field_name: field.name().to_string(),
-                    context: fields.context(),
-                    reason: reason.to_string(),
-                });
+                errors.push(
+                    FieldLoweringError::InvalidField {
+                        language: lang.file_extension().to_string(),
+                        field_name: field.name().to_string(),
+                        context: fields.context(),
+                        reason: reason.to_string(),
+                    }
+                    .into(),
+                );
             }
         }
     }

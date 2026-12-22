@@ -113,7 +113,7 @@ reviewing a PR. For general Rust rules, see the
   synthesized `io::Error::new(...)`, or primitive internal `Result` carriers,
   and keep control flow in `*Outcome` / `*Disposition` / `*Rejection` types.
   Check [error-architecture.md](error-architecture.md) for the taxonomy map,
-  `0.8+` sub-enum plan, and review checklist.
+  domain accessors, and review checklist.
 
 ## Test harness, coverage, goldens, and mdBook pitfalls
 

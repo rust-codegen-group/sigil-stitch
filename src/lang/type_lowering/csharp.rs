@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::csharp::CSharp;
 use crate::lang::csharp_constraints;
 use crate::lang::{CodeLang, RendererLang};
@@ -23,11 +23,12 @@ pub(crate) fn validate(lang: &CSharp, type_: TypeIntent<'_>) -> Result<(), Sigil
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this type declaration".into(),
-            });
+            }
+            .into());
         }
     }
     common::validate_declaration(
@@ -38,10 +39,11 @@ pub(crate) fn validate(lang: &CSharp, type_: TypeIntent<'_>) -> Result<(), Sigil
         &[TypeKind::Class],
     )?;
     if lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "C# reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     common::validate_ordinary_type_parameters(
         type_,
@@ -51,22 +53,14 @@ pub(crate) fn validate(lang: &CSharp, type_: TypeIntent<'_>) -> Result<(), Sigil
     )?;
     common::validate_constraint_subjects(type_, lang.file_extension(), type_.where_constraints())?;
     for parameter in type_.type_params() {
-        if let Err(reason) = csharp_constraints::validate_type_constraint_bounds(
-            &parameter,
-            type_.where_constraints(),
-        ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
-                type_name: type_.name().to_string(),
-                parameter_name: parameter.name().to_string(),
-                reason: reason.to_string(),
-            });
-        }
+        csharp_constraints::validate_type_constraint_bounds(type_, &parameter)?;
     }
     if type_.kind() == TypeKind::Class && type_.nominal_super_types().len() > 1 {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "C# classes may inherit from at most one base class".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

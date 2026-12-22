@@ -1,79 +1,79 @@
 ===== bash type zero width=100 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function zero width=100 =====
 function work() {
     body
 }
 ===== bash type zero width=12 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function zero width=12 =====
 function work() {
     body
 }
 ===== bash type one width=100 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function one width=100 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash type one width=12 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function one width=12 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash type many width=100 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function many width=100 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 2 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 2 } }
 ===== bash type many width=12 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function many width=12 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 2 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 2 } }
 ===== bash type bounded width=100 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function bounded width=100 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash type bounded width=12 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function bounded width=12 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash type context-bound width=100 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash type context-bound width=12 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash type lifetime width=100 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash type lifetime width=12 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash type higher-kinded width=100 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash type higher-kinded width=12 =====
-ERROR: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }
 ===== bash function context-bound width=100 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash function context-bound width=12 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash function lifetime width=100 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash function lifetime width=12 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash function higher-kinded width=100 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash function higher-kinded width=12 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash function explicit-constraint width=100 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash function explicit-constraint width=12 =====
-ERROR: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== bash type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.bash", error_count: 1, errors: [UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }] }
+ERROR: FileSpecValidation { filename: "bounds.bash", errors: [TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }] }
 ===== bash function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.bash", error_count: 1, errors: [TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }] }
+ERROR: FileSpecValidation { filename: "bounds.bash", errors: [FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }] }
 ===== bash type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.bash", error_count: 1, errors: [UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" }] }
+ERROR: FileSpecValidation { filename: "bounds.bash", errors: [TypeDeclaration { source: UnsupportedTypeKind { language: "bash", kind: Class, type_name: "Box" } }] }
 ===== bash function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.bash", error_count: 1, errors: [TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }] }
+ERROR: FileSpecValidation { filename: "bounds.bash", errors: [FunctionLowering { source: TooManyFunctionParameters { language: "bash", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }] }
 ===== c type zero width=100 =====
 struct Box {
     Value value;
@@ -91,69 +91,69 @@ Value work() {
     body
 }
 ===== c type one width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== c function one width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== c type one width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== c function one width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== c type many width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== c function many width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== c type many width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== c function many width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== c type bounded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c function bounded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c type bounded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c function bounded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c type context-bound width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c type context-bound width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c type lifetime width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== c type lifetime width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== c type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== c type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== c function context-bound width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c function context-bound width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c function lifetime width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== c function lifetime width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== c function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== c function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== c function explicit-constraint width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c function explicit-constraint width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== c type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.c", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.c", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== c function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.c", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.c", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== c type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.c", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.c", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "c", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== c function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.c", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.c", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "c", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== cpp type zero width=100 =====
 class Box {
     Value value;
@@ -212,53 +212,53 @@ T work(T first,
     body
 }
 ===== cpp type bounded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] } }
 ===== cpp function bounded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }
 ===== cpp type bounded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] } }
 ===== cpp function bounded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }
 ===== cpp type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] } }
 ===== cpp type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] } }
 ===== cpp type context-bound width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] } }
 ===== cpp type context-bound width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] } }
 ===== cpp type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "cpp type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "cpp type parameters require an ordinary non-keyword identifier" } }
 ===== cpp type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "cpp type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "cpp type parameters require an ordinary non-keyword identifier" } }
 ===== cpp type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== cpp type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== cpp function context-bound width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }
 ===== cpp function context-bound width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }
 ===== cpp function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "cpp", function_name: "work", parameter_name: "'a", reason: "C++ function templates require identifier-named type or type-pack binders without kind or bound annotations" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "cpp", function_name: "work", parameter_name: "'a", reason: "C++ function templates require identifier-named type or type-pack binders without kind or bound annotations" } }
 ===== cpp function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "cpp", function_name: "work", parameter_name: "'a", reason: "C++ function templates require identifier-named type or type-pack binders without kind or bound annotations" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "cpp", function_name: "work", parameter_name: "'a", reason: "C++ function templates require identifier-named type or type-pack binders without kind or bound annotations" } }
 ===== cpp function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== cpp function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== cpp function explicit-constraint width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }
 ===== cpp function explicit-constraint width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }
 ===== cpp type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.cpp", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.cpp", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] } }] }
 ===== cpp function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.cpp", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.cpp", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }] }
 ===== cpp type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.cpp", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.cpp", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cpp", type_name: "Box", capabilities: [BoundedPolymorphism] } }] }
 ===== cpp function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.cpp", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.cpp", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }] }
 ===== csharp type zero width=100 =====
 internal class Box {
     Value @value;
@@ -357,13 +357,13 @@ internal class Box<T>
     T @value;
 }
 ===== csharp type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "cs type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "cs type parameters require an ordinary non-keyword identifier" } }
 ===== csharp type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "cs type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "cs type parameters require an ordinary non-keyword identifier" } }
 ===== csharp type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cs", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cs", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== csharp type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "cs", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "cs", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== csharp function context-bound width=100 =====
 Value work<T>(Value @value)
     where T : Context
@@ -377,13 +377,13 @@ Value work<T>(Value @value)
     body
 }
 ===== csharp function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "cs", function_name: "work", parameter_name: "'a", reason: "C# type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "cs", function_name: "work", parameter_name: "'a", reason: "C# type parameters require an ordinary non-keyword identifier" } }
 ===== csharp function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "cs", function_name: "work", parameter_name: "'a", reason: "C# type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "cs", function_name: "work", parameter_name: "'a", reason: "C# type parameters require an ordinary non-keyword identifier" } }
 ===== csharp function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cs", function_name: "work", context: Member, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cs", function_name: "work", context: Member, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== csharp function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "cs", function_name: "work", context: Member, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cs", function_name: "work", context: Member, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== csharp function explicit-constraint width=100 =====
 T work<T>(T @value)
     where T : Bound
@@ -514,29 +514,29 @@ class Box<T extends Bound> {
   T value;
 }
 ===== dart type context-bound width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Dart type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Dart type declarations do not support context bounds" } }
 ===== dart type context-bound width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Dart type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Dart type declarations do not support context bounds" } }
 ===== dart type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "dart type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "dart type parameters require an ordinary non-keyword identifier" } }
 ===== dart type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "dart type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "dart type parameters require an ordinary non-keyword identifier" } }
 ===== dart type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "dart", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "dart", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== dart type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "dart", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "dart", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== dart function context-bound width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "dart", function_name: "work", parameter_name: "T", reason: "Dart function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "dart", function_name: "work", parameter_name: "T", reason: "Dart function type parameters do not support context bounds" } }
 ===== dart function context-bound width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "dart", function_name: "work", parameter_name: "T", reason: "Dart function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "dart", function_name: "work", parameter_name: "T", reason: "Dart function type parameters do not support context bounds" } }
 ===== dart function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "dart", function_name: "work", parameter_name: "'a", reason: "Dart type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "dart", function_name: "work", parameter_name: "'a", reason: "Dart type parameters require an ordinary non-keyword identifier" } }
 ===== dart function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "dart", function_name: "work", parameter_name: "'a", reason: "Dart type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "dart", function_name: "work", parameter_name: "'a", reason: "Dart type parameters require an ordinary non-keyword identifier" } }
 ===== dart function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "dart", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "dart", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== dart function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "dart", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "dart", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== dart function explicit-constraint width=100 =====
 T work<T extends Bound>(T value) {
   body
@@ -647,29 +647,29 @@ type Box[T Bound] struct {
 	value T
 }
 ===== go type context-bound width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Go type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Go type declarations do not support context bounds" } }
 ===== go type context-bound width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Go type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Go type declarations do not support context bounds" } }
 ===== go type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "Go type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "Go type parameters require an ordinary non-keyword identifier" } }
 ===== go type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "Go type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "Go type parameters require an ordinary non-keyword identifier" } }
 ===== go type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "go", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "go", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== go type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "go", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "go", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== go function context-bound width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "go", function_name: "work", parameter_name: "T", reason: "Go function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "go", function_name: "work", parameter_name: "T", reason: "Go function type parameters do not support context bounds" } }
 ===== go function context-bound width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "go", function_name: "work", parameter_name: "T", reason: "Go function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "go", function_name: "work", parameter_name: "T", reason: "Go function type parameters do not support context bounds" } }
 ===== go function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "go", function_name: "work", parameter_name: "'a", reason: "Go type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "go", function_name: "work", parameter_name: "'a", reason: "Go type parameters require an ordinary non-keyword identifier" } }
 ===== go function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "go", function_name: "work", parameter_name: "'a", reason: "Go type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "go", function_name: "work", parameter_name: "'a", reason: "Go type parameters require an ordinary non-keyword identifier" } }
 ===== go function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "go", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "go", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== go function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "go", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "go", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== go function explicit-constraint width=100 =====
 func work[T Bound](value T) T {
 	body
@@ -805,25 +805,25 @@ data Context a => Box a =
     value :: a
   }
 ===== haskell type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "Haskell type variables require a lowercase non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "Haskell type variables require a lowercase non-keyword identifier" } }
 ===== haskell type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "Haskell type variables require a lowercase non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "Haskell type variables require a lowercase non-keyword identifier" } }
 ===== haskell type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "hs", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "hs", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== haskell type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "hs", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "hs", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== haskell function context-bound width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "hs", function_name: "work", parameter_name: "a", reason: "Haskell function type variables must occur in a parameter or result type" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "hs", function_name: "work", parameter_name: "a", reason: "Haskell function type variables must occur in a parameter or result type" } }
 ===== haskell function context-bound width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "hs", function_name: "work", parameter_name: "a", reason: "Haskell function type variables must occur in a parameter or result type" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "hs", function_name: "work", parameter_name: "a", reason: "Haskell function type variables must occur in a parameter or result type" } }
 ===== haskell function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "hs", function_name: "work", parameter_name: "'a", reason: "Haskell type variables require a lowercase non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "hs", function_name: "work", parameter_name: "'a", reason: "Haskell type variables require a lowercase non-keyword identifier" } }
 ===== haskell function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "hs", function_name: "work", parameter_name: "'a", reason: "Haskell type variables require a lowercase non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "hs", function_name: "work", parameter_name: "'a", reason: "Haskell type variables require a lowercase non-keyword identifier" } }
 ===== haskell function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "hs", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "hs", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== haskell function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "hs", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "hs", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== haskell function explicit-constraint width=100 =====
 work :: Bound a => a -> a
 work value =
@@ -936,29 +936,29 @@ class Box<T extends Bound> {
     T value;
 }
 ===== java type context-bound width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Java type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Java type declarations do not support context bounds" } }
 ===== java type context-bound width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Java type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Java type declarations do not support context bounds" } }
 ===== java type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "java type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "java type parameters require an ordinary non-keyword identifier" } }
 ===== java type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "java type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "java type parameters require an ordinary non-keyword identifier" } }
 ===== java type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "java", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "java", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== java type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "java", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "java", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== java function context-bound width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "java", function_name: "work", parameter_name: "T", reason: "Java function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "java", function_name: "work", parameter_name: "T", reason: "Java function type parameters do not support context bounds" } }
 ===== java function context-bound width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "java", function_name: "work", parameter_name: "T", reason: "Java function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "java", function_name: "work", parameter_name: "T", reason: "Java function type parameters do not support context bounds" } }
 ===== java function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "java", function_name: "work", parameter_name: "'a", reason: "Java type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "java", function_name: "work", parameter_name: "'a", reason: "Java type parameters require an ordinary non-keyword identifier" } }
 ===== java function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "java", function_name: "work", parameter_name: "'a", reason: "Java type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "java", function_name: "work", parameter_name: "'a", reason: "Java type parameters require an ordinary non-keyword identifier" } }
 ===== java function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "java", function_name: "work", context: Member, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "java", function_name: "work", context: Member, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== java function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "java", function_name: "work", context: Member, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "java", function_name: "work", context: Member, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== java function explicit-constraint width=100 =====
 <T extends Bound> T work(T value) {
     body
@@ -1014,69 +1014,69 @@ function work() {
   body
 }
 ===== javascript type one width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== javascript function one width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript type one width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== javascript function one width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript type many width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== javascript function many width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript type many width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== javascript function many width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript type bounded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== javascript function bounded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript type bounded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== javascript function bounded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== javascript type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== javascript type context-bound width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== javascript type context-bound width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== javascript type lifetime width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== javascript type lifetime width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== javascript type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== javascript type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== javascript function context-bound width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript function context-bound width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript function lifetime width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript function lifetime width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript function explicit-constraint width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript function explicit-constraint width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== javascript type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.js", error_count: 2, errors: [UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }, UnsupportedFieldCapabilities { language: "js", field_name: "value", context: TypeMember(Class), capabilities: [ExplicitType] }] }
+ERROR: FileSpecValidation { filename: "bounds.js", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }, FieldLowering { source: UnsupportedFieldCapabilities { language: "js", field_name: "value", context: TypeMember(Class), capabilities: [ExplicitType] } }] }
 ===== javascript function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.js", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }] }
+ERROR: FileSpecValidation { filename: "bounds.js", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }] }
 ===== javascript type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.js", error_count: 2, errors: [UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }, UnsupportedFieldCapabilities { language: "js", field_name: "value", context: TypeMember(Class), capabilities: [ExplicitType] }] }
+ERROR: FileSpecValidation { filename: "bounds.js", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "js", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }, FieldLowering { source: UnsupportedFieldCapabilities { language: "js", field_name: "value", context: TypeMember(Class), capabilities: [ExplicitType] } }] }
 ===== javascript function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.js", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }] }
+ERROR: FileSpecValidation { filename: "bounds.js", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "js", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }] }
 ===== kotlin type zero width=100 =====
 internal class Box {
     var value: Value
@@ -1151,29 +1151,29 @@ internal class Box<T> where T : Bound {
     var value: T
 }
 ===== kotlin type context-bound width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Kotlin type declarations do not support Scala-style context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Kotlin type declarations do not support Scala-style context bounds" } }
 ===== kotlin type context-bound width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Kotlin type declarations do not support Scala-style context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Kotlin type declarations do not support Scala-style context bounds" } }
 ===== kotlin type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "kt type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "kt type parameters require an ordinary non-keyword identifier" } }
 ===== kotlin type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "kt type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "kt type parameters require an ordinary non-keyword identifier" } }
 ===== kotlin type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "kt", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "kt", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== kotlin type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "kt", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "kt", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== kotlin function context-bound width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "kt", function_name: "work", parameter_name: "T", reason: "Kotlin function type parameters do not support Scala-style context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "kt", function_name: "work", parameter_name: "T", reason: "Kotlin function type parameters do not support Scala-style context bounds" } }
 ===== kotlin function context-bound width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "kt", function_name: "work", parameter_name: "T", reason: "Kotlin function type parameters do not support Scala-style context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "kt", function_name: "work", parameter_name: "T", reason: "Kotlin function type parameters do not support Scala-style context bounds" } }
 ===== kotlin function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "kt", function_name: "work", parameter_name: "'a", reason: "Kotlin type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "kt", function_name: "work", parameter_name: "'a", reason: "Kotlin type parameters require an ordinary non-keyword identifier" } }
 ===== kotlin function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "kt", function_name: "work", parameter_name: "'a", reason: "Kotlin type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "kt", function_name: "work", parameter_name: "'a", reason: "Kotlin type parameters require an ordinary non-keyword identifier" } }
 ===== kotlin function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "kt", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "kt", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== kotlin function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "kt", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "kt", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== kotlin function explicit-constraint width=100 =====
 fun <T : Bound> work(value: T): T {
     body
@@ -1211,81 +1211,81 @@ fun <T : FirstConstraint, U : SecondConstraint> work(value: T): U {
     body
 }
 ===== lua type zero width=100 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function zero width=100 =====
 function work()
   body
 end
 ===== lua type zero width=12 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function zero width=12 =====
 function work()
   body
 end
 ===== lua type one width=100 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function one width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua type one width=12 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function one width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua type many width=100 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function many width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua type many width=12 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function many width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua type bounded width=100 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function bounded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua type bounded width=12 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function bounded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua type context-bound width=100 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua type context-bound width=12 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua type lifetime width=100 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua type lifetime width=12 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua type higher-kinded width=100 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua type higher-kinded width=12 =====
-ERROR: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }
 ===== lua function context-bound width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua function context-bound width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua function lifetime width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua function lifetime width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua function explicit-constraint width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua function explicit-constraint width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== lua type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.lua", error_count: 1, errors: [UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }] }
+ERROR: FileSpecValidation { filename: "bounds.lua", errors: [TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }] }
 ===== lua function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.lua", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }] }
+ERROR: FileSpecValidation { filename: "bounds.lua", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }] }
 ===== lua type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.lua", error_count: 1, errors: [UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" }] }
+ERROR: FileSpecValidation { filename: "bounds.lua", errors: [TypeDeclaration { source: UnsupportedTypeKind { language: "lua", kind: Class, type_name: "Box" } }] }
 ===== lua function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.lua", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }] }
+ERROR: FileSpecValidation { filename: "bounds.lua", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }] }
 ===== ocaml type zero width=100 =====
 type box =
   {
@@ -1308,76 +1308,76 @@ type 'a box =
     value : a;
   }
 ===== ocaml function one width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml type one width=12 =====
 type 'a box =
   {
     value : a;
   }
 ===== ocaml function one width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml type many width=100 =====
 type ('a, 'b) box =
   {
     value : a;
   }
 ===== ocaml function many width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml type many width=12 =====
 type ('a, 'b) box =
   {
     value : a;
   }
 ===== ocaml function many width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml type bounded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] } }
 ===== ocaml function bounded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ocaml type bounded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] } }
 ===== ocaml function bounded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ocaml type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] } }
 ===== ocaml type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] } }
 ===== ocaml type context-bound width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] } }
 ===== ocaml type context-bound width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] } }
 ===== ocaml type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "box", parameter_name: "'a", reason: "OCaml type parameters require a lowercase type-variable identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "box", parameter_name: "'a", reason: "OCaml type parameters require a lowercase type-variable identifier" } }
 ===== ocaml type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "box", parameter_name: "'a", reason: "OCaml type parameters require a lowercase type-variable identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "box", parameter_name: "'a", reason: "OCaml type parameters require a lowercase type-variable identifier" } }
 ===== ocaml type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [HigherKindedPolymorphism] } }
 ===== ocaml type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [HigherKindedPolymorphism] } }
 ===== ocaml function context-bound width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ocaml function context-bound width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ocaml function lifetime width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml function lifetime width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== ocaml function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== ocaml function explicit-constraint width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ocaml function explicit-constraint width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ocaml type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.ml", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.ml", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] } }] }
 ===== ocaml function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.ml", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.ml", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== ocaml type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.ml", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.ml", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ml", type_name: "box", capabilities: [BoundedPolymorphism] } }] }
 ===== ocaml function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.ml", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.ml", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== php type zero width=100 =====
 class Box {
 }
@@ -1393,69 +1393,69 @@ function work() {
     body
 }
 ===== php type one width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== php function one width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== php type one width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== php function one width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== php type many width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== php function many width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== php type many width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== php function many width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== php type bounded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php function bounded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php type bounded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php function bounded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php type context-bound width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php type context-bound width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php type lifetime width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== php type lifetime width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== php type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== php type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== php function context-bound width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php function context-bound width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php function lifetime width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== php function lifetime width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== php function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== php function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== php function explicit-constraint width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php function explicit-constraint width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== php type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.php", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.php", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== php function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.php", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.php", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== php type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.php", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.php", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "php", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== php function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.php", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.php", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "php", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== python type zero width=100 =====
 class Box:
     pass
@@ -1469,69 +1469,69 @@ class Box:
 def work():
     body
 ===== python type one width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== python function one width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== python type one width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== python function one width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== python type many width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== python function many width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== python type many width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== python function many width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== python type bounded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python function bounded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python type bounded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python function bounded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python type context-bound width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python type context-bound width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python type lifetime width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== python type lifetime width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== python type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== python type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== python function context-bound width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python function context-bound width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python function lifetime width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== python function lifetime width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== python function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== python function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== python function explicit-constraint width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python function explicit-constraint width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== python type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.py", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.py", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== python function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.py", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.py", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== python type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.py", error_count: 1, errors: [UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.py", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "py", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== python function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.py", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] }] }
+ERROR: FileSpecValidation { filename: "bounds.py", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "py", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== ruby type zero width=100 =====
 class Box
 end
@@ -1547,69 +1547,69 @@ def work()
   body
 end
 ===== ruby type one width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== ruby function one width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby type one width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== ruby function one width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby type many width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== ruby function many width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby type many width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== ruby function many width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby type bounded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ruby function bounded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby type bounded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ruby function bounded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ruby type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ruby type context-bound width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ruby type context-bound width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }
 ===== ruby type lifetime width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== ruby type lifetime width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism] } }
 ===== ruby type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== ruby type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, HigherKindedPolymorphism] } }
 ===== ruby function context-bound width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby function context-bound width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby function lifetime width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby function lifetime width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, HigherKindedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby function explicit-constraint width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby function explicit-constraint width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }
 ===== ruby type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.rb", error_count: 2, errors: [UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }, UnsupportedTypeCapabilities { language: "rb", type_name: "Box", capabilities: [RecordFields] }] }
+ERROR: FileSpecValidation { filename: "bounds.rb", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }, TypeDeclaration { source: UnsupportedTypeCapabilities { language: "rb", type_name: "Box", capabilities: [RecordFields] } }] }
 ===== ruby function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.rb", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }] }
+ERROR: FileSpecValidation { filename: "bounds.rb", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }] }
 ===== ruby type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.rb", error_count: 2, errors: [UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] }, UnsupportedTypeCapabilities { language: "rb", type_name: "Box", capabilities: [RecordFields] }] }
+ERROR: FileSpecValidation { filename: "bounds.rb", errors: [TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rb", type_name: "Box", capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }, TypeDeclaration { source: UnsupportedTypeCapabilities { language: "rb", type_name: "Box", capabilities: [RecordFields] } }] }
 ===== ruby function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.rb", error_count: 1, errors: [UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] }] }
+ERROR: FileSpecValidation { filename: "bounds.rb", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rb", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }] }
 ===== rust type zero width=100 =====
 struct Box {
     value: Value,
@@ -1690,9 +1690,9 @@ where
     value: T,
 }
 ===== rust type context-bound width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Rust type declarations do not support Scala-style context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Rust type declarations do not support Scala-style context bounds" } }
 ===== rust type context-bound width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Rust type declarations do not support Scala-style context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Rust type declarations do not support Scala-style context bounds" } }
 ===== rust type lifetime width=100 =====
 struct Box<'a> {
     value: Value,
@@ -1702,13 +1702,13 @@ struct Box<'a> {
     value: Value,
 }
 ===== rust type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rs", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rs", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== rust type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "rs", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rs", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== rust function context-bound width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "rs", function_name: "work", parameter_name: "T", reason: "Rust function type parameters do not support Scala-style context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "rs", function_name: "work", parameter_name: "T", reason: "Rust function type parameters do not support Scala-style context bounds" } }
 ===== rust function context-bound width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "rs", function_name: "work", parameter_name: "T", reason: "Rust function type parameters do not support Scala-style context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "rs", function_name: "work", parameter_name: "T", reason: "Rust function type parameters do not support Scala-style context bounds" } }
 ===== rust function lifetime width=100 =====
 fn work<'a>(value: Value) -> Value {
     body
@@ -1718,9 +1718,9 @@ fn work<'a>(value: Value) -> Value {
     body
 }
 ===== rust function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rs", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rs", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== rust function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "rs", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "rs", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== rust function explicit-constraint width=100 =====
 fn work<T>(value: T) -> T
 where
@@ -1861,9 +1861,9 @@ class Box[T : Context] {
   var value: T
 }
 ===== scala type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "scala type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "scala type parameters require an ordinary non-keyword identifier" } }
 ===== scala type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "scala type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "scala type parameters require an ordinary non-keyword identifier" } }
 ===== scala type higher-kinded width=100 =====
 class Box[F[_]] {
   var value: F
@@ -1881,9 +1881,9 @@ def work[T : Context](value: Value): Value = {
   body
 }
 ===== scala function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "scala", function_name: "work", parameter_name: "'a", reason: "Scala type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "scala", function_name: "work", parameter_name: "'a", reason: "Scala type parameters require an ordinary non-keyword identifier" } }
 ===== scala function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "scala", function_name: "work", parameter_name: "'a", reason: "Scala type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "scala", function_name: "work", parameter_name: "'a", reason: "Scala type parameters require an ordinary non-keyword identifier" } }
 ===== scala function higher-kinded width=100 =====
 def work[F[_]](value: Value): Value = {
   body
@@ -2002,29 +2002,29 @@ class Box<T> where T: Bound {
     var value: T
 }
 ===== swift type context-bound width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Swift type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Swift type declarations do not support context bounds" } }
 ===== swift type context-bound width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Swift type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Swift type declarations do not support context bounds" } }
 ===== swift type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "swift type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "swift type parameters require an ordinary non-keyword identifier" } }
 ===== swift type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "swift type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "swift type parameters require an ordinary non-keyword identifier" } }
 ===== swift type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "swift", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "swift", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== swift type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "swift", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "swift", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== swift function context-bound width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "swift", function_name: "work", parameter_name: "T", reason: "Swift function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "swift", function_name: "work", parameter_name: "T", reason: "Swift function type parameters do not support context bounds" } }
 ===== swift function context-bound width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "swift", function_name: "work", parameter_name: "T", reason: "Swift function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "swift", function_name: "work", parameter_name: "T", reason: "Swift function type parameters do not support context bounds" } }
 ===== swift function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "swift", function_name: "work", parameter_name: "'a", reason: "Swift type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "swift", function_name: "work", parameter_name: "'a", reason: "Swift type parameters require an ordinary non-keyword identifier" } }
 ===== swift function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "swift", function_name: "work", parameter_name: "'a", reason: "Swift type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "swift", function_name: "work", parameter_name: "'a", reason: "Swift type parameters require an ordinary non-keyword identifier" } }
 ===== swift function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "swift", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "swift", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== swift function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "swift", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "swift", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== swift function explicit-constraint width=100 =====
 func work<T: Bound>(value: T) -> T {
     body
@@ -2135,29 +2135,29 @@ class Box<T extends Bound> {
   value: T;
 }
 ===== typescript type context-bound width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "TypeScript type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "TypeScript type declarations do not support context bounds" } }
 ===== typescript type context-bound width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "TypeScript type declarations do not support context bounds" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "TypeScript type declarations do not support context bounds" } }
 ===== typescript type lifetime width=100 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "ts type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "ts type parameters require an ordinary non-keyword identifier" } }
 ===== typescript type lifetime width=12 =====
-ERROR: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "ts type parameters require an ordinary non-keyword identifier" }
+ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "ts type parameters require an ordinary non-keyword identifier" } }
 ===== typescript type higher-kinded width=100 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ts", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ts", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== typescript type higher-kinded width=12 =====
-ERROR: UnsupportedTypeDeclarationCapabilities { language: "ts", type_name: "Box", capabilities: [HigherKindedPolymorphism] }
+ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "ts", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
 ===== typescript function context-bound width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "ts", function_name: "work", parameter_name: "T", reason: "TypeScript function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "ts", function_name: "work", parameter_name: "T", reason: "TypeScript function type parameters do not support context bounds" } }
 ===== typescript function context-bound width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "ts", function_name: "work", parameter_name: "T", reason: "TypeScript function type parameters do not support context bounds" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "ts", function_name: "work", parameter_name: "T", reason: "TypeScript function type parameters do not support context bounds" } }
 ===== typescript function lifetime width=100 =====
-ERROR: InvalidFunctionTypeParameter { language: "ts", function_name: "work", parameter_name: "'a", reason: "TypeScript type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "ts", function_name: "work", parameter_name: "'a", reason: "TypeScript type parameters require an ordinary non-keyword identifier" } }
 ===== typescript function lifetime width=12 =====
-ERROR: InvalidFunctionTypeParameter { language: "ts", function_name: "work", parameter_name: "'a", reason: "TypeScript type parameters require an ordinary non-keyword identifier" }
+ERROR: FunctionLowering { source: InvalidFunctionTypeParameter { language: "ts", function_name: "work", parameter_name: "'a", reason: "TypeScript type parameters require an ordinary non-keyword identifier" } }
 ===== typescript function higher-kinded width=100 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ts", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ts", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== typescript function higher-kinded width=12 =====
-ERROR: UnsupportedFunctionCapabilities { language: "ts", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] }
+ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ts", function_name: "work", context: TopLevel, form: Function, capabilities: [HigherKindedPolymorphism] } }
 ===== typescript function explicit-constraint width=100 =====
 function work<T extends Bound>(value: T): T {
   body
@@ -2195,78 +2195,78 @@ function work<T extends FirstConstraint, U extends SecondConstraint>(value: T): 
   body
 }
 ===== zsh type zero width=100 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function zero width=100 =====
 function work() {
     body
 }
 ===== zsh type zero width=12 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function zero width=12 =====
 function work() {
     body
 }
 ===== zsh type one width=100 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function one width=100 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh type one width=12 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function one width=12 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh type many width=100 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function many width=100 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 2 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 2 } }
 ===== zsh type many width=12 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function many width=12 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 2 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 2 } }
 ===== zsh type bounded width=100 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function bounded width=100 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh type bounded width=12 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function bounded width=12 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh type explicit-constraint width=100 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh type explicit-constraint width=12 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh type context-bound width=100 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh type context-bound width=12 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh type lifetime width=100 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh type lifetime width=12 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh type higher-kinded width=100 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh type higher-kinded width=12 =====
-ERROR: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }
+ERROR: TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }
 ===== zsh function context-bound width=100 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh function context-bound width=12 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh function lifetime width=100 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh function lifetime width=12 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh function higher-kinded width=100 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh function higher-kinded width=12 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh function explicit-constraint width=100 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh function explicit-constraint width=12 =====
-ERROR: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }
+ERROR: FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }
 ===== zsh type imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.zsh", error_count: 1, errors: [UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }] }
+ERROR: FileSpecValidation { filename: "bounds.zsh", errors: [TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }] }
 ===== zsh function imported-constraints width=100 =====
-ERROR: FileSpecValidation { filename: "bounds.zsh", error_count: 1, errors: [TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }] }
+ERROR: FileSpecValidation { filename: "bounds.zsh", errors: [FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }] }
 ===== zsh type imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.zsh", error_count: 1, errors: [UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" }] }
+ERROR: FileSpecValidation { filename: "bounds.zsh", errors: [TypeDeclaration { source: UnsupportedTypeKind { language: "zsh", kind: Class, type_name: "Box" } }] }
 ===== zsh function imported-constraints width=12 =====
-ERROR: FileSpecValidation { filename: "bounds.zsh", error_count: 1, errors: [TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 }] }
+ERROR: FileSpecValidation { filename: "bounds.zsh", errors: [FunctionLowering { source: TooManyFunctionParameters { language: "zsh", function_name: "work", context: TopLevel, form: Function, maximum: 0, actual: 1 } }] }

@@ -1,5 +1,5 @@
 use sigil_stitch::code_block::{CodeBlock, NameArg};
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{SigilStitchError, TypeDeclarationError};
 use sigil_stitch::lang::capability::TypeCapability;
 use sigil_stitch::lang::python::{Python, keyword_argument};
 use sigil_stitch::spec::field_spec::FieldSpec;
@@ -185,9 +185,9 @@ fn test_embedded_types_in_python_class_fail_closed() {
     let error = type_.emit(&Python::new()).unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedTypeCapabilities {
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities {
             ref capabilities,
             ..
-        } if capabilities == &[TypeCapability::StructuralEmbedding]
+        } } if capabilities == &[TypeCapability::StructuralEmbedding]
     ));
 }

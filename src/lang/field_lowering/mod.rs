@@ -86,14 +86,14 @@ pub(crate) fn collect_name_collisions_by<L, F>(
             .insert(key.clone(), field.name())
             .filter(|previous| *previous != field.name())
         {
-            errors.push(crate::error::SigilStitchError::InvalidField {
+            errors.push(crate::error::FieldLoweringError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: format!(
                     "field name collides with {previous:?} under the target's identifier rules (same key {key:?})"
                 ),
-            });
+            }.into());
         }
     }
 }
@@ -106,12 +106,16 @@ pub(crate) fn collect_invalid_identifiers<L: CodeLang + ?Sized>(
 ) {
     for field in fields.fields() {
         if !is_valid(field.name()) {
-            errors.push(crate::error::SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "field name is not a valid identifier in the selected language".to_string(),
-            });
+            errors.push(
+                crate::error::FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "field name is not a valid identifier in the selected language"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
     }
 }

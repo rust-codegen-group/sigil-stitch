@@ -3,7 +3,10 @@ use std::rc::Rc;
 
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::code_node::{BlockIntent, CodeNode};
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{
+    CustomSpecOperation, ImportError, SigilStitchError, SourcePreparationError,
+    TypeDeclarationError,
+};
 use sigil_stitch::import::{
     ImportAliasAssignment, ImportAliasConflictResolver, ImportAliasConflicts, ImportAliasRejection,
     ImportEntry, ImportGroup,
@@ -20,6 +23,14 @@ use sigil_stitch::spec::type_spec::TypeSpec;
 )]
 use sigil_stitch::spec::where_spec::TypeParamSpec;
 use sigil_stitch::type_name::TypeName;
+
+fn custom_rejection(spec: &str, operation: CustomSpecOperation, reason: &str) -> SigilStitchError {
+    SigilStitchError::CustomSpecRejected {
+        spec: spec.to_owned(),
+        operation,
+        reason: reason.to_owned(),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SpecOrigin {
@@ -280,10 +291,12 @@ impl RendererLang for PipelineLang {
             .borrow_mut()
             .push(PipelineEvent::Lower(type_name.clone()));
         if matches!(type_name, TypeName::Primitive(name) if name == "unsupported") {
-            return Err(SigilStitchError::UnsupportedTypeName {
-                language: self.file_extension().to_string(),
-                context: String::new(),
-                reason: "intentional target rejection".to_string(),
+            return Err(SigilStitchError::SourcePreparation {
+                source: SourcePreparationError::UnsupportedTypeName {
+                    language: self.file_extension().to_string(),
+                    context: String::new(),
+                    reason: "intentional target rejection".to_string(),
+                },
             });
         }
         if matches!(type_name, TypeName::Primitive(name) if name == "invalid-lowering") {
@@ -421,10 +434,11 @@ impl Emittable for PipelineSpec {
             .borrow_mut()
             .push(PipelineEvent::Validate(self.origin));
         if matches!(self.failure, PipelineSpecFailure::Validation) {
-            errors.push(SigilStitchError::Render {
-                context: "PipelineSpec::validate".to_string(),
-                message: "intentional validation failure".to_string(),
-            });
+            errors.push(custom_rejection(
+                "PipelineSpec",
+                CustomSpecOperation::Validate,
+                "intentional validation failure",
+            ));
         }
     }
 
@@ -433,10 +447,11 @@ impl Emittable for PipelineSpec {
             .borrow_mut()
             .push(PipelineEvent::Emit(self.origin));
         if matches!(self.failure, PipelineSpecFailure::Emission) {
-            return Err(SigilStitchError::Render {
-                context: "PipelineSpec::emit_members".to_string(),
-                message: "intentional emission failure".to_string(),
-            });
+            return Err(custom_rejection(
+                "PipelineSpec",
+                CustomSpecOperation::Emit,
+                "intentional emission failure",
+            ));
         }
         Ok(self.blocks.clone())
     }
@@ -948,7 +963,7 @@ fn invalid_raw_import_metadata_fails_before_lowering_or_rewriting() {
 
     assert!(matches!(
         file.render(80),
-        Err(SigilStitchError::InvalidTypeName { reason, .. })
+        Err(SigilStitchError::SourcePreparation { source: SourcePreparationError::InvalidTypeName { reason, .. } })
             if reason == "primitive spelling must not be blank"
     ));
     assert!(events.borrow().is_empty());
@@ -1002,7 +1017,7 @@ fn invalid_type_lowering_output_aborts_before_source_rendering() {
 
     assert!(matches!(
         file.render(80),
-        Err(SigilStitchError::InvalidTypeNameLowering { reason, .. })
+        Err(SigilStitchError::SourcePreparation { source: SourcePreparationError::InvalidTypeNameLowering { reason, .. } })
             if reason.contains("not valid inside one type expression")
     ));
     assert_eq!(
@@ -1037,8 +1052,8 @@ fn file_render_uses_custom_alias_assignments_or_returns_only_an_error() {
 
     assert!(matches!(
         file.render_with_import_alias_resolver(80, &RejectingResolver),
-        Err(SigilStitchError::ImportAliasResolverRejected { reason })
-            if reason == "aliases disabled by caller"
+        Err(SigilStitchError::Import { source: ImportError::ImportAliasResolverRejected { rejection } })
+            if rejection.message() == "aliases disabled by caller"
     ));
 }
 
@@ -1315,10 +1330,11 @@ fn test_spec_error_propagation() {
 
     impl Emittable for FailingSpec {
         fn emit_members(&self, _lang: &dyn CodeLang) -> Result<Vec<CodeBlock>, SigilStitchError> {
-            Err(SigilStitchError::Render {
-                context: "FailingSpec".into(),
-                message: "intentional test error".into(),
-            })
+            Err(custom_rejection(
+                "FailingSpec",
+                CustomSpecOperation::Emit,
+                "intentional test error",
+            ))
         }
     }
 
@@ -1328,7 +1344,22 @@ fn test_spec_error_propagation() {
         .unwrap();
 
     let err = file.render(80).unwrap_err();
-    assert!(err.to_string().contains("intentional test error"), "{err}");
+    assert_eq!(
+        err,
+        custom_rejection(
+            "FailingSpec",
+            CustomSpecOperation::Emit,
+            "intentional test error"
+        )
+    );
+    assert_ne!(
+        err,
+        custom_rejection(
+            "FailingSpec",
+            CustomSpecOperation::Validate,
+            "intentional test error"
+        )
+    );
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1373,10 +1404,11 @@ impl CodeLang for FailingHookLang {
         &self,
         _function: sigil_stitch::lang::ValidatedFunction<'_>,
     ) -> Result<CodeBlock, SigilStitchError> {
-        Err(SigilStitchError::Render {
-            context: "lower_function".into(),
-            message: "intentional hook error".into(),
-        })
+        Err(custom_rejection(
+            "lower_function",
+            CustomSpecOperation::Emit,
+            "intentional hook error",
+        ))
     }
 
     fn emit_type_close_suffix(
@@ -1385,10 +1417,11 @@ impl CodeLang for FailingHookLang {
         _impl_types: &[TypeName],
     ) -> Result<Option<CodeBlock>, SigilStitchError> {
         if matches!(self.0, FailingHook::Suffix) {
-            return Err(SigilStitchError::Render {
-                context: "emit_type_close_suffix".into(),
-                message: "intentional hook error".into(),
-            });
+            return Err(custom_rejection(
+                "emit_type_close_suffix",
+                CustomSpecOperation::Emit,
+                "intentional hook error",
+            ));
         }
         Ok(None)
     }
@@ -1477,20 +1510,14 @@ fn validate_reports_unsupported_type_before_render() {
         .unwrap();
 
     for error in [file.validate().unwrap_err(), file.render(80).unwrap_err()] {
-        let SigilStitchError::FileSpecValidation {
-            filename,
-            error_count,
-            errors,
-        } = error
-        else {
+        let SigilStitchError::FileSpecValidation { filename, errors } = error else {
             panic!("expected FileSpecValidation, got {error:?}");
         };
         assert_eq!(filename, "user.bash");
-        assert_eq!(error_count, 1);
         assert_eq!(errors.len(), 1);
         assert!(matches!(
             &errors[0],
-            SigilStitchError::UnsupportedTypeKind { type_name, .. } if type_name == "User"
+            SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeKind { type_name, .. } } if type_name == "User"
         ));
     }
 }
@@ -1508,23 +1535,19 @@ fn validate_aggregates_multiple_unsupported_types() {
         .unwrap();
 
     let error = file.validate().unwrap_err();
-    let SigilStitchError::FileSpecValidation {
-        filename,
-        error_count,
-        errors,
-    } = error
-    else {
+    let SigilStitchError::FileSpecValidation { filename, errors } = error else {
         panic!("expected FileSpecValidation, got {error:?}");
     };
 
     assert_eq!(filename, "user.bash");
-    assert_eq!(error_count, 2);
     assert_eq!(errors.len(), 2);
 
     let mut names: Vec<_> = errors
         .iter()
         .map(|error| match error {
-            SigilStitchError::UnsupportedTypeKind { type_name, .. } => type_name.as_str(),
+            SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::UnsupportedTypeKind { type_name, .. },
+            } => type_name.as_str(),
             other => panic!("expected UnsupportedTypeKind, got {other:?}"),
         })
         .collect();
@@ -1548,23 +1571,20 @@ fn add_spec_cannot_bypass_builtin_aggregate_validation() {
         .build()
         .unwrap();
 
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = file.validate().unwrap_err()
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = file.validate().unwrap_err() else {
         panic!("expected FileSpecValidation");
     };
 
-    assert_eq!(error_count, 3);
+    assert_eq!(errors.len(), 3);
     assert!(matches!(
         errors[0],
-        SigilStitchError::UnsupportedTypeKind { .. }
+        SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::UnsupportedTypeKind { .. }
+        }
     ));
     assert!(errors[1..].iter().all(|error| matches!(
         error,
-        SigilStitchError::UnsupportedFunctionCapabilities { .. }
+        SigilStitchError::FunctionLowering { source: sigil_stitch::error::FunctionLoweringError::UnsupportedFunctionCapabilities { .. } }
     )));
 }
 
@@ -1627,6 +1647,13 @@ fn file_spec_builder_detects_extension_from_path_component_only() {
         "Makefile",
     ] {
         let error = FileSpec::builder(no_extension).build().unwrap_err();
+        assert_eq!(
+            error,
+            SigilStitchError::LanguageInferenceFailed {
+                filename: no_extension.to_owned(),
+                extension: None,
+            }
+        );
         let message = error.to_string();
         assert!(
             message.contains("no file extension"),
@@ -1635,6 +1662,13 @@ fn file_spec_builder_detects_extension_from_path_component_only() {
     }
 
     let unknown = FileSpec::builder("src/file.unknown").build().unwrap_err();
+    assert_eq!(
+        unknown,
+        SigilStitchError::LanguageInferenceFailed {
+            filename: "src/file.unknown".to_owned(),
+            extension: Some("unknown".to_owned()),
+        }
+    );
     assert!(
         unknown
             .to_string()
@@ -1733,10 +1767,11 @@ impl RendererLang for CheckedRewriteTraceLang {
                 // Intentionally leave unbalanced structure before returning Err to ensure
                 // post-rewrite validation does not mask the adapter error.
                 slice.push(CodeNode::Dedent);
-                return Err(SigilStitchError::Render {
-                    context: "checked-source-rewrite".to_string(),
-                    message: "adapter rewrite rejected source node".to_string(),
-                });
+                return Err(SourcePreparationError::RewriteRejected {
+                    language: self.file_extension().to_owned(),
+                    reason: "adapter rewrite rejected source node".to_owned(),
+                }
+                .into());
             }
             Ok(())
         })
@@ -1917,13 +1952,12 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
                 fail_on_marker: standalone_fail.clone(),
             };
             let standalone_err = block.render_standalone(&standalone_lang, 80).unwrap_err();
-            assert!(
-                matches!(
-                    standalone_err,
-                    SigilStitchError::Render { ref context, ref message }
-                        if context == "checked-source-rewrite"
-                            && message == "adapter rewrite rejected source node"
-                ),
+            assert_eq!(
+                standalone_err.source_preparation(),
+                Some(&SourcePreparationError::RewriteRejected {
+                    language: "checked".to_owned(),
+                    reason: "adapter rewrite rejected source node".to_owned(),
+                }),
                 "position={}, pretty={pretty}: unexpected standalone error {standalone_err:?}",
                 position.label()
             );
@@ -1971,13 +2005,9 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
             );
 
             let file_err = file.render(80).unwrap_err();
-            assert!(
-                matches!(
-                    file_err,
-                    SigilStitchError::Render { ref context, ref message }
-                        if context == "checked-source-rewrite"
-                            && message == "adapter rewrite rejected source node"
-                ),
+            assert_eq!(
+                file_err,
+                standalone_err,
                 "position={}, pretty={pretty}: unexpected file error {file_err:?}",
                 position.label()
             );
@@ -2187,10 +2217,11 @@ fn multi_block_file_checked_rewrite_failures_preserve_order_immutability_and_ski
                 .push(MultiBlockEvent::TryRewrite(label));
             if *self.fail_target.borrow() == Some(label) {
                 nodes.push(CodeNode::Dedent);
-                return Err(SigilStitchError::Render {
-                    context: label.to_string(),
-                    message: "multi-block rewrite rejected".to_string(),
-                });
+                return Err(SourcePreparationError::RewriteRejected {
+                    language: self.file_extension().to_owned(),
+                    reason: format!("multi-block rewrite rejected {label}"),
+                }
+                .into());
             }
             Ok(())
         }
@@ -2323,11 +2354,13 @@ fn multi_block_file_checked_rewrite_failures_preserve_order_immutability_and_ski
     let header_err = file
         .render_with_import_alias_resolver(80, &resolver)
         .unwrap_err();
-    assert!(matches!(
-        header_err,
-        SigilStitchError::Render { ref context, ref message }
-            if context == "HEADER_BLOCK" && message == "multi-block rewrite rejected"
-    ));
+    assert_eq!(
+        header_err.source_preparation(),
+        Some(&SourcePreparationError::RewriteRejected {
+            language: "multichecked".to_owned(),
+            reason: "multi-block rewrite rejected HEADER_BLOCK".to_owned(),
+        })
+    );
     assert_eq!(
         events.borrow().as_slice(),
         &[MultiBlockEvent::TryRewrite("HEADER_BLOCK")]
@@ -2340,11 +2373,13 @@ fn multi_block_file_checked_rewrite_failures_preserve_order_immutability_and_ski
     let member1_err = file
         .render_with_import_alias_resolver(80, &resolver)
         .unwrap_err();
-    assert!(matches!(
-        member1_err,
-        SigilStitchError::Render { ref context, ref message }
-            if context == "MEMBER_1" && message == "multi-block rewrite rejected"
-    ));
+    assert_eq!(
+        member1_err.source_preparation(),
+        Some(&SourcePreparationError::RewriteRejected {
+            language: "multichecked".to_owned(),
+            reason: "multi-block rewrite rejected MEMBER_1".to_owned(),
+        })
+    );
     assert_eq!(
         events.borrow().as_slice(),
         &[
@@ -2581,9 +2616,11 @@ impl CodeLang for SinglePassSpyLang {
             .borrow_mut()
             .push(SinglePassEvent::ValidateType(type_.name().to_string()));
         if self.fail_type_validation {
-            errors.push(SigilStitchError::InvalidTypeDeclaration {
-                type_name: type_.name().to_string(),
-                reason: "spy type error".to_string(),
+            errors.push(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidTypeDeclaration {
+                    type_name: type_.name().to_string(),
+                    reason: "spy type error".to_string(),
+                },
             });
         }
     }
@@ -2599,9 +2636,11 @@ impl CodeLang for SinglePassSpyLang {
                 variants.owner_name().to_string(),
             ));
         if self.fail_variant_validation {
-            errors.push(SigilStitchError::InvalidTypeDeclaration {
-                type_name: variants.owner_name().to_string(),
-                reason: "spy variant error".to_string(),
+            errors.push(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidTypeDeclaration {
+                    type_name: variants.owner_name().to_string(),
+                    reason: "spy variant error".to_string(),
+                },
             });
         }
     }
@@ -2625,10 +2664,11 @@ impl CodeLang for SinglePassSpyLang {
             .borrow_mut()
             .push(SinglePassEvent::ValidateFields(tag));
         if self.fail_field_validation {
-            errors.push(SigilStitchError::Render {
-                context: format!("validate-fields:{tag}"),
-                message: "spy field error".to_string(),
-            });
+            errors.push(custom_rejection(
+                tag,
+                CustomSpecOperation::Validate,
+                "spy field error",
+            ));
         }
     }
 
@@ -2643,10 +2683,11 @@ impl CodeLang for SinglePassSpyLang {
                 property.property().name().to_string(),
             ));
         if self.fail_property_validation {
-            errors.push(SigilStitchError::Render {
-                context: format!("validate-property:{}", property.property().name()),
-                message: "spy property error".to_string(),
-            });
+            errors.push(custom_rejection(
+                property.property().name(),
+                CustomSpecOperation::Validate,
+                "spy property error",
+            ));
         }
     }
 
@@ -2666,10 +2707,11 @@ impl CodeLang for SinglePassSpyLang {
                 function.name().to_string(),
             ));
         if self.fail_function_validation {
-            return Err(SigilStitchError::Render {
-                context: format!("validate-function:{scope}:{}", function.name()),
-                message: "spy function error".to_string(),
-            });
+            return Err(custom_rejection(
+                &format!("{scope}:{}", function.name()),
+                CustomSpecOperation::Validate,
+                "spy function error",
+            ));
         }
         Ok(())
     }
@@ -2685,9 +2727,11 @@ impl CodeLang for SinglePassSpyLang {
                 members.owner_name().to_string(),
             ));
         if self.fail_type_members_validation {
-            errors.push(SigilStitchError::InvalidTypeDeclaration {
-                type_name: members.owner_name().to_string(),
-                reason: "spy type members error".to_string(),
+            errors.push(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidTypeDeclaration {
+                    type_name: members.owner_name().to_string(),
+                    reason: "spy type members error".to_string(),
+                },
             });
         }
     }
@@ -2701,9 +2745,11 @@ impl CodeLang for SinglePassSpyLang {
             .borrow_mut()
             .push(SinglePassEvent::ValidateClosedSum(sum.name().to_string()));
         if self.fail_closed_sum_validation {
-            errors.push(SigilStitchError::InvalidTypeDeclaration {
-                type_name: sum.name().to_string(),
-                reason: "spy closed sum error".to_string(),
+            errors.push(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidTypeDeclaration {
+                    type_name: sum.name().to_string(),
+                    reason: "spy closed sum error".to_string(),
+                },
             });
         }
     }
@@ -2839,10 +2885,11 @@ impl Emittable for SpyEmittable {
             .borrow_mut()
             .push(SinglePassEvent::ValidateEmittable(self.name.to_string()));
         if self.fail_validate {
-            errors.push(SigilStitchError::Render {
-                context: format!("validate-emittable:{}", self.name),
-                message: "spy emittable validation error".to_string(),
-            });
+            errors.push(custom_rejection(
+                self.name,
+                CustomSpecOperation::Validate,
+                "spy emittable validation error",
+            ));
         }
     }
 
@@ -2851,10 +2898,11 @@ impl Emittable for SpyEmittable {
             .borrow_mut()
             .push(SinglePassEvent::EmitEmittable(self.name.to_string()));
         if self.fail_emit {
-            return Err(SigilStitchError::Render {
-                context: format!("emit-emittable:{}", self.name),
-                message: "spy emittable emission error".to_string(),
-            });
+            return Err(custom_rejection(
+                self.name,
+                CustomSpecOperation::Emit,
+                "spy emittable emission error",
+            ));
         }
         let mut cb = CodeBlock::builder();
         cb.add_statement("emitted_%L", (self.name,));
@@ -3058,7 +3106,7 @@ fn file_validate_and_render_preserve_exact_multi_error_aggregation_and_fail_befo
     let render_err = file.render(80).unwrap_err();
     let render_events = events.borrow().clone();
 
-    assert_eq!(validate_err.to_string(), render_err.to_string());
+    assert_eq!(validate_err, render_err);
     assert_eq!(validate_events, render_events);
     let expected_ordered_events = [
         SinglePassEvent::ValidateType("Entity".into()),
@@ -3075,35 +3123,33 @@ fn file_validate_and_render_preserve_exact_multi_error_aggregation_and_fail_befo
     ];
     assert_eq!(validate_events.as_slice(), &expected_ordered_events);
 
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = validate_err
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = validate_err else {
         panic!("expected FileSpecValidation, got {validate_err:?}");
     };
-    assert_eq!(error_count, 11);
-    assert_eq!(errors.len(), 11);
-    let expected_error_snippets = [
-        "spy type error",
-        "validate-fields:variant-record: spy field error",
-        "spy variant error",
-        "validate-fields:type-fields: spy field error",
-        "validate-property:label: spy property error",
-        "validate-function:member:run: spy function error",
-        "spy type members error",
-        "validate-fields:closed-sum-record: spy field error",
-        "spy closed sum error",
-        "validate-function:top-level:top: spy function error",
-        "validate-emittable:custom: spy emittable validation error",
-    ];
-    for (error, expected_snippet) in errors.iter().zip(expected_error_snippets) {
-        assert!(
-            error.to_string().contains(expected_snippet),
-            "expected error containing {expected_snippet:?}, got {error}"
-        );
-    }
+    let invalid_type = |name: &str, reason: &str| {
+        SigilStitchError::from(TypeDeclarationError::InvalidTypeDeclaration {
+            type_name: name.to_owned(),
+            reason: reason.to_owned(),
+        })
+    };
+    let rejected =
+        |spec: &str, reason: &str| custom_rejection(spec, CustomSpecOperation::Validate, reason);
+    assert_eq!(
+        errors,
+        [
+            invalid_type("Entity", "spy type error"),
+            rejected("variant-record", "spy field error"),
+            invalid_type("Entity", "spy variant error"),
+            rejected("type-fields", "spy field error"),
+            rejected("label", "spy property error"),
+            rejected("member:run", "spy function error"),
+            invalid_type("Entity", "spy type members error"),
+            rejected("closed-sum-record", "spy field error"),
+            invalid_type("ResultSum", "spy closed sum error"),
+            rejected("top-level:top", "spy function error"),
+            rejected("custom", "spy emittable validation error"),
+        ]
+    );
     assert!(
         !render_events.iter().any(|event| matches!(
             event,
@@ -3147,29 +3193,17 @@ fn file_validate_and_render_preserve_exact_multi_error_aggregation_and_fail_befo
     let mixed_order_val_events = mixed_order_events.borrow().clone();
     mixed_order_events.borrow_mut().clear();
     let mixed_order_render_err = mixed_order_file.render(80).unwrap_err();
-    assert_eq!(
-        mixed_order_val_err.to_string(),
-        mixed_order_render_err.to_string()
-    );
+    assert_eq!(mixed_order_val_err, mixed_order_render_err);
     assert_eq!(mixed_order_val_events, *mixed_order_events.borrow());
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = mixed_order_val_err
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = mixed_order_val_err else {
         panic!("expected FileSpecValidation, got {mixed_order_val_err:?}");
     };
-    assert_eq!(error_count, 2);
-    assert!(
-        errors[0]
-            .to_string()
-            .contains("validate-emittable:leading-fail")
-    );
-    assert!(
-        errors[1]
-            .to_string()
-            .contains("validate-emittable:trailing-fail")
+    assert_eq!(
+        errors,
+        [
+            rejected("leading-fail", "spy emittable validation error"),
+            rejected("trailing-fail", "spy emittable validation error"),
+        ]
     );
     assert!(
         !mixed_order_events.borrow().iter().any(|event| matches!(
@@ -3195,18 +3229,12 @@ fn file_validate_and_render_preserve_exact_multi_error_aggregation_and_fail_befo
     let top_val_events = top_fail_events.borrow().clone();
     top_fail_events.borrow_mut().clear();
     let top_render_err = top_fail_file.render(80).unwrap_err();
-    assert_eq!(top_val_err.to_string(), top_render_err.to_string());
+    assert_eq!(top_val_err, top_render_err);
     assert_eq!(top_val_events, *top_fail_events.borrow());
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = top_val_err
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = top_val_err else {
         panic!("expected FileSpecValidation, got {top_val_err:?}");
     };
-    assert_eq!(error_count, 1);
-    assert!(errors[0].to_string().contains("spy type error"));
+    assert_eq!(errors, [invalid_type("Entity", "spy type error")]);
     assert!(
         !top_fail_events.borrow().iter().any(|event| matches!(
             event,
@@ -3363,18 +3391,13 @@ fn external_clearing_validation_hooks_cannot_erase_prior_errors() {
         clearing_emittable_file.validate().unwrap_err(),
         clearing_emittable_file.render(80).unwrap_err(),
     ] {
-        let SigilStitchError::FileSpecValidation {
-            error_count,
-            errors,
-            ..
-        } = error
-        else {
+        let SigilStitchError::FileSpecValidation { errors, .. } = error else {
             panic!("expected FileSpecValidation, got {error:?}");
         };
-        assert_eq!(error_count, 1);
+        assert_eq!(errors.len(), 1);
         assert!(matches!(
             &errors[0],
-            SigilStitchError::UnsupportedTypeKind { type_name, .. } if type_name == "User"
+            SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeKind { type_name, .. } } if type_name == "User"
         ));
     }
     assert_eq!(emittable_calls.get(), 0);
@@ -3431,7 +3454,7 @@ fn external_clearing_validation_hooks_cannot_erase_prior_errors() {
     assert!(
         matches!(
             direct_member_err,
-            SigilStitchError::UnsupportedTypeCapabilities { ref capabilities, .. }
+            SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities { ref capabilities, .. } }
                 if capabilities.contains(&TypeCapability::RecordFields)
         ),
         "got {direct_member_err:?}"
@@ -3449,18 +3472,13 @@ fn external_clearing_validation_hooks_cannot_erase_prior_errors() {
         member_file.validate().unwrap_err(),
         member_file.render(80).unwrap_err(),
     ] {
-        let SigilStitchError::FileSpecValidation {
-            error_count,
-            errors,
-            ..
-        } = error
-        else {
+        let SigilStitchError::FileSpecValidation { errors, .. } = error else {
             panic!("expected FileSpecValidation, got {error:?}");
         };
-        assert_eq!(error_count, 1);
+        assert_eq!(errors.len(), 1);
         assert!(matches!(
             &errors[0],
-            SigilStitchError::UnsupportedTypeCapabilities { capabilities, .. }
+            SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities { capabilities, .. } }
                 if capabilities.contains(&TypeCapability::RecordFields)
         ));
     }
@@ -3527,7 +3545,9 @@ fn external_clearing_validation_hooks_cannot_erase_prior_errors() {
     assert!(
         matches!(
             direct_variant_err,
-            SigilStitchError::UnsupportedVariantCapabilities { .. }
+            SigilStitchError::VariantLowering {
+                source: sigil_stitch::error::VariantLoweringError::UnsupportedVariantCapabilities { .. }
+            }
         ),
         "got {direct_variant_err:?}"
     );
@@ -3544,18 +3564,15 @@ fn external_clearing_validation_hooks_cannot_erase_prior_errors() {
         variant_file.validate().unwrap_err(),
         variant_file.render(80).unwrap_err(),
     ] {
-        let SigilStitchError::FileSpecValidation {
-            error_count,
-            errors,
-            ..
-        } = error
-        else {
+        let SigilStitchError::FileSpecValidation { errors, .. } = error else {
             panic!("expected FileSpecValidation, got {error:?}");
         };
-        assert_eq!(error_count, 1);
+        assert_eq!(errors.len(), 1);
         assert!(matches!(
             &errors[0],
-            SigilStitchError::UnsupportedVariantCapabilities { .. }
+            SigilStitchError::VariantLowering {
+                source: sigil_stitch::error::VariantLoweringError::UnsupportedVariantCapabilities { .. }
+            }
         ));
     }
     assert_eq!(variant_lower_calls.get(), 0);
@@ -3662,30 +3679,34 @@ fn external_clearing_validation_hooks_cannot_erase_prior_errors() {
         clearing_all_file.validate().unwrap_err(),
         clearing_all_file.render(80).unwrap_err(),
     ] {
-        let SigilStitchError::FileSpecValidation {
-            error_count,
-            errors,
-            ..
-        } = error
-        else {
+        let SigilStitchError::FileSpecValidation { errors, .. } = error else {
             panic!("expected FileSpecValidation, got {error:?}");
         };
-        assert_eq!(error_count, 4, "errors: {errors:?}");
+        assert_eq!(errors.len(), 4, "errors: {errors:?}");
         assert!(matches!(
             &errors[0],
-            SigilStitchError::UnsupportedTypeCapabilities { .. }
+            SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::UnsupportedTypeCapabilities { .. }
+            }
         ));
         assert!(matches!(
             &errors[1],
-            SigilStitchError::UnsupportedFieldCapabilities { .. }
+            SigilStitchError::FieldLowering {
+                source: sigil_stitch::error::FieldLoweringError::UnsupportedFieldCapabilities { .. }
+            }
         ));
         assert!(matches!(
             &errors[2],
-            SigilStitchError::UnsupportedPropertyCapabilities { .. }
+            SigilStitchError::PropertyLowering {
+                source:
+                    sigil_stitch::error::PropertyLoweringError::UnsupportedPropertyCapabilities { .. }
+            }
         ));
         assert!(matches!(
             &errors[3],
-            SigilStitchError::UnsupportedEmptyClosedSum { .. }
+            SigilStitchError::ClosedSum {
+                source: sigil_stitch::error::ClosedSumError::UnsupportedEmptyClosedSum { .. }
+            }
         ));
     }
 }
@@ -3844,19 +3865,14 @@ fn type_validation_snapshots_capabilities_once_against_stateful_adapter() {
     let val_err = reject_file.validate().unwrap_err();
     reject_caps.set(0);
     let render_err = reject_file.render(80).unwrap_err();
-    assert_eq!(val_err.to_string(), render_err.to_string());
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = val_err
-    else {
+    assert_eq!(val_err, render_err);
+    let SigilStitchError::FileSpecValidation { errors, .. } = val_err else {
         panic!("expected FileSpecValidation, got {val_err:?}");
     };
-    assert_eq!(error_count, 1);
+    assert_eq!(errors.len(), 1);
     assert!(matches!(
         &errors[0],
-        SigilStitchError::UnsupportedTypeCapabilities { capabilities, .. }
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities { capabilities, .. } }
             if capabilities.contains(&TypeCapability::RecordFields)
                 && capabilities.contains(&TypeCapability::AccessorMethods)
     ));

@@ -3,7 +3,7 @@
 #![allow(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::CodeLang;
 use crate::lang::config::OptionalFieldStyle;
 use crate::spec::field_spec::{FieldSpec, ValidatedFields};
@@ -20,11 +20,12 @@ pub(crate) fn lower<L: CodeLang + ?Sized>(
             lang.type_member_declaration_context(kind)
         }
         crate::lang::capability::FieldContext::ClosedSumRecordPayload => {
-            return Err(SigilStitchError::UnsupportedFieldContext {
+            return Err(FieldLoweringError::UnsupportedFieldContext {
                 language: lang.file_extension().to_string(),
                 context: fields.context(),
                 owner_name: fields.owner_name().map(str::to_string),
-            });
+            }
+            .into());
         }
     };
     let mut block = CodeBlock::builder();

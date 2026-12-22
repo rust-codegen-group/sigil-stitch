@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, SourcePreparationError};
 use crate::lang::function_lowering::{
     SignatureBuilder, tupled_parameter_list, type_params_with_inline_constraints,
 };
@@ -27,12 +27,13 @@ pub(crate) fn validate_generic_parameters(
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::UnsupportedTypeName {
+            return Err(SourcePreparationError::UnsupportedTypeName {
                 language: lang.file_extension().into(),
                 context: format!("generic_param.{}", parameter.name()),
                 reason: "this binding domain has no representation in this function declaration"
                     .into(),
-            });
+            }
+            .into());
         }
     }
     Ok(())

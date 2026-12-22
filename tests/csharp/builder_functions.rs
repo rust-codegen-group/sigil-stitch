@@ -1,5 +1,5 @@
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FunctionLoweringError, SigilStitchError};
 use sigil_stitch::lang::capability::FunctionCapability;
 use sigil_stitch::lang::csharp::CSharp;
 use sigil_stitch::spec::file_spec::FileSpec;
@@ -205,7 +205,7 @@ fn test_async_rejected_in_interface() {
             if errors.len() == 2
                 && errors.iter().all(|error| matches!(
                     error,
-                    SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+                    SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
                         if capabilities.as_slice() == [FunctionCapability::AsyncEffect]
                 ))
     ));

@@ -18,7 +18,7 @@ pub(super) fn parse_one_statement(
     start: usize,
     lang: MacroLang,
     policy: MacroSpacingPolicy,
-) -> Result<(Statement, usize), StatementParseError> {
+) -> Result<(Statement, usize), StatementRecoveryOutcome> {
     // Check for $comment(...) at current position.
     if let Some((comment_text, next)) = try_parse_comment(tokens, start)? {
         return Ok((Statement::Comment(comment_text), next));
@@ -44,7 +44,7 @@ pub(super) fn parse_one_statement(
         return recovered
             .value
             .map(|statement| (statement, recovered.next_pos))
-            .map_err(|error| StatementParseError::recovered(error, recovered.next_pos));
+            .map_err(|error| StatementRecoveryOutcome::recovered(error, recovered.next_pos));
     }
 
     // Check for $for(pat in expr) { ... }
@@ -218,12 +218,12 @@ pub(super) fn parse_one_statement(
 }
 
 #[derive(Debug)]
-pub(super) struct StatementParseError {
+pub(super) struct StatementRecoveryOutcome {
     pub(super) error: syn::Error,
     pub(super) next_pos: Option<usize>,
 }
 
-impl StatementParseError {
+impl StatementRecoveryOutcome {
     fn recovered(error: syn::Error, next_pos: usize) -> Self {
         Self {
             error,
@@ -232,7 +232,7 @@ impl StatementParseError {
     }
 }
 
-impl From<syn::Error> for StatementParseError {
+impl From<syn::Error> for StatementRecoveryOutcome {
     fn from(error: syn::Error) -> Self {
         Self {
             error,

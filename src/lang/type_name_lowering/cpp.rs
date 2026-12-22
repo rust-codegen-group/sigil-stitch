@@ -52,11 +52,7 @@ fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) ->
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "cpp".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("cpp", reason)
 }
 
 fn standard_library_type(header: &str, name: &str) -> CodeBlock {

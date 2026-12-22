@@ -1,5 +1,5 @@
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, ImportError, SigilStitchError};
 use crate::import::{ImportEntry, ImportGroup};
 use crate::lang::capability::{
     ClosedSumCapabilityProfile, ClosedSumCaseForm, FunctionBodyPolicy, FunctionCapability,
@@ -117,19 +117,26 @@ pub(crate) fn is_valid_generic_lifetime_bound(
         })
 }
 
-pub(crate) fn lifetime_constraint_subject_name(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LifetimeSubjectOutcome<'a> {
+    Name(&'a str),
+    NotLifetime,
+    InvalidShape,
+}
+
+pub(super) fn classify_lifetime_subject(
     subject: &crate::type_name::TypeName,
-) -> Result<Option<&str>, ()> {
+) -> LifetimeSubjectOutcome<'_> {
     use crate::type_name::TypeName;
 
     match subject {
         TypeName::Primitive(name) | TypeName::Raw(name) | TypeName::Parameter(name)
             if name.starts_with('\'') =>
         {
-            Ok(Some(name))
+            LifetimeSubjectOutcome::Name(name)
         }
-        _ if lifetime_head_name(subject).is_some() => Err(()),
-        _ => Ok(None),
+        _ if lifetime_head_name(subject).is_some() => LifetimeSubjectOutcome::InvalidShape,
+        _ => LifetimeSubjectOutcome::NotLifetime,
     }
 }
 
@@ -474,13 +481,14 @@ impl CodeLang for Rust {
         if let Some(entry) = imports.entries().iter().find(|entry| {
             entry.is_side_effect && matches!(entry.module.as_str(), "crate" | "super" | "self")
         }) {
-            return Err(SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: format!(
                     "Rust does not permit a bare `use {};` side-effect import",
                     entry.module
                 ),
-            });
+            }
+            .into());
         }
         crate::lang::import_validation::validate_identifier_aliases(
             self,
@@ -538,61 +546,65 @@ impl CodeLang for Rust {
         for parameter in type_params {
             if parameter.is_lifetime() {
                 if !is_valid_lifetime_parameter_name(parameter.name()) {
-                    return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                    return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                         language: self.file_extension().to_string(),
                         function_name: function_name.to_string(),
                         parameter_name: parameter.name().to_string(),
                         reason:
                             "Rust lifetime parameters require a valid non-keyword declared name"
                                 .to_string(),
-                    });
+                    }
+                    .into());
                 }
                 if parameter
                     .bounds()
                     .iter()
                     .any(|bound| !is_valid_generic_lifetime_bound(bound, type_params))
                 {
-                    return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                    return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                         language: self.file_extension().to_string(),
                         function_name: function_name.to_string(),
                         parameter_name: parameter.name().to_string(),
                         reason: "Rust lifetime parameters accept only declared lifetime or 'static bounds"
                             .to_string(),
-                    });
+                    }.into());
                 }
             } else if !crate::lang::type_lowering::is_identifier(parameter.name())
                 || parameter.name().starts_with('\'')
                 || self.reserved_words().contains(&parameter.name())
             {
-                return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                     language: self.file_extension().to_string(),
                     function_name: function_name.to_string(),
                     parameter_name: parameter.name().to_string(),
                     reason: "Rust type parameters require an ordinary non-keyword identifier"
                         .to_string(),
-                });
+                }
+                .into());
             }
             if !parameter.context_bounds().is_empty() {
-                return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                     language: self.file_extension().to_string(),
                     function_name: function_name.to_string(),
                     parameter_name: parameter.name().to_string(),
                     reason:
                         "Rust function type parameters do not support Scala-style context bounds"
                             .to_string(),
-                });
+                }
+                .into());
             }
         }
         for constraint in constraints {
-            let subject = match lifetime_constraint_subject_name(constraint.subject()) {
-                Ok(Some(subject)) => subject,
-                Ok(None) => continue,
-                Err(()) => {
-                    return Err(SigilStitchError::InvalidFunctionConstraintSubject {
+            let subject = match classify_lifetime_subject(constraint.subject()) {
+                LifetimeSubjectOutcome::Name(subject) => subject,
+                LifetimeSubjectOutcome::NotLifetime => continue,
+                LifetimeSubjectOutcome::InvalidShape => {
+                    return Err(FunctionLoweringError::InvalidFunctionConstraintSubject {
                         language: self.file_extension().to_string(),
                         function_name: function_name.to_string(),
                         subject: format!("{:?}", constraint.subject()),
-                    });
+                    }
+                    .into());
                 }
             };
             if !type_params.iter().any(|parameter| {
@@ -600,25 +612,27 @@ impl CodeLang for Rust {
                     && parameter.name() == subject
                     && is_valid_lifetime_parameter_name(parameter.name())
             }) {
-                return Err(SigilStitchError::InvalidFunctionConstraintSubject {
+                return Err(FunctionLoweringError::InvalidFunctionConstraintSubject {
                     language: self.file_extension().to_string(),
                     function_name: function_name.to_string(),
                     subject: subject.to_string(),
-                });
+                }
+                .into());
             }
             if constraint
                 .bounds()
                 .iter()
                 .any(|bound| !is_valid_generic_lifetime_bound(bound, type_params))
             {
-                return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                     language: self.file_extension().to_string(),
                     function_name: function_name.to_string(),
                     parameter_name: subject.to_string(),
                     reason:
                         "Rust lifetime constraints accept only declared lifetime or 'static bounds"
                             .to_string(),
-                });
+                }
+                .into());
             }
         }
         Ok(())
@@ -1013,7 +1027,9 @@ mod tests {
             assert!(
                 matches!(
                     rs.validate_resolved_imports(&side_effect),
-                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                    Err(SigilStitchError::Import {
+                        source: crate::error::ImportError::InvalidResolvedImports { .. }
+                    })
                 ),
                 "expected bare `use {bare_root};` to be rejected"
             );

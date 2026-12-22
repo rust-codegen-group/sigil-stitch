@@ -10,7 +10,8 @@ declaration kind. At emission, sigil-stitch validates the complete type and its
 children, constructs `ValidatedType`, and delegates the entire declaration to
 the selected adapter's `lower_type()` implementation.
 
-`.build()` returns `Err(SigilStitchError::DuplicateFieldName { type_name, field_name })` when two fields in the same type share a name.
+When two fields in the same type share a name, `.build()` returns an error whose
+`type_declaration()` accessor exposes `TypeDeclarationError::DuplicateFieldName { type_name, field_name }`.
 
 ### Single-block output (TypeScript class)
 

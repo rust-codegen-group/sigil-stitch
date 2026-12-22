@@ -1,7 +1,7 @@
 //! Enum variant specification for type-safe enum generation.
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError, VariantLoweringError};
 use crate::lang::CodeLang;
 use crate::lang::capability::VariantCapability;
 use crate::spec::annotation_spec::{AnnotationNameRef, AnnotationSpec};
@@ -373,10 +373,11 @@ impl EnumVariantSpec {
         ctx: VariantContext,
     ) -> Result<(), SigilStitchError> {
         if !lang.capabilities().variant_validation_is_permissive() {
-            return Err(SigilStitchError::VariantOwnerRequired {
+            return Err(VariantLoweringError::VariantOwnerRequired {
                 language: lang.file_extension().to_string(),
                 variant_name: self.name.clone(),
-            });
+            }
+            .into());
         }
         self.validate_intrinsic()?;
         crate::lang::variant_lowering::lower_legacy_into(lang, self, ctx, cb)
@@ -398,10 +399,13 @@ impl EnumVariantSpec {
             if !seen_variant_names.insert(variant.name())
                 && reported_variant_names.insert(variant.name())
             {
-                errors.push(SigilStitchError::DuplicateVariantName {
-                    type_name: owner_name.to_string(),
-                    variant_name: variant.name().to_string(),
-                });
+                errors.push(
+                    VariantLoweringError::DuplicateVariantName {
+                        type_name: owner_name.to_string(),
+                        variant_name: variant.name().to_string(),
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -411,11 +415,14 @@ impl EnumVariantSpec {
 
         let capabilities = lang.capabilities();
         if !capabilities.supports_variant_owner(owner_kind) {
-            errors.push(SigilStitchError::UnsupportedVariantOwner {
-                language: lang.file_extension().to_string(),
-                type_name: owner_name.to_string(),
-                owner_kind,
-            });
+            errors.push(
+                VariantLoweringError::UnsupportedVariantOwner {
+                    language: lang.file_extension().to_string(),
+                    type_name: owner_name.to_string(),
+                    owner_kind,
+                }
+                .into(),
+            );
             return None;
         }
 
@@ -429,13 +436,16 @@ impl EnumVariantSpec {
                 })
                 .collect();
             if !unsupported.is_empty() {
-                errors.push(SigilStitchError::UnsupportedVariantCapabilities {
-                    language: lang.file_extension().to_string(),
-                    type_name: owner_name.to_string(),
-                    variant_name: variant.name.clone(),
-                    owner_kind,
-                    capabilities: unsupported,
-                });
+                errors.push(
+                    VariantLoweringError::UnsupportedVariantCapabilities {
+                        language: lang.file_extension().to_string(),
+                        type_name: owner_name.to_string(),
+                        variant_name: variant.name.clone(),
+                        owner_kind,
+                        capabilities: unsupported,
+                    }
+                    .into(),
+                );
             }
 
             let record_fields = if !variant.record_payload().is_empty() {
@@ -521,38 +531,53 @@ impl EnumVariantSpec {
             .filter(|capability| *capability != VariantCapability::Attributes)
             .collect();
         if forms.len() > 1 || (self.value.is_some() && !forms.is_empty()) {
-            errors.push(SigilStitchError::IncompatibleVariantCapabilities {
-                variant_name: self.name.clone(),
-                capabilities: forms,
-            });
+            errors.push(
+                VariantLoweringError::IncompatibleVariantCapabilities {
+                    variant_name: self.name.clone(),
+                    capabilities: forms,
+                }
+                .into(),
+            );
         }
 
         if self.value.as_ref().is_some_and(CodeBlock::is_empty) {
-            errors.push(SigilStitchError::EmptyVariantOperand {
-                variant_name: self.name.clone(),
-                operand: "legacy value".to_string(),
-            });
+            errors.push(
+                VariantLoweringError::EmptyVariantOperand {
+                    variant_name: self.name.clone(),
+                    operand: "legacy value".to_string(),
+                }
+                .into(),
+            );
         }
         if self.discriminant.as_ref().is_some_and(CodeBlock::is_empty) {
-            errors.push(SigilStitchError::EmptyVariantOperand {
-                variant_name: self.name.clone(),
-                operand: "discriminant".to_string(),
-            });
+            errors.push(
+                VariantLoweringError::EmptyVariantOperand {
+                    variant_name: self.name.clone(),
+                    operand: "discriminant".to_string(),
+                }
+                .into(),
+            );
         }
         for (index, argument) in self.constructor_arguments.iter().enumerate() {
             if argument.is_empty() {
-                errors.push(SigilStitchError::EmptyVariantOperand {
-                    variant_name: self.name.clone(),
-                    operand: format!("constructor argument {index}"),
-                });
+                errors.push(
+                    VariantLoweringError::EmptyVariantOperand {
+                        variant_name: self.name.clone(),
+                        operand: format!("constructor argument {index}"),
+                    }
+                    .into(),
+                );
             }
         }
         for (index, payload) in self.associated_types.iter().enumerate() {
             if payload.is_empty() {
-                errors.push(SigilStitchError::EmptyVariantOperand {
-                    variant_name: self.name.clone(),
-                    operand: format!("positional payload type {index}"),
-                });
+                errors.push(
+                    VariantLoweringError::EmptyVariantOperand {
+                        variant_name: self.name.clone(),
+                        operand: format!("positional payload type {index}"),
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -560,25 +585,34 @@ impl EnumVariantSpec {
         let mut reported_field_names = std::collections::HashSet::new();
         for field in &self.fields {
             if field.field_type().is_empty() {
-                errors.push(SigilStitchError::EmptyVariantOperand {
-                    variant_name: self.name.clone(),
-                    operand: format!("record field {:?} type", field.name()),
-                });
+                errors.push(
+                    VariantLoweringError::EmptyVariantOperand {
+                        variant_name: self.name.clone(),
+                        operand: format!("record field {:?} type", field.name()),
+                    }
+                    .into(),
+                );
             }
             if !seen_field_names.insert(field.name()) && reported_field_names.insert(field.name()) {
-                errors.push(SigilStitchError::DuplicateVariantRecordFieldName {
-                    variant_name: self.name.clone(),
-                    field_name: field.name().to_string(),
-                });
+                errors.push(
+                    VariantLoweringError::DuplicateVariantRecordFieldName {
+                        variant_name: self.name.clone(),
+                        field_name: field.name().to_string(),
+                    }
+                    .into(),
+                );
             }
         }
 
         for (index, annotation) in self.annotations.iter().enumerate() {
             if annotation.is_empty() {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: self.name.clone(),
-                    reason: format!("opaque variant annotation {index} is empty"),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: self.name.clone(),
+                        reason: format!("opaque variant annotation {index} is empty"),
+                    }
+                    .into(),
+                );
             }
         }
         for (index, annotation) in self.annotation_specs.iter().enumerate() {
@@ -587,10 +621,13 @@ impl EnumVariantSpec {
                 AnnotationNameRef::Importable(type_name) => type_name.is_empty(),
             };
             if name_is_empty {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: self.name.clone(),
-                    reason: format!("structured variant annotation {index} has an empty name"),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: self.name.clone(),
+                        reason: format!("structured variant annotation {index} has an empty name"),
+                    }
+                    .into(),
+                );
             }
         }
     }
@@ -1201,7 +1238,13 @@ mod tests {
         ] {
             let err = make_enum("Action").emit(lang.as_ref()).unwrap_err();
             assert!(
-                matches!(err, SigilStitchError::UnsupportedVariantCapabilities { .. }),
+                matches!(
+                    err,
+                    SigilStitchError::VariantLowering {
+                        source:
+                            crate::error::VariantLoweringError::UnsupportedVariantCapabilities { .. }
+                    }
+                ),
                 "{label}: expected UnsupportedVariantCapabilities, got {err:?}"
             );
         }

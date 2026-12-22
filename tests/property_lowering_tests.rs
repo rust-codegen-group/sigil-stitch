@@ -57,7 +57,10 @@ fn assert_invalid_property(
     expected_reason: &str,
 ) {
     let error = property.emit(lang, context).unwrap_err();
-    let SigilStitchError::InvalidProperty { reason, .. } = error else {
+    let SigilStitchError::PropertyLowering {
+        source: sigil_stitch::error::PropertyLoweringError::InvalidProperty { reason, .. },
+    } = error
+    else {
         panic!("expected target-local property rejection, got {error:#?}")
     };
     assert!(
@@ -125,14 +128,18 @@ fn strict_built_ins_reject_unsupported_property_contexts() {
             &sigil_stitch::lang::typescript::TypeScript::new(),
             DeclarationContext::TopLevel,
         ),
-        Err(SigilStitchError::UnsupportedPropertyContext { .. })
+        Err(SigilStitchError::PropertyLowering {
+            source: sigil_stitch::error::PropertyLoweringError::UnsupportedPropertyContext { .. }
+        })
     ));
     assert!(matches!(
         property.emit(
             &sigil_stitch::lang::rust::Rust::new(),
             DeclarationContext::Member,
         ),
-        Err(SigilStitchError::UnsupportedPropertyContext { .. })
+        Err(SigilStitchError::PropertyLowering {
+            source: sigil_stitch::error::PropertyLoweringError::UnsupportedPropertyContext { .. }
+        })
     ));
 
     let contract = TypeSpec::builder("Contract", TypeKind::Interface)
@@ -141,7 +148,9 @@ fn strict_built_ins_reject_unsupported_property_contexts() {
         .unwrap();
     assert!(matches!(
         contract.validate(&sigil_stitch::lang::typescript::TypeScript::new()),
-        Err(SigilStitchError::UnsupportedTypeCapabilities { .. })
+        Err(SigilStitchError::TypeDeclaration {
+            source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeCapabilities { .. }
+        })
     ));
 }
 
@@ -153,7 +162,9 @@ fn property_profiles_enforce_supported_and_required_semantics() {
             &sigil_stitch::lang::javascript::JavaScript::new(),
             DeclarationContext::Member,
         ),
-        Err(SigilStitchError::UnsupportedPropertyCapabilities { .. })
+        Err(SigilStitchError::PropertyLowering {
+            source: sigil_stitch::error::PropertyLoweringError::UnsupportedPropertyCapabilities { .. }
+        })
     ));
 
     let untyped_swift = property("name", TypeName::primitive(""));
@@ -162,7 +173,10 @@ fn property_profiles_enforce_supported_and_required_semantics() {
             &sigil_stitch::lang::swift::Swift::new(),
             DeclarationContext::Member,
         ),
-        Err(SigilStitchError::MissingRequiredPropertyCapabilities { .. })
+        Err(SigilStitchError::PropertyLowering {
+            source:
+                sigil_stitch::error::PropertyLoweringError::MissingRequiredPropertyCapabilities { .. }
+        })
     ));
 
     let write_only_kotlin = PropertySpec::builder("name", TypeName::primitive("String"))
@@ -174,7 +188,10 @@ fn property_profiles_enforce_supported_and_required_semantics() {
             &sigil_stitch::lang::kotlin::Kotlin::new(),
             DeclarationContext::Member,
         ),
-        Err(SigilStitchError::MissingRequiredPropertyCapabilities { .. })
+        Err(SigilStitchError::PropertyLowering {
+            source:
+                sigil_stitch::error::PropertyLoweringError::MissingRequiredPropertyCapabilities { .. }
+        })
     ));
 }
 
@@ -219,25 +236,36 @@ fn deserialized_property_intrinsics_fail_closed_and_aggregate() {
     )
     .build()
     .unwrap();
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = file.validate().unwrap_err()
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = file.validate().unwrap_err() else {
         panic!("expected aggregate property validation")
     };
-    assert!(error_count >= 6, "{errors:#?}");
+    assert!(errors.len() >= 6, "{errors:#?}");
     for predicate in [
         |error: &SigilStitchError| matches!(error, SigilStitchError::EmptyName { .. }),
         |error: &SigilStitchError| {
-            matches!(error, SigilStitchError::InvalidPropertyModifiers { .. })
+            matches!(
+                error,
+                SigilStitchError::PropertyLowering {
+                    source: sigil_stitch::error::PropertyLoweringError::InvalidPropertyModifiers { .. }
+                }
+            )
         },
         |error: &SigilStitchError| {
-            matches!(error, SigilStitchError::EmptyPropertySetterParameter { .. })
+            matches!(
+                error,
+                SigilStitchError::PropertyLowering {
+                    source:
+                        sigil_stitch::error::PropertyLoweringError::EmptyPropertySetterParameter { .. }
+                }
+            )
         },
         |error: &SigilStitchError| {
-            matches!(error, SigilStitchError::MissingPropertyAccessors { .. })
+            matches!(
+                error,
+                SigilStitchError::PropertyLowering {
+                    source: sigil_stitch::error::PropertyLoweringError::MissingPropertyAccessors { .. }
+                }
+            )
         },
     ] {
         assert!(errors.iter().any(predicate), "{errors:#?}");
@@ -245,7 +273,12 @@ fn deserialized_property_intrinsics_fail_closed_and_aggregate() {
     assert!(
         errors
             .iter()
-            .filter(|error| matches!(error, SigilStitchError::EmptyPropertyOperand { .. }))
+            .filter(|error| matches!(
+                error,
+                SigilStitchError::PropertyLowering {
+                    source: sigil_stitch::error::PropertyLoweringError::EmptyPropertyOperand { .. }
+                }
+            ))
             .count()
             >= 2,
         "{errors:#?}"
@@ -279,7 +312,9 @@ fn adapter_local_property_failures_are_additive() {
     let property_errors: Vec<_> = errors
         .iter()
         .filter_map(|error| match error {
-            SigilStitchError::InvalidProperty { reason, .. } => Some(reason.as_str()),
+            SigilStitchError::PropertyLowering {
+                source: sigil_stitch::error::PropertyLoweringError::InvalidProperty { reason, .. },
+            } => Some(reason.as_str()),
             _ => None,
         })
         .collect();
@@ -390,7 +425,7 @@ fn php_rejects_properties_with_colliding_accessor_names() {
     };
     assert!(matches!(
         errors.as_slice(),
-        [SigilStitchError::TypeMemberNameCollision { member_name, .. }]
+        [SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::TypeMemberNameCollision { member_name, .. } }]
             if member_name == "getFoo"
     ));
 }
@@ -407,10 +442,10 @@ fn exact_duplicate_property_names_are_rejected_by_crate_validation() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::DuplicatePropertyName {
+        SigilStitchError::PropertyLowering { source: sigil_stitch::error::PropertyLoweringError::DuplicatePropertyName {
             type_name,
             property_name,
-        } if type_name == "Values" && property_name == "value"
+        } } if type_name == "Values" && property_name == "value"
     ));
 }
 
@@ -427,10 +462,10 @@ fn php_exact_duplicate_properties_only_report_the_crate_owned_error() {
     };
     assert!(matches!(
         errors.as_slice(),
-        [SigilStitchError::DuplicatePropertyName {
+        [SigilStitchError::PropertyLowering { source: sigil_stitch::error::PropertyLoweringError::DuplicatePropertyName {
             type_name,
             property_name,
-        }] if type_name == "Values" && property_name == "value"
+        } }] if type_name == "Values" && property_name == "value"
     ));
 }
 
@@ -455,12 +490,12 @@ fn stored_and_computed_members_with_one_target_name_fail_closed() {
         let error = ty.validate(lang.as_ref()).unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::TypeMemberNameCollision {
+            SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::TypeMemberNameCollision {
                 language,
                 member_name,
                 first_member,
                 ..
-            } if language == extension
+            } } if language == extension
                 && member_name == "value"
                 && first_member.as_ref() == &TypeMemberNameOrigin::StoredField {
                     field_name: "value".to_string(),
@@ -547,10 +582,10 @@ fn exact_duplicate_properties_do_not_gain_target_collision_errors() {
         };
         assert!(matches!(
             errors.as_slice(),
-            [SigilStitchError::DuplicatePropertyName {
+            [SigilStitchError::PropertyLowering { source: sigil_stitch::error::PropertyLoweringError::DuplicatePropertyName {
                 type_name,
                 property_name,
-            }] if type_name == "Values" && property_name == "value"
+            } }] if type_name == "Values" && property_name == "value"
         ));
     }
 
@@ -585,10 +620,10 @@ fn target_member_names_collide_with_explicit_methods_where_the_language_forbids_
         let error = ty.validate(lang.as_ref()).unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::TypeMemberNameCollision {
+            SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::TypeMemberNameCollision {
                 second_member,
                 ..
-            } if second_member.as_ref() == &TypeMemberNameOrigin::ExplicitMethod {
+            } } if second_member.as_ref() == &TypeMemberNameOrigin::ExplicitMethod {
                 method_name: "value".to_string(),
             }
         ));
@@ -613,10 +648,10 @@ fn scala_write_only_property_collides_with_stored_field_setter() {
     assert!(
         matches!(
             &error,
-            SigilStitchError::TypeMemberNameCollision {
+            SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::TypeMemberNameCollision {
                 second_member,
                 ..
-            } if second_member.as_ref() == &TypeMemberNameOrigin::PropertyWriteAccessor {
+            } } if second_member.as_ref() == &TypeMemberNameOrigin::PropertyWriteAccessor {
                 property_name: "value".to_string(),
             }
         ),
@@ -661,11 +696,11 @@ fn php_rejects_property_accessors_that_collide_with_explicit_methods() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::TypeMemberNameCollision {
+            SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::TypeMemberNameCollision {
                 member_name,
                 second_member,
                 ..
-            } if member_name == accessor_name
+            } } if member_name == accessor_name
                 && second_member.as_ref() == &TypeMemberNameOrigin::ExplicitMethod {
                     method_name: method_name.to_string(),
                 }
@@ -1007,7 +1042,12 @@ fn target_local_property_policies_cover_each_rejection_boundary() {
         .emit(&scala, DeclarationContext::Member)
         .unwrap_err();
     assert!(
-        matches!(error, SigilStitchError::InvalidProperty { .. }),
+        matches!(
+            error,
+            SigilStitchError::PropertyLowering {
+                source: sigil_stitch::error::PropertyLoweringError::InvalidProperty { .. }
+            }
+        ),
         "{error:#?}"
     );
 
@@ -1063,7 +1103,10 @@ fn static_property_support_is_explicit() {
             .unwrap();
         assert!(matches!(
             property.emit(lang.as_ref(), DeclarationContext::Member),
-            Err(SigilStitchError::UnsupportedPropertyCapabilities { .. })
+            Err(SigilStitchError::PropertyLowering {
+                source:
+                    sigil_stitch::error::PropertyLoweringError::UnsupportedPropertyCapabilities { .. }
+            })
         ));
     }
 }

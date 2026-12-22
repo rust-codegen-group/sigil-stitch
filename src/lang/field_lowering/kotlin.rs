@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::kotlin::Kotlin;
 use crate::lang::type_members_validation::kotlin::Accessors;
@@ -64,66 +64,89 @@ pub(crate) fn collect_validation_errors(
                 fields.context() == FieldContext::ClosedSumRecordPayload,
             )
         {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason,
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason,
+                }
+                .into(),
+            );
         }
         if fields.context() == FieldContext::ClosedSumRecordPayload
             && (!field.doc().is_empty() || field.modifiers().visibility != Visibility::Inherited)
         {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Kotlin data-case properties require undocumented inherited visibility"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Kotlin data-case properties require undocumented inherited visibility"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if fields.context() == FieldContext::TypeMember(TypeKind::Enum)
             && Kotlin::inherited_enum_property(field.name())
         {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Kotlin enums already inherit this property from Enum".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Kotlin enums already inherit this property from Enum".to_string(),
+                }
+                .into(),
+            );
         }
         if field.name() == "_" {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Kotlin reserves the single underscore identifier".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Kotlin reserves the single underscore identifier".to_string(),
+                }
+                .into(),
+            );
         }
         if field.modifiers().visibility == Visibility::PublicSuper {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Kotlin properties do not support superclass-scoped visibility".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Kotlin properties do not support superclass-scoped visibility"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if field.tag().is_some() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "the legacy tag escape hatch is only valid for Go struct fields"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "the legacy tag escape hatch is only valid for Go struct fields"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if field.field_type().is_empty() && field.initializer().is_none() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "a Kotlin property requires a type annotation or initializer".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "a Kotlin property requires a type annotation or initializer"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
     }
 }

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FunctionLoweringError, SigilStitchError, SourcePreparationError};
 use sigil_stitch::lang::capability::{
     FunctionCapability, FunctionCapabilityProfile, FunctionContext, FunctionForm,
     LanguageCapabilities,
@@ -79,11 +79,15 @@ fn missing_function_lowerers_fail_for_every_return_shape_and_composition_path() 
                 .unwrap();
             assert!(matches!(
                 function.emit(&lang, DeclarationContext::TopLevel),
-                Err(SigilStitchError::MissingFunctionLowerer { .. })
+                Err(SigilStitchError::FunctionLowering {
+                    source: FunctionLoweringError::MissingFunctionLowerer { .. }
+                })
             ));
             assert!(matches!(
                 Emittable::emit_members(&function, &lang),
-                Err(SigilStitchError::MissingFunctionLowerer { .. })
+                Err(SigilStitchError::FunctionLowering {
+                    source: FunctionLoweringError::MissingFunctionLowerer { .. }
+                })
             ));
             let owner = TypeSpec::builder("Owner", TypeKind::Class)
                 .add_method(function.clone())
@@ -92,7 +96,9 @@ fn missing_function_lowerers_fail_for_every_return_shape_and_composition_path() 
             owner.validate(&lang).unwrap();
             assert!(matches!(
                 Emittable::emit_members(&owner, &lang),
-                Err(SigilStitchError::MissingFunctionLowerer { .. })
+                Err(SigilStitchError::FunctionLowering {
+                    source: FunctionLoweringError::MissingFunctionLowerer { .. }
+                })
             ));
             for nested in [false, true] {
                 let mut builder = FileSpec::builder_with("work.missing", MissingLang(strict));
@@ -105,7 +111,9 @@ fn missing_function_lowerers_fail_for_every_return_shape_and_composition_path() 
                 file.validate().unwrap();
                 assert!(matches!(
                     file.render(120),
-                    Err(SigilStitchError::MissingFunctionLowerer { .. })
+                    Err(SigilStitchError::FunctionLowering {
+                        source: FunctionLoweringError::MissingFunctionLowerer { .. }
+                    })
                 ));
             }
         }
@@ -127,7 +135,9 @@ fn explicit_empty_satisfies_required_returns_without_changing_constructor_identi
             &sigil_stitch::lang::java::Java::new(),
             DeclarationContext::InterfaceMember
         ),
-        Err(SigilStitchError::MissingRequiredFunctionCapabilities { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::MissingRequiredFunctionCapabilities { .. }
+        })
     ));
     let ordinary = FunSpec::builder("Owner")
         .returns(vec![])
@@ -246,21 +256,23 @@ fn builtins_validate_return_cardinality_and_native_empty_conventions() {
             let validated = spec.validate(lang.as_ref(), context);
             if native.is_none() {
                 assert!(
-                    matches!(validated, Err(SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. })
+                    matches!(validated, Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } })
                     if capabilities.contains(&FunctionCapability::ExplicitReturns)),
                     "{}",
                     descriptor.id
                 );
             } else if returns.len() > 1 && descriptor.id != "go" {
                 assert!(
-                    matches!(validated, Err(SigilStitchError::UnsupportedFunctionReturns { actual: 2, function_name, .. })
+                    matches!(validated, Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionReturns { actual: 2, function_name, .. } })
                     if function_name == "work"),
                     "{}",
                     descriptor.id
                 );
                 assert!(matches!(
                     spec.emit(lang.as_ref(), context),
-                    Err(SigilStitchError::UnsupportedFunctionReturns { .. })
+                    Err(SigilStitchError::FunctionLowering {
+                        source: FunctionLoweringError::UnsupportedFunctionReturns { .. }
+                    })
                 ));
             } else {
                 validated.unwrap();
@@ -367,7 +379,9 @@ fn go_declarations_keep_all_slots_structured_in_each_existing_context() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedTypeName { .. }
+        SigilStitchError::SourcePreparation {
+            source: SourcePreparationError::UnsupportedTypeName { .. }
+        }
     ));
 }
 
@@ -524,14 +538,16 @@ fn same_version_function_return_lists_are_revalidated_on_target_selection() {
             &sigil_stitch::lang::typescript::TypeScript::new(),
             DeclarationContext::TopLevel
         ),
-        Err(SigilStitchError::UnsupportedFunctionReturns { actual: 2, .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::UnsupportedFunctionReturns { actual: 2, .. }
+        })
     ));
     let file = FileSpec::builder("invalid.ts")
         .add_function(decoded)
         .build()
         .unwrap();
     assert!(
-        matches!(file.validate(), Err(SigilStitchError::FileSpecValidation { errors, .. }) if matches!(errors.as_slice(), [SigilStitchError::UnsupportedFunctionReturns { actual: 2, .. }]))
+        matches!(file.validate(), Err(SigilStitchError::FileSpecValidation { errors, .. }) if matches!(errors.as_slice(), [SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionReturns { actual: 2, .. } }]))
     );
 }
 
@@ -555,7 +571,9 @@ fn python_constructor_return_sequence_keeps_existing_diagnostics() {
         } else {
             assert!(matches!(
                 result,
-                Err(SigilStitchError::InvalidConstructorReturnType { .. })
+                Err(SigilStitchError::FunctionLowering {
+                    source: FunctionLoweringError::InvalidConstructorReturnType { .. }
+                })
             ));
         }
     }
@@ -570,9 +588,11 @@ fn python_constructor_return_sequence_keeps_existing_diagnostics() {
         .unwrap();
     assert!(matches!(
         multiple.validate(&lang, DeclarationContext::Member),
-        Err(SigilStitchError::UnsupportedFunctionReturns {
-            form: FunctionForm::Constructor,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::UnsupportedFunctionReturns {
+                form: FunctionForm::Constructor,
+                ..
+            }
         })
     ));
 }
@@ -797,7 +817,9 @@ fn permissive_adapter_requires_complete_function_lowering() {
         function
             .emit(&LegacyLang, DeclarationContext::TopLevel)
             .unwrap_err(),
-        SigilStitchError::MissingFunctionLowerer { .. }
+        SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::MissingFunctionLowerer { .. }
+        }
     ));
 }
 
@@ -936,7 +958,7 @@ fn scala_rejects_empty_raw_higher_kinded_function_parameters() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::InvalidFunctionTypeParameter { reason, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidFunctionTypeParameter { reason, .. } }
             if reason.contains("higher-kinded")
     ));
 }
@@ -1320,7 +1342,9 @@ fn java_exception_types_follow_the_ordinary_type_lowerer() {
         .unwrap_err();
     assert!(matches!(
         union_error,
-        SigilStitchError::UnsupportedTypeName { .. }
+        SigilStitchError::SourcePreparation {
+            source: SourcePreparationError::UnsupportedTypeName { .. }
+        }
     ));
 
     let disguised_function = FunSpec::builder("read")

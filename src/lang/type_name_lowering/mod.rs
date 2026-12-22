@@ -1,3 +1,14 @@
+use crate::error::{SigilStitchError, SourcePreparationError};
+
+fn unsupported_type_name(language: &str, reason: &str) -> SigilStitchError {
+    SourcePreparationError::UnsupportedTypeName {
+        language: language.to_owned(),
+        context: "root".to_owned(),
+        reason: reason.to_owned(),
+    }
+    .into()
+}
+
 #[cfg(test)]
 macro_rules! assert_string_literal_rejection {
     ($language:literal, $reason:literal) => {
@@ -5,11 +16,11 @@ macro_rules! assert_string_literal_rejection {
         fn rejects_string_singleton_types() {
             assert!(matches!(
                 lower(&TypeName::string_literal("active")),
-                Err(SigilStitchError::UnsupportedTypeName {
+                Err(SigilStitchError::SourcePreparation { source: crate::error::SourcePreparationError::UnsupportedTypeName {
                     language,
                     context,
                     reason,
-                }) if language == $language && context == "root" && reason == $reason
+                } }) if language == $language && context == "root" && reason == $reason
             ));
         }
     };

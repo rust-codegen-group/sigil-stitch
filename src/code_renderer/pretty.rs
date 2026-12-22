@@ -6,7 +6,7 @@ use super::{LayoutGroup, RenderAdapter};
 use crate::code_node::{
     LayoutBlock, LayoutBreakMode, LayoutEdge, LayoutGroupMode, TrailingCommaPolicy,
 };
-use crate::error::SigilStitchError;
+use crate::error::{RenderError, RenderPath, RenderTarget, SigilStitchError};
 use crate::lang::CommentLayout;
 
 struct DocumentGroup {
@@ -73,10 +73,7 @@ impl PrettyAdapter {
         let current = self
             .docs
             .last_mut()
-            .ok_or_else(|| SigilStitchError::Render {
-                context: "CodeRenderer pretty groups".to_string(),
-                message: "missing document group".to_string(),
-            })?;
+            .ok_or(RenderError::MissingDocumentGroup)?;
         current.doc = std::mem::replace(&mut current.doc, BoxDoc::nil()).append(doc);
         Ok(())
     }
@@ -160,10 +157,7 @@ impl PrettyAdapter {
             .try_fold(self.indent_depth, |depth, group| {
                 depth.checked_add(group.conditional_indent)
             })
-            .ok_or_else(|| SigilStitchError::Render {
-                context: "CodeRenderer pretty indentation".to_string(),
-                message: "indent depth overflow".to_string(),
-            })
+            .ok_or_else(|| RenderError::ContinuationIndentOverflow.into())
     }
 
     fn queue_break(&mut self, mode: Option<LayoutBreakMode>) -> Result<(), SigilStitchError> {
@@ -173,10 +167,7 @@ impl PrettyAdapter {
                 .as_ref()
                 .is_some_and(|pending| pending.line_start_indent.is_some());
         self.flush_soft_break(false)?;
-        let group = self.docs.last().ok_or_else(|| SigilStitchError::Render {
-            context: "CodeRenderer pretty groups".to_string(),
-            message: "missing document group".to_string(),
-        })?;
+        let group = self.docs.last().ok_or(RenderError::MissingDocumentGroup)?;
         let mode = mode.unwrap_or(group.break_mode);
         let line_start_indent =
             (was_at_line_start && mode == LayoutBreakMode::Empty).then_some(self.indent_depth);
@@ -196,28 +187,19 @@ impl PrettyAdapter {
         let (group, parents) = self
             .docs
             .split_last()
-            .ok_or_else(|| SigilStitchError::Render {
-                context: "CodeRenderer pretty groups".to_string(),
-                message: "missing document group".to_string(),
-            })?;
+            .ok_or(RenderError::MissingDocumentGroup)?;
         let scopes = group.conditional_indent;
         let projected = parents.iter().any(|group| group.preferred.is_some());
         let depth = self
             .continuation_depth()?
             .checked_add(scopes)
-            .ok_or_else(|| SigilStitchError::Render {
-                context: "CodeRenderer pretty indentation".to_string(),
-                message: "indent depth overflow".to_string(),
-            })?;
+            .ok_or(RenderError::ContinuationIndentOverflow)?;
         let doc = self.line_break(Some(depth), projected);
         let edges = self
             .docs
             .last_mut()
             .and_then(|group| group.preferred.as_mut())
-            .ok_or_else(|| SigilStitchError::Render {
-                context: "CodeRenderer pretty groups".to_string(),
-                message: "missing preferred layout edges".to_string(),
-            })?;
+            .ok_or(RenderError::MissingPreferredEdges)?;
         match edge {
             LayoutEdge::Open => edges.open = Some((doc, scopes)),
             LayoutEdge::Close => edges.close = Some(doc),
@@ -288,10 +270,7 @@ impl PrettyAdapter {
         edges: PreferredEdges,
     ) -> Result<(), SigilStitchError> {
         let (Some((open, scopes)), Some(close)) = (edges.open, edges.close) else {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer pretty groups".to_string(),
-                message: "incomplete preferred layout edges".to_string(),
-            });
+            return Err(RenderError::IncompletePreferredEdges.into());
         };
         let depth = self.indent_depth;
         let broken_depth = self.continuation_depth()?;
@@ -319,13 +298,9 @@ impl PrettyAdapter {
             .append(body.clone().nest(scopes as isize));
         if layout.trailing_comma() != TrailingCommaPolicy::Never {
             if self.at_line_start {
-                let comma_depth =
-                    broken_depth
-                        .checked_add(scopes)
-                        .ok_or_else(|| SigilStitchError::Render {
-                            context: "CodeRenderer pretty indentation".to_string(),
-                            message: "indent depth overflow".to_string(),
-                        })?;
+                let comma_depth = broken_depth
+                    .checked_add(scopes)
+                    .ok_or(RenderError::ContinuationIndentOverflow)?;
                 wrapped = wrapped.append(self.indentation(comma_depth));
             }
             wrapped = wrapped.append(BoxDoc::text(","));
@@ -417,31 +392,21 @@ impl PrettyAdapter {
     pub(super) fn finish(mut self) -> Result<String, SigilStitchError> {
         self.flush_soft_break(false)?;
         if self.docs.len() != 1 {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer pretty groups".to_string(),
-                message: "unclosed document group".to_string(),
-            });
+            return Err(RenderError::UnclosedGroup { path: Self::PATH }.into());
         }
-        let group = self.docs.pop().ok_or_else(|| SigilStitchError::Render {
-            context: "CodeRenderer pretty groups".to_string(),
-            message: "missing root document".to_string(),
-        })?;
+        let group = self.docs.pop().ok_or(RenderError::MissingRootDocument)?;
         let mut buf = Vec::new();
         group
             .doc
             .render(self.width, &mut buf)
-            .map_err(|error| SigilStitchError::Render {
-                context: "CodeRenderer pretty output".to_string(),
-                message: error.to_string(),
-            })?;
-        String::from_utf8(buf).map_err(|error| SigilStitchError::Render {
-            context: "CodeRenderer pretty output UTF-8".to_string(),
-            message: error.to_string(),
-        })
+            .map_err(|error| RenderTarget::PrettyOutput.write_error(error))?;
+        RenderTarget::PrettyOutput.decode(buf)
     }
 }
 
 impl RenderAdapter for PrettyAdapter {
+    const PATH: RenderPath = RenderPath::Pretty;
+
     fn raw_text(&mut self, text: &str) -> Result<(), SigilStitchError> {
         debug_assert!(!text.contains('\n'));
         if !text.is_empty() {
@@ -510,42 +475,30 @@ impl RenderAdapter for PrettyAdapter {
 
     fn indent(&mut self) -> Result<(), SigilStitchError> {
         if let Some(group) = self.docs.last_mut().filter(|group| group.is_layout) {
-            group.conditional_indent =
-                group.conditional_indent.checked_add(1).ok_or_else(|| {
-                    SigilStitchError::Render {
-                        context: "CodeRenderer pretty indentation".to_string(),
-                        message: "indent depth overflow".to_string(),
-                    }
-                })?;
+            group.conditional_indent = group
+                .conditional_indent
+                .checked_add(1)
+                .ok_or(RenderError::LayoutIndentOverflow { path: Self::PATH })?;
         } else {
-            self.indent_depth =
-                self.indent_depth
-                    .checked_add(1)
-                    .ok_or_else(|| SigilStitchError::Render {
-                        context: "CodeRenderer pretty indentation".to_string(),
-                        message: "indent depth overflow".to_string(),
-                    })?;
+            self.indent_depth = self
+                .indent_depth
+                .checked_add(1)
+                .ok_or(RenderError::IndentOverflow { path: Self::PATH })?;
         }
         Ok(())
     }
 
     fn dedent(&mut self) -> Result<(), SigilStitchError> {
         if let Some(group) = self.docs.last_mut().filter(|group| group.is_layout) {
-            group.conditional_indent =
-                group.conditional_indent.checked_sub(1).ok_or_else(|| {
-                    SigilStitchError::Render {
-                        context: "CodeRenderer pretty indentation".to_string(),
-                        message: "dedent below zero".to_string(),
-                    }
-                })?;
+            group.conditional_indent = group
+                .conditional_indent
+                .checked_sub(1)
+                .ok_or(RenderError::LayoutDedentUnderflow { path: Self::PATH })?;
         } else {
-            self.indent_depth =
-                self.indent_depth
-                    .checked_sub(1)
-                    .ok_or_else(|| SigilStitchError::Render {
-                        context: "CodeRenderer pretty indentation".to_string(),
-                        message: "dedent below zero".to_string(),
-                    })?;
+            self.indent_depth = self
+                .indent_depth
+                .checked_sub(1)
+                .ok_or(RenderError::DedentUnderflow { path: Self::PATH })?;
         }
         Ok(())
     }
@@ -710,20 +663,14 @@ impl RenderAdapter for PrettyAdapter {
 
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
         if self.docs.len() <= 1 || !self.docs.last().is_some_and(|group| group.is_layout) {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer pretty groups".to_string(),
-                message: "layout end without layout begin".to_string(),
-            });
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
         }
         if self
             .docs
             .last()
             .is_some_and(|group| group.conditional_indent != 0)
         {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer pretty indentation".to_string(),
-                message: "unbalanced layout indentation scope".to_string(),
-            });
+            return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
         }
         let force_break = layout.force_break();
         let flat_suffix = layout.flat_suffix();
@@ -847,10 +794,7 @@ impl RenderAdapter for PrettyAdapter {
             self.flush_soft_break(true)?;
         }
 
-        let mut group = self.docs.pop().ok_or_else(|| SigilStitchError::Render {
-            context: "CodeRenderer pretty groups".to_string(),
-            message: "missing completed layout group".to_string(),
-        })?;
+        let mut group = self.docs.pop().ok_or(RenderError::MissingCompletedLayout)?;
         if let Some(edges) = group.preferred.take() {
             return self.append_preferred_layout(layout, group, edges);
         }
@@ -869,10 +813,7 @@ impl RenderAdapter for PrettyAdapter {
 
     fn end_group(&mut self) -> Result<(), SigilStitchError> {
         if self.docs.len() <= 1 || self.docs.last().is_some_and(|group| group.is_layout) {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer pretty groups".to_string(),
-                message: "group end without group begin".to_string(),
-            });
+            return Err(RenderError::UnmatchedGroupEnd { path: Self::PATH }.into());
         }
         let keep_independent_break =
             self.docs
@@ -884,10 +825,7 @@ impl RenderAdapter for PrettyAdapter {
         if !keep_independent_break {
             self.flush_soft_break(false)?;
         }
-        let group = self.docs.pop().ok_or_else(|| SigilStitchError::Render {
-            context: "CodeRenderer pretty groups".to_string(),
-            message: "missing completed document group".to_string(),
-        })?;
+        let group = self.docs.pop().ok_or(RenderError::MissingCompletedGroup)?;
         self.propagate_group_flags(
             group.saw_content,
             group.saw_hard_break,

@@ -68,11 +68,7 @@ fn curried(mut params: Vec<CodeBlock>, return_type: CodeBlock, arrow: &str) -> C
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "ml".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("ml", reason)
 }
 
 fn postfix_type(type_name: &TypeName, suffix: &str) -> Result<CodeBlock, SigilStitchError> {

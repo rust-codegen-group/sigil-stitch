@@ -83,11 +83,7 @@ fn wildcard(
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "kt".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("kt", reason)
 }
 
 #[expect(

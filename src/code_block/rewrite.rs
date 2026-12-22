@@ -1,6 +1,6 @@
-use super::{CodeBlock, validate_balanced_indent_markers, validate_no_unresolved_indent_markers};
+use super::{CodeBlock, structure_violation};
 use crate::code_node::CodeNode;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, SourcePreparationError, StructureViolation};
 use crate::type_name_lowering::DiagnosticPath;
 use crate::type_name_lowering::validation::validate_type_name;
 
@@ -14,18 +14,13 @@ impl CodeBlock {
         rewrite(&mut rewritten.nodes)?;
         // Indentation may span node vectors, so only the complete rewritten
         // source tree can be checked; validating each callback would reject it.
-        validate_balanced_indent_markers(&rewritten.nodes).map_err(|error| {
-            SigilStitchError::InvalidRewrittenSource {
+        if let Some(violation) = structure_violation(&rewritten.nodes) {
+            return Err(SourcePreparationError::InvalidRewrittenSource {
                 context: path.to_string(),
-                reason: error.to_string(),
+                violation,
             }
-        })?;
-        validate_no_unresolved_indent_markers(&rewritten.nodes).map_err(|error| {
-            SigilStitchError::InvalidRewrittenSource {
-                context: path.to_string(),
-                reason: error.to_string(),
-            }
-        })?;
+            .into());
+        }
         validate_source_nodes(&rewritten.nodes, path)?;
         Ok(rewritten)
     }
@@ -41,12 +36,13 @@ fn validate_source_nodes(
             CodeNode::TypeRef(type_name) => validate_type_name(type_name, &node_path)?,
             CodeNode::Nested(block) => validate_source_nodes(&block.nodes, &path.nested(index))?,
             CodeNode::Layout(layout) => {
-                layout.validate_edge_structure().map_err(|reason| {
-                    SigilStitchError::InvalidRewrittenSource {
+                if !layout.has_valid_edge_structure() {
+                    return Err(SourcePreparationError::InvalidRewrittenSource {
                         context: node_path.to_string(),
-                        reason: reason.to_string(),
+                        violation: StructureViolation::MalformedLayoutEdges,
                     }
-                })?;
+                    .into());
+                }
                 validate_source_nodes(layout.nodes(), &path.nested(index))?
             }
             CodeNode::Sequence(children) => validate_source_nodes(children, &path.sequence(index))?,
@@ -171,22 +167,21 @@ mod tests {
     #[test]
     fn rewrite_rejects_invalid_structure_at_every_position_without_mutating_the_source() {
         let source = CodeBlock::of("original", ()).unwrap();
-        for (node, expected_reason) in [
+        for (node, expected_violation) in [
             (
                 CodeNode::Dedent,
-                SigilStitchError::UnbalancedIndent { depth: -1 }.to_string(),
+                StructureViolation::UnbalancedIndent { depth: -1 },
             ),
             (
                 CodeNode::Indent,
-                SigilStitchError::UnbalancedIndent { depth: 1 }.to_string(),
+                StructureViolation::UnbalancedIndent { depth: 1 },
             ),
             (
                 CodeNode::InlineLiteral("%>".to_string()),
-                SigilStitchError::UnresolvedIndentMarker {
+                StructureViolation::UnresolvedIndentMarker {
                     marker: "%>".to_string(),
                     context: "%L literal".to_string(),
-                }
-                .to_string(),
+                },
             ),
         ] {
             for (invalid, _) in positions(node) {
@@ -196,11 +191,13 @@ mod tests {
                         Ok(())
                     })
                     .unwrap_err();
-                assert!(matches!(
-                    error,
-                    SigilStitchError::InvalidRewrittenSource { context, reason }
-                        if context == "source" && reason == expected_reason
-                ));
+                assert_eq!(
+                    error.source_preparation(),
+                    Some(&SourcePreparationError::InvalidRewrittenSource {
+                        context: "source".to_owned(),
+                        violation: expected_violation.clone(),
+                    })
+                );
                 assert_eq!(
                     source.render_standalone(&TypeScript::new(), 80).unwrap(),
                     "original"
@@ -231,12 +228,20 @@ mod tests {
             })
             .unwrap_err();
 
+        assert_eq!(
+            error.source_preparation(),
+            Some(&SourcePreparationError::InvalidRewrittenSource {
+                context: "source.nested[0].node[0]".to_owned(),
+                violation: StructureViolation::MalformedLayoutEdges,
+            })
+        );
         assert!(
             error
                 .to_string()
                 .contains("layout continuation edge scope is malformed")
         );
     }
+
     #[test]
     fn rewritten_type_preconditions_preserve_the_diagnostic_path() {
         let source = CodeBlock::of("original", ()).unwrap();
@@ -248,8 +253,8 @@ mod tests {
                 })
                 .unwrap_err();
             assert!(matches!(
-                error,
-                SigilStitchError::InvalidTypeName { context, reason }
+                error.source_preparation(),
+                Some(SourcePreparationError::InvalidTypeName { context, reason })
                     if context == expected_path && reason == "primitive spelling must not be blank"
             ));
         }
@@ -281,17 +286,18 @@ mod tests {
                 nodes.push(CodeNode::InlineLiteral("%>".to_string()));
                 nodes.push(CodeNode::Dedent);
                 nodes.push(CodeNode::TypeRef(TypeName::primitive(" ")));
-                Err(SigilStitchError::Render {
-                    context: "checked-rewrite".to_string(),
-                    message: "cannot normalize source tree".to_string(),
-                })
+                Err(SourcePreparationError::RewriteRejected {
+                    language: "checked-rewrite".to_owned(),
+                    reason: "cannot normalize source tree".to_owned(),
+                }
+                .into())
             })
             .unwrap_err();
 
         assert!(matches!(
-            error,
-            SigilStitchError::Render { context, message }
-                if context == "checked-rewrite" && message == "cannot normalize source tree"
+            error.source_preparation(),
+            Some(SourcePreparationError::RewriteRejected { language, reason })
+                if language == "checked-rewrite" && reason == "cannot normalize source tree"
         ));
         assert_eq!(
             source.render_standalone(&TypeScript::new(), 80).unwrap(),

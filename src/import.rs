@@ -3,9 +3,9 @@
 //! These types represent the result of import collection and resolution:
 //! deduplicated, conflict-resolved, ready for language-specific rendering.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
-use crate::error::SigilStitchError;
+use crate::error::{ImportError, ImportTextRole, ModulePathViolation, SigilStitchError};
 
 /// A single resolved import entry.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -394,16 +394,11 @@ fn resolve_fallible(
     for entry in explicit {
         validate_module_path(&entry.module)?;
         if entry.is_side_effect && entry.is_wildcard {
-            return Err(SigilStitchError::InvalidImportAliasAssignments {
-                reason: "one import entry cannot be both side-effect and wildcard".to_string(),
-            });
+            return Err(ImportError::ConflictingImportForms { entry }.into());
         }
         if entry.is_side_effect || entry.is_wildcard {
             if !entry.name.is_empty() || entry.alias.is_some() || entry.is_type_only {
-                return Err(SigilStitchError::InvalidImportAliasAssignments {
-                    reason: "side-effect and wildcard imports cannot carry a name, alias, or type-only marker"
-                        .to_string(),
-                });
+                return Err(ImportError::UnexpectedImportBinding { entry }.into());
             }
             let identity = (
                 entry.module.clone(),
@@ -416,7 +411,12 @@ fn resolve_fallible(
             order += 1;
             continue;
         }
-        validate_import_text(&entry.name, "explicit import name")?;
+        validate_import_text(&entry.module, &entry.name, || ImportTextRole::ExplicitName)?;
+        if let Some(alias) = &entry.alias {
+            validate_import_text(&entry.module, alias, || ImportTextRole::ExplicitBinding {
+                name: entry.name.clone(),
+            })?;
+        }
         let identity = (entry.module.clone(), entry.name.clone());
         request_summaries
             .entry(identity.clone())
@@ -426,15 +426,15 @@ fn resolve_fallible(
                 entry.alias.as_deref() == Some(entry.name.as_str()),
             );
         let requested_name = entry.resolved_name().to_string();
-        validate_import_text(&requested_name, "explicit local binding")?;
         if let Some(existing_index) = pending_by_identity.get(&identity).copied() {
             let existing = &mut pending[existing_index];
             if existing.requested_name != requested_name {
-                return Err(SigilStitchError::ImportAliasConflict {
+                return Err(ImportError::ImportAliasConflict {
                     requested_name: entry.name.clone(),
                     reason: "one explicit semantic import requires multiple exact local bindings"
                         .to_string(),
-                });
+                }
+                .into());
             }
             existing.entry.is_type_only &= entry.is_type_only;
             order += 1;
@@ -459,9 +459,15 @@ fn resolve_fallible(
 
     for import_ref in refs {
         validate_module_path(&import_ref.module)?;
-        validate_import_text(&import_ref.name, "imported name")?;
+        validate_import_text(&import_ref.module, &import_ref.name, || {
+            ImportTextRole::ImportedName
+        })?;
         if let Some(alias) = &import_ref.alias {
-            validate_import_text(alias, "preferred import alias")?;
+            validate_import_text(&import_ref.module, alias, || {
+                ImportTextRole::PreferredAlias {
+                    name: import_ref.name.clone(),
+                }
+            })?;
         }
         let identity = (import_ref.module.clone(), import_ref.name.clone());
         request_summaries
@@ -483,12 +489,13 @@ fn resolve_fallible(
                     }
                     ImportAliasRequestKind::Preferred => {
                         if existing.requested_name != *alias {
-                            return Err(SigilStitchError::ImportAliasConflict {
+                            return Err(ImportError::ImportAliasConflict {
                                 requested_name: import_ref.name.clone(),
                                 reason:
                                     "one semantic import requests multiple preferred local aliases"
                                         .to_string(),
-                            });
+                            }
+                            .into());
                         }
                     }
                 }
@@ -544,11 +551,12 @@ fn resolve_fallible(
             .filter(|index| pending[**index].request_kind == ImportAliasRequestKind::Exact)
             .count();
         if exact_count > 1 {
-            return Err(SigilStitchError::ImportAliasConflict {
+            return Err(ImportError::ImportAliasConflict {
                 requested_name: requested_name.clone(),
                 reason: "multiple explicit imports require the same exact local binding"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
 
@@ -612,31 +620,37 @@ fn resolve_fallible(
             conflicts: &conflict_groups,
             reserved_names: &reserved_names,
         };
-        let assignments = resolver.resolve(&view).map_err(|rejection| {
-            SigilStitchError::ImportAliasResolverRejected {
-                reason: rejection.message().to_string(),
-            }
-        })?;
+        let assignments = resolver
+            .resolve(&view)
+            .map_err(|rejection| ImportError::ImportAliasResolverRejected { rejection })?;
 
         for assignment in assignments {
             let index = assignment.claim_id.0;
             if !conflicting_indices.contains(&index) {
-                return Err(SigilStitchError::InvalidImportAliasAssignments {
-                    reason: format!("assignment refers to unknown claim {}", index),
-                });
+                return Err(ImportError::UnknownAliasClaim { assignment }.into());
             }
-            if final_names.insert(index, assignment.local_name).is_some() {
-                return Err(SigilStitchError::InvalidImportAliasAssignments {
-                    reason: format!("claim {} was assigned more than once", index),
-                });
+            match final_names.entry(index) {
+                Entry::Vacant(slot) => {
+                    slot.insert(assignment.local_name);
+                }
+                Entry::Occupied(slot) => {
+                    return Err(ImportError::DuplicateAliasAssignment {
+                        claim_id: assignment.claim_id,
+                        first_name: slot.remove(),
+                        second_name: assignment.local_name,
+                    }
+                    .into());
+                }
             }
         }
     }
 
     if final_names.len() != pending.len() {
-        return Err(SigilStitchError::InvalidImportAliasAssignments {
-            reason: "resolver did not assign every conflicting claim".to_string(),
-        });
+        let claim_ids = (0..pending.len())
+            .filter(|index| !final_names.contains_key(index))
+            .map(ImportAliasClaimId)
+            .collect();
+        return Err(ImportError::MissingAliasAssignments { claim_ids }.into());
     }
 
     let mut claimed = HashMap::<String, usize>::new();
@@ -644,21 +658,28 @@ fn resolve_fallible(
         let final_name = final_names
             .remove(&index)
             .expect("complete assignment checked");
-        validate_import_text(&final_name, "resolved import binding")?;
+        if !valid_import_text(&final_name) {
+            return Err(ImportError::InvalidAliasBinding {
+                assignment: ImportAliasAssignment::new(ImportAliasClaimId(index), final_name),
+            }
+            .into());
+        }
         if import.request_kind == ImportAliasRequestKind::Exact
             && final_name != import.requested_name
         {
-            return Err(SigilStitchError::InvalidImportAliasAssignments {
-                reason: format!("exact claim {} changed its requested binding", index),
-            });
+            return Err(ImportError::ExactAliasChanged {
+                requested_name: import.requested_name.clone(),
+                assignment: ImportAliasAssignment::new(ImportAliasClaimId(index), final_name),
+            }
+            .into());
         }
         if let Some(other) = claimed.insert(final_name.clone(), index) {
-            return Err(SigilStitchError::InvalidImportAliasAssignments {
-                reason: format!(
-                    "claims {} and {} resolve to the same local binding {:?}",
-                    other, index, final_name
-                ),
-            });
+            return Err(ImportError::DuplicateLocalBinding {
+                first_claim: ImportAliasClaimId(other),
+                second_claim: ImportAliasClaimId(index),
+                local_name: final_name,
+            }
+            .into());
         }
         import.entry.alias = (final_name != import.entry.name).then_some(final_name);
     }
@@ -675,14 +696,23 @@ fn resolve_fallible(
     })
 }
 
-fn validate_import_text(value: &str, subject: &str) -> Result<(), SigilStitchError> {
-    if value.trim().is_empty()
-        || value
+fn valid_import_text(value: &str) -> bool {
+    !value.trim().is_empty()
+        && !value
             .chars()
             .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
-    {
-        return Err(SigilStitchError::InvalidImportAliasAssignments {
-            reason: format!("{subject} must be non-blank and control-free"),
+}
+
+fn validate_import_text(
+    module: &str,
+    value: &str,
+    role: impl FnOnce() -> ImportTextRole,
+) -> Result<(), ImportError> {
+    if !valid_import_text(value) {
+        return Err(ImportError::InvalidImportText {
+            module: module.to_owned(),
+            role: role(),
+            value: value.to_owned(),
         });
     }
     Ok(())
@@ -708,29 +738,32 @@ pub(crate) fn module_to_prefix(module: &str) -> String {
 }
 
 /// Validate that a module path doesn't contain injection-prone characters.
-pub fn validate_module_path(path: &str) -> Result<(), crate::error::SigilStitchError> {
-    if path.is_empty() {
-        return Err(crate::error::SigilStitchError::InvalidModulePath {
-            message: "Module path cannot be empty".to_string(),
-        });
-    }
-    // Reject characters that could break import syntax.
-    for ch in path.chars() {
-        if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
-            return Err(crate::error::SigilStitchError::InvalidModulePath {
-                message: format!("Module path contains invalid character: {:?}", ch),
-            });
+pub fn validate_module_path(path: &str) -> Result<(), SigilStitchError> {
+    if let Some(violation) = module_path_violation(path) {
+        return Err(ImportError::InvalidModulePath {
+            path: path.to_owned(),
+            violation,
         }
-        match ch {
-            '\'' | '"' | '`' | ';' | '{' | '}' | '(' | ')' => {
-                return Err(crate::error::SigilStitchError::InvalidModulePath {
-                    message: format!("Module path contains invalid character: {:?}", ch),
-                });
-            }
-            _ => {}
-        }
+        .into());
     }
     Ok(())
+}
+
+pub(crate) fn module_path_violation(path: &str) -> Option<ModulePathViolation> {
+    if path.is_empty() {
+        return Some(ModulePathViolation::Empty);
+    }
+    for (offset, character) in path.char_indices() {
+        if character.is_control()
+            || matches!(
+                character,
+                '\u{2028}' | '\u{2029}' | '\'' | '"' | '`' | ';' | '{' | '}' | '(' | ')'
+            )
+        {
+            return Some(ModulePathViolation::InvalidCharacter { character, offset });
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -780,12 +813,75 @@ mod tests {
     fn test_validate_module_path() {
         assert!(validate_module_path("./models").is_ok());
         assert!(validate_module_path("std::collections").is_ok());
-        assert!(validate_module_path("").is_err());
-        assert!(validate_module_path("foo\nbar").is_err());
-        assert!(validate_module_path("foo'bar").is_err());
-        assert!(validate_module_path("foo\0bar").is_err());
-        assert!(validate_module_path("foo\tbar").is_err());
-        assert!(validate_module_path("foo\u{2028}bar").is_err());
+        let empty = validate_module_path("").unwrap_err();
+        assert_eq!(
+            empty.import(),
+            Some(&ImportError::InvalidModulePath {
+                path: String::new(),
+                violation: ModulePathViolation::Empty,
+            })
+        );
+        assert!(empty.to_string().contains("cannot be empty"));
+        for character in [
+            '\n', '\'', '\0', '\t', '\u{2028}', '\u{2029}', '"', '`', ';', '{', '}', '(', ')',
+        ] {
+            let path = format!("模型{character}more;");
+            let violation = ModulePathViolation::InvalidCharacter {
+                character,
+                offset: "模型".len(),
+            };
+            assert_eq!(violation.clone(), violation);
+            assert_ne!(violation, ModulePathViolation::Empty);
+            let error = validate_module_path(&path).unwrap_err();
+            assert_eq!(
+                error.import(),
+                Some(&ImportError::InvalidModulePath { path, violation })
+            );
+            assert_ne!(error, empty);
+            assert!(error.to_string().contains("at byte 6"));
+        }
+    }
+
+    #[test]
+    fn invalid_import_text_retains_its_input_role_before_resolution() {
+        let invalid = "bad\nname";
+        let cases = [
+            (
+                ImportGroup::try_resolve(&[], vec![explicit("m", invalid, None)]),
+                ImportTextRole::ExplicitName,
+            ),
+            (
+                ImportGroup::try_resolve(&[], vec![explicit("m", "Item", Some(invalid))]),
+                ImportTextRole::ExplicitBinding {
+                    name: "Item".into(),
+                },
+            ),
+            (
+                ImportGroup::try_resolve(&[import_ref("m", invalid, None)], vec![]),
+                ImportTextRole::ImportedName,
+            ),
+            (
+                ImportGroup::try_resolve(&[import_ref("m", "Item", Some(invalid))], vec![]),
+                ImportTextRole::PreferredAlias {
+                    name: "Item".into(),
+                },
+            ),
+        ];
+        let mut seen = Vec::new();
+        for (result, role) in cases {
+            let error = result.unwrap_err();
+            let expected = ImportError::InvalidImportText {
+                module: "m".into(),
+                role: role.clone(),
+                value: invalid.into(),
+            };
+            assert_eq!(error.import(), Some(&expected));
+            assert_eq!(error.to_string(), expected.to_string());
+            assert!(error.to_string().contains(&role.to_string()));
+            assert!(!seen.contains(&expected));
+            seen.push(expected);
+        }
+        assert_ne!(ImportTextRole::ExplicitName, ImportTextRole::ImportedName);
     }
 
     #[test]
@@ -873,8 +969,8 @@ mod tests {
         .unwrap_err();
 
         assert!(matches!(
-            error,
-            SigilStitchError::ImportAliasConflict { requested_name, .. }
+            error.import(),
+            Some(ImportError::ImportAliasConflict { requested_name, .. })
                 if requested_name == "User"
         ));
         assert_eq!(calls.get(), 0);
@@ -892,8 +988,8 @@ mod tests {
         .unwrap_err();
 
         assert!(matches!(
-            error,
-            SigilStitchError::ImportAliasConflict { requested_name, reason }
+            error.import(),
+            Some(ImportError::ImportAliasConflict { requested_name, reason })
                 if requested_name == "User" && reason.contains("multiple exact local bindings")
         ));
     }
@@ -982,11 +1078,18 @@ mod tests {
             },
         ];
 
-        for entry in invalid_entries {
-            assert!(matches!(
-                ImportGroup::try_resolve(&[], vec![entry]),
-                Err(SigilStitchError::InvalidImportAliasAssignments { .. })
-            ));
+        let [both_forms, named, aliased] = invalid_entries;
+        let error = ImportGroup::try_resolve(&[], vec![both_forms.clone()]).unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::ConflictingImportForms { entry: both_forms })
+        );
+        for entry in [named, aliased] {
+            let error = ImportGroup::try_resolve(&[], vec![entry.clone()]).unwrap_err();
+            assert_eq!(
+                error.import(),
+                Some(&ImportError::UnexpectedImportBinding { entry })
+            );
         }
     }
 
@@ -1065,11 +1168,14 @@ mod tests {
     #[test]
     fn custom_resolver_rejects_missing_duplicate_unknown_and_unsafe_assignments() {
         let missing = Resolver(|_: &ImportAliasConflicts<'_>| Ok(vec![]));
-        assert!(matches!(
-            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &missing),
-            Err(SigilStitchError::InvalidImportAliasAssignments { reason })
-                if reason.contains("did not assign every")
-        ));
+        let error =
+            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &missing).unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::MissingAliasAssignments {
+                claim_ids: vec![ImportAliasClaimId(0), ImportAliasClaimId(1)],
+            })
+        );
 
         let duplicate = Resolver(|conflicts: &ImportAliasConflicts<'_>| {
             let claim = &conflicts.conflicts()[0].claims()[0];
@@ -1078,11 +1184,16 @@ mod tests {
                 ImportAliasAssignment::new(claim.id(), "DuplicateUser"),
             ])
         });
-        assert!(matches!(
-            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &duplicate),
-            Err(SigilStitchError::InvalidImportAliasAssignments { reason })
-                if reason.contains("more than once")
-        ));
+        let error =
+            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &duplicate).unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::DuplicateAliasAssignment {
+                claim_id: ImportAliasClaimId(0),
+                first_name: "FirstUser".into(),
+                second_name: "DuplicateUser".into(),
+            })
+        );
 
         let unknown = Resolver(|conflicts: &ImportAliasConflicts<'_>| {
             let mut assignments: Vec<_> = conflicts.conflicts()[0]
@@ -1096,11 +1207,17 @@ mod tests {
             ));
             Ok(assignments)
         });
-        assert!(matches!(
-            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &unknown),
-            Err(SigilStitchError::InvalidImportAliasAssignments { reason })
-                if reason.contains("unknown claim")
-        ));
+        let error =
+            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &unknown).unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::UnknownAliasClaim {
+                assignment: ImportAliasAssignment::new(
+                    ImportAliasClaimId(usize::MAX),
+                    "UnknownUser"
+                ),
+            })
+        );
 
         let unsafe_name = Resolver(|conflicts: &ImportAliasConflicts<'_>| {
             Ok(conflicts.conflicts()[0]
@@ -1115,11 +1232,14 @@ mod tests {
                 })
                 .collect())
         });
-        assert!(matches!(
-            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &unsafe_name),
-            Err(SigilStitchError::InvalidImportAliasAssignments { reason })
-                if reason.contains("non-blank and control-free")
-        ));
+        let error =
+            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &unsafe_name).unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::InvalidAliasBinding {
+                assignment: ImportAliasAssignment::new(ImportAliasClaimId(0), "\n"),
+            })
+        );
     }
 
     #[test]
@@ -1133,21 +1253,27 @@ mod tests {
                         claim.id(),
                         match claim.request_kind() {
                             ImportAliasRequestKind::Exact => "ChangedUser",
-                            _ => "GeneratedUser",
+                            ImportAliasRequestKind::Preferred | ImportAliasRequestKind::Natural => {
+                                "GeneratedUser"
+                            }
                         },
                     )
                 })
                 .collect())
         });
-        assert!(matches!(
-            ImportGroup::try_resolve_with(
-                &[import_ref("./generated", "User", None)],
-                vec![explicit("./manual", "User", None)],
-                &change_exact,
-            ),
-            Err(SigilStitchError::InvalidImportAliasAssignments { reason })
-                if reason.contains("changed its requested binding")
-        ));
+        let error = ImportGroup::try_resolve_with(
+            &[import_ref("./generated", "User", None)],
+            vec![explicit("./manual", "User", None)],
+            &change_exact,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::ExactAliasChanged {
+                requested_name: "User".into(),
+                assignment: ImportAliasAssignment::new(ImportAliasClaimId(0), "ChangedUser"),
+            })
+        );
 
         let secondary_collision = Resolver(|conflicts: &ImportAliasConflicts<'_>| {
             Ok(conflicts.conflicts()[0]
@@ -1167,11 +1293,15 @@ mod tests {
             import_ref("./models", "User", None),
             import_ref("./other", "User", None),
         ];
-        assert!(matches!(
-            ImportGroup::try_resolve_with(&refs, vec![], &secondary_collision),
-            Err(SigilStitchError::InvalidImportAliasAssignments { reason })
-                if reason.contains("same local binding")
-        ));
+        let error = ImportGroup::try_resolve_with(&refs, vec![], &secondary_collision).unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::DuplicateLocalBinding {
+                first_claim: ImportAliasClaimId(0),
+                second_claim: ImportAliasClaimId(1),
+                local_name: "Stable".into(),
+            })
+        );
     }
 
     #[test]
@@ -1180,11 +1310,20 @@ mod tests {
             Err(ImportAliasRejection::new("project mapping is incomplete"))
         });
 
-        assert!(matches!(
-            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &resolver),
-            Err(SigilStitchError::ImportAliasResolverRejected { reason })
-                if reason == "project mapping is incomplete"
-        ));
+        let error =
+            ImportGroup::try_resolve_with(&conflicting_refs(), vec![], &resolver).unwrap_err();
+        let expected = ImportError::ImportAliasResolverRejected {
+            rejection: ImportAliasRejection::new("project mapping is incomplete"),
+        };
+        assert_eq!(expected.clone(), expected);
+        assert_ne!(
+            expected,
+            ImportError::ImportAliasResolverRejected {
+                rejection: ImportAliasRejection::new("unknown namespace"),
+            }
+        );
+        assert_eq!(error.import(), Some(&expected));
+        assert!(error.to_string().contains("project mapping is incomplete"));
     }
 
     #[test]
@@ -1245,20 +1384,35 @@ mod tests {
             import_ref("./models", "User", None),
             import_ref("./models", "User", Some("   ")),
         ];
-        assert!(matches!(
-            ImportGroup::try_resolve(&invalid_after_natural, vec![]),
-            Err(SigilStitchError::InvalidImportAliasAssignments { .. })
-        ));
+        let error = ImportGroup::try_resolve(&invalid_after_natural, vec![]).unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::InvalidImportText {
+                role: ImportTextRole::PreferredAlias {
+                    name: "User".into()
+                },
+                module: "./models".into(),
+                value: "   ".into(),
+            })
+        );
 
         // Control / line-separator alias on duplicate ref after explicit entry must be rejected.
         let invalid_after_explicit = [import_ref("./models", "User", Some("Bad\u{2028}Alias"))];
-        assert!(matches!(
-            ImportGroup::try_resolve(
-                &invalid_after_explicit,
-                vec![explicit("./models", "User", Some("GoodAlias"))],
-            ),
-            Err(SigilStitchError::InvalidImportAliasAssignments { .. })
-        ));
+        let error = ImportGroup::try_resolve(
+            &invalid_after_explicit,
+            vec![explicit("./models", "User", Some("GoodAlias"))],
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.import(),
+            Some(&ImportError::InvalidImportText {
+                role: ImportTextRole::PreferredAlias {
+                    name: "User".into()
+                },
+                module: "./models".into(),
+                value: "Bad\u{2028}Alias".into(),
+            })
+        );
 
         // Conflicting preferred aliases for the same semantic import must fail closed.
         let conflicting_preferred = [
@@ -1266,8 +1420,8 @@ mod tests {
             import_ref("./models", "User", Some("AliasB")),
         ];
         assert!(matches!(
-            ImportGroup::try_resolve(&conflicting_preferred, vec![]),
-            Err(SigilStitchError::ImportAliasConflict { requested_name, reason })
+            ImportGroup::try_resolve(&conflicting_preferred, vec![]).unwrap_err().import(),
+            Some(ImportError::ImportAliasConflict { requested_name, reason })
                 if requested_name == "User" && reason.contains("multiple preferred local aliases")
         ));
 

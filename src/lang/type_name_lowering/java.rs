@@ -59,11 +59,7 @@ fn wildcard(
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "java".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("java", reason)
 }
 
 fn java_util(name: &str) -> CodeBlock {

@@ -31,7 +31,7 @@ fn java_record_cases_reject_forbidden_component_names() {
             .build()
             .unwrap();
         assert!(
-            matches!(sum.validate(&Java::new()), Err(SigilStitchError::InvalidField { field_name, context: FieldContext::ClosedSumRecordPayload, .. }) if field_name == name),
+            matches!(sum.validate(&Java::new()), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, context: FieldContext::ClosedSumRecordPayload, .. } }) if field_name == name),
             "{name}"
         );
     }
@@ -50,7 +50,7 @@ fn ocaml_rejects_type_parameters_with_the_same_lowered_name() {
         .build()
         .unwrap();
     assert!(
-        matches!(sum.validate(&OCaml::new()), Err(SigilStitchError::InvalidTypeParameter { parameter_name, .. }) if parameter_name == "'a")
+        matches!(sum.validate(&OCaml::new()), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeParameter { parameter_name, .. } }) if parameter_name == "'a")
     );
 }
 
@@ -66,7 +66,7 @@ fn ordinary_declaration_capabilities_precede_type_specific_capabilities() {
         .build()
         .unwrap();
     assert!(
-        matches!(spec.validate(&Swift::new()), Err(SigilStitchError::UnsupportedTypeDeclarationCapabilities { capabilities, .. }) if capabilities == vec![TypeDeclarationCapability::ParametricPolymorphism])
+        matches!(spec.validate(&Swift::new()), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeDeclarationCapabilities { capabilities, .. } }) if capabilities == vec![TypeDeclarationCapability::ParametricPolymorphism])
     );
     let error = FileSpec::builder_with("Outcome.swift", Swift::new())
         .add_type(spec)
@@ -78,7 +78,7 @@ fn ordinary_declaration_capabilities_precede_type_specific_capabilities() {
         panic!("{error}")
     };
     assert!(
-        matches!(errors.as_slice(), [SigilStitchError::UnsupportedTypeDeclarationCapabilities { capabilities: declaration, .. }, SigilStitchError::UnsupportedTypeCapabilities { capabilities: type_specific, .. }] if declaration == &[TypeDeclarationCapability::ParametricPolymorphism] && type_specific == &[TypeCapability::RecordFields])
+        matches!(errors.as_slice(), [SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeDeclarationCapabilities { capabilities: declaration, .. } }, SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeCapabilities { capabilities: type_specific, .. } }] if declaration == &[TypeDeclarationCapability::ParametricPolymorphism] && type_specific == &[TypeCapability::RecordFields])
     );
 }
 
@@ -117,9 +117,11 @@ fn case_form_errors_precede_record_target_errors() {
         .unwrap();
     assert!(matches!(
         sum.validate(&RecordOnly),
-        Err(SigilStitchError::UnsupportedClosedSumCaseForm {
-            form: ClosedSumCaseForm::Unit,
-            ..
+        Err(SigilStitchError::ClosedSum {
+            source: sigil_stitch::error::ClosedSumError::UnsupportedClosedSumCaseForm {
+                form: ClosedSumCaseForm::Unit,
+                ..
+            }
         })
     ));
     let error = FileSpec::builder_with("outcome.sum", RecordOnly)
@@ -134,8 +136,12 @@ fn case_form_errors_precede_record_target_errors() {
     assert!(matches!(
         errors.as_slice(),
         [
-            SigilStitchError::UnsupportedClosedSumCaseForm { .. },
-            SigilStitchError::UnsupportedFieldContext { .. }
+            SigilStitchError::ClosedSum {
+                source: sigil_stitch::error::ClosedSumError::UnsupportedClosedSumCaseForm { .. }
+            },
+            SigilStitchError::FieldLowering {
+                source: sigil_stitch::error::FieldLoweringError::UnsupportedFieldContext { .. }
+            }
         ]
     ));
 }
@@ -203,7 +209,7 @@ fn declaration_capability_diagnostics_preserve_feature_order_and_empty_groups() 
         TypeDeclarationCapability::Attributes,
     ];
     assert!(
-        matches!(spec.validate(&NoFeatures), Err(SigilStitchError::UnsupportedTypeDeclarationCapabilities { capabilities, .. }) if capabilities == expected)
+        matches!(spec.validate(&NoFeatures), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeDeclarationCapabilities { capabilities, .. } }) if capabilities == expected)
     );
     let error = FileSpec::builder_with("container.minimal", NoFeatures)
         .add_type(spec)
@@ -212,14 +218,14 @@ fn declaration_capability_diagnostics_preserve_feature_order_and_empty_groups() 
         .validate()
         .unwrap_err();
     assert!(
-        matches!(error, SigilStitchError::FileSpecValidation { errors, .. } if matches!(errors.as_slice(), [SigilStitchError::UnsupportedTypeDeclarationCapabilities { capabilities, .. }] if capabilities == &expected))
+        matches!(error, SigilStitchError::FileSpecValidation { errors, .. } if matches!(errors.as_slice(), [SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeDeclarationCapabilities { capabilities, .. } }] if capabilities == &expected))
     );
     let type_only = TypeSpec::builder("Container", TypeKind::Class)
         .add_field(FieldSpec::of("value", TypeName::raw("Value")))
         .build()
         .unwrap();
     assert!(
-        matches!(type_only.validate(&NoFeatures), Err(SigilStitchError::UnsupportedTypeCapabilities { capabilities, .. }) if capabilities == vec![TypeCapability::RecordFields])
+        matches!(type_only.validate(&NoFeatures), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeCapabilities { capabilities, .. } }) if capabilities == vec![TypeCapability::RecordFields])
     );
     let unsupported = TypeSpec::builder("Container", TypeKind::Enum)
         .add_type_param(TypeParamSpec::new("T"))
@@ -227,7 +233,9 @@ fn declaration_capability_diagnostics_preserve_feature_order_and_empty_groups() 
         .unwrap();
     assert!(matches!(
         unsupported.validate(&NoFeatures),
-        Err(SigilStitchError::UnsupportedTypeKind { .. })
+        Err(SigilStitchError::TypeDeclaration {
+            source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeKind { .. }
+        })
     ));
     assert!(
         LanguageCapabilities::permissive().supports_type_declaration_capability(

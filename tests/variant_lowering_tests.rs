@@ -1,7 +1,7 @@
 #![allow(deprecated)]
 
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FieldLoweringError, SigilStitchError, VariantLoweringError};
 use sigil_stitch::lang::capability::{
     FieldCapability, FieldCapabilityProfile, FieldContext, LanguageCapabilities, TypeCapability,
     TypeKindCapabilityProfile, VariantCapability, VariantCapabilityProfile,
@@ -266,10 +266,10 @@ fn strict_built_ins_reject_ownerless_positional_emission() {
 
     assert!(matches!(
         error,
-        SigilStitchError::VariantOwnerRequired {
+        SigilStitchError::VariantLowering { source: VariantLoweringError::VariantOwnerRequired {
             language,
             variant_name,
-        } if language == "rs" && variant_name == "Only"
+        } } if language == "rs" && variant_name == "Only"
     ));
 
     let mut builder = CodeBlock::builder();
@@ -286,7 +286,9 @@ fn strict_built_ins_reject_ownerless_positional_emission() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::VariantOwnerRequired { .. }
+        SigilStitchError::VariantLowering {
+            source: VariantLoweringError::VariantOwnerRequired { .. }
+        }
     ));
 }
 
@@ -516,7 +518,9 @@ fn permissive_direct_emission_still_rejects_incompatible_new_forms() {
                 has_trailing_members: false,
             },
         ),
-        Err(SigilStitchError::IncompatibleVariantCapabilities { .. })
+        Err(SigilStitchError::VariantLowering {
+            source: VariantLoweringError::IncompatibleVariantCapabilities { .. }
+        })
     ));
 }
 
@@ -535,10 +539,10 @@ fn unsupported_and_incompatible_semantics_fail_before_lowering() {
         .unwrap_err();
     assert!(matches!(
         unsupported,
-        SigilStitchError::UnsupportedVariantCapabilities {
+        SigilStitchError::VariantLowering { source: VariantLoweringError::UnsupportedVariantCapabilities {
             capabilities,
             ..
-        } if capabilities == vec![VariantCapability::Discriminant]
+        } } if capabilities == vec![VariantCapability::Discriminant]
     ));
 
     let incompatible = TypeSpec::builder("Mixed", TypeKind::Enum)
@@ -555,7 +559,7 @@ fn unsupported_and_incompatible_semantics_fail_before_lowering() {
         .unwrap_err();
     assert!(matches!(
         incompatible,
-        SigilStitchError::IncompatibleVariantCapabilities { capabilities, .. }
+        SigilStitchError::VariantLowering { source: VariantLoweringError::IncompatibleVariantCapabilities { capabilities, .. } }
             if capabilities
                 == vec![
                     VariantCapability::Discriminant,
@@ -625,7 +629,9 @@ fn ambiguous_legacy_values_are_rejected_when_no_valid_local_meaning_exists() {
             .unwrap();
         assert!(matches!(
             spec.emit(lang.as_ref()),
-            Err(SigilStitchError::UnsupportedLegacyVariantValue { .. })
+            Err(SigilStitchError::VariantLowering {
+                source: VariantLoweringError::UnsupportedLegacyVariantValue { .. }
+            })
         ));
     }
 }
@@ -823,18 +829,15 @@ fn file_validation_aggregates_independent_variant_failures() {
         .build()
         .unwrap();
 
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = file.validate().unwrap_err()
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = file.validate().unwrap_err() else {
         panic!("expected FileSpecValidation");
     };
-    assert_eq!(error_count, 2);
+    assert_eq!(errors.len(), 2);
     assert!(errors.iter().all(|error| matches!(
         error,
-        SigilStitchError::UnsupportedVariantCapabilities { .. }
+        SigilStitchError::VariantLowering {
+            source: VariantLoweringError::UnsupportedVariantCapabilities { .. }
+        }
     )));
 }
 
@@ -857,26 +860,21 @@ fn intrinsic_variant_uniqueness_errors_are_aggregated() {
         .build()
         .unwrap();
 
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = file.validate().unwrap_err()
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = file.validate().unwrap_err() else {
         panic!("expected FileSpecValidation");
     };
-    assert_eq!(error_count, 2, "{errors:#?}");
+    assert_eq!(errors.len(), 2, "{errors:#?}");
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::DuplicateVariantName { variant_name, .. }
+        SigilStitchError::VariantLowering { source: VariantLoweringError::DuplicateVariantName { variant_name, .. } }
             if variant_name == "Duplicate"
     )));
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::DuplicateVariantRecordFieldName {
+        SigilStitchError::VariantLowering { source: VariantLoweringError::DuplicateVariantRecordFieldName {
             variant_name,
             field_name,
-        } if variant_name == "Record" && field_name == "value"
+        } } if variant_name == "Record" && field_name == "value"
     )));
 }
 
@@ -908,28 +906,23 @@ fn capability_and_adapter_local_sibling_errors_are_aggregated() {
         .build()
         .unwrap();
 
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = file.validate().unwrap_err()
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = file.validate().unwrap_err() else {
         panic!("expected FileSpecValidation");
     };
-    assert_eq!(error_count, 3, "{errors:#?}");
+    assert_eq!(errors.len(), 3, "{errors:#?}");
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::UnsupportedVariantCapabilities { variant_name, .. }
+        SigilStitchError::VariantLowering { source: VariantLoweringError::UnsupportedVariantCapabilities { variant_name, .. } }
             if variant_name == "Explicit"
     )));
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::UnsupportedLegacyVariantValue { variant_name, .. }
+        SigilStitchError::VariantLowering { source: VariantLoweringError::UnsupportedLegacyVariantValue { variant_name, .. } }
             if variant_name == "Legacy"
     )));
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::UnsupportedLegacyVariantValue { variant_name, .. }
+        SigilStitchError::VariantLowering { source: VariantLoweringError::UnsupportedLegacyVariantValue { variant_name, .. } }
             if variant_name == "AlsoLegacy"
     )));
 }
@@ -963,20 +956,19 @@ fn adapter_local_record_field_sibling_errors_are_aggregated() {
             .build()
             .unwrap();
 
-        let SigilStitchError::FileSpecValidation {
-            error_count,
-            errors,
-            ..
-        } = file.validate().unwrap_err()
+        let SigilStitchError::FileSpecValidation { errors, .. } = file.validate().unwrap_err()
         else {
             panic!("expected FileSpecValidation for {filename}");
         };
-        assert_eq!(error_count, 2, "{filename}: {errors:#?}");
+        assert_eq!(errors.len(), 2, "{filename}: {errors:#?}");
         assert!(
             errors.iter().all(|error| matches!(
                 error,
-                SigilStitchError::InvalidField { .. }
-                    | SigilStitchError::UnsupportedFieldCapabilities { .. }
+                SigilStitchError::FieldLowering {
+                    source: FieldLoweringError::InvalidField { .. }
+                } | SigilStitchError::FieldLowering {
+                    source: FieldLoweringError::UnsupportedFieldCapabilities { .. }
+                }
             )),
             "{filename}: {errors:#?}"
         );
@@ -1152,12 +1144,12 @@ fn haskell_and_ocaml_reject_record_field_names_that_collide_after_escaping() {
 
     assert!(matches!(
         spec("Payload", "type'").emit(&sigil_stitch::lang::haskell::Haskell::new()),
-        Err(SigilStitchError::InvalidField { field_name, .. })
+        Err(SigilStitchError::FieldLowering { source: FieldLoweringError::InvalidField { field_name, .. } })
             if field_name == "type'"
     ));
     assert!(matches!(
         spec("payload", "type_").emit(&sigil_stitch::lang::ocaml::OCaml::new()),
-        Err(SigilStitchError::InvalidField { field_name, .. })
+        Err(SigilStitchError::FieldLowering { source: FieldLoweringError::InvalidField { field_name, .. } })
             if field_name == "type_"
     ));
 
@@ -1178,7 +1170,7 @@ fn haskell_and_ocaml_reject_record_field_names_that_collide_after_escaping() {
         .unwrap();
     assert!(matches!(
         cross_constructor.emit(&sigil_stitch::lang::haskell::Haskell::new()),
-        Err(SigilStitchError::InvalidVariantRecordField { field_name, .. })
+        Err(SigilStitchError::VariantLowering { source: VariantLoweringError::InvalidVariantRecordField { field_name, .. } })
             if field_name == "type'"
     ));
 }
@@ -1203,7 +1195,7 @@ fn haskell_rejects_reused_record_selectors_with_incompatible_types() {
 
     assert!(matches!(
         spec.emit(&sigil_stitch::lang::haskell::Haskell::new()),
-        Err(SigilStitchError::InvalidVariantRecordField { field_name, .. })
+        Err(SigilStitchError::VariantLowering { source: VariantLoweringError::InvalidVariantRecordField { field_name, .. } })
             if field_name == "value"
     ));
 }
@@ -1228,7 +1220,7 @@ fn java_and_kotlin_constructor_arguments_require_constructor_evidence() {
     ] {
         assert!(matches!(
             spec().emit(lang),
-            Err(SigilStitchError::MissingVariantConstructor { variant_name, .. })
+            Err(SigilStitchError::VariantLowering { source: VariantLoweringError::MissingVariantConstructor { variant_name, .. } })
                 if variant_name == "ONE"
         ));
     }
@@ -1320,11 +1312,11 @@ fn java_and_kotlin_require_a_compatible_constructor_arity() {
         for argument_count in [0, 2] {
             assert!(matches!(
                 invalid(constructor_name, argument_count).emit(lang),
-                Err(SigilStitchError::IncompatibleVariantConstructorArguments {
+                Err(SigilStitchError::VariantLowering { source: VariantLoweringError::IncompatibleVariantConstructorArguments {
                     variant_name,
                     argument_count: actual,
                     ..
-                }) if variant_name == "INVALID" && actual == argument_count
+                } }) if variant_name == "INVALID" && actual == argument_count
             ));
         }
     }
@@ -1369,7 +1361,7 @@ fn empty_variant_operands_fail_intrinsic_validation() {
     let assert_empty_operand = |spec: TypeSpec, lang: &dyn CodeLang, expected: &str| {
         assert!(matches!(
             spec.emit(lang),
-            Err(SigilStitchError::EmptyVariantOperand { operand, .. })
+            Err(SigilStitchError::VariantLowering { source: VariantLoweringError::EmptyVariantOperand { operand, .. } })
                 if operand == expected
         ));
     };
@@ -1444,7 +1436,7 @@ fn ruby_rejects_structured_variant_metadata_but_preserves_opaque_blocks() {
         .unwrap();
     assert!(matches!(
         structured.emit(&sigil_stitch::lang::ruby::Ruby::new()),
-        Err(SigilStitchError::InvalidVariantAnnotation { variant_name, .. })
+        Err(SigilStitchError::VariantLowering { source: VariantLoweringError::InvalidVariantAnnotation { variant_name, .. } })
             if variant_name == "VALUE"
     ));
 

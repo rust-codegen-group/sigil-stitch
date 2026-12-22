@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::lang::c::C;
 use crate::lang::function_lowering::{SignatureBuilder, tupled_parameter_list};
 use crate::lang::{CodeLang, RendererLang};
@@ -17,14 +17,15 @@ pub(crate) fn validate_returns(
     if let Some(returns) = function.returns()
         && returns.len() > 1
     {
-        return Err(SigilStitchError::UnsupportedFunctionReturns {
+        return Err(FunctionLoweringError::UnsupportedFunctionReturns {
             language: lang.file_extension().into(),
             function_name: function.name().into(),
             context: function.function_context(),
             form: function.form(),
             actual: returns.len(),
             reason: "this language supports at most one return slot".into(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

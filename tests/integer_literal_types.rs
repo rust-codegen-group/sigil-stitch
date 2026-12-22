@@ -99,7 +99,7 @@ fn external_compatibility_lowerers_and_legacy_document_facades_reject_integer_ty
     );
     assert!(matches!(
         render_type(value, &LegacyAdapter, false, 80),
-        Err(SigilStitchError::UnsupportedTypeName { language, reason, .. })
+        Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, reason, .. } })
             if language == "legacy" && reason.contains("does not support integer singleton types")
     ));
 }
@@ -155,7 +155,7 @@ fn malformed_integer_payloads_fail_intrinsic_validation_on_every_construction_pa
                     assert!(
                         matches!(
                             render_type(nested.clone(), language, pretty, 8),
-                            Err(SigilStitchError::InvalidTypeName { context, reason })
+                            Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::InvalidTypeName { context, reason } })
                                 if context.contains("map.value")
                                     && reason.contains("canonical ASCII decimal")
                         ),
@@ -185,7 +185,7 @@ fn typescript_exactness_is_not_the_safe_integer_range_or_a_machine_word_bound() 
                 let rounded = format!("{sign}{}", exact + 1);
                 assert!(matches!(
                     render_type(TypeName::integer_literal(rounded), &ts, pretty, 8),
-                    Err(SigilStitchError::UnsupportedTypeName { language, context, reason })
+                    Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, context, reason } })
                         if language == "ts" && context != "root" && reason.contains("exactly representable")
                 ));
             }
@@ -206,7 +206,9 @@ fn typescript_compares_the_full_integer_not_the_shortest_float_spelling() {
     for value in ["100000000000000000000000", "-100000000000000000000000"] {
         assert!(matches!(
             render_type(TypeName::integer_literal(value), &ts, false, 240),
-            Err(SigilStitchError::UnsupportedTypeName { .. })
+            Err(SigilStitchError::SourcePreparation {
+                source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { .. }
+            })
         ));
     }
 }
@@ -231,7 +233,9 @@ fn typescript_accepts_the_largest_finite_integer_but_rejects_rounding_and_overfl
         for value in [rounded, overflow] {
             assert!(matches!(
                 render_type(TypeName::integer_literal(value), &ts, false, 240),
-                Err(SigilStitchError::UnsupportedTypeName { .. })
+                Err(SigilStitchError::SourcePreparation {
+                    source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { .. }
+                })
             ));
         }
     }
@@ -308,7 +312,7 @@ fn scala_rejects_values_outside_its_native_integer_literal_range() {
             for pretty in [false, true] {
                 assert!(matches!(
                     render_type(type_name.clone(), &Scala::new(), pretty, 8),
-                    Err(SigilStitchError::UnsupportedTypeName { language, context, reason })
+                    Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, context, reason } })
                         if language == "scala" && context != "root"
                             && reason.contains("outside Scala's Int and Long literal range")
                 ));

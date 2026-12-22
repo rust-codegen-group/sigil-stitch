@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::CodeLang;
 use crate::spec::field_spec::FieldSequenceIntent;
 
@@ -62,12 +62,15 @@ pub(super) fn collect_key_collisions(
         };
         let first = *keys.entry(key).or_insert(field.name());
         if first != field.name() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: format!("field name denotes the same property key as {first:?}"),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: format!("field name denotes the same property key as {first:?}"),
+                }
+                .into(),
+            );
         }
     }
 }

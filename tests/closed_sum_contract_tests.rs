@@ -55,7 +55,7 @@ fn deserialized_intrinsic_errors_remain_ordered_and_complete() {
         }
     ));
     assert!(
-        matches!(&issues[1], SigilStitchError::InvalidTypeModifiers { modifiers, .. } if modifiers == &["static", "abstract", "readonly", "async", "override", "constructor"])
+        matches!(&issues[1], SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeModifiers { modifiers, .. } } if modifiers == &["static", "abstract", "readonly", "async", "override", "constructor"])
     );
 
     let sum = ClosedSumSpec::builder("Outcome")
@@ -74,25 +74,35 @@ fn deserialized_intrinsic_errors_remain_ordered_and_complete() {
         .build()
         .unwrap();
     let issues = errors(sum);
-    assert_eq!(issues.iter().filter(|e| matches!(e, SigilStitchError::InvalidTypeDeclaration { reason, .. } if reason.contains("annotation"))).count(), 3);
+    assert_eq!(issues.iter().filter(|e| matches!(e, SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } } if reason.contains("annotation"))).count(), 3);
     assert_eq!(
         issues
             .iter()
-            .filter(|e| matches!(e, SigilStitchError::DuplicateTypeParameterName { .. }))
+            .filter(|e| matches!(e, SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::DuplicateTypeParameterName { .. } }))
             .count(),
         1
     );
     assert_eq!(
         issues
             .iter()
-            .filter(|e| matches!(e, SigilStitchError::DuplicateClosedSumCaseName { .. }))
+            .filter(|e| matches!(
+                e,
+                SigilStitchError::ClosedSum {
+                    source: sigil_stitch::error::ClosedSumError::DuplicateClosedSumCaseName { .. }
+                }
+            ))
             .count(),
         1
     );
     assert_eq!(
         issues
             .iter()
-            .filter(|e| matches!(e, SigilStitchError::InvalidTypeParameter { .. }))
+            .filter(|e| matches!(
+                e,
+                SigilStitchError::TypeDeclaration {
+                    source: sigil_stitch::error::TypeDeclarationError::InvalidTypeParameter { .. }
+                }
+            ))
             .count(),
         5
     );
@@ -110,16 +120,20 @@ fn case_builders_and_deserialized_payloads_reject_invalid_shapes() {
     ));
     assert!(matches!(
         ClosedSumCaseSpec::positional("Value", vec![]),
-        Err(SigilStitchError::InvalidClosedSumCasePayload {
-            form: ClosedSumCaseForm::PositionalPayload,
-            ..
+        Err(SigilStitchError::ClosedSum {
+            source: sigil_stitch::error::ClosedSumError::InvalidClosedSumCasePayload {
+                form: ClosedSumCaseForm::PositionalPayload,
+                ..
+            }
         })
     ));
     assert!(matches!(
         ClosedSumCaseSpec::record("Value", vec![]),
-        Err(SigilStitchError::InvalidClosedSumCasePayload {
-            form: ClosedSumCaseForm::RecordPayload,
-            ..
+        Err(SigilStitchError::ClosedSum {
+            source: sigil_stitch::error::ClosedSumError::InvalidClosedSumCasePayload {
+                form: ClosedSumCaseForm::RecordPayload,
+                ..
+            }
         })
     ));
     for reverse in [false, true] {
@@ -135,7 +149,7 @@ fn case_builders_and_deserialized_payloads_reject_invalid_shapes() {
                 .record_field(field)
         };
         assert!(
-            matches!(builder.build(), Err(SigilStitchError::InvalidClosedSumCasePayload { reason, .. }) if reason.contains("cannot combine"))
+            matches!(builder.build(), Err(SigilStitchError::ClosedSum { source: sigil_stitch::error::ClosedSumError::InvalidClosedSumCasePayload { reason, .. } }) if reason.contains("cannot combine"))
         );
     }
     for annotation in [
@@ -143,11 +157,11 @@ fn case_builders_and_deserialized_payloads_reject_invalid_shapes() {
         AnnotationSpec::importable(TypeName::raw("")),
     ] {
         assert!(
-            matches!(ClosedSumCaseSpec::builder("Value").annotate(annotation).build(), Err(SigilStitchError::InvalidClosedSumCasePayload { reason, .. }) if reason.contains("empty name"))
+            matches!(ClosedSumCaseSpec::builder("Value").annotate(annotation).build(), Err(SigilStitchError::ClosedSum { source: sigil_stitch::error::ClosedSumError::InvalidClosedSumCasePayload { reason, .. } }) if reason.contains("empty name"))
         );
     }
     assert!(
-        matches!(ClosedSumCaseSpec::builder("Value").annotation(CodeBlock::of("", ()).unwrap()).build(), Err(SigilStitchError::InvalidClosedSumCasePayload { reason, .. }) if reason.contains("opaque annotation"))
+        matches!(ClosedSumCaseSpec::builder("Value").annotation(CodeBlock::of("", ()).unwrap()).build(), Err(SigilStitchError::ClosedSum { source: sigil_stitch::error::ClosedSumError::InvalidClosedSumCasePayload { reason, .. } }) if reason.contains("opaque annotation"))
     );
     let mut value = serde_json::to_value(unit("Outcome")).unwrap();
     value["cases"][0]["name"] = "".into();
@@ -161,16 +175,18 @@ fn case_builders_and_deserialized_payloads_reject_invalid_shapes() {
     ));
     assert!(matches!(
         issues[1],
-        SigilStitchError::InvalidClosedSumCasePayload {
-            form: ClosedSumCaseForm::RecordPayload,
-            ..
+        SigilStitchError::ClosedSum {
+            source: sigil_stitch::error::ClosedSumError::InvalidClosedSumCasePayload {
+                form: ClosedSumCaseForm::RecordPayload,
+                ..
+            }
         }
     ));
     let mut field = serde_json::to_value(FieldSpec::of("value", TypeName::raw("Value"))).unwrap();
     field["field_type"] = serde_json::json!({"Raw": ""});
     let mut value = serde_json::to_value(unit("Outcome")).unwrap();
     value["cases"][0]["data"] = serde_json::json!({"Record": [field]});
-    assert!(errors(serde_json::from_value(value).unwrap()).iter().any(|e| matches!(e, SigilStitchError::InvalidClosedSumCasePayload { reason, .. } if reason.contains("empty type"))));
+    assert!(errors(serde_json::from_value(value).unwrap()).iter().any(|e| matches!(e, SigilStitchError::ClosedSum { source: sigil_stitch::error::ClosedSumError::InvalidClosedSumCasePayload { reason, .. } } if reason.contains("empty type"))));
 }
 
 #[test]
@@ -178,7 +194,7 @@ fn root_names_visibility_and_case_metadata_are_target_local() {
     for extension in ["rs", "swift", "hs", "ml", "scala", "java", "kt", "dart"] {
         let lang = sigil_stitch::lang::lang_from_extension(extension).unwrap();
         assert!(
-            matches!(unit("bad-name").validate(lang.as_ref()), Err(SigilStitchError::InvalidTypeDeclaration { reason, .. }) if reason.contains("identifier")),
+            matches!(unit("bad-name").validate(lang.as_ref()), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }) if reason.contains("identifier")),
             "{extension}"
         );
         let name = if extension == "ml" {
@@ -192,7 +208,7 @@ fn root_names_visibility_and_case_metadata_are_target_local() {
             .build()
             .unwrap();
         assert!(
-            matches!(sum.validate(lang.as_ref()), Err(SigilStitchError::InvalidTypeDeclaration { reason, .. }) if reason.contains("visibility")),
+            matches!(sum.validate(lang.as_ref()), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }) if reason.contains("visibility")),
             "{extension}"
         );
         for opaque in [false, true] {
@@ -209,7 +225,7 @@ fn root_names_visibility_and_case_metadata_are_target_local() {
                 .unwrap();
             if matches!(extension, "hs" | "ml") {
                 assert!(
-                    matches!(sum.validate(lang.as_ref()), Err(SigilStitchError::InvalidClosedSumCase { reason, .. }) if reason.contains("annotations"))
+                    matches!(sum.validate(lang.as_ref()), Err(SigilStitchError::ClosedSum { source: sigil_stitch::error::ClosedSumError::InvalidClosedSumCase { reason, .. } }) if reason.contains("annotations"))
                 );
             } else {
                 let source = FileSpec::builder(&format!("outcome.{extension}"))
@@ -364,7 +380,9 @@ fn rust_lifetime_constraints_reject_invalid_subjects_and_preserve_valid_bounds()
             .unwrap();
         assert!(matches!(
             sum.validate(&Rust::new()),
-            Err(SigilStitchError::InvalidTypeParameter { .. })
+            Err(SigilStitchError::TypeDeclaration {
+                source: sigil_stitch::error::TypeDeclarationError::InvalidTypeParameter { .. }
+            })
         ));
     }
     for (subject, bound) in [
@@ -392,7 +410,9 @@ fn rust_lifetime_constraints_reject_invalid_subjects_and_preserve_valid_bounds()
             .unwrap();
         assert!(matches!(
             sum.validate(&Rust::new()),
-            Err(SigilStitchError::InvalidTypeParameter { .. })
+            Err(SigilStitchError::TypeDeclaration {
+                source: sigil_stitch::error::TypeDeclarationError::InvalidTypeParameter { .. }
+            })
         ));
     }
     let sum = ClosedSumSpec::builder("Outcome")
@@ -454,7 +474,9 @@ fn algebraic_parameters_contexts_and_compound_payloads_keep_local_grammar() {
             .unwrap();
         assert!(matches!(
             sum.validate(lang.as_ref()),
-            Err(SigilStitchError::InvalidTypeParameter { .. })
+            Err(SigilStitchError::TypeDeclaration {
+                source: sigil_stitch::error::TypeDeclarationError::InvalidTypeParameter { .. }
+            })
         ));
     }
     let invalid_constraint = ClosedSumSpec::builder("Outcome")
@@ -465,7 +487,9 @@ fn algebraic_parameters_contexts_and_compound_payloads_keep_local_grammar() {
         .unwrap();
     assert!(matches!(
         invalid_constraint.validate(&Haskell::new()),
-        Err(SigilStitchError::InvalidTypeParameter { .. })
+        Err(SigilStitchError::TypeDeclaration {
+            source: sigil_stitch::error::TypeDeclarationError::InvalidTypeParameter { .. }
+        })
     ));
     let haskell = ClosedSumSpec::builder("Outcome")
         .add_type_param(

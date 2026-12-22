@@ -46,14 +46,20 @@ mod tests {
         let calls = Cell::new(0);
         let err = first_error(|errors| {
             calls.set(calls.get() + 1);
-            errors.push(SigilStitchError::InvalidEnum {
-                type_name: "Demo".to_string(),
-                reason: "first".to_string(),
-            });
-            errors.push(SigilStitchError::InvalidEnum {
-                type_name: "Demo".to_string(),
-                reason: "second".to_string(),
-            });
+            errors.push(
+                crate::error::TypeDeclarationError::InvalidEnum {
+                    type_name: "Demo".to_string(),
+                    reason: "first".to_string(),
+                }
+                .into(),
+            );
+            errors.push(
+                crate::error::TypeDeclarationError::InvalidEnum {
+                    type_name: "Demo".to_string(),
+                    reason: "second".to_string(),
+                }
+                .into(),
+            );
         })
         .unwrap_err();
 
@@ -63,17 +69,22 @@ mod tests {
 
     #[test]
     fn append_isolated_preserves_existing_errors_and_appends_new_ones() {
-        let mut errors = vec![SigilStitchError::InvalidEnum {
-            type_name: "Demo".to_string(),
-            reason: "existing".to_string(),
+        let mut errors = vec![SigilStitchError::TypeDeclaration {
+            source: crate::error::TypeDeclarationError::InvalidEnum {
+                type_name: "Demo".to_string(),
+                reason: "existing".to_string(),
+            },
         }];
 
         append_isolated(&mut errors, |hook_errors| {
             hook_errors.clear();
-            hook_errors.push(SigilStitchError::InvalidEnum {
-                type_name: "Demo".to_string(),
-                reason: "appended".to_string(),
-            });
+            hook_errors.push(
+                crate::error::TypeDeclarationError::InvalidEnum {
+                    type_name: "Demo".to_string(),
+                    reason: "appended".to_string(),
+                }
+                .into(),
+            );
         });
 
         assert_eq!(errors.len(), 2);

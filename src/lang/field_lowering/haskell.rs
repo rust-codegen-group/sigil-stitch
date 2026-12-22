@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::haskell::Haskell;
 use crate::lang::{CodeLang, RendererLang};
@@ -57,34 +57,40 @@ pub(crate) fn collect_validation_errors(
     collect_escaped_name_collisions(lang, fields, errors);
     for field in fields.fields() {
         if field.name() == "_" {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Haskell record fields require a named selector".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Haskell record fields require a named selector".to_string(),
+                }
+                .into(),
+            );
         }
         if field.modifiers().visibility != Visibility::Inherited {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Haskell record fields do not have declaration visibility modifiers"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Haskell record fields do not have declaration visibility modifiers"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if matches!(
             fields.context(),
             FieldContext::VariantRecordPayload(_) | FieldContext::ClosedSumRecordPayload
         ) && !field.doc().is_empty()
         {
-            errors.push(SigilStitchError::InvalidField {
+            errors.push(FieldLoweringError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: "record-constructor payload fields do not support standalone documentation blocks"
                     .to_string(),
-            });
+            }.into());
         }
     }
 }

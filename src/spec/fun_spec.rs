@@ -1,7 +1,7 @@
 //! Function/method specification.
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::lang::CodeLang;
 use crate::lang::capability::{
     FunctionBodyPolicy, FunctionCapability, FunctionContext, FunctionForm,
@@ -360,10 +360,11 @@ impl FunSpec {
             (DeclarationContext::Member, false) => FunctionContext::Member,
             (DeclarationContext::InterfaceMember, false) => FunctionContext::InterfaceMember,
             (DeclarationContext::Member | DeclarationContext::InterfaceMember, true) => {
-                return Err(SigilStitchError::InvalidFunctionPlacement {
+                return Err(FunctionLoweringError::InvalidFunctionPlacement {
                     function_name: self.name.clone(),
                     context: declaration_context,
-                });
+                }
+                .into());
             }
         };
 
@@ -432,14 +433,14 @@ impl FunSpec {
                 parameter.has_storage_annotations() || parameter.has_storage_visibility()
             })
         {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language,
                 function_name: self.name.clone(),
                 parameter_name: parameter.name.clone(),
                 reason:
                     "storage metadata and visibility are valid only on promoted primary-constructor properties"
                         .to_string(),
-            });
+            }.into());
         }
         let context = intent.function_context();
         let form = intent.form();
@@ -461,43 +462,47 @@ impl FunSpec {
                 invalid.push(FunctionCapability::ConstructorProperties);
             }
             if !invalid.is_empty() {
-                return Err(SigilStitchError::InvalidReceiverCapabilities {
+                return Err(FunctionLoweringError::InvalidReceiverCapabilities {
                     function_name: self.name.clone(),
                     receiver_name: receiver.name.clone(),
                     capabilities: invalid,
-                });
+                }
+                .into());
             }
         }
         let mut type_parameter_names = std::collections::HashSet::new();
         for parameter in self.generic_params() {
             if !type_parameter_names.insert(parameter.name()) {
-                return Err(SigilStitchError::DuplicateFunctionTypeParameterName {
+                return Err(FunctionLoweringError::DuplicateFunctionTypeParameterName {
                     function_name: self.name.clone(),
                     parameter_name: parameter.name().to_string(),
-                });
+                }
+                .into());
             }
         }
 
         if !permissive_validation {
             for constraint in &self.where_constraints {
                 if constraint.subject().is_empty() || constraint.bounds().is_empty() {
-                    return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                    return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                         language: language.clone(),
                         function_name: self.name.clone(),
                         parameter_name: format!("{:?}", constraint.subject()),
                         reason:
                             "where constraints require a non-empty subject and at least one bound"
                                 .to_string(),
-                    });
+                    }
+                    .into());
                 }
                 if constraint.bounds().iter().any(TypeName::is_empty) {
-                    return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                    return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                         language: language.clone(),
                         function_name: self.name.clone(),
                         parameter_name: format!("{:?}", constraint.subject()),
                         reason: "where-constraint bounds must not contain an empty type"
                             .to_string(),
-                    });
+                    }
+                    .into());
                 }
             }
         }
@@ -506,11 +511,12 @@ impl FunSpec {
             && form == FunctionForm::Constructor
             && !lang.constructor_name_is_valid(&self.name, intent.owner_name())
         {
-            return Err(SigilStitchError::InvalidConstructorName {
+            return Err(FunctionLoweringError::InvalidConstructorName {
                 language: language.clone(),
                 type_name: intent.owner_name().map(str::to_string),
                 constructor_name: self.name.clone(),
-            });
+            }
+            .into());
         }
 
         if !permissive_validation
@@ -518,28 +524,31 @@ impl FunSpec {
             && let Some(owner_name) = intent.owner_name()
             && self.name != format!("~{owner_name}")
         {
-            return Err(SigilStitchError::InvalidDestructorName {
+            return Err(FunctionLoweringError::InvalidDestructorName {
                 language: language.clone(),
                 type_name: owner_name.to_string(),
                 destructor_name: self.name.clone(),
-            });
+            }
+            .into());
         }
 
         if !capabilities.supports_function_context(context) {
-            return Err(SigilStitchError::UnsupportedFunctionContext {
+            return Err(FunctionLoweringError::UnsupportedFunctionContext {
                 language: language.clone(),
                 function_name: self.name.clone(),
                 context,
-            });
+            }
+            .into());
         }
 
         if !capabilities.supports_function_form(context, form) {
-            return Err(SigilStitchError::UnsupportedFunctionForm {
+            return Err(FunctionLoweringError::UnsupportedFunctionForm {
                 language: language.clone(),
                 function_name: self.name.clone(),
                 context,
                 form,
-            });
+            }
+            .into());
         }
 
         if !permissive_validation
@@ -550,13 +559,14 @@ impl FunSpec {
                 self.modifiers.visibility,
             )
         {
-            return Err(SigilStitchError::InvalidFunctionVisibility {
+            return Err(FunctionLoweringError::InvalidFunctionVisibility {
                 language: language.clone(),
                 function_name: self.name.clone(),
                 context,
                 form,
                 visibility: self.modifiers.visibility,
-            });
+            }
+            .into());
         }
 
         if !permissive_validation
@@ -564,14 +574,15 @@ impl FunSpec {
                 lang.maximum_function_parameters(context, form, self.modifiers.is_static)
             && self.params.len() > maximum
         {
-            return Err(SigilStitchError::TooManyFunctionParameters {
+            return Err(FunctionLoweringError::TooManyFunctionParameters {
                 language: language.clone(),
                 function_name: self.name.clone(),
                 context,
                 form,
                 maximum,
                 actual: self.params.len(),
-            });
+            }
+            .into());
         }
 
         if !permissive_validation && form != FunctionForm::Constructor {
@@ -587,10 +598,11 @@ impl FunSpec {
                 invalid.push(FunctionCapability::ConstructorProperties);
             }
             if !invalid.is_empty() {
-                return Err(SigilStitchError::InvalidConstructorFeaturePlacement {
+                return Err(FunctionLoweringError::InvalidConstructorFeaturePlacement {
                     function_name: self.name.clone(),
                     capabilities: invalid,
-                });
+                }
+                .into());
             }
         }
 
@@ -601,10 +613,13 @@ impl FunSpec {
                 .iter()
                 .find(|param| param.is_property && param.is_mutable_property)
         {
-            return Err(SigilStitchError::ConflictingConstructorPropertyMutability {
-                function_name: self.name.clone(),
-                parameter_name: parameter.name.clone(),
-            });
+            return Err(
+                FunctionLoweringError::ConflictingConstructorPropertyMutability {
+                    function_name: self.name.clone(),
+                    parameter_name: parameter.name.clone(),
+                }
+                .into(),
+            );
         }
 
         if !permissive_validation
@@ -613,14 +628,15 @@ impl FunSpec {
                 .iter()
                 .find(|param| param.is_variadic && param.default_value.is_some())
         {
-            return Err(SigilStitchError::IncompatibleParameterCapabilities {
+            return Err(FunctionLoweringError::IncompatibleParameterCapabilities {
                 function_name: self.name.clone(),
                 parameter_name: parameter.name.clone(),
                 capabilities: vec![
                     FunctionCapability::VariadicParameters,
                     FunctionCapability::DefaultParameters,
                 ],
-            });
+            }
+            .into());
         }
 
         if !permissive_validation
@@ -629,14 +645,15 @@ impl FunSpec {
                 .iter()
                 .find(|param| param.is_variadic && (param.is_property || param.is_mutable_property))
         {
-            return Err(SigilStitchError::IncompatibleParameterCapabilities {
+            return Err(FunctionLoweringError::IncompatibleParameterCapabilities {
                 function_name: self.name.clone(),
                 parameter_name: parameter.name.clone(),
                 capabilities: vec![
                     FunctionCapability::VariadicParameters,
                     FunctionCapability::ConstructorProperties,
                 ],
-            });
+            }
+            .into());
         }
 
         if !permissive_validation {
@@ -647,17 +664,19 @@ impl FunSpec {
                 .filter(|(_, parameter)| parameter.is_variadic)
                 .collect();
             if variadic_parameters.len() > 1 {
-                return Err(SigilStitchError::MultipleVariadicParameters {
+                return Err(FunctionLoweringError::MultipleVariadicParameters {
                     function_name: self.name.clone(),
-                });
+                }
+                .into());
             }
             if let Some((index, parameter)) = variadic_parameters.first()
                 && *index + 1 != self.params.len()
             {
-                return Err(SigilStitchError::VariadicParameterNotLast {
+                return Err(FunctionLoweringError::VariadicParameterNotLast {
                     function_name: self.name.clone(),
                     parameter_name: parameter.name.clone(),
-                });
+                }
+                .into());
             }
         }
 
@@ -669,10 +688,11 @@ impl FunSpec {
                 if parameter.default_value.is_some() {
                     saw_default = true;
                 } else if saw_default {
-                    return Err(SigilStitchError::RequiredParameterAfterDefault {
+                    return Err(FunctionLoweringError::RequiredParameterAfterDefault {
                         function_name: self.name.clone(),
                         parameter_name: parameter.name.clone(),
-                    });
+                    }
+                    .into());
                 }
             }
         }
@@ -683,9 +703,10 @@ impl FunSpec {
             && self.body.is_some()
             && !permissive_validation
         {
-            return Err(SigilStitchError::AbstractFunctionWithBody {
+            return Err(FunctionLoweringError::AbstractFunctionWithBody {
                 function_name: self.name.clone(),
-            });
+            }
+            .into());
         }
 
         let mut requested = Vec::new();
@@ -773,25 +794,27 @@ impl FunSpec {
             })
             .collect();
         if !missing.is_empty() {
-            return Err(SigilStitchError::UnsupportedFunctionCapabilities {
+            return Err(FunctionLoweringError::UnsupportedFunctionCapabilities {
                 language: language.clone(),
                 function_name: self.name.clone(),
                 context,
                 form,
                 capabilities: missing,
-            });
+            }
+            .into());
         }
 
         if let Some((first, second)) =
             capabilities.first_incompatible_function_capabilities(context, form, &requested)
         {
-            return Err(SigilStitchError::IncompatibleFunctionCapabilities {
+            return Err(FunctionLoweringError::IncompatibleFunctionCapabilities {
                 language: language.clone(),
                 function_name: self.name.clone(),
                 context,
                 form,
                 capabilities: vec![first, second],
-            });
+            }
+            .into());
         }
 
         let mut missing_required: Vec<_> = capabilities
@@ -829,13 +852,14 @@ impl FunSpec {
         }
 
         if !missing_required.is_empty() {
-            return Err(SigilStitchError::MissingRequiredFunctionCapabilities {
+            return Err(FunctionLoweringError::MissingRequiredFunctionCapabilities {
                 language: language.clone(),
                 function_name: self.name.clone(),
                 context,
                 form,
                 capabilities: missing_required,
-            });
+            }
+            .into());
         }
 
         if !permissive_validation {
@@ -849,20 +873,22 @@ impl FunSpec {
                 FunctionBodyPolicy::Required
                     if self.body.is_none() && !self.modifiers.is_abstract =>
                 {
-                    return Err(SigilStitchError::FunctionBodyRequired {
+                    return Err(FunctionLoweringError::FunctionBodyRequired {
                         language: language.clone(),
                         function_name: self.name.clone(),
                         context,
                         form,
-                    });
+                    }
+                    .into());
                 }
                 FunctionBodyPolicy::Forbidden if self.body.is_some() => {
-                    return Err(SigilStitchError::FunctionBodyForbidden {
+                    return Err(FunctionLoweringError::FunctionBodyForbidden {
                         language: language.clone(),
                         function_name: self.name.clone(),
                         context,
                         form,
-                    });
+                    }
+                    .into());
                 }
                 FunctionBodyPolicy::Required | FunctionBodyPolicy::Forbidden => {}
             }

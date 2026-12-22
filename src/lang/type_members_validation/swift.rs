@@ -98,13 +98,16 @@ fn report(
     second: TypeMemberNameOrigin,
     errors: &mut Vec<SigilStitchError>,
 ) {
-    errors.push(SigilStitchError::TypeMemberNameCollision {
-        language: lang.file_extension().to_string(),
-        type_name: members.owner_name().to_string(),
-        member_name: first.emitted_name.clone(),
-        first_member: Box::new(first.origin.clone()),
-        second_member: Box::new(second),
-    });
+    errors.push(
+        crate::error::TypeDeclarationError::TypeMemberNameCollision {
+            language: lang.file_extension().to_string(),
+            type_name: members.owner_name().to_string(),
+            member_name: first.emitted_name.clone(),
+            first_member: Box::new(first.origin.clone()),
+            second_member: Box::new(second),
+        }
+        .into(),
+    );
 }
 
 fn member_key(name: &str, is_static: bool) -> MemberKey {

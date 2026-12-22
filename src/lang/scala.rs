@@ -1,7 +1,7 @@
 //! Scala language implementation.
 
 use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, ImportError, SigilStitchError, SourcePreparationError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
     ClosedSumCapabilityProfile, ClosedSumCaseForm, FunctionBodyPolicy, FunctionCapability,
@@ -198,11 +198,12 @@ pub(crate) fn generic_kind_suffix(
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(format!("[{}]", parameters.join(", ")))
         }
-        _ => Err(SigilStitchError::UnsupportedTypeName {
+        _ => Err(SourcePreparationError::UnsupportedTypeName {
             language: "scala".into(),
             context: "generic_param.kind".into(),
             reason: "Scala constructor kinds require nonempty parameters and a Type result".into(),
-        }),
+        }
+        .into()),
     }
 }
 
@@ -213,10 +214,12 @@ pub(crate) fn validate_generic_domain(
     match parameter.domain().as_ref() {
         GenericParamDomain::Single { kind: None } => Ok(()),
         GenericParamDomain::Single { kind: Some(kind) } => generic_kind_suffix(kind).map(|_| ()),
-        _ => Err(SigilStitchError::UnsupportedTypeName {
-            language: "scala".into(),
-            context: format!("generic_param.{}", parameter.name()),
-            reason: "Scala type binders do not express lifetime or pack domains".into(),
+        _ => Err(SigilStitchError::SourcePreparation {
+            source: SourcePreparationError::UnsupportedTypeName {
+                language: "scala".into(),
+                context: format!("generic_param.{}", parameter.name()),
+                reason: "Scala type binders do not express lifetime or pack domains".into(),
+            },
         }),
     }
 }
@@ -538,10 +541,11 @@ impl CodeLang for Scala {
     ) -> Result<(), crate::error::SigilStitchError> {
         crate::lang::import_validation::reject_aliases(self, imports)?;
         if imports.entries().iter().any(|entry| entry.is_side_effect) {
-            return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: "Scala has no side-effect import form".to_string(),
-            });
+            }
+            .into());
         }
         Ok(())
     }
@@ -681,22 +685,23 @@ impl CodeLang for Scala {
                 || !crate::lang::type_lowering::scala::is_identifier(parameter.name())
                 || self.reserved_words().contains(&parameter.name())
         }) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Scala type parameters require an ordinary non-keyword identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
         if let Some(parameter) = invalid_raw_type_parameter(type_params) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Scala higher-kinded parameter syntax must be a non-empty balanced bracket suffix"
                     .to_string(),
-            });
+            }.into());
         }
         crate::lang::function_lowering::validate_constraints_target_declared_type_params(
             self.file_extension(),

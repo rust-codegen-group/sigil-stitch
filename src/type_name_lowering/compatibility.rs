@@ -1,5 +1,5 @@
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, SourcePreparationError};
 use crate::lang::RendererLang;
 #[expect(deprecated, reason = "frozen 0.6.8 compatibility interpreter")]
 use crate::type_name::{AssociatedTypeStyle, GenericApplicationStyle, TypeName, TypePresentation};
@@ -24,13 +24,14 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
         let mut iter = items.into_iter();
         let first = iter.next();
         if iter.next().is_some() {
-            return Err(SigilStitchError::InvalidTypeNameLowering {
+            return Err(SourcePreparationError::InvalidTypeNameLowering {
                 language: language.to_string(),
                 context: "root".to_string(),
                 reason: format!(
                     "compatibility {kind} presentation accepts at most one type argument"
                 ),
-            });
+            }
+            .into());
         }
         Ok(first)
     }
@@ -103,28 +104,31 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
         }
         TypeName::Parameter(name) => literal(name.clone()),
         TypeName::Application { .. } | TypeName::Callable { .. } => {
-            return Err(SigilStitchError::UnsupportedTypeName {
+            return Err(SourcePreparationError::UnsupportedTypeName {
                 language: lang.file_extension().to_string(),
                 context: "root".to_string(),
                 reason: "the 0.6.8 compatibility lowerer does not support modern type expressions"
                     .to_string(),
-            });
+            }
+            .into());
         }
         TypeName::StringLiteral(_) => {
-            return Err(SigilStitchError::UnsupportedTypeName {
+            return Err(SourcePreparationError::UnsupportedTypeName {
                 language: lang.file_extension().to_string(),
                 context: "root".to_string(),
                 reason: "the 0.6.8 compatibility lowerer does not support string singleton types"
                     .to_string(),
-            });
+            }
+            .into());
         }
         TypeName::IntegerLiteral(_) => {
-            return Err(SigilStitchError::UnsupportedTypeName {
+            return Err(SourcePreparationError::UnsupportedTypeName {
                 language: lang.file_extension().to_string(),
                 context: "root".to_string(),
                 reason: "the 0.6.8 compatibility lowerer does not support integer singleton types"
                     .to_string(),
-            });
+            }
+            .into());
         }
         TypeName::Generic { base, params } => {
             let base = recurse(base)?;
@@ -354,10 +358,11 @@ pub(crate) fn lower<L: RendererLang + ?Sized>(
             }
             (None, None) => literal(config.wildcard.unbounded),
             (Some(_), Some(_)) => {
-                return Err(SigilStitchError::InvalidTypeName {
+                return Err(SourcePreparationError::InvalidTypeName {
                     context: "root".to_string(),
                     reason: "wildcard type cannot have both upper and lower bounds".to_string(),
-                });
+                }
+                .into());
             }
         },
     };
@@ -700,7 +705,9 @@ mod tests {
         let error = render_unit(&empty_prefix).unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::InvalidTypeNameLowering { .. }
+            SigilStitchError::SourcePreparation {
+                source: crate::error::SourcePreparationError::InvalidTypeNameLowering { .. }
+            }
         ));
 
         let pair = TypeName::tuple(vec![
@@ -714,7 +721,7 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(
                 multi_error,
-                SigilStitchError::InvalidTypeNameLowering { ref reason, .. }
+                SigilStitchError::SourcePreparation { source: crate::error::SourcePreparationError::InvalidTypeNameLowering { ref reason, .. } }
                     if reason.contains("at most one type argument")
             ));
         }
@@ -726,7 +733,7 @@ mod tests {
         let dual_error = prefix.lower_type_name(&dual_wildcard).unwrap_err();
         assert!(matches!(
             dual_error,
-            SigilStitchError::InvalidTypeName { ref reason, .. }
+            SigilStitchError::SourcePreparation { source: crate::error::SourcePreparationError::InvalidTypeName { ref reason, .. } }
                 if reason.contains("both upper and lower bounds")
         ));
     }

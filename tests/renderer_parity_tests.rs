@@ -3,9 +3,9 @@ use std::rc::Rc;
 
 use sigil_stitch::code_block::{CodeBlock, CommentArg};
 use sigil_stitch::code_node::{BlockIntent, CodeNode, TrailingCommaPolicy};
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{RenderError, RenderEvent, SigilStitchError, SourcePreparationError};
 use sigil_stitch::import::{ImportEntry, ImportGroup};
-use sigil_stitch::lang::CodeLang;
+use sigil_stitch::lang::{CodeLang, RendererLang};
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::TypeKind;
@@ -415,7 +415,7 @@ fn every_builtin_preserves_nested_coupled_layout_custom_indentation() {
 #[derive(Debug)]
 struct CompleteExternalRenderer;
 
-impl sigil_stitch::lang::RendererLang for CompleteExternalRenderer {
+impl RendererLang for CompleteExternalRenderer {
     fn file_extension(&self) -> &str {
         "complete"
     }
@@ -495,31 +495,12 @@ fn complete_external_renderer_uses_only_language_owned_events() {
     assert!(narrow.contains("call(\n--value)"), "{narrow}");
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RecordedRendererEvent {
-    Statement,
-    Open,
-    Transition,
-    Close,
-}
-
-impl RecordedRendererEvent {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Statement => "statement",
-            Self::Open => "open",
-            Self::Transition => "transition",
-            Self::Close => "close",
-        }
-    }
-}
-
 #[derive(Debug)]
 struct RecordingExternalRenderer {
-    events: Rc<RefCell<Vec<RecordedRendererEvent>>>,
+    events: Rc<RefCell<Vec<RenderEvent>>>,
 }
 
-impl sigil_stitch::lang::RendererLang for RecordingExternalRenderer {
+impl RendererLang for RecordingExternalRenderer {
     fn file_extension(&self) -> &str {
         "recording"
     }
@@ -533,9 +514,7 @@ impl sigil_stitch::lang::RendererLang for RecordingExternalRenderer {
     }
 
     fn render_statement_end(&self) -> Result<&str, SigilStitchError> {
-        self.events
-            .borrow_mut()
-            .push(RecordedRendererEvent::Statement);
+        self.events.borrow_mut().push(RenderEvent::StatementEnd);
         Ok(";")
     }
 
@@ -544,7 +523,7 @@ impl sigil_stitch::lang::RendererLang for RecordingExternalRenderer {
         _intent: BlockIntent,
         _condition: &str,
     ) -> Result<&str, SigilStitchError> {
-        self.events.borrow_mut().push(RecordedRendererEvent::Open);
+        self.events.borrow_mut().push(RenderEvent::BlockOpen);
         Ok(" {")
     }
 
@@ -553,7 +532,7 @@ impl sigil_stitch::lang::RendererLang for RecordingExternalRenderer {
         _intent: BlockIntent,
         _condition: &str,
     ) -> Result<&str, SigilStitchError> {
-        self.events.borrow_mut().push(RecordedRendererEvent::Close);
+        self.events.borrow_mut().push(RenderEvent::BlockClose);
         Ok("}")
     }
 
@@ -562,9 +541,7 @@ impl sigil_stitch::lang::RendererLang for RecordingExternalRenderer {
         _intent: BlockIntent,
         _condition: &str,
     ) -> Result<String, SigilStitchError> {
-        self.events
-            .borrow_mut()
-            .push(RecordedRendererEvent::Transition);
+        self.events.borrow_mut().push(RenderEvent::BranchTransition);
         Ok("} ".to_string())
     }
 }
@@ -601,18 +578,18 @@ fn nested_and_sequenced_event_block(soft_break: bool) -> CodeBlock {
 #[test]
 fn public_nested_and_sequence_blocks_preserve_renderer_event_order() {
     let expected_events = [
-        RecordedRendererEvent::Open,
-        RecordedRendererEvent::Statement,
-        RecordedRendererEvent::Transition,
-        RecordedRendererEvent::Open,
-        RecordedRendererEvent::Statement,
-        RecordedRendererEvent::Close,
-        RecordedRendererEvent::Open,
-        RecordedRendererEvent::Statement,
-        RecordedRendererEvent::Transition,
-        RecordedRendererEvent::Open,
-        RecordedRendererEvent::Statement,
-        RecordedRendererEvent::Close,
+        RenderEvent::BlockOpen,
+        RenderEvent::StatementEnd,
+        RenderEvent::BranchTransition,
+        RenderEvent::BlockOpen,
+        RenderEvent::StatementEnd,
+        RenderEvent::BlockClose,
+        RenderEvent::BlockOpen,
+        RenderEvent::StatementEnd,
+        RenderEvent::BranchTransition,
+        RenderEvent::BlockOpen,
+        RenderEvent::StatementEnd,
+        RenderEvent::BlockClose,
     ];
     let expected_wide = "nested condition {\n  first;\n} else {\n  second;\n}\nsequence condition {\n  first;\n} else {\n  second;\n}\n";
     let events = Rc::new(RefCell::new(Vec::new()));
@@ -646,25 +623,27 @@ fn public_nested_and_sequence_blocks_preserve_renderer_event_order() {
 
 #[derive(Debug)]
 struct FailingExternalRenderer {
-    events: Rc<RefCell<Vec<RecordedRendererEvent>>>,
-    failing_event: RecordedRendererEvent,
+    events: Rc<RefCell<Vec<RenderEvent>>>,
+    failing_event: RenderEvent,
 }
 
 impl FailingExternalRenderer {
-    fn record(&self, event: RecordedRendererEvent) -> Result<(), SigilStitchError> {
+    fn record(&self, event: RenderEvent) -> Result<(), SigilStitchError> {
         self.events.borrow_mut().push(event);
         if self.failing_event == event {
-            Err(SigilStitchError::Render {
-                context: event.label().to_string(),
-                message: "intentional renderer event failure".to_string(),
-            })
+            Err(RenderError::EventRejected {
+                language: self.file_extension().to_owned(),
+                event,
+                reason: "intentional renderer event failure".to_owned(),
+            }
+            .into())
         } else {
             Ok(())
         }
     }
 }
 
-impl sigil_stitch::lang::RendererLang for FailingExternalRenderer {
+impl RendererLang for FailingExternalRenderer {
     fn file_extension(&self) -> &str {
         "failing"
     }
@@ -678,7 +657,7 @@ impl sigil_stitch::lang::RendererLang for FailingExternalRenderer {
     }
 
     fn render_statement_end(&self) -> Result<&str, SigilStitchError> {
-        self.record(RecordedRendererEvent::Statement)?;
+        self.record(RenderEvent::StatementEnd)?;
         Ok(";")
     }
 
@@ -687,7 +666,7 @@ impl sigil_stitch::lang::RendererLang for FailingExternalRenderer {
         _intent: BlockIntent,
         _condition: &str,
     ) -> Result<&str, SigilStitchError> {
-        self.record(RecordedRendererEvent::Open)?;
+        self.record(RenderEvent::BlockOpen)?;
         Ok(" {")
     }
 
@@ -696,7 +675,7 @@ impl sigil_stitch::lang::RendererLang for FailingExternalRenderer {
         _intent: BlockIntent,
         _condition: &str,
     ) -> Result<&str, SigilStitchError> {
-        self.record(RecordedRendererEvent::Close)?;
+        self.record(RenderEvent::BlockClose)?;
         Ok("}")
     }
 
@@ -705,7 +684,7 @@ impl sigil_stitch::lang::RendererLang for FailingExternalRenderer {
         _intent: BlockIntent,
         _condition: &str,
     ) -> Result<String, SigilStitchError> {
-        self.record(RecordedRendererEvent::Transition)?;
+        self.record(RenderEvent::BranchTransition)?;
         Ok("} ".to_string())
     }
 }
@@ -730,33 +709,27 @@ fn fallible_renderer_event_block(soft_break: bool) -> CodeBlock {
 fn public_rendering_stops_at_the_first_renderer_event_failure() {
     for soft_break in [false, true] {
         for (failing_event, expected_events) in [
+            (RenderEvent::StatementEnd, vec![RenderEvent::StatementEnd]),
             (
-                RecordedRendererEvent::Statement,
-                vec![RecordedRendererEvent::Statement],
+                RenderEvent::BlockOpen,
+                vec![RenderEvent::StatementEnd, RenderEvent::BlockOpen],
             ),
             (
-                RecordedRendererEvent::Open,
+                RenderEvent::BranchTransition,
                 vec![
-                    RecordedRendererEvent::Statement,
-                    RecordedRendererEvent::Open,
+                    RenderEvent::StatementEnd,
+                    RenderEvent::BlockOpen,
+                    RenderEvent::BranchTransition,
                 ],
             ),
             (
-                RecordedRendererEvent::Transition,
+                RenderEvent::BlockClose,
                 vec![
-                    RecordedRendererEvent::Statement,
-                    RecordedRendererEvent::Open,
-                    RecordedRendererEvent::Transition,
-                ],
-            ),
-            (
-                RecordedRendererEvent::Close,
-                vec![
-                    RecordedRendererEvent::Statement,
-                    RecordedRendererEvent::Open,
-                    RecordedRendererEvent::Transition,
-                    RecordedRendererEvent::Open,
-                    RecordedRendererEvent::Close,
+                    RenderEvent::StatementEnd,
+                    RenderEvent::BlockOpen,
+                    RenderEvent::BranchTransition,
+                    RenderEvent::BlockOpen,
+                    RenderEvent::BlockClose,
                 ],
             ),
         ] {
@@ -766,11 +739,15 @@ fn public_rendering_stops_at_the_first_renderer_event_failure() {
                 failing_event,
             };
 
-            assert!(matches!(
+            assert_eq!(
                 fallible_renderer_event_block(soft_break).render_standalone(&language, 80),
-                Err(SigilStitchError::Render { context, .. })
-                    if context == failing_event.label()
-            ));
+                Err(RenderError::EventRejected {
+                    language: "failing".to_owned(),
+                    event: failing_event,
+                    reason: "intentional renderer event failure".to_owned(),
+                }
+                .into())
+            );
             assert_eq!(events.borrow().as_slice(), expected_events);
         }
     }
@@ -1387,17 +1364,26 @@ fn every_builtin_decides_every_existing_type_name_variant_on_both_adapter_paths(
                 }
                 (
                     ExpectedTypeName::Unsupported,
-                    Err(SigilStitchError::UnsupportedTypeName {
-                        reason: direct_reason,
-                        ..
+                    Err(SigilStitchError::SourcePreparation {
+                        source:
+                            SourcePreparationError::UnsupportedTypeName {
+                                reason: direct_reason,
+                                ..
+                            },
                     }),
-                    Err(SigilStitchError::UnsupportedTypeName {
-                        reason: wide_reason,
-                        ..
+                    Err(SigilStitchError::SourcePreparation {
+                        source:
+                            SourcePreparationError::UnsupportedTypeName {
+                                reason: wide_reason,
+                                ..
+                            },
                     }),
-                    Err(SigilStitchError::UnsupportedTypeName {
-                        reason: narrow_reason,
-                        ..
+                    Err(SigilStitchError::SourcePreparation {
+                        source:
+                            SourcePreparationError::UnsupportedTypeName {
+                                reason: narrow_reason,
+                                ..
+                            },
                     }),
                 ) => {
                     assert!(!direct_reason.trim().is_empty());
@@ -1421,8 +1407,8 @@ fn primitive_type_spellings_reject_unicode_line_separators_while_raw_preserves_t
         let spelling = format!("Before{separator}After");
         let primitive = CodeBlock::of("%T", (TypeName::primitive(&spelling),)).unwrap();
         assert!(matches!(
-            primitive.render_standalone(&language, 80),
-            Err(SigilStitchError::InvalidTypeName { reason, .. })
+            primitive.render_standalone(&language, 80).unwrap_err().source_preparation(),
+            Some(SourcePreparationError::InvalidTypeName { reason, .. })
                 if reason.contains("line break")
         ));
 
@@ -1876,7 +1862,7 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
         downstream_events: Rc<RefCell<Vec<&'static str>>>,
     }
 
-    impl sigil_stitch::lang::RendererLang for CheckedParityLang {
+    impl RendererLang for CheckedParityLang {
         fn file_extension(&self) -> &str {
             "parity"
         }
@@ -1902,10 +1888,11 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
                     .any(|node| matches!(node, CodeNode::Literal(text) if text.contains("FAIL")))
                 {
                     slice.push(CodeNode::Dedent);
-                    return Err(SigilStitchError::Render {
-                        context: "parity-rewrite".to_string(),
-                        message: "intentional checked rewrite error".to_string(),
-                    });
+                    return Err(SourcePreparationError::RewriteRejected {
+                        language: self.file_extension().to_owned(),
+                        reason: "intentional checked rewrite error".to_string(),
+                    }
+                    .into());
                 }
                 Ok(())
             })
@@ -2033,10 +2020,10 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
             let err = renderer.render(&failing).unwrap_err();
             assert!(
                 matches!(
-                    err,
-                    SigilStitchError::Render { ref context, ref message }
-                        if context == "parity-rewrite"
-                            && message == "intentional checked rewrite error"
+                    err.source_preparation(),
+                    Some(SourcePreparationError::RewriteRejected { language, reason })
+                        if language == "parity"
+                            && reason == "intentional checked rewrite error"
                 ),
                 "position={position}, pretty={pretty}: unexpected error {err:?}"
             );

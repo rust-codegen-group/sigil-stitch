@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::php::Php;
 use crate::spec::modifiers::{TypeKind, Visibility};
@@ -24,18 +24,20 @@ pub(crate) fn validate(lang: &Php, type_: TypeIntent<'_>) -> Result<(), SigilSti
         .iter()
         .any(|word| word.eq_ignore_ascii_case(type_.name()))
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "PHP reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     if matches!(type_.kind(), TypeKind::Class | TypeKind::Struct)
         && type_.nominal_super_types().len() > 1
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "PHP classes may extend at most one base class".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

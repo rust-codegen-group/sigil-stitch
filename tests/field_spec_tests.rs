@@ -1,5 +1,5 @@
 use sigil_stitch::code_renderer::CodeRenderer;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FieldLoweringError, SigilStitchError};
 use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::CodeLang;
 use sigil_stitch::lang::rust::Rust;
@@ -121,7 +121,7 @@ fn optional_presence_is_rejected_when_only_nullable_values_are_supported() {
     for lang in languages {
         assert!(matches!(
             field.emit(lang.as_ref(), DeclarationContext::Member),
-            Err(SigilStitchError::UnsupportedFieldCapabilities { capabilities, .. })
+            Err(SigilStitchError::FieldLowering { source: FieldLoweringError::UnsupportedFieldCapabilities { capabilities, .. } })
                 if capabilities.contains(
                     &sigil_stitch::lang::capability::FieldCapability::OptionalPresence
                 )

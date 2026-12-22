@@ -2,7 +2,7 @@
 
 use crate::code_block::{Arg, CodeBlock};
 use crate::code_node::{BlockIntent, CodeNode};
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, ImportError, SigilStitchError, SourcePreparationError};
 use crate::import::{ImportEntry, ImportGroup};
 use crate::lang::capability::{
     ClosedSumCapabilityProfile, ClosedSumCaseForm, FunctionBodyPolicy, FunctionCapability,
@@ -28,10 +28,12 @@ pub(crate) fn validate_generic_domain(
     ) {
         Ok(())
     } else {
-        Err(SigilStitchError::UnsupportedTypeName {
-            language: "haskell".into(),
-            context: format!("generic_param.{}", parameter.name()),
-            reason: "Haskell binders do not express lifetime or argument-pack domains".into(),
+        Err(SigilStitchError::SourcePreparation {
+            source: SourcePreparationError::UnsupportedTypeName {
+                language: "haskell".into(),
+                context: format!("generic_param.{}", parameter.name()),
+                reason: "Haskell binders do not express lifetime or argument-pack domains".into(),
+            },
         })
     }
 }
@@ -853,10 +855,11 @@ impl CodeLang for Haskell {
             is_valid_import_alias,
         )?;
         if imports.entries().iter().any(|entry| entry.is_side_effect) {
-            return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: "Haskell has no side-effect import form".to_string(),
-            });
+            }
+            .into());
         }
         Ok(())
     }
@@ -958,13 +961,14 @@ impl CodeLang for Haskell {
                 )
                 || self.reserved_words().contains(&parameter.name())
         }) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Haskell type variables require a lowercase non-keyword identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
         crate::lang::function_lowering::validate_constraints_target_declared_type_params(
             self.file_extension(),
@@ -993,13 +997,14 @@ impl CodeLang for Haskell {
                 .chain(function.returns().into_iter().flatten())
                 .any(|type_name| type_name_contains_parameter(type_name, parameter.name()))
         }) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Haskell function type variables must occur in a parameter or result type"
                     .to_string(),
-            });
+            }
+            .into());
         }
         Ok(())
     }

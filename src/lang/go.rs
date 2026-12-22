@@ -2,7 +2,7 @@
 
 use crate::code_block::{Arg, CodeBlock};
 use crate::code_node::{BlockIntent, CodeNode};
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, ImportError, SigilStitchError};
 use crate::import::{ImportEntry, ImportGroup};
 use crate::lang::capability::{
     FunctionBodyPolicy, FunctionCapability, FunctionCapabilityProfile, FunctionContext,
@@ -761,12 +761,13 @@ impl CodeLang for Go {
                     .as_deref()
                     .unwrap_or_else(|| package_name(&entry.module));
                 if !is_valid_import_alias(binding) {
-                    return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+                    return Err(ImportError::InvalidResolvedImports {
                         language: self.file_extension().to_string(),
                         reason: format!(
                             "Go package binding {binding:?} is not a valid import identifier"
                         ),
-                    });
+                    }
+                    .into());
                 }
                 ImportMode::Named(binding)
             };
@@ -775,13 +776,14 @@ impl CodeLang for Go {
                 .insert(entry.module.as_str(), mode)
                 .is_some_and(|existing| existing != mode)
             {
-                return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+                return Err(ImportError::InvalidResolvedImports {
                     language: self.file_extension().to_string(),
                     reason: format!(
                         "Go module {:?} received incompatible package import bindings",
                         entry.module
                     ),
-                });
+                }
+                .into());
             }
         }
         Ok(())
@@ -844,23 +846,25 @@ impl CodeLang for Go {
                 || !crate::lang::type_lowering::is_identifier(parameter.name())
                 || self.reserved_words().contains(&parameter.name())
         }) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Go type parameters require an ordinary non-keyword identifier".to_string(),
-            });
+            }
+            .into());
         }
         if let Some(parameter) = type_params
             .iter()
             .find(|parameter| !parameter.context_bounds().is_empty())
         {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Go function type parameters do not support context bounds".to_string(),
-            });
+            }
+            .into());
         }
         crate::lang::function_lowering::validate_constraints_target_declared_type_params(
             self.file_extension(),
@@ -902,12 +906,14 @@ impl CodeLang for Go {
         if valid {
             Ok(())
         } else {
-            Err(SigilStitchError::InvalidFunctionVisibility {
-                language: self.file_extension().to_string(),
-                function_name: function.name().to_string(),
-                context: function.function_context(),
-                form: function.form(),
-                visibility: function.modifiers().visibility,
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionVisibility {
+                    language: self.file_extension().to_string(),
+                    function_name: function.name().to_string(),
+                    context: function.function_context(),
+                    form: function.form(),
+                    visibility: function.modifiers().visibility,
+                },
             })
         }
     }

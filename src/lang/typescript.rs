@@ -1,5 +1,5 @@
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::import::{ImportEntry, ImportGroup};
 use crate::lang::capability::{
     FunctionBodyPolicy, FunctionCapability, FunctionCapabilityProfile, FunctionContext,
@@ -621,25 +621,27 @@ impl CodeLang for TypeScript {
                 || !crate::lang::type_lowering::typescript::is_identifier(parameter.name())
                 || self.reserved_words().contains(&parameter.name())
         }) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "TypeScript type parameters require an ordinary non-keyword identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
         if let Some(parameter) = type_params
             .iter()
             .find(|parameter| !parameter.context_bounds().is_empty())
         {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "TypeScript function type parameters do not support context bounds"
                     .to_string(),
-            });
+            }
+            .into());
         }
         crate::lang::function_lowering::validate_constraints_target_declared_type_params(
             self.file_extension(),
@@ -1186,7 +1188,9 @@ mod tests {
             assert!(
                 matches!(
                     ts.validate_resolved_imports(&group),
-                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                    Err(SigilStitchError::Import {
+                        source: crate::error::ImportError::InvalidResolvedImports { .. }
+                    })
                 ),
                 "expected ES-module reserved word {rejected:?} to be rejected"
             );
@@ -1214,7 +1218,9 @@ mod tests {
         }]);
         assert!(matches!(
             ts.validate_resolved_imports(&bad_export_name),
-            Err(SigilStitchError::InvalidResolvedImports { .. })
+            Err(SigilStitchError::Import {
+                source: crate::error::ImportError::InvalidResolvedImports { .. }
+            })
         ));
 
         // Incoherent direct side-effect and wildcard entries are rejected.
@@ -1238,7 +1244,9 @@ mod tests {
         ] {
             assert!(matches!(
                 ts.validate_resolved_imports(&ImportGroup::from(vec![bad_entry])),
-                Err(SigilStitchError::InvalidResolvedImports { .. })
+                Err(SigilStitchError::Import {
+                    source: crate::error::ImportError::InvalidResolvedImports { .. }
+                })
             ));
         }
     }

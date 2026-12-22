@@ -60,11 +60,7 @@ fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) ->
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "dart".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("dart", reason)
 }
 
 #[expect(

@@ -50,6 +50,48 @@ structured source container passed through source rewrite, type-name lowering,
 import resolution, and final rendering. A block is associated with its selected
 target and is not a portable cross-language program.
 
+## Inspecting failures
+
+Fallible generation operations return `Result<T, SigilStitchError>`. Use `?`
+to propagate a failure. To recover, borrow the relevant domain error instead
+of parsing its display text. For example, a match on the former flat
+`SigilStitchError::TrailingFormatMarker` becomes:
+
+```rust
+use sigil_stitch::error::FormatError;
+use sigil_stitch::prelude::CodeBlock;
+
+let error = CodeBlock::of("name%", ()).unwrap_err();
+match error.format() {
+    Some(FormatError::TrailingFormatMarker { offset, .. }) => assert_eq!(*offset, 4),
+    _ => panic!("unexpected error: {error}"),
+}
+```
+
+`SigilStitchError` and its domain errors implement `Clone`, `PartialEq` and
+`Eq`. Equality compares the complete stored values, including messages and
+ordered validation failures. Domain accessors inspect only the current level:
+walk `ProjectSpecValidation.errors` and `FileSpecValidation.errors` explicitly,
+using `errors.len()` instead of separate count fields. A file with no language
+can contribute `MissingLang` directly. Validation collects independent errors;
+materialization and rendering still stop at the first failure.
+
+Adapters construct a domain error and convert it with `.into()`. Use
+`function_lowering()`, `type_declaration()`, `closed_sum()`, `variant_lowering()`,
+`field_lowering()` or `property_lowering()` for declarations. `format()` covers
+templates and block construction, `source_preparation()` covers rewritten
+source and type or floating-value lowering, `import()` covers resolution, and
+`render()` covers final rendering. These are typed payloads, not additional
+public return types or guaranteed entries in the `Error::source()` chain.
+
+The former `Render { context, message }` also covered failures outside rendering.
+Match `LanguageInferenceFailed` for unknown or absent extensions and
+`InvalidProjectPath`, `ProjectPathConflict` or `InvalidWriteTarget` for path
+checks. Only actual filesystem failures use `Io { operation, path, source }`.
+`source` is an owned `IoError` snapshot: read `source.kind` and `source.os_code`
+instead of calling `kind()` and `raw_os_error()` on a `std::io::Error`. The
+message is diagnostic text, not a portable identifier.
+
 ## Language Interfaces
 
 `src/lang/mod.rs` defines two traits:

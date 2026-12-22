@@ -5,7 +5,7 @@ mod tests;
 
 use crate::code_block::CodeBlock;
 use crate::code_node::{BlockIntent, CodeNode, LayoutBlock, LayoutEdge, TrailingCommaPolicy};
-use crate::error::SigilStitchError;
+use crate::error::{RenderError, RenderPath, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::{CommentLayout, RendererLang};
 use crate::source_preparation::SourcePreparer;
@@ -60,7 +60,11 @@ impl<'a> CodeRenderer<'a> {
         }
     }
 
-    fn resolve_terminal_type(&self, type_name: &TypeName) -> Result<String, SigilStitchError> {
+    fn resolve_terminal_type(
+        &self,
+        type_name: &TypeName,
+        path: RenderPath,
+    ) -> Result<String, SigilStitchError> {
         match type_name {
             TypeName::Primitive(name) | TypeName::Raw(name) => Ok(name.clone()),
             TypeName::Importable {
@@ -76,9 +80,7 @@ impl<'a> CodeRenderer<'a> {
                     .to_string();
                 Ok(self.lang.qualify_import_reference(module, name, &resolved))
             }
-            _ => Err(SigilStitchError::UnexpectedTypeReference {
-                context: "prepared renderer tree".to_string(),
-            }),
+            _ => Err(RenderError::UnexpectedTypeReference { path }.into()),
         }
     }
 
@@ -108,14 +110,15 @@ impl<'a> CodeRenderer<'a> {
             match node {
                 CodeNode::Literal(text) => adapter.structured_text(text)?,
                 CodeNode::TypeRef(type_name) => {
-                    adapter.structured_text(&self.resolve_terminal_type(type_name)?)?;
+                    adapter.structured_text(&self.resolve_terminal_type(type_name, A::PATH)?)?;
                 }
-                CodeNode::FloatValue(_) => {
-                    return Err(SigilStitchError::InvalidFloatValueLowering {
+                CodeNode::FloatValue(value) => {
+                    return Err(RenderError::UnexpectedFloatValue {
+                        path: A::PATH,
                         language: self.lang.file_extension().to_string(),
-                        reason: "unresolved floating value reached the prepared renderer"
-                            .to_string(),
-                    });
+                        value: *value,
+                    }
+                    .into());
                 }
                 CodeNode::NameRef(name) => {
                     adapter.structured_text(&self.lang.escape_reserved(name))?;
@@ -218,6 +221,8 @@ enum LayoutGroup {
 }
 
 trait RenderAdapter {
+    const PATH: RenderPath;
+
     fn raw_text(&mut self, text: &str) -> Result<(), SigilStitchError>;
     fn ensure_indent(&mut self) -> Result<(), SigilStitchError>;
     fn hard_break(&mut self) -> Result<(), SigilStitchError>;

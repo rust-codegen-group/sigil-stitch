@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::typescript::TypeScript;
 use crate::lang::{CodeLang, RendererLang};
@@ -98,39 +98,52 @@ pub(crate) fn collect_validation_errors(
             )
         };
         if !visibility_is_valid {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "TypeScript does not support this field visibility in the selected context"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason:
+                        "TypeScript does not support this field visibility in the selected context"
+                            .to_string(),
+                }
+                .into(),
+            );
         }
         let key = text_key(field.name());
         if !contract && has_key(&key, "constructor") {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "TypeScript class fields cannot be named constructor".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "TypeScript class fields cannot be named constructor".to_string(),
+                }
+                .into(),
+            );
         }
         if !contract && field.modifiers().is_static && !private_name && has_key(&key, "prototype") {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "TypeScript static class fields cannot be named prototype".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "TypeScript static class fields cannot be named prototype".to_string(),
+                }
+                .into(),
+            );
         }
         if field.tag().is_some() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "the legacy tag escape hatch is only valid for Go struct fields"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "the legacy tag escape hatch is only valid for Go struct fields"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
     }
 }
@@ -149,11 +162,12 @@ pub(crate) fn lower(
             DeclarationContext::Member
         }
         FieldContext::ClosedSumRecordPayload => {
-            return Err(SigilStitchError::UnsupportedFieldContext {
+            return Err(FieldLoweringError::UnsupportedFieldContext {
                 language: lang.file_extension().to_string(),
                 context: fields.context(),
                 owner_name: fields.owner_name().map(str::to_string),
-            });
+            }
+            .into());
         }
     };
     for field in fields.fields() {

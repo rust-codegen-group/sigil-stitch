@@ -1,5 +1,5 @@
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{ImportError, ImportTextRole, ModulePathViolation, SigilStitchError};
 use sigil_stitch::lang::dart::Dart;
 use sigil_stitch::lang::go::Go;
 use sigil_stitch::lang::java::Java;
@@ -11,6 +11,40 @@ use sigil_stitch::lang::swift::Swift;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::import_spec::ImportSpec;
 use sigil_stitch::type_name::TypeName;
+
+#[test]
+fn explicit_imports_preserve_path_and_binding_failures_through_file_rendering() {
+    let render_error = |spec| {
+        FileSpec::builder("app.ts")
+            .add_import(spec)
+            .build()
+            .unwrap()
+            .render(80)
+            .unwrap_err()
+    };
+    let error = render_error(ImportSpec::named("./模型;", "User"));
+    let expected = ImportError::InvalidModulePath {
+        path: "./模型;".into(),
+        violation: ModulePathViolation::InvalidCharacter {
+            character: ';',
+            offset: 8,
+        },
+    };
+    assert_eq!(error.import(), Some(&expected));
+    assert_eq!(error, SigilStitchError::from(expected));
+    let bad_binding = render_error(ImportSpec::named_as("./models", "User", " "));
+    assert_ne!(error, bad_binding);
+    assert_eq!(
+        bad_binding.import(),
+        Some(&ImportError::InvalidImportText {
+            module: "./models".into(),
+            role: ImportTextRole::ExplicitBinding {
+                name: "User".into()
+            },
+            value: " ".into(),
+        })
+    );
+}
 
 // ── TypeScript ────────────────────────────────────────────
 
@@ -111,8 +145,8 @@ fn test_ts_rejects_invalid_wildcard_namespace_binding() {
         .unwrap_err();
 
     assert!(matches!(
-        error,
-        SigilStitchError::InvalidResolvedImports { .. }
+        error.import(),
+        Some(ImportError::InvalidResolvedImports { .. })
     ));
 }
 
@@ -127,8 +161,8 @@ fn test_ts_rejects_wildcard_namespace_binding_collision() {
         .unwrap_err();
 
     assert!(matches!(
-        error,
-        SigilStitchError::InvalidResolvedImports { .. }
+        error.import(),
+        Some(ImportError::InvalidResolvedImports { .. })
     ));
 }
 
@@ -210,8 +244,8 @@ fn test_js_rejects_invalid_wildcard_namespace_binding() {
         .unwrap_err();
 
     assert!(matches!(
-        error,
-        SigilStitchError::InvalidResolvedImports { .. }
+        error.import(),
+        Some(ImportError::InvalidResolvedImports { .. })
     ));
 }
 
@@ -226,8 +260,8 @@ fn test_js_rejects_wildcard_namespace_binding_collision() {
         .unwrap_err();
 
     assert!(matches!(
-        error,
-        SigilStitchError::InvalidResolvedImports { .. }
+        error.import(),
+        Some(ImportError::InvalidResolvedImports { .. })
     ));
 }
 
@@ -532,7 +566,10 @@ fn test_python_file_spec_rejects_debug_and_nfkc_keyword_aliases() {
             .render(80)
             .unwrap_err();
         assert!(
-            matches!(error, SigilStitchError::InvalidResolvedImports { .. }),
+            matches!(
+                error.import(),
+                Some(ImportError::InvalidResolvedImports { .. })
+            ),
             "expected {bad_alias:?} to fail, got {error:?}"
         );
     }

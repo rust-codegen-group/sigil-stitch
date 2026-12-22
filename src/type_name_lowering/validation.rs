@@ -1,9 +1,7 @@
-use crate::code_block::{
-    CodeBlock, validate_balanced_indent_markers, validate_no_unresolved_indent_markers,
-};
+use crate::code_block::{CodeBlock, structure_violation};
 use crate::code_node::CodeNode;
-use crate::error::SigilStitchError;
-use crate::import::validate_module_path;
+use crate::error::{SigilStitchError, SourcePreparationError};
+use crate::import::module_path_violation;
 use crate::type_name::TypeName;
 use crate::type_name_lowering::DiagnosticPath;
 
@@ -16,10 +14,11 @@ pub(crate) fn validate_type_name(
     path: &DiagnosticPath,
 ) -> Result<(), SigilStitchError> {
     fn invalid(path: &DiagnosticPath, reason: impl Into<String>) -> SigilStitchError {
-        SigilStitchError::InvalidTypeName {
+        SourcePreparationError::InvalidTypeName {
             context: path.to_string(),
             reason: reason.into(),
         }
+        .into()
     }
 
     fn non_blank(
@@ -57,7 +56,14 @@ pub(crate) fn validate_type_name(
             alias,
             ..
         } => {
-            validate_module_path(module).map_err(|error| invalid(path, error.to_string()))?;
+            if let Some(violation) = module_path_violation(module) {
+                return Err(SourcePreparationError::InvalidTypeModulePath {
+                    context: path.to_string(),
+                    path: module.clone(),
+                    violation,
+                }
+                .into());
+            }
             non_blank(name, path, "imported name")?;
             no_controls(name, path, "imported name")?;
             if let Some(alias) = alias {
@@ -236,10 +242,11 @@ fn validate_non_empty_types(
     subject: &str,
 ) -> Result<(), SigilStitchError> {
     if values.is_empty() {
-        return Err(SigilStitchError::InvalidTypeName {
+        return Err(SourcePreparationError::InvalidTypeName {
             context: path.to_string(),
             reason: format!("{subject} must not be empty"),
-        });
+        }
+        .into());
     }
     for (index, value) in values.iter().enumerate() {
         validate_type_name(value, &path.indexed(edge, index))?;
@@ -261,20 +268,25 @@ pub(crate) fn validate_lowered_block(
         path: &DiagnosticPath,
         reason: impl Into<String>,
     ) -> SigilStitchError {
-        SigilStitchError::InvalidTypeNameLowering {
+        SourcePreparationError::InvalidTypeNameLowering {
             language: language.to_string(),
             context: path.to_string(),
             reason: reason.into(),
         }
+        .into()
     }
 
     if block.is_empty() {
         return Err(invalid(language, path, "output must not be empty"));
     }
-    validate_balanced_indent_markers(&block.nodes)
-        .map_err(|error| invalid(language, path, error.to_string()))?;
-    validate_no_unresolved_indent_markers(&block.nodes)
-        .map_err(|error| invalid(language, path, error.to_string()))?;
+    if let Some(violation) = structure_violation(&block.nodes) {
+        return Err(SourcePreparationError::InvalidTypeNameStructure {
+            language: language.to_owned(),
+            context: path.to_string(),
+            violation,
+        }
+        .into());
+    }
 
     fn walk(
         nodes: &[CodeNode],
@@ -393,6 +405,7 @@ pub(crate) fn validate_lowered_block(
 mod tests {
     use super::*;
     use crate::code_node::BlockIntent;
+    use crate::error::{ModulePathViolation, StructureViolation};
 
     fn block(nodes: Vec<CodeNode>) -> CodeBlock {
         CodeBlock { nodes }
@@ -495,10 +508,52 @@ mod tests {
     }
 
     #[test]
-    fn lowered_output_rejects_empty_unbalanced_and_empty_sequence_blocks() {
+    fn lowered_output_preserves_structure_violations_and_the_type_occurrence() {
+        let unbalanced = validate(&block(vec![CodeNode::Indent])).unwrap_err();
+        assert_eq!(
+            unbalanced.source_preparation(),
+            Some(&SourcePreparationError::InvalidTypeNameStructure {
+                language: "test".to_owned(),
+                context: "root".to_owned(),
+                violation: StructureViolation::UnbalancedIndent { depth: 1 },
+            })
+        );
+        let unresolved = validate(&block(vec![CodeNode::Literal("%<".to_owned())])).unwrap_err();
+        assert_eq!(
+            unresolved.source_preparation(),
+            Some(&SourcePreparationError::InvalidTypeNameStructure {
+                language: "test".to_owned(),
+                context: "root".to_owned(),
+                violation: StructureViolation::UnresolvedIndentMarker {
+                    marker: "%<".to_owned(),
+                    context: "format literal".to_owned(),
+                },
+            })
+        );
+        assert_ne!(unbalanced, unresolved);
+    }
+
+    #[test]
+    fn invalid_module_paths_retain_the_type_occurrence_and_utf8_byte_offset() {
+        let type_name = TypeName::array(TypeName::importable("α;module", "Item"));
+        let error = validate_type_name(&type_name, &DiagnosticPath::root("root")).unwrap_err();
+        assert_eq!(
+            error.source_preparation(),
+            Some(&SourcePreparationError::InvalidTypeModulePath {
+                context: "root.array.inner".to_owned(),
+                path: "α;module".to_owned(),
+                violation: ModulePathViolation::InvalidCharacter {
+                    character: ';',
+                    offset: 2
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn lowered_output_rejects_empty_blocks_and_sequences() {
         for invalid in [
             block(vec![]),
-            block(vec![CodeNode::Indent]),
             block(vec![CodeNode::Sequence(vec![])]),
             block(vec![
                 CodeNode::Literal("value".to_string()),
@@ -506,8 +561,8 @@ mod tests {
             ]),
         ] {
             assert!(matches!(
-                validate(&invalid),
-                Err(SigilStitchError::InvalidTypeNameLowering { .. })
+                validate(&invalid).unwrap_err().source_preparation(),
+                Some(SourcePreparationError::InvalidTypeNameLowering { .. })
             ));
         }
     }
@@ -530,8 +585,8 @@ mod tests {
         ];
         for non_terminal in non_terminals {
             assert!(matches!(
-                validate(&block(vec![CodeNode::TypeRef(non_terminal)])),
-                Err(SigilStitchError::InvalidTypeNameLowering { reason, .. })
+                validate(&block(vec![CodeNode::TypeRef(non_terminal)])).unwrap_err().source_preparation(),
+                Some(SourcePreparationError::InvalidTypeNameLowering { reason, .. })
                     if reason.contains("terminal references")
             ));
         }
@@ -545,8 +600,10 @@ mod tests {
             CodeNode::NameRef(" \t".to_string()),
         ] {
             assert!(matches!(
-                validate(&block(vec![invalid])),
-                Err(SigilStitchError::InvalidTypeNameLowering { .. })
+                validate(&block(vec![invalid]))
+                    .unwrap_err()
+                    .source_preparation(),
+                Some(SourcePreparationError::InvalidTypeNameLowering { .. })
             ));
         }
 

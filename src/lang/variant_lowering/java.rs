@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, VariantLoweringError};
 use crate::lang::java::Java;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
 
@@ -32,19 +32,25 @@ pub(crate) fn collect_validation_errors(
         };
         if !variants.has_declared_constructor() {
             if has_arguments {
-                errors.push(SigilStitchError::MissingVariantConstructor {
+                errors.push(
+                    VariantLoweringError::MissingVariantConstructor {
+                        language: crate::lang::RendererLang::file_extension(lang).to_string(),
+                        type_name: variants.owner_name().to_string(),
+                        variant_name: variant.name().to_string(),
+                    }
+                    .into(),
+                );
+            }
+        } else if !variants.has_compatible_constructor(argument_count) {
+            errors.push(
+                VariantLoweringError::IncompatibleVariantConstructorArguments {
                     language: crate::lang::RendererLang::file_extension(lang).to_string(),
                     type_name: variants.owner_name().to_string(),
                     variant_name: variant.name().to_string(),
-                });
-            }
-        } else if !variants.has_compatible_constructor(argument_count) {
-            errors.push(SigilStitchError::IncompatibleVariantConstructorArguments {
-                language: crate::lang::RendererLang::file_extension(lang).to_string(),
-                type_name: variants.owner_name().to_string(),
-                variant_name: variant.name().to_string(),
-                argument_count,
-            });
+                    argument_count,
+                }
+                .into(),
+            );
         }
     }
 }

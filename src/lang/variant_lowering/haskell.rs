@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, VariantLoweringError};
 use crate::lang::CodeLang;
 use crate::lang::haskell::Haskell;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
@@ -32,14 +32,14 @@ pub(crate) fn collect_validation_errors(
                 record_selectors.get(&escaped_field_name).copied()
             {
                 if previous_variant != variant.name() && previous_type != field.field_type() {
-                    errors.push(SigilStitchError::InvalidVariantRecordField {
+                    errors.push(VariantLoweringError::InvalidVariantRecordField {
                         language: language.to_string(),
                         variant_name: variant.name().to_string(),
                         field_name: field.name().to_string(),
                         reason: format!(
                             "record selector was already declared with a different type by variant {previous_variant:?}"
                         ),
-                    });
+                    }.into());
                 }
             } else {
                 record_selectors.insert(escaped_field_name, (field.field_type(), variant.name()));

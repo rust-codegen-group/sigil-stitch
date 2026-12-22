@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::capability::FunctionForm;
 use crate::lang::function_lowering::inline_default_value;
 use crate::lang::kotlin::Kotlin;
@@ -25,11 +25,12 @@ pub(crate) fn validate(lang: &Kotlin, type_: TypeIntent<'_>) -> Result<(), Sigil
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this type declaration".into(),
-            });
+            }
+            .into());
         }
     }
     common::validate_declaration(
@@ -44,10 +45,11 @@ pub(crate) fn validate(lang: &Kotlin, type_: TypeIntent<'_>) -> Result<(), Sigil
         &[TypeKind::Class],
     )?;
     if lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Kotlin reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     common::validate_ordinary_type_parameters(
         type_,
@@ -57,60 +59,65 @@ pub(crate) fn validate(lang: &Kotlin, type_: TypeIntent<'_>) -> Result<(), Sigil
     )?;
     for parameter in type_.type_params() {
         if !parameter.context_bounds().is_empty() {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Kotlin type declarations do not support Scala-style context bounds"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
     common::validate_constraint_subjects(type_, lang.file_extension(), type_.where_constraints())?;
     if matches!(type_.kind(), TypeKind::Class | TypeKind::Struct)
         && type_.nominal_super_types().len() > 1
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Kotlin classes may inherit from at most one superclass".to_string(),
-        });
+        }
+        .into());
     }
     let mut constructor_names = std::collections::HashSet::new();
     for parameter in type_.primary_constructor_parameters() {
         if !common::is_identifier(parameter.name()) || parameter.name() == "_" {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "Kotlin primary-constructor parameter {:?} must contain only an identifier; use property flags for val or var",
                     parameter.name()
                 ),
-            });
+            }.into());
         }
         if !constructor_names.insert(parameter.name()) {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "duplicate Kotlin primary-constructor parameter {:?}",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
         if parameter.param_type().is_empty() || parameter.is_variadic() {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "invalid Kotlin primary-constructor parameter {:?}",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
         if parameter.is_property() && parameter.is_mutable_property() {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "primary-constructor parameter {:?} cannot be both val and var",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
         if parameter.has_storage_visibility()
             && !matches!(
@@ -121,45 +128,49 @@ pub(crate) fn validate(lang: &Kotlin, type_: TypeIntent<'_>) -> Result<(), Sigil
                     | Visibility::PublicCrate
             )
         {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "Kotlin primary-constructor property {:?} does not support {:?} visibility",
                     parameter.name(),
                     parameter.storage_visibility()
                 ),
-            });
+            }
+            .into());
         }
         if parameter.default_value().is_some_and(CodeBlock::is_empty) {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "Kotlin primary-constructor parameter {:?} has an empty default value",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
     }
     if type_.kind() == TypeKind::Struct {
         if type_.primary_constructor_parameters().is_empty() {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: "Kotlin data classes require at least one primary-constructor property"
                     .to_string(),
-            });
+            }
+            .into());
         }
         if let Some(parameter) = type_
             .primary_constructor_parameters()
             .iter()
             .find(|parameter| !parameter.is_property() && !parameter.is_mutable_property())
         {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "Kotlin data-class parameter {:?} must declare a val or var property",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
     }
     if matches!(type_.kind(), TypeKind::Class | TypeKind::Struct)
@@ -176,11 +187,11 @@ pub(crate) fn validate(lang: &Kotlin, type_: TypeIntent<'_>) -> Result<(), Sigil
                 .as_ref()
                 .is_none_or(CodeBlock::is_empty)
             {
-                return Err(SigilStitchError::InvalidTypeDeclaration {
+                return Err(TypeDeclarationError::InvalidTypeDeclaration {
                     type_name: type_.name().to_string(),
                     reason: "Kotlin secondary constructors in a subclass without a primary constructor must delegate to this or super"
                         .to_string(),
-                });
+                }.into());
             }
         }
     }

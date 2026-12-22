@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::java::Java;
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
@@ -13,39 +13,43 @@ use super::{emit_annotations, emit_case_annotations, emit_case_doc, emit_doc};
 
 pub(crate) fn validate(lang: &Java, sum: ClosedSumIntent<'_>) -> Result<(), SigilStitchError> {
     if !matches!(sum.visibility(), Visibility::Inherited | Visibility::Public) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: format!(
                 "Java does not support {:?} visibility for a top-level closed sum",
                 sum.visibility()
             ),
-        });
+        }
+        .into());
     }
     if !crate::lang::type_lowering::java::is_identifier(sum.name())
         || lang.reserved_words().contains(&sum.name())
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "Java closed-sum names require a valid non-keyword identifier".to_string(),
-        });
+        }
+        .into());
     }
     if sum.cases().is_empty() {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "Java sealed closed sums require at least one permitted case".to_string(),
-        });
+        }
+        .into());
     }
     for case in sum.cases() {
         if !crate::lang::type_lowering::java::is_identifier(case.name())
             || lang.reserved_words().contains(&case.name())
             || case.name() == sum.name()
         {
-            return Err(SigilStitchError::InvalidClosedSumCase {
+            return Err(ClosedSumError::InvalidClosedSumCase {
                 language: lang.file_extension().to_string(),
                 type_name: sum.name().to_string(),
                 case_name: case.name().to_string(),
                 reason: "case name is not a valid distinct nested type name".to_string(),
-            });
+            }
+            .into());
         }
     }
     Ok(())

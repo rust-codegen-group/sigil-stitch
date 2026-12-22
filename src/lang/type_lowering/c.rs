@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::c::C;
 use crate::spec::modifiers::{TypeKind, Visibility};
@@ -21,10 +21,11 @@ pub(crate) fn validate(lang: &C, type_: TypeIntent<'_>) -> Result<(), SigilStitc
         &[],
     )?;
     if lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "C reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     if matches!(
         type_.kind(),
@@ -32,16 +33,18 @@ pub(crate) fn validate(lang: &C, type_: TypeIntent<'_>) -> Result<(), SigilStitc
     ) && type_.fields().is_empty()
         && type_.extra_members().is_empty()
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "C does not permit an empty record declaration".to_string(),
-        });
+        }
+        .into());
     }
     if type_.kind() == TypeKind::Enum && type_.variants().is_empty() {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "C does not permit an empty enum declaration".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

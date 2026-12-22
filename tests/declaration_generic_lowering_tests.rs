@@ -1,6 +1,6 @@
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::code_renderer::CodeRenderer;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FunctionLoweringError, SigilStitchError, TypeDeclarationError};
 use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::capability::{
     FunctionBodyPolicy, FunctionCapabilityProfile, FunctionContext, FunctionForm,
@@ -401,7 +401,12 @@ fn type_declaration_generic_matrix_covers_zero_one_and_many_parameters() {
             );
         } else {
             assert!(
-                matches!(zero, Err(SigilStitchError::UnsupportedTypeKind { .. })),
+                matches!(
+                    zero,
+                    Err(SigilStitchError::TypeDeclaration {
+                        source: TypeDeclarationError::UnsupportedTypeKind { .. }
+                    })
+                ),
                 "{} zero-parameter type: {zero:?}",
                 language.id
             );
@@ -421,14 +426,22 @@ fn type_declaration_generic_matrix_covers_zero_one_and_many_parameters() {
                     assert!(
                         matches!(
                             result,
-                            Err(SigilStitchError::UnsupportedTypeDeclarationCapabilities { .. })
+                            Err(SigilStitchError::TypeDeclaration {
+                                source:
+                                    TypeDeclarationError::UnsupportedTypeDeclarationCapabilities { .. }
+                            })
                         ),
                         "{}: {result:?}",
                         language.id
                     );
                 } else {
                     assert!(
-                        matches!(result, Err(SigilStitchError::UnsupportedTypeKind { .. })),
+                        matches!(
+                            result,
+                            Err(SigilStitchError::TypeDeclaration {
+                                source: TypeDeclarationError::UnsupportedTypeKind { .. }
+                            })
+                        ),
                         "{}: {result:?}",
                         language.id
                     );
@@ -469,7 +482,9 @@ fn function_declaration_generic_matrix_covers_zero_one_and_many_parameters() {
                     "bash" | "zsh" => assert!(
                         matches!(
                             wide,
-                            Err(SigilStitchError::TooManyFunctionParameters { .. })
+                            Err(SigilStitchError::FunctionLowering {
+                                source: FunctionLoweringError::TooManyFunctionParameters { .. }
+                            })
                         ),
                         "{}: {wide:?}",
                         language.id
@@ -477,7 +492,9 @@ fn function_declaration_generic_matrix_covers_zero_one_and_many_parameters() {
                     _ => assert!(
                         matches!(
                             wide,
-                            Err(SigilStitchError::UnsupportedFunctionCapabilities { .. })
+                            Err(SigilStitchError::FunctionLowering {
+                                source: FunctionLoweringError::UnsupportedFunctionCapabilities { .. }
+                            })
                         ),
                         "{}: {wide:?}",
                         language.id
@@ -503,7 +520,18 @@ fn append_matrix_result(
     .unwrap();
     match result {
         Ok(output) => report.push_str(&output),
-        Err(error) => writeln!(report, "ERROR: {error:?}").unwrap(),
+        Err(error) => {
+            if let SigilStitchError::FileSpecValidation { errors, .. } = &error {
+                assert!(!errors.is_empty());
+                assert!(
+                    errors.iter().all(|cause| cause.type_declaration().is_some()
+                        || cause.function_lowering().is_some()
+                        || cause.field_lowering().is_some()),
+                    "{language}: {errors:?}"
+                );
+            }
+            writeln!(report, "ERROR: {error:?}").unwrap();
+        }
     }
     if !report.ends_with('\n') {
         report.push('\n');
@@ -685,7 +713,9 @@ fn assert_invalid_function_type_parameter(
     assert!(
         matches!(
             result,
-            Err(SigilStitchError::InvalidFunctionTypeParameter { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionTypeParameter { .. }
+            })
         ),
         "{language}: {result:?}"
     );
@@ -705,7 +735,7 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
         let context_result = render_function(language, &context_bound, 100);
         match language {
             "cpp" => assert!(
-                matches!(context_result, Err(SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }) if capabilities == vec![sigil_stitch::lang::capability::FunctionCapability::BoundedPolymorphism])
+                matches!(context_result, Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }) if capabilities == vec![sigil_stitch::lang::capability::FunctionCapability::BoundedPolymorphism])
             ),
             "csharp" => assert_eq!(
                 context_result.unwrap(),
@@ -861,7 +891,9 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
         .unwrap();
     assert!(matches!(
         render_function("rust", &undeclared_lifetime_constraint, 100),
-        Err(SigilStitchError::InvalidFunctionConstraintSubject { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionConstraintSubject { .. }
+        })
     ));
 
     let compound_type_constraint = FunSpec::builder("work")
@@ -971,19 +1003,19 @@ fn java_declaration_constraints_reject_duplicate_bound_erasures() {
 
     assert!(matches!(
         render_type("java", &type_, 100),
-        Err(SigilStitchError::InvalidTypeParameter {
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeParameter {
             parameter_name,
             reason,
             ..
-        }) if parameter_name == "T" && reason.contains("same erased type")
+        } }) if parameter_name == "T" && reason.contains("same erased type")
     ));
     assert!(matches!(
         render_function("java", &function, 100),
-        Err(SigilStitchError::InvalidFunctionTypeParameter {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidFunctionTypeParameter {
             parameter_name,
             reason,
             ..
-        }) if parameter_name == "T" && reason.contains("same erased type")
+        } }) if parameter_name == "T" && reason.contains("same erased type")
     ));
 }
 
@@ -1204,11 +1236,15 @@ fn csharp_conflicting_special_constraints_fail_closed() {
 
         assert!(matches!(
             render_type("csharp", &type_, 100),
-            Err(SigilStitchError::InvalidTypeParameter { .. })
+            Err(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidTypeParameter { .. }
+            })
         ));
         assert!(matches!(
             render_function("csharp", &function, 100),
-            Err(SigilStitchError::InvalidFunctionTypeParameter { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionTypeParameter { .. }
+            })
         ));
     }
 }
@@ -1250,11 +1286,15 @@ fn csharp_default_constraint_requires_an_override_and_stands_alone() {
 
     assert!(matches!(
         render_type("csharp", &type_, 100),
-        Err(SigilStitchError::InvalidTypeParameter { .. })
+        Err(SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::InvalidTypeParameter { .. }
+        })
     ));
     assert!(matches!(
         render_function("csharp", &ordinary_function, 100),
-        Err(SigilStitchError::InvalidFunctionTypeParameter { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionTypeParameter { .. }
+        })
     ));
     assert_eq!(
         render_function("csharp", &override_function, 100).unwrap(),
@@ -1262,7 +1302,9 @@ fn csharp_default_constraint_requires_an_override_and_stands_alone() {
     );
     assert!(matches!(
         render_function("csharp", &constrained_override, 100),
-        Err(SigilStitchError::InvalidFunctionTypeParameter { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionTypeParameter { .. }
+        })
     ));
 }
 
@@ -1290,7 +1332,9 @@ fn csharp_override_constraints_follow_target_rules() {
 
         assert!(matches!(
             render_function("csharp", &function, 100),
-            Err(SigilStitchError::InvalidFunctionTypeParameter { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionTypeParameter { .. }
+            })
         ));
     }
 
@@ -1336,11 +1380,15 @@ fn csharp_constraints_reject_invalid_type_shapes() {
 
         assert!(matches!(
             render_type("csharp", &type_, 100),
-            Err(SigilStitchError::InvalidTypeParameter { .. })
+            Err(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidTypeParameter { .. }
+            })
         ));
         assert!(matches!(
             render_function("csharp", &function, 100),
-            Err(SigilStitchError::InvalidFunctionTypeParameter { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionTypeParameter { .. }
+            })
         ));
     }
 }
@@ -1373,11 +1421,15 @@ fn csharp_nullable_and_non_nullable_constraints_cannot_repeat() {
 
         assert!(matches!(
             render_type("csharp", &type_, 100),
-            Err(SigilStitchError::InvalidTypeParameter { .. })
+            Err(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidTypeParameter { .. }
+            })
         ));
         assert!(matches!(
             render_function("csharp", &function, 100),
-            Err(SigilStitchError::InvalidFunctionTypeParameter { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionTypeParameter { .. }
+            })
         ));
     }
 }
@@ -1406,11 +1458,15 @@ fn rust_lifetime_constraints_reject_compound_subjects() {
 
     assert!(matches!(
         render_type("rust", &type_, 100),
-        Err(SigilStitchError::InvalidTypeParameter { .. })
+        Err(SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::InvalidTypeParameter { .. }
+        })
     ));
     assert!(matches!(
         render_function("rust", &function, 100),
-        Err(SigilStitchError::InvalidFunctionConstraintSubject { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionConstraintSubject { .. }
+        })
     ));
 }
 
@@ -1453,7 +1509,12 @@ fn inline_type_constraints_require_primitive_declared_parameter_subjects() {
                 .unwrap();
             let result = render_type(language, &type_, 100);
             assert!(
-                matches!(result, Err(SigilStitchError::InvalidTypeParameter { .. })),
+                matches!(
+                    result,
+                    Err(SigilStitchError::TypeDeclaration {
+                        source: TypeDeclarationError::InvalidTypeParameter { .. }
+                    })
+                ),
                 "{language}: {result:?}"
             );
         }
@@ -1484,7 +1545,9 @@ fn inline_function_constraints_require_primitive_declared_parameter_subjects() {
             assert!(
                 matches!(
                     result,
-                    Err(SigilStitchError::InvalidFunctionConstraintSubject { .. })
+                    Err(SigilStitchError::FunctionLowering {
+                        source: FunctionLoweringError::InvalidFunctionConstraintSubject { .. }
+                    })
                 ),
                 "{language}: {result:?}"
             );
@@ -1512,10 +1575,10 @@ fn duplicate_function_type_parameters_are_intrinsically_invalid() {
         assert!(
             matches!(
                 result,
-                Err(SigilStitchError::DuplicateFunctionTypeParameterName {
+                Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::DuplicateFunctionTypeParameterName {
                     ref function_name,
                     ref parameter_name,
-                }) if function_name == "work" && parameter_name == "T"
+                } }) if function_name == "work" && parameter_name == "T"
             ),
             "{language}: {result:?}"
         );
@@ -1581,14 +1644,21 @@ fn bounded_type_parameter_matrix_uses_exact_local_grammar_or_rejects() {
             assert!(
                 matches!(
                     result,
-                    Err(SigilStitchError::UnsupportedTypeDeclarationCapabilities { .. })
+                    Err(SigilStitchError::TypeDeclaration {
+                        source: TypeDeclarationError::UnsupportedTypeDeclarationCapabilities { .. }
+                    })
                 ),
                 "{}: {result:?}",
                 language.id
             );
         } else {
             assert!(
-                matches!(result, Err(SigilStitchError::UnsupportedTypeKind { .. })),
+                matches!(
+                    result,
+                    Err(SigilStitchError::TypeDeclaration {
+                        source: TypeDeclarationError::UnsupportedTypeKind { .. }
+                    })
+                ),
                 "{}: {result:?}",
                 language.id
             );
@@ -1794,6 +1864,8 @@ fn strict_adapter_without_complete_function_lowering_fails_closed() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::MissingFunctionLowerer { .. }
+        SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::MissingFunctionLowerer { .. }
+        }
     ));
 }

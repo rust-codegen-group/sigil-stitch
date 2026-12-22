@@ -49,11 +49,7 @@ fn associated_dot(base: CodeBlock, member: &str) -> CodeBlock {
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "scala".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("scala", reason)
 }
 
 fn integer_literal(value: &str) -> Result<CodeBlock, SigilStitchError> {

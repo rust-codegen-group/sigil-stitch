@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::go::Go;
 use crate::lang::{CodeLang, RendererLang};
@@ -66,42 +66,48 @@ pub(crate) fn collect_validation_errors(
             Visibility::Protected | Visibility::PublicCrate | Visibility::PublicSuper => false,
         };
         if !visibility_is_valid {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Go field visibility is determined by the identifier's initial letter"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Go field visibility is determined by the identifier's initial letter"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if !field.annotation_specs().is_empty() {
-            errors.push(SigilStitchError::InvalidField {
+            errors.push(FieldLoweringError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: "Go struct fields do not support structured annotations; use tag() for a struct tag"
                     .to_string(),
-            });
+            }.into());
         }
         if !field.annotations().is_empty() {
-            errors.push(SigilStitchError::InvalidField {
+            errors.push(FieldLoweringError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: "Go struct fields do not support raw annotation blocks; use tag() for a struct tag"
                     .to_string(),
-            });
+            }.into());
         }
         if field
             .tag()
             .is_some_and(|tag| tag.contains(['`', '\n', '\r']))
         {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Go struct tags cannot contain backticks or line breaks".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Go struct tags cannot contain backticks or line breaks".to_string(),
+                }
+                .into(),
+            );
         }
     }
 }

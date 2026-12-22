@@ -1,7 +1,7 @@
 //! Dedicated closed-sum type declarations.
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::CodeLang;
 use crate::lang::capability::ClosedSumCaseForm;
 use crate::spec::annotation_spec::{AnnotationNameRef, AnnotationSpec};
@@ -285,17 +285,23 @@ impl ClosedSumSpec {
             invalid_modifiers.push("constructor");
         }
         if !invalid_modifiers.is_empty() {
-            errors.push(SigilStitchError::InvalidTypeModifiers {
-                type_name: self.name.clone(),
-                modifiers: invalid_modifiers,
-            });
+            errors.push(
+                TypeDeclarationError::InvalidTypeModifiers {
+                    type_name: self.name.clone(),
+                    modifiers: invalid_modifiers,
+                }
+                .into(),
+            );
         }
         for (index, annotation) in self.annotations.iter().enumerate() {
             if annotation.is_empty() {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: self.name.clone(),
-                    reason: format!("opaque annotation {index} is empty"),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: self.name.clone(),
+                        reason: format!("opaque annotation {index} is empty"),
+                    }
+                    .into(),
+                );
             }
         }
         for (index, annotation) in self.annotation_specs.iter().enumerate() {
@@ -304,54 +310,74 @@ impl ClosedSumSpec {
                 AnnotationNameRef::Importable(type_name) => type_name.is_empty(),
             };
             if name_is_empty {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: self.name.clone(),
-                    reason: format!("structured annotation {index} has an empty name"),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: self.name.clone(),
+                        reason: format!("structured annotation {index} has an empty name"),
+                    }
+                    .into(),
+                );
             }
         }
         let mut seen_type_params = std::collections::HashSet::new();
         let mut reported_type_params = std::collections::HashSet::new();
         for parameter in self.generic_params() {
             if parameter.name().is_empty() {
-                errors.push(SigilStitchError::InvalidTypeParameter {
-                    type_name: self.name.clone(),
-                    parameter_name: String::new(),
-                    reason: "parameter name is empty".to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeParameter {
+                        type_name: self.name.clone(),
+                        parameter_name: String::new(),
+                        reason: "parameter name is empty".to_string(),
+                    }
+                    .into(),
+                );
             }
             if !seen_type_params.insert(parameter.name())
                 && reported_type_params.insert(parameter.name())
             {
-                errors.push(SigilStitchError::DuplicateTypeParameterName {
-                    type_name: self.name.clone(),
-                    parameter_name: parameter.name().to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::DuplicateTypeParameterName {
+                        type_name: self.name.clone(),
+                        parameter_name: parameter.name().to_string(),
+                    }
+                    .into(),
+                );
             }
             if parameter.bounds().iter().any(TypeName::is_empty)
                 || parameter.context_bounds().iter().any(TypeName::is_empty)
             {
-                errors.push(SigilStitchError::InvalidTypeParameter {
-                    type_name: self.name.clone(),
-                    parameter_name: parameter.name().to_string(),
-                    reason: "bounds must not contain an empty type".to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeParameter {
+                        type_name: self.name.clone(),
+                        parameter_name: parameter.name().to_string(),
+                        reason: "bounds must not contain an empty type".to_string(),
+                    }
+                    .into(),
+                );
             }
         }
         for constraint in &self.where_constraints {
             if constraint.subject().is_empty() || constraint.bounds().is_empty() {
-                errors.push(SigilStitchError::InvalidTypeParameter {
-                    type_name: self.name.clone(),
-                    parameter_name: format!("{:?}", constraint.subject()),
-                    reason: "where constraints require a non-empty subject and at least one bound"
-                        .to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeParameter {
+                        type_name: self.name.clone(),
+                        parameter_name: format!("{:?}", constraint.subject()),
+                        reason:
+                            "where constraints require a non-empty subject and at least one bound"
+                                .to_string(),
+                    }
+                    .into(),
+                );
             } else if constraint.bounds().iter().any(TypeName::is_empty) {
-                errors.push(SigilStitchError::InvalidTypeParameter {
-                    type_name: self.name.clone(),
-                    parameter_name: format!("{:?}", constraint.subject()),
-                    reason: "where-constraint bounds must not contain an empty type".to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeParameter {
+                        type_name: self.name.clone(),
+                        parameter_name: format!("{:?}", constraint.subject()),
+                        reason: "where-constraint bounds must not contain an empty type"
+                            .to_string(),
+                    }
+                    .into(),
+                );
             }
         }
         let mut seen = std::collections::HashSet::new();
@@ -361,10 +387,13 @@ impl ClosedSumSpec {
         }
         for case in &self.cases {
             if !seen.insert(case.name()) && reported.insert(case.name()) {
-                errors.push(SigilStitchError::DuplicateClosedSumCaseName {
-                    type_name: self.name.clone(),
-                    case_name: case.name().to_string(),
-                });
+                errors.push(
+                    ClosedSumError::DuplicateClosedSumCaseName {
+                        type_name: self.name.clone(),
+                        case_name: case.name().to_string(),
+                    }
+                    .into(),
+                );
             }
         }
     }
@@ -377,10 +406,13 @@ impl ClosedSumSpec {
         self.collect_intrinsic_validation_errors(errors);
         let capabilities = lang.capabilities();
         let Some(profile) = capabilities.closed_sum_profile() else {
-            errors.push(SigilStitchError::UnsupportedClosedSum {
-                language: lang.file_extension().to_string(),
-                type_name: self.name.clone(),
-            });
+            errors.push(
+                ClosedSumError::UnsupportedClosedSum {
+                    language: lang.file_extension().to_string(),
+                    type_name: self.name.clone(),
+                }
+                .into(),
+            );
             return;
         };
 
@@ -393,26 +425,35 @@ impl ClosedSumSpec {
         .filter(|capability| !profile.supports_declaration_capability(*capability))
         .collect();
         if !missing.is_empty() {
-            errors.push(SigilStitchError::UnsupportedTypeDeclarationCapabilities {
-                language: lang.file_extension().to_string(),
-                type_name: self.name.clone(),
-                capabilities: missing,
-            });
+            errors.push(
+                TypeDeclarationError::UnsupportedTypeDeclarationCapabilities {
+                    language: lang.file_extension().to_string(),
+                    type_name: self.name.clone(),
+                    capabilities: missing,
+                }
+                .into(),
+            );
         }
         if self.cases.is_empty() && !profile.supports_empty_sum() {
-            errors.push(SigilStitchError::UnsupportedEmptyClosedSum {
-                language: lang.file_extension().to_string(),
-                type_name: self.name.clone(),
-            });
+            errors.push(
+                ClosedSumError::UnsupportedEmptyClosedSum {
+                    language: lang.file_extension().to_string(),
+                    type_name: self.name.clone(),
+                }
+                .into(),
+            );
         }
         for case in &self.cases {
             if !profile.supports_case_form(case.form()) {
-                errors.push(SigilStitchError::UnsupportedClosedSumCaseForm {
-                    language: lang.file_extension().to_string(),
-                    type_name: self.name.clone(),
-                    case_name: case.name().to_string(),
-                    form: case.form(),
-                });
+                errors.push(
+                    ClosedSumError::UnsupportedClosedSumCaseForm {
+                        language: lang.file_extension().to_string(),
+                        type_name: self.name.clone(),
+                        case_name: case.name().to_string(),
+                        form: case.form(),
+                    }
+                    .into(),
+                );
             }
         }
         for case in &self.cases {
@@ -498,22 +539,24 @@ impl ClosedSumSpec {
     ) -> Result<Vec<CodeBlock>, SigilStitchError> {
         let blocks = lang.lower_closed_sum(validated)?;
         if blocks.is_empty() {
-            return Err(SigilStitchError::EmptyClosedSumLowering {
+            return Err(ClosedSumError::EmptyClosedSumLowering {
                 language: lang.file_extension().to_string(),
                 type_name: self.name.clone(),
                 block_index: None,
-            });
+            }
+            .into());
         }
         if let Some((index, _)) = blocks
             .iter()
             .enumerate()
             .find(|(_, block)| block.is_empty())
         {
-            return Err(SigilStitchError::EmptyClosedSumLowering {
+            return Err(ClosedSumError::EmptyClosedSumLowering {
                 language: lang.file_extension().to_string(),
                 type_name: self.name.clone(),
                 block_index: Some(index),
-            });
+            }
+            .into());
         }
         Ok(blocks)
     }

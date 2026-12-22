@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::haskell::Haskell;
 use crate::spec::modifiers::{TypeKind, Visibility};
@@ -36,12 +36,13 @@ pub(crate) fn validate(lang: &Haskell, type_: TypeIntent<'_>) -> Result<(), Sigi
             || !starts_lowercase_identifier(parameter.name())
             || lang.reserved_words().contains(&parameter.name())
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Haskell type variables require a lowercase non-keyword identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
     for constraint in type_.where_constraints() {
@@ -52,12 +53,13 @@ pub(crate) fn validate(lang: &Haskell, type_: TypeIntent<'_>) -> Result<(), Sigi
                 .any(|parameter| parameter.name() == subject)
         });
         if !declared {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: format!("{:?}", constraint.subject()),
                 reason: "Haskell declaration constraints must target a declared type variable"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
     if matches!(type_.kind(), TypeKind::Struct | TypeKind::Class)
@@ -278,8 +280,9 @@ pub(crate) fn starts_lowercase_identifier(name: &str) -> bool {
 }
 
 fn invalid(type_: TypeIntent<'_>, reason: &str) -> SigilStitchError {
-    SigilStitchError::InvalidTypeDeclaration {
+    TypeDeclarationError::InvalidTypeDeclaration {
         type_name: type_.name().to_string(),
         reason: reason.to_string(),
     }
+    .into()
 }

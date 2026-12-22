@@ -1,6 +1,9 @@
 //! Language-owned closed-sum output and rejection regressions.
 
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{
+    ClosedSumError, FieldLoweringError, ImportError, SigilStitchError, TypeDeclarationError,
+    VariantLoweringError,
+};
 use sigil_stitch::lang::CodeLang;
 use sigil_stitch::spec::closed_sum_case_spec::ClosedSumCaseSpec;
 use sigil_stitch::spec::closed_sum_spec::ClosedSumSpec;
@@ -39,7 +42,7 @@ fn haskell_record_selectors_require_consistent_types_across_cases() {
     };
     assert!(matches!(
         sum("String").emit(&sigil_stitch::lang::haskell::Haskell::new()),
-        Err(SigilStitchError::InvalidClosedSumCase { case_name, reason, .. })
+        Err(SigilStitchError::ClosedSum { source: ClosedSumError::InvalidClosedSumCase { case_name, reason, .. } })
             if case_name == "Second" && reason.contains("record selector")
     ));
     let output = render(
@@ -77,7 +80,12 @@ fn unsupported_languages_reject_closed_sums_without_widening() {
             };
             let error = builder.build().unwrap().emit(lang.as_ref()).unwrap_err();
             assert!(
-                matches!(error, SigilStitchError::UnsupportedClosedSum { .. }),
+                matches!(
+                    error,
+                    SigilStitchError::ClosedSum {
+                        source: ClosedSumError::UnsupportedClosedSum { .. }
+                    }
+                ),
                 ".{} with has_case={has_case}: {error}",
                 lang.file_extension()
             );
@@ -107,7 +115,9 @@ fn closed_sum_record_fields_do_not_widen_ordinary_java_enums() {
         .unwrap();
     assert!(matches!(
         ordinary.emit(&sigil_stitch::lang::java::Java::new()),
-        Err(SigilStitchError::UnsupportedVariantCapabilities { .. })
+        Err(SigilStitchError::VariantLowering {
+            source: VariantLoweringError::UnsupportedVariantCapabilities { .. }
+        })
     ));
 }
 
@@ -138,7 +148,12 @@ fn closed_sum_case_identifiers_are_validated_by_each_language() {
             .unwrap();
         let error = invalid.validate(lang.as_ref()).unwrap_err();
         assert!(
-            matches!(error, SigilStitchError::InvalidClosedSumCase { .. }),
+            matches!(
+                error,
+                SigilStitchError::ClosedSum {
+                    source: ClosedSumError::InvalidClosedSumCase { .. }
+                }
+            ),
             ".{}: {error}",
             lang.file_extension()
         );
@@ -172,9 +187,12 @@ fn closed_sum_record_fields_require_implicit_component_metadata() {
         assert!(
             matches!(
                 error,
-                SigilStitchError::InvalidField {
-                    context: sigil_stitch::lang::capability::FieldContext::ClosedSumRecordPayload,
-                    ..
+                SigilStitchError::FieldLowering {
+                    source: FieldLoweringError::InvalidField {
+                        context:
+                            sigil_stitch::lang::capability::FieldContext::ClosedSumRecordPayload,
+                        ..
+                    }
                 }
             ),
             ".{}: {error}",
@@ -235,7 +253,7 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
         .unwrap();
     assert!(matches!(
         unused.emit(&sigil_stitch::lang::rust::Rust::new()),
-        Err(SigilStitchError::InvalidTypeParameter { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeParameter { reason, .. } })
             if reason.contains("must occur")
     ));
 
@@ -288,7 +306,7 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
         .unwrap();
     assert!(matches!(
         scala.emit(&sigil_stitch::lang::scala::Scala::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("preserve the root type arguments")
     ));
 }
@@ -456,7 +474,9 @@ fn payload_imports_survive_nested_and_sibling_lowering() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::InvalidResolvedImports { .. }
+        SigilStitchError::Import {
+            source: ImportError::InvalidResolvedImports { .. }
+        }
     ));
 
     let conflicting_sum = |first_module: &str, second_module: &str| {
@@ -486,7 +506,9 @@ fn payload_imports_survive_nested_and_sibling_lowering() {
             .unwrap_err();
     assert!(matches!(
         java_conflict,
-        SigilStitchError::InvalidResolvedImports { .. }
+        SigilStitchError::Import {
+            source: ImportError::InvalidResolvedImports { .. }
+        }
     ));
 
     let kotlin_conflict =
@@ -498,7 +520,9 @@ fn payload_imports_survive_nested_and_sibling_lowering() {
             .unwrap_err();
     assert!(matches!(
         kotlin_conflict,
-        SigilStitchError::InvalidResolvedImports { .. }
+        SigilStitchError::Import {
+            source: ImportError::InvalidResolvedImports { .. }
+        }
     ));
 
     let dart_conflict =
@@ -513,7 +537,9 @@ fn payload_imports_survive_nested_and_sibling_lowering() {
             .unwrap_err();
     assert!(matches!(
         dart_conflict,
-        SigilStitchError::InvalidResolvedImports { .. }
+        SigilStitchError::Import {
+            source: ImportError::InvalidResolvedImports { .. }
+        }
     ));
 }
 

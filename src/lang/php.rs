@@ -43,7 +43,7 @@
 //! ```
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{ImportError, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
     FunctionBodyPolicy, FunctionCapability, FunctionCapabilityProfile, FunctionContext,
@@ -398,10 +398,11 @@ impl CodeLang for Php {
             .iter()
             .any(|entry| entry.is_side_effect || entry.is_wildcard)
         {
-            return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: "PHP has no side-effect or wildcard import form".to_string(),
-            });
+            }
+            .into());
         }
         Ok(())
     }

@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::javascript::JavaScript;
 use crate::spec::modifiers::Visibility;
@@ -33,16 +33,18 @@ pub(crate) fn validate(lang: &JavaScript, type_: TypeIntent<'_>) -> Result<(), S
         &[],
     )?;
     if lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "JavaScript reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     if type_.nominal_super_types().len() > 1 {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "JavaScript classes may extend at most one base class".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

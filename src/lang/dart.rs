@@ -1,7 +1,7 @@
 //! Dart language implementation.
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
     ClosedSumCapabilityProfile, ClosedSumCaseForm, FunctionBodyPolicy, FunctionCapability,
@@ -564,13 +564,14 @@ impl CodeLang for Dart {
                 || !crate::lang::type_lowering::dart::is_identifier(parameter.name())
                 || self.reserved_words().contains(&parameter.name())
         }) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Dart type parameters require an ordinary non-keyword identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
         crate::lang::function_lowering::validate_constraints_target_declared_type_params(
             self.file_extension(),
@@ -580,13 +581,14 @@ impl CodeLang for Dart {
         )?;
         for parameter in type_params {
             if !parameter.context_bounds().is_empty() {
-                return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                     language: self.file_extension().to_string(),
                     function_name: function_name.to_string(),
                     parameter_name: parameter.name().to_string(),
                     reason: "Dart function type parameters do not support context bounds"
                         .to_string(),
-                });
+                }
+                .into());
             }
             let mut bounds = parameter.bounds().iter().collect::<Vec<_>>();
             for bound in constraints
@@ -599,13 +601,14 @@ impl CodeLang for Dart {
                 }
             }
             if bounds.len() > 1 {
-                return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                     language: self.file_extension().to_string(),
                     function_name: function_name.to_string(),
                     parameter_name: parameter.name().to_string(),
                     reason: "Dart function type parameters accept at most one upper bound"
                         .to_string(),
-                });
+                }
+                .into());
             }
         }
         Ok(())

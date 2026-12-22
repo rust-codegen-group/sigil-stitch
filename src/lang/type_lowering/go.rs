@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::go::Go;
 use crate::spec::modifiers::{TypeKind, Visibility};
@@ -24,11 +24,12 @@ pub(crate) fn validate(lang: &Go, type_: TypeIntent<'_>) -> Result<(), SigilStit
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this type declaration".into(),
-            });
+            }
+            .into());
         }
     }
     common::validate_declaration(
@@ -68,18 +69,20 @@ pub(crate) fn validate(lang: &Go, type_: TypeIntent<'_>) -> Result<(), SigilStit
             || !common::is_identifier(parameter.name())
             || lang.reserved_words().contains(&parameter.name())
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Go type parameters require an ordinary non-keyword identifier".to_string(),
-            });
+            }
+            .into());
         }
         if !parameter.context_bounds().is_empty() {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Go type declarations do not support context bounds".to_string(),
-            });
+            }
+            .into());
         }
     }
     if type_.kind() == TypeKind::Newtype
@@ -233,8 +236,9 @@ fn parameter_bounds<'a>(
 }
 
 fn invalid(type_: TypeIntent<'_>, reason: &str) -> SigilStitchError {
-    SigilStitchError::InvalidTypeDeclaration {
+    TypeDeclarationError::InvalidTypeDeclaration {
         type_name: type_.name().to_string(),
         reason: reason.to_string(),
     }
+    .into()
 }

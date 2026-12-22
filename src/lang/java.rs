@@ -1,7 +1,7 @@
 //! Java language implementation.
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, ImportError, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
     ClosedSumCapabilityProfile, ClosedSumCaseForm, FunctionBodyPolicy, FunctionCapability,
@@ -476,10 +476,11 @@ impl CodeLang for Java {
     ) -> Result<(), crate::error::SigilStitchError> {
         crate::lang::import_validation::reject_aliases(self, imports)?;
         if imports.entries().iter().any(|entry| entry.is_side_effect) {
-            return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: "Java has no side-effect import form".to_string(),
-            });
+            }
+            .into());
         }
         Ok(())
     }
@@ -579,24 +580,26 @@ impl CodeLang for Java {
                 || !crate::lang::type_lowering::java::is_identifier(parameter.name())
                 || self.reserved_words().contains(&parameter.name())
         }) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Java type parameters require an ordinary non-keyword identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
         if let Some(parameter) = type_params
             .iter()
             .find(|parameter| !parameter.context_bounds().is_empty())
         {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Java function type parameters do not support context bounds".to_string(),
-            });
+            }
+            .into());
         }
         crate::lang::function_lowering::validate_constraints_target_declared_type_params(
             self.file_extension(),
@@ -607,14 +610,14 @@ impl CodeLang for Java {
         if let Some((parameter_name, first, second)) =
             conflicting_bound_erasures(type_params, constraints)
         {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter_name.to_string(),
                 reason: format!(
                     "Java bounds {first:?} and {second:?} have the same erased type; distinct bounds require pairwise-distinct erasures"
                 ),
-            });
+            }.into());
         }
         Ok(())
     }

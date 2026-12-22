@@ -2,7 +2,7 @@
 
 use crate::code_block::CodeBlock;
 use crate::code_node::{BlockIntent, CodeNode};
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, ImportError, SigilStitchError};
 use crate::import::{ImportEntry, ImportGroup};
 use crate::lang::capability::{
     FunctionCapability, FunctionCapabilityProfile, FunctionContext, FunctionForm,
@@ -631,10 +631,11 @@ impl CodeLang for Python {
             .iter()
             .any(|entry| entry.module == "__future__" && (entry.is_wildcard || entry.name == "*"))
         {
-            return Err(SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: "Python does not permit wildcard imports from __future__".to_string(),
-            });
+            }
+            .into());
         }
         let mut normalized_bindings = std::collections::HashSet::new();
         for entry in imports.entries() {
@@ -644,48 +645,52 @@ impl CodeLang for Python {
                     || entry.alias.is_some()
                     || entry.is_type_only
                 {
-                    return Err(SigilStitchError::InvalidResolvedImports {
+                    return Err(ImportError::InvalidResolvedImports {
                         language: self.file_extension().to_string(),
                         reason: "Python side-effect import cannot carry a name, alias, wildcard, or type-only marker"
                             .to_string(),
-                    });
+                    }.into());
                 }
                 continue;
             }
             if entry.is_wildcard {
                 if !entry.name.is_empty() || entry.alias.is_some() || entry.is_type_only {
-                    return Err(SigilStitchError::InvalidResolvedImports {
+                    return Err(ImportError::InvalidResolvedImports {
                         language: self.file_extension().to_string(),
                         reason:
                             "Python wildcard import cannot carry a name, alias, or type-only marker"
                                 .to_string(),
-                    });
+                    }
+                    .into());
                 }
                 continue;
             }
             if !is_valid_python_import_name(&entry.name) {
-                return Err(SigilStitchError::InvalidResolvedImports {
+                return Err(ImportError::InvalidResolvedImports {
                     language: self.file_extension().to_string(),
                     reason: format!(
                         "Python imported name {:?} is not a valid identifier",
                         entry.name
                     ),
-                });
+                }
+                .into());
             }
             let binding = entry.resolved_name();
             let Some(normalized) = normalized_python_import_binding(binding) else {
-                return Err(SigilStitchError::InvalidResolvedImports {
+                return Err(ImportError::InvalidResolvedImports {
                     language: self.file_extension().to_string(),
                     reason: format!("Python import binding {binding:?} is not a valid identifier"),
-                });
+                }
+                .into());
             };
             if !normalized_bindings.insert(normalized) {
-                return Err(SigilStitchError::InvalidResolvedImports {
+                return Err(ImportError::InvalidResolvedImports {
                     language: self.file_extension().to_string(),
                     reason: format!(
                         "multiple Python imports produce the normalized local binding {binding:?}"
                     ),
-                });
+                }
+                .into());
             }
         }
         Ok(())
@@ -764,11 +769,12 @@ impl CodeLang for Python {
                 && let [return_type] = returns
                 && return_type.simple_name() != Some("None")
             {
-                return Err(SigilStitchError::InvalidConstructorReturnType {
+                return Err(FunctionLoweringError::InvalidConstructorReturnType {
                     language: self.file_extension().into(),
                     function_name: function.name().into(),
                     return_type: format!("{return_type:?}"),
-                });
+                }
+                .into());
             }
         }
         let legacy_static_decorator = matches!(
@@ -781,13 +787,14 @@ impl CodeLang for Python {
             && function.form() != FunctionForm::Constructor
             && !legacy_static_decorator
         {
-            return Err(SigilStitchError::UnsupportedFunctionCapabilities {
+            return Err(FunctionLoweringError::UnsupportedFunctionCapabilities {
                 language: self.file_extension().to_string(),
                 function_name: function.name().to_string(),
                 context: function.function_context(),
                 form: function.form(),
                 capabilities: vec![FunctionCapability::StaticMethod],
-            });
+            }
+            .into());
         }
         Ok(())
     }
@@ -1178,7 +1185,7 @@ mod tests {
         assert!(
             matches!(
                 error,
-                SigilStitchError::InvalidResolvedImports { ref reason, .. }
+                SigilStitchError::Import { source: crate::error::ImportError::InvalidResolvedImports { ref reason, .. } }
                     if reason.contains("__future__")
             ),
             "{error:?}"
@@ -1198,7 +1205,7 @@ mod tests {
         assert!(
             matches!(
                 named_star_error,
-                SigilStitchError::InvalidResolvedImports { ref reason, .. }
+                SigilStitchError::Import { source: crate::error::ImportError::InvalidResolvedImports { ref reason, .. } }
                     if reason.contains("__future__")
             ),
             "{named_star_error:?}"
@@ -1245,7 +1252,7 @@ mod tests {
         assert!(
             matches!(
                 file_error,
-                SigilStitchError::InvalidResolvedImports { ref reason, .. }
+                SigilStitchError::Import { source: crate::error::ImportError::InvalidResolvedImports { ref reason, .. } }
                     if reason.contains("__future__")
             ),
             "{file_error:?}"
@@ -1492,7 +1499,9 @@ mod tests {
             assert!(
                 matches!(
                     py.validate_resolved_imports(&aliased),
-                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                    Err(SigilStitchError::Import {
+                        source: crate::error::ImportError::InvalidResolvedImports { .. }
+                    })
                 ),
                 "expected alias {bad:?} to be rejected"
             );
@@ -1508,7 +1517,9 @@ mod tests {
             assert!(
                 matches!(
                     py.validate_resolved_imports(&unaliased),
-                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                    Err(SigilStitchError::Import {
+                        source: crate::error::ImportError::InvalidResolvedImports { .. }
+                    })
                 ),
                 "expected unaliased binding {bad:?} to be rejected"
             );
@@ -1567,7 +1578,7 @@ mod tests {
         ]);
         assert!(matches!(
             py.validate_resolved_imports(&nfkc_collision),
-            Err(SigilStitchError::InvalidResolvedImports { ref reason, .. })
+            Err(SigilStitchError::Import { source: crate::error::ImportError::InvalidResolvedImports { ref reason, .. } })
                 if reason.contains("normalized local binding")
         ));
 
@@ -1584,7 +1595,9 @@ mod tests {
             assert!(
                 matches!(
                     py.validate_resolved_imports(&aliased_bad_name),
-                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                    Err(SigilStitchError::Import {
+                        source: crate::error::ImportError::InvalidResolvedImports { .. }
+                    })
                 ),
                 "expected invalid imported name {bad_name:?} to be rejected even with valid alias"
             );
@@ -1611,7 +1624,9 @@ mod tests {
         ] {
             assert!(matches!(
                 py.validate_resolved_imports(&ImportGroup::from(vec![bad_entry])),
-                Err(SigilStitchError::InvalidResolvedImports { .. })
+                Err(SigilStitchError::Import {
+                    source: crate::error::ImportError::InvalidResolvedImports { .. }
+                })
             ));
         }
     }

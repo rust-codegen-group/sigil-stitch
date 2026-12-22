@@ -48,11 +48,7 @@ fn associated_dot(base: CodeBlock, member: &str) -> CodeBlock {
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "cs".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("cs", reason)
 }
 
 fn collections_generic(name: &str) -> CodeBlock {

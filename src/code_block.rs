@@ -1,6 +1,7 @@
 mod rewrite;
 
 use crate::code_node::{BlockIntent, CodeNode, TrailingCommaPolicy, parts_args_to_nodes};
+use crate::error::{FormatError, StructureViolation};
 use crate::float_value::FloatValue;
 use crate::import::ImportRef;
 use crate::lang::CodeLang;
@@ -786,12 +787,14 @@ impl CodeBlockBuilder {
         args: impl IntoArgs,
     ) -> &mut Self {
         let Some(frame) = self.block_stack.last().cloned() else {
-            self.errors
-                .push(crate::error::SigilStitchError::InvalidControlFlow {
+            self.errors.push(
+                FormatError::InvalidControlFlow {
                     operation: "next_control_flow",
                     reason: "cannot add a branch transition without an active control-flow block"
                         .to_string(),
-                });
+                }
+                .into(),
+            );
             return self;
         };
         self.nodes.push(CodeNode::Dedent);
@@ -902,15 +905,17 @@ impl CodeBlockBuilder {
             return Err(err);
         }
         if self.indent_depth != 0 {
-            return Err(crate::error::SigilStitchError::UnbalancedIndent {
+            return Err(FormatError::UnbalancedIndent {
                 depth: self.indent_depth,
-            });
+            }
+            .into());
         }
         if !self.block_stack.is_empty() {
-            return Err(crate::error::SigilStitchError::InvalidControlFlow {
+            return Err(FormatError::InvalidControlFlow {
                 operation: "build",
                 reason: "control-flow stack is not empty".to_string(),
-            });
+            }
+            .into());
         }
         validate_relative_indent_markers(&self.nodes)?;
         validate_no_unresolved_indent_markers(&self.nodes)?;
@@ -939,10 +944,17 @@ fn format_to_nodes(
     Ok(nodes)
 }
 
-pub(crate) fn validate_balanced_indent_markers(
-    nodes: &[CodeNode],
-) -> Result<(), crate::error::SigilStitchError> {
-    validate_indent_markers(nodes, true)
+pub(crate) fn structure_violation(nodes: &[CodeNode]) -> Option<StructureViolation> {
+    let depth = indent_depth(nodes, 0, IndentScope::Root);
+    if depth != 0 {
+        return Some(StructureViolation::UnbalancedIndent { depth });
+    }
+    unresolved_indent_marker(nodes).map(|(marker, context)| {
+        StructureViolation::UnresolvedIndentMarker {
+            marker: marker.to_owned(),
+            context: context.to_owned(),
+        }
+    })
 }
 
 fn validate_relative_indent_markers(
@@ -951,78 +963,69 @@ fn validate_relative_indent_markers(
     // A balanced CodeBlock may temporarily dedent into its containing block.
     // Rendering validates the composed tree from its actual root and rejects a
     // dedent that is still below zero in that context.
-    validate_indent_markers(nodes, false)
-}
-
-fn validate_indent_markers(
-    nodes: &[CodeNode],
-    reject_negative: bool,
-) -> Result<(), crate::error::SigilStitchError> {
-    fn walk(
-        nodes: &[CodeNode],
-        depth: &mut i32,
-        reject_negative: bool,
-    ) -> Result<(), crate::error::SigilStitchError> {
-        for node in nodes {
-            match node {
-                CodeNode::Indent => *depth += 1,
-                CodeNode::Dedent => {
-                    *depth -= 1;
-                    if reject_negative && *depth < 0 {
-                        return Err(crate::error::SigilStitchError::UnbalancedIndent {
-                            depth: *depth,
-                        });
-                    }
-                }
-                CodeNode::Nested(block) => walk(&block.nodes, depth, reject_negative)?,
-                CodeNode::Layout(layout) => walk(layout.nodes(), depth, reject_negative)?,
-                CodeNode::Sequence(children) => walk(children, depth, reject_negative)?,
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    let mut depth = 0;
-    walk(nodes, &mut depth, reject_negative)?;
+    let depth = indent_depth(nodes, 0, IndentScope::Relative);
     if depth != 0 {
-        return Err(crate::error::SigilStitchError::UnbalancedIndent { depth });
+        return Err(FormatError::UnbalancedIndent { depth }.into());
     }
     Ok(())
 }
 
-pub(crate) fn validate_no_unresolved_indent_markers(
-    nodes: &[CodeNode],
-) -> Result<(), crate::error::SigilStitchError> {
-    fn check_text(text: &str, context: &str) -> Result<(), crate::error::SigilStitchError> {
-        for marker in ["%>", "%<"] {
-            if text.contains(marker) {
-                return Err(crate::error::SigilStitchError::UnresolvedIndentMarker {
-                    marker: marker.to_string(),
-                    context: context.to_string(),
-                });
-            }
-        }
-        Ok(())
-    }
+#[derive(Clone, Copy)]
+enum IndentScope {
+    Root,
+    Relative,
+}
 
+fn indent_depth(nodes: &[CodeNode], mut depth: i32, scope: IndentScope) -> i32 {
     for node in nodes {
         match node {
-            CodeNode::Literal(text) => check_text(text, "format literal")?,
-            CodeNode::InlineLiteral(text) => check_text(text, "%L literal")?,
-            CodeNode::Nested(block) => validate_no_unresolved_indent_markers(&block.nodes)?,
-            CodeNode::Layout(layout) => {
-                check_text(layout.flat_prefix(), "layout flat prefix")?;
-                check_text(layout.flat_suffix(), "layout flat suffix")?;
-                check_text(layout.broken_prefix(), "layout broken prefix")?;
-                check_text(layout.broken_suffix(), "layout broken suffix")?;
-                validate_no_unresolved_indent_markers(layout.nodes())?;
-            }
-            CodeNode::Sequence(children) => validate_no_unresolved_indent_markers(children)?,
-            _ => {}
+            CodeNode::Indent => depth += 1,
+            CodeNode::Dedent => depth -= 1,
+            CodeNode::Nested(block) => depth = indent_depth(&block.nodes, depth, scope),
+            CodeNode::Layout(layout) => depth = indent_depth(layout.nodes(), depth, scope),
+            CodeNode::Sequence(children) => depth = indent_depth(children, depth, scope),
+            _ => continue,
+        }
+        if matches!(scope, IndentScope::Root) && depth < 0 {
+            break;
         }
     }
+    depth
+}
+
+fn validate_no_unresolved_indent_markers(
+    nodes: &[CodeNode],
+) -> Result<(), crate::error::SigilStitchError> {
+    if let Some((marker, context)) = unresolved_indent_marker(nodes) {
+        return Err(FormatError::UnresolvedIndentMarker {
+            marker: marker.to_owned(),
+            context: context.to_owned(),
+        }
+        .into());
+    }
     Ok(())
+}
+
+fn unresolved_indent_marker(nodes: &[CodeNode]) -> Option<(&'static str, &'static str)> {
+    fn check_text(text: &str, context: &'static str) -> Option<(&'static str, &'static str)> {
+        ["%>", "%<"]
+            .into_iter()
+            .find(|&marker| text.contains(marker))
+            .map(|marker| (marker, context))
+    }
+
+    nodes.iter().find_map(|node| match node {
+        CodeNode::Literal(text) => check_text(text, "format literal"),
+        CodeNode::InlineLiteral(text) => check_text(text, "%L literal"),
+        CodeNode::Nested(block) => unresolved_indent_marker(&block.nodes),
+        CodeNode::Layout(layout) => check_text(layout.flat_prefix(), "layout flat prefix")
+            .or_else(|| check_text(layout.flat_suffix(), "layout flat suffix"))
+            .or_else(|| check_text(layout.broken_prefix(), "layout broken prefix"))
+            .or_else(|| check_text(layout.broken_suffix(), "layout broken suffix"))
+            .or_else(|| unresolved_indent_marker(layout.nodes())),
+        CodeNode::Sequence(children) => unresolved_indent_marker(children),
+        _ => None,
+    })
 }
 
 /// Parse a format string into FormatParts.
@@ -1050,10 +1053,11 @@ fn parse_format(format: &str) -> Result<Vec<FormatPart>, crate::error::SigilStit
                     _ => match Specifier::from_format_char(spec) {
                         Some(s) => Some(FormatPart::Arg(s)),
                         None => {
-                            return Err(crate::error::SigilStitchError::InvalidFormatSpecifier {
+                            return Err(FormatError::InvalidFormatSpecifier {
                                 format: format.to_string(),
                                 specifier: spec,
-                            });
+                            }
+                            .into());
                         }
                     },
                 };
@@ -1064,10 +1068,11 @@ fn parse_format(format: &str) -> Result<Vec<FormatPart>, crate::error::SigilStit
                     parts.push(part);
                 }
             } else {
-                return Err(crate::error::SigilStitchError::TrailingFormatMarker {
+                return Err(FormatError::TrailingFormatMarker {
                     format: format.to_string(),
                     offset: marker_offset,
-                });
+                }
+                .into());
             }
         } else if ch == '\n' {
             chars.next();
@@ -1535,13 +1540,13 @@ mod tests {
 
         let error = result.unwrap_err();
         assert!(matches!(
-            error,
-            crate::error::SigilStitchError::FormatArgKind {
+            error.format(),
+            Some(FormatError::FormatArgKind {
                 index: 0,
-                ref expected,
-                ref actual,
+                expected,
+                actual,
                 ..
-            } if expected == "%T (TypeName)" && actual == "Literal"
+            }) if expected == "%T (TypeName)" && actual == "Literal"
         ));
     }
 
@@ -1550,11 +1555,8 @@ mod tests {
         for (format, offset) in [("%", 0), ("plain%", 5), ("é%", 2)] {
             let error = CodeBlock::of(format, ()).unwrap_err();
             assert!(matches!(
-                error,
-                crate::error::SigilStitchError::TrailingFormatMarker {
-                    offset: actual,
-                    ..
-                } if actual == offset
+                error.format(),
+                Some(FormatError::TrailingFormatMarker { offset: actual, .. }) if *actual == offset
             ));
         }
     }
@@ -1677,8 +1679,12 @@ mod tests {
 
         assert!(matches!(
             section.render_standalone(&TypeScript::new(), 80),
-            Err(crate::error::SigilStitchError::InvalidRewrittenSource { context, reason })
-                if context == "standalone" && reason.contains("depth is -1")
+            Err(crate::error::SigilStitchError::SourcePreparation {
+                source: crate::error::SourcePreparationError::InvalidRewrittenSource {
+                    context,
+                    violation: StructureViolation::UnbalancedIndent { depth: -1 },
+                },
+            }) if context == "standalone"
         ));
 
         let mut outer = CodeBlock::builder();

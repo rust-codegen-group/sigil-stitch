@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::dart::Dart;
 use crate::spec::modifiers::{TypeKind, Visibility};
@@ -32,11 +32,12 @@ pub(crate) fn validate(lang: &Dart, type_: TypeIntent<'_>) -> Result<(), SigilSt
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this type declaration".into(),
-            });
+            }
+            .into());
         }
     }
     common::validate_declaration(
@@ -47,10 +48,11 @@ pub(crate) fn validate(lang: &Dart, type_: TypeIntent<'_>) -> Result<(), SigilSt
         &[TypeKind::Class, TypeKind::Struct],
     )?;
     if lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Dart reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     common::validate_ordinary_type_parameters(
         type_,
@@ -60,32 +62,36 @@ pub(crate) fn validate(lang: &Dart, type_: TypeIntent<'_>) -> Result<(), SigilSt
     )?;
     for parameter in type_.type_params() {
         if !parameter.context_bounds().is_empty() {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Dart type declarations do not support context bounds".to_string(),
-            });
+            }
+            .into());
         }
         if parameter_bounds(&parameter, type_.where_constraints()).len() > 1 {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Dart type parameters accept at most one upper bound".to_string(),
-            });
+            }
+            .into());
         }
     }
     common::validate_constraint_subjects(type_, lang.file_extension(), type_.where_constraints())?;
     if type_.nominal_super_types().len() > 1 {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Dart declarations may extend at most one superclass".to_string(),
-        });
+        }
+        .into());
     }
     if type_.kind() == TypeKind::Enum && type_.variants().is_empty() {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Dart enum declarations require at least one value".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

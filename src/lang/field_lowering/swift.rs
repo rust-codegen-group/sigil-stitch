@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::swift::Swift;
 use crate::lang::{CodeLang, RendererLang};
@@ -118,21 +118,24 @@ pub(crate) fn collect_validation_errors(
         if case_labels
             && (!field.doc().is_empty() || field.modifiers().visibility != Visibility::Inherited)
         {
-            errors.push(SigilStitchError::InvalidField {
+            errors.push(FieldLoweringError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: "Swift enum-case record payloads require undocumented inherited-visibility labels"
                     .to_string(),
-            });
+            }.into());
         }
         if field.name() == "_" {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Swift field declarations must bind a named property".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Swift field declarations must bind a named property".to_string(),
+                }
+                .into(),
+            );
         }
         if !matches!(
             field.modifiers().visibility,
@@ -141,43 +144,52 @@ pub(crate) fn collect_validation_errors(
                 | Visibility::Private
                 | Visibility::PublicCrate
         ) {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Swift stored properties do not support this visibility".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Swift stored properties do not support this visibility".to_string(),
+                }
+                .into(),
+            );
         }
         if field.tag().is_some() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "the legacy tag escape hatch is only valid for Go struct fields"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "the legacy tag escape hatch is only valid for Go struct fields"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if field.field_type().is_empty() && field.initializer().is_none() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "a Swift stored property requires a type annotation or initializer"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "a Swift stored property requires a type annotation or initializer"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if field.modifiers().is_static
             && field.initializer().is_none()
             && (field.modifiers().is_readonly
                 || !matches!(field.field_type(), crate::type_name::TypeName::Optional(_)))
         {
-            errors.push(SigilStitchError::InvalidField {
+            errors.push(FieldLoweringError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: "a Swift stored type property without an initializer must be a mutable optional value"
                     .to_string(),
-            });
+            }.into());
         }
     }
 }

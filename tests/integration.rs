@@ -12,6 +12,7 @@ mod closed_sum_validation_tests;
 mod compile_fail;
 mod constructor_spec_tests;
 mod declaration_generic_lowering_tests;
+mod error_value_tests;
 mod field_capability_matrix_tests;
 mod field_identifier_rules;
 mod field_key_tests;

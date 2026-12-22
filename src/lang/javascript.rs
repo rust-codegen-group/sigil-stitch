@@ -1024,7 +1024,9 @@ mod tests {
             assert!(
                 matches!(
                     js.validate_resolved_imports(&group),
-                    Err(SigilStitchError::InvalidResolvedImports { .. })
+                    Err(SigilStitchError::Import {
+                        source: crate::error::ImportError::InvalidResolvedImports { .. }
+                    })
                 ),
                 "expected {rejected:?} to be rejected as JS import binding"
             );

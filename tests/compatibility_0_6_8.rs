@@ -4,7 +4,7 @@ use pretty::BoxDoc;
 use serde_json::Value;
 use sigil_stitch::code_block::{Arg, CodeBlock, CodeBlockBuilder};
 use sigil_stitch::code_renderer::CodeRenderer;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{LegacyMarkerViolation, SigilStitchError, TypeDeclarationError};
 use sigil_stitch::import::{ImportEntry, ImportGroup, ImportRef};
 use sigil_stitch::lang::capability::{LanguageCapabilities, TypeKindCapabilityProfile};
 use sigil_stitch::lang::config::{
@@ -384,17 +384,21 @@ fn marker_recovery_preserves_reordering_and_duplication() {
 
 #[test]
 fn marker_recovery_fails_closed_for_lossy_or_invalid_hooks() {
-    for mode in [
-        MarkerMode::Drop,
-        MarkerMode::Changed,
-        MarkerMode::Malformed,
-        MarkerMode::Unknown,
+    for (mode, violation) in [
+        (MarkerMode::Drop, LegacyMarkerViolation::Discarded),
+        (MarkerMode::Changed, LegacyMarkerViolation::Unknown),
+        (MarkerMode::Malformed, LegacyMarkerViolation::Malformed),
+        (MarkerMode::Unknown, LegacyMarkerViolation::Unknown),
     ] {
         let error = Legacy068Adapter::new(mode)
             .emit_newtype_decl("", "Value", &[], &TypeName::primitive("Inner"))
             .unwrap_err();
-        assert!(
-            matches!(error, SigilStitchError::Render { .. }),
+        assert_eq!(
+            error,
+            SigilStitchError::LegacyTypeMarker {
+                hook: "CodeLang::render_newtype_line",
+                violation
+            },
             "unexpected error for {mode:?}: {error}"
         );
         assert!(error.to_string().contains("0.6.8 compatibility hook"));
@@ -429,7 +433,10 @@ fn strict_family_without_complete_lowerer_fails_closed() {
         .build()
         .unwrap();
     let error = spec.emit(&StrictIncompleteAdapter).unwrap_err();
-    assert!(matches!(error, SigilStitchError::MissingTypeLowerer { .. }));
+    assert!(matches!(
+        error.type_declaration(),
+        Some(TypeDeclarationError::MissingTypeLowerer { .. })
+    ));
 }
 
 #[test]
@@ -465,10 +472,9 @@ fn permissive_adapters_reject_storage_metadata_instead_of_dropping_it() {
         .emit(&Legacy068Adapter::new(MarkerMode::Standard))
         .unwrap_err();
     assert!(matches!(
-        error,
-        SigilStitchError::UnsupportedTypeCapabilities {
-            capabilities, ..
-        } if capabilities == vec![sigil_stitch::lang::capability::TypeCapability::PrimaryConstructorStorageAttributes]
+        error.type_declaration(),
+        Some(TypeDeclarationError::UnsupportedTypeCapabilities { capabilities, .. })
+            if capabilities.as_slice() == [sigil_stitch::lang::capability::TypeCapability::PrimaryConstructorStorageAttributes]
     ));
 }
 
@@ -489,10 +495,9 @@ fn permissive_adapters_reject_storage_visibility_instead_of_dropping_it() {
         .emit(&Legacy068Adapter::new(MarkerMode::Standard))
         .unwrap_err();
     assert!(matches!(
-        error,
-        SigilStitchError::UnsupportedTypeCapabilities {
-            capabilities, ..
-        } if capabilities == vec![sigil_stitch::lang::capability::TypeCapability::PrimaryConstructorStorageVisibility]
+        error.type_declaration(),
+        Some(TypeDeclarationError::UnsupportedTypeCapabilities { capabilities, .. })
+            if capabilities.as_slice() == [sigil_stitch::lang::capability::TypeCapability::PrimaryConstructorStorageVisibility]
     ));
 }
 

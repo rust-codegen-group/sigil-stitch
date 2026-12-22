@@ -1,7 +1,7 @@
 use super::golden;
 
 use sigil_stitch::code_block::{CodeBlock, NameArg};
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FieldLoweringError, SigilStitchError};
 use sigil_stitch::lang::rust::Rust;
 use sigil_stitch::prelude::sigil_quote;
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
@@ -95,7 +95,7 @@ fn field_name_usability_agrees_with_field_emission() {
         let field = FieldSpec::new(name, TypeName::primitive("u8")).unwrap();
         assert!(matches!(
             field.emit(&lang, DeclarationContext::Member),
-            Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name
+            Err(SigilStitchError::FieldLowering { source: FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name
         ));
     }
 
@@ -126,7 +126,7 @@ fn planned_field_names_match_in_structs_variants_and_references() -> Result<(), 
     for declaration in declarations("self")? {
         assert!(matches!(
             declaration.validate(&lang),
-            Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == "self"
+            Err(SigilStitchError::FieldLowering { source: FieldLoweringError::InvalidField { field_name, .. } }) if field_name == "self"
         ));
     }
 

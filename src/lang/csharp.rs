@@ -1,5 +1,5 @@
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, ImportError, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
     FunctionBodyPolicy, FunctionCapability, FunctionCapabilityProfile, FunctionContext,
@@ -391,10 +391,11 @@ impl CodeLang for CSharp {
     ) -> Result<(), crate::error::SigilStitchError> {
         crate::lang::import_validation::reject_aliases(self, imports)?;
         if imports.entries().iter().any(|entry| entry.is_side_effect) {
-            return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: "C# has no side-effect import form".to_string(),
-            });
+            }
+            .into());
         }
         Ok(())
     }
@@ -499,12 +500,13 @@ impl CodeLang for CSharp {
                 || !crate::lang::type_lowering::is_identifier(parameter.name())
                 || self.reserved_words().contains(&parameter.name())
         }) {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().to_string(),
                 function_name: function_name.to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "C# type parameters require an ordinary non-keyword identifier".to_string(),
-            });
+            }
+            .into());
         }
         crate::lang::function_lowering::validate_constraints_target_declared_type_params(
             self.file_extension(),
@@ -513,16 +515,12 @@ impl CodeLang for CSharp {
             constraints,
         )?;
         for parameter in type_params {
-            if let Err(reason) =
-                crate::lang::csharp_constraints::validate_constraint_bounds(parameter, constraints)
-            {
-                return Err(SigilStitchError::InvalidFunctionTypeParameter {
-                    language: self.file_extension().to_string(),
-                    function_name: function_name.to_string(),
-                    parameter_name: parameter.name().to_string(),
-                    reason: reason.to_string(),
-                });
-            }
+            crate::lang::csharp_constraints::validate_function_constraint_bounds(
+                self.file_extension(),
+                function_name,
+                parameter,
+                constraints,
+            )?;
         }
         Ok(())
     }
@@ -534,20 +532,11 @@ impl CodeLang for CSharp {
         crate::lang::csharp_function_lowering::validate_returns(self, function)?;
         crate::lang::csharp_function_lowering::validate_generic_parameters(self, function)?;
         for parameter in function.type_params() {
-            if let Err(reason) =
-                crate::lang::csharp_constraints::validate_function_constraint_context(
-                    &parameter,
-                    function.where_constraints(),
-                    function.modifiers().is_override,
-                )
-            {
-                return Err(SigilStitchError::InvalidFunctionTypeParameter {
-                    language: self.file_extension().to_string(),
-                    function_name: function.name().to_string(),
-                    parameter_name: parameter.name().to_string(),
-                    reason: reason.to_string(),
-                });
-            }
+            crate::lang::csharp_constraints::validate_function_constraint_context(
+                self.file_extension(),
+                function,
+                &parameter,
+            )?;
         }
         Ok(())
     }

@@ -7,7 +7,7 @@
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::code_node::CodeNode;
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
 use crate::spec::where_spec::{GenericParamView, WhereConstraint};
@@ -96,18 +96,20 @@ pub(crate) fn validate_constraints_target_declared_type_params(
 ) -> Result<(), SigilStitchError> {
     for constraint in constraints {
         let Some(subject) = constraint.parameter_subject_name() else {
-            return Err(SigilStitchError::InvalidFunctionConstraintSubject {
+            return Err(FunctionLoweringError::InvalidFunctionConstraintSubject {
                 language: language.to_string(),
                 function_name: function_name.to_string(),
                 subject: format!("{:?}", constraint.subject()),
-            });
+            }
+            .into());
         };
         if !type_params.iter().any(|param| param.name() == subject) {
-            return Err(SigilStitchError::InvalidFunctionConstraintSubject {
+            return Err(FunctionLoweringError::InvalidFunctionConstraintSubject {
                 language: language.to_string(),
                 function_name: function_name.to_string(),
                 subject: subject.to_string(),
-            });
+            }
+            .into());
         }
     }
     Ok(())
@@ -128,18 +130,20 @@ pub(crate) fn type_params_with_inline_constraints<'a>(
     let mut type_params = function.type_params().to_vec();
     for constraint in function.where_constraints() {
         let Some(subject) = constraint.parameter_subject_name() else {
-            return Err(SigilStitchError::InvalidFunctionConstraintSubject {
+            return Err(FunctionLoweringError::InvalidFunctionConstraintSubject {
                 language: language.to_string(),
                 function_name: function.name().to_string(),
                 subject: format!("{:?}", constraint.subject()),
-            });
+            }
+            .into());
         };
         let Some(type_param) = type_params.iter_mut().find(|param| param.name() == subject) else {
-            return Err(SigilStitchError::InvalidFunctionConstraintSubject {
+            return Err(FunctionLoweringError::InvalidFunctionConstraintSubject {
                 language: language.to_string(),
                 function_name: function.name().to_string(),
                 subject: subject.to_string(),
-            });
+            }
+            .into());
         };
         for bound in constraint.bounds() {
             if !type_param.bounds.contains(bound) {
@@ -185,7 +189,7 @@ mod tests {
             invalid.append_to(&mut invalid_block);
             assert!(matches!(
                 invalid_block.build(),
-                Err(SigilStitchError::UnresolvedIndentMarker { marker: actual, .. })
+                Err(SigilStitchError::Format { source: crate::error::FormatError::UnresolvedIndentMarker { marker: actual, .. } })
                     if actual == marker
             ));
         }

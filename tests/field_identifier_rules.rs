@@ -51,7 +51,7 @@ fn c_and_cpp_builtins_are_references_not_field_names() -> Result<(), SigilStitch
                 .add_field(field(name))
                 .build()?;
             assert!(
-                matches!(owner.validate(lang), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name),
+                matches!(owner.validate(lang), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name),
                 "{name}"
             );
             assert_eq!(
@@ -86,7 +86,7 @@ fn ocaml_effect_labels_match_record_reads() -> Result<(), SigilStitchError> {
         .add_field(field("effect_"))
         .build()?;
     assert!(
-        matches!(record.validate(&ml), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == "effect_")
+        matches!(record.validate(&ml), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == "effect_")
     );
     Ok(())
 }
@@ -102,7 +102,7 @@ fn ocaml_record_labels_follow_the_lexer_alphabet() -> Result<(), SigilStitchErro
     }
     for name in ["π", "xπ", "a\u{304}", "xK", "x١", "É", "x\u{200c}"] {
         assert!(
-            matches!(field(name).emit(&ml, DeclarationContext::Member), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name),
+            matches!(field(name).emit(&ml, DeclarationContext::Member), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name),
             "{name}"
         );
     }
@@ -118,7 +118,7 @@ fn ocaml_canonical_label_spellings_cannot_coexist() -> Result<(), SigilStitchErr
         )?)
         .build()?;
     assert!(
-        matches!(sum.validate(&OCaml::new()), Err(SigilStitchError::InvalidField { field_name, context: FieldContext::ClosedSumRecordPayload, .. }) if field_name == "e\u{301}")
+        matches!(sum.validate(&OCaml::new()), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, context: FieldContext::ClosedSumRecordPayload, .. } }) if field_name == "e\u{301}")
     );
     Ok(())
 }
@@ -154,7 +154,7 @@ fn csharp_ignores_format_characters_only_when_comparing_names() -> Result<(), Si
             .add_field(field(second))
             .build()?;
         assert!(
-            matches!(pair.validate(&cs), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == second),
+            matches!(pair.validate(&cs), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == second),
             "{second:?}"
         );
     }
@@ -183,7 +183,7 @@ fn csharp_fields_cannot_redeclare_their_owner_or_type_parameters() -> Result<(),
                 .add_field(field(name))
                 .build()?;
             assert!(
-                matches!(owner.validate(&cs), Err(SigilStitchError::InvalidField { field_name, context: FieldContext::TypeMember(actual), .. }) if actual == kind && field_name == name),
+                matches!(owner.validate(&cs), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, context: FieldContext::TypeMember(actual), .. } }) if actual == kind && field_name == name),
                 "{kind:?} {name:?}"
             );
         }
@@ -208,7 +208,7 @@ fn file_validation_reports_each_type_parameter_collision() -> Result<(), SigilSt
             panic!("{result:?}")
         };
         assert!(
-            matches!(errors.as_slice(), [SigilStitchError::InvalidField { field_name: first, .. }, SigilStitchError::InvalidField { field_name: second, .. }] if first == "U" && second == "T"),
+            matches!(errors.as_slice(), [SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name: first, .. } }, SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name: second, .. } }] if first == "U" && second == "T"),
             "{errors:?}"
         );
     }
@@ -234,7 +234,7 @@ fn csharp_field_method_collisions_use_semantic_names() -> Result<(), SigilStitch
         panic!("{result:?}")
     };
     assert!(
-        matches!(errors.as_slice(), [SigilStitchError::TypeMemberNameCollision { member_name, .. }] if member_name == "ab"),
+        matches!(errors.as_slice(), [SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::TypeMemberNameCollision { member_name, .. } }] if member_name == "ab"),
         "{errors:?}"
     );
     Ok(())
@@ -248,7 +248,7 @@ fn csharp_field_letters_must_fit_one_utf16_code_unit() -> Result<(), SigilStitch
     }
     for name in ["𐐀", "a𠀀", "x\u{e0001}"] {
         assert!(
-            matches!(field(name).emit(&cs, DeclarationContext::Member), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name),
+            matches!(field(name).emit(&cs, DeclarationContext::Member), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name),
             "{name:?}"
         );
     }
@@ -274,7 +274,7 @@ fn constructors_are_not_explicit_methods_in_field_diagnostics() -> Result<(), Si
         panic!("{result:?}")
     };
     assert!(
-        matches!(errors.as_slice(), [SigilStitchError::InvalidField { field_name, .. }] if field_name == "Owner"),
+        matches!(errors.as_slice(), [SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }] if field_name == "Owner"),
         "{errors:?}"
     );
     Ok(())
@@ -293,7 +293,7 @@ fn dart_field_method_collisions_use_escaped_field_names() -> Result<(), SigilSti
         )
         .build()?;
     assert!(
-        matches!(ty.validate(&Dart::new()), Err(SigilStitchError::TypeMemberNameCollision { member_name, .. }) if member_name == "class_")
+        matches!(ty.validate(&Dart::new()), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::TypeMemberNameCollision { member_name, .. } }) if member_name == "class_")
     );
     Ok(())
 }
@@ -303,14 +303,16 @@ fn dart_fields_and_owners_use_ascii_identifiers() -> Result<(), SigilStitchError
     let dart = Dart::new();
     for name in ["é", "xπ", "e\u{301}", "i١"] {
         assert!(
-            matches!(field(name).emit(&dart, DeclarationContext::Member), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name)
+            matches!(field(name).emit(&dart, DeclarationContext::Member), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name)
         );
         let class = TypeSpec::builder(name, TypeKind::Class)
             .add_field(field("x"))
             .build()?;
         assert!(matches!(
             class.validate(&dart),
-            Err(SigilStitchError::InvalidTypeDeclaration { .. })
+            Err(SigilStitchError::TypeDeclaration {
+                source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { .. }
+            })
         ));
     }
     for name in ["$", "_", "$0", "name_1$", "class"] {
@@ -327,7 +329,7 @@ fn dart_uses_the_emitted_class_name_for_member_checks() -> Result<(), SigilStitc
             .add_field(field(name))
             .build()?;
         assert!(
-            matches!(ty.validate(&dart), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name)
+            matches!(ty.validate(&dart), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name)
         );
     }
     let sum = |fields| -> Result<_, SigilStitchError> {
@@ -337,9 +339,11 @@ fn dart_uses_the_emitted_class_name_for_member_checks() -> Result<(), SigilStitc
     };
     assert!(matches!(
         sum(vec![field("ResultOk")])?.validate(&dart),
-        Err(SigilStitchError::InvalidField {
-            context: FieldContext::ClosedSumRecordPayload,
-            ..
+        Err(SigilStitchError::FieldLowering {
+            source: sigil_stitch::error::FieldLoweringError::InvalidField {
+                context: FieldContext::ClosedSumRecordPayload,
+                ..
+            }
         })
     ));
     sum(vec![field("Result"), field("Ok")])?.validate(&dart)?;
@@ -356,7 +360,7 @@ fn dart_fields_cannot_shadow_named_type_parameters() -> Result<(), SigilStitchEr
     };
     for (parameter, name) in [("T", "T"), ("class_", "class"), ("__", "__")] {
         assert!(
-            matches!(ty(parameter, name)?.validate(&Dart::new()), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name)
+            matches!(ty(parameter, name)?.validate(&Dart::new()), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name)
         );
     }
     ty("_", "_")?.validate(&Dart::new())?;
@@ -379,7 +383,9 @@ fn dart_object_getters_can_be_overridden_but_not_hidden() -> Result<(), SigilSti
         } else {
             assert!(matches!(
                 instance,
-                Err(SigilStitchError::InvalidField { .. })
+                Err(SigilStitchError::FieldLowering {
+                    source: sigil_stitch::error::FieldLoweringError::InvalidField { .. }
+                })
             ));
         }
         let static_field = FieldSpec::builder(name, value)
@@ -390,7 +396,7 @@ fn dart_object_getters_can_be_overridden_but_not_hidden() -> Result<(), SigilSti
             )?)
             .build()?;
         assert!(
-            matches!(static_field.emit(&dart, DeclarationContext::Member), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name),
+            matches!(static_field.emit(&dart, DeclarationContext::Member), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name),
             "{name}"
         );
     }
@@ -414,7 +420,7 @@ fn dart_members_must_not_hide_their_field_type() -> Result<(), SigilStitchError>
             .add_case(ClosedSumCaseSpec::record("Ok", fields)?)
             .build()?;
         assert!(
-            matches!(sum.validate(&dart), Err(SigilStitchError::InvalidField { field_name, .. }) if matches!(field_name.as_str(), "int" | "String"))
+            matches!(sum.validate(&dart), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if matches!(field_name.as_str(), "int" | "String"))
         );
     }
     Ok(())

@@ -63,15 +63,18 @@ pub(crate) fn collect_validation_errors(
     for method in members.methods() {
         let normalized = normalize_method_name(method.name());
         if let Some(first) = seen.by_emitted_name.get(&normalized) {
-            errors.push(SigilStitchError::TypeMemberNameCollision {
-                language: lang.file_extension().to_string(),
-                type_name: members.owner_name().to_string(),
-                member_name: first.emitted_name.clone(),
-                first_member: Box::new(first.origin.clone()),
-                second_member: Box::new(TypeMemberNameOrigin::ExplicitMethod {
-                    method_name: method.name().to_string(),
-                }),
-            });
+            errors.push(
+                crate::error::TypeDeclarationError::TypeMemberNameCollision {
+                    language: lang.file_extension().to_string(),
+                    type_name: members.owner_name().to_string(),
+                    member_name: first.emitted_name.clone(),
+                    first_member: Box::new(first.origin.clone()),
+                    second_member: Box::new(TypeMemberNameOrigin::ExplicitMethod {
+                        method_name: method.name().to_string(),
+                    }),
+                }
+                .into(),
+            );
         }
     }
 }
@@ -93,13 +96,16 @@ fn collect_accessor(
         return;
     }
     if let Some(first) = seen.by_emitted_name.get(&normalized) {
-        errors.push(SigilStitchError::TypeMemberNameCollision {
-            language: lang.file_extension().to_string(),
-            type_name: members.owner_name().to_string(),
-            member_name: first.emitted_name.clone(),
-            first_member: Box::new(first.origin.clone()),
-            second_member: Box::new(origin),
-        });
+        errors.push(
+            crate::error::TypeDeclarationError::TypeMemberNameCollision {
+                language: lang.file_extension().to_string(),
+                type_name: members.owner_name().to_string(),
+                member_name: first.emitted_name.clone(),
+                first_member: Box::new(first.origin.clone()),
+                second_member: Box::new(origin),
+            }
+            .into(),
+        );
     } else {
         seen.by_emitted_name.insert(
             normalized,
@@ -136,7 +142,7 @@ mod tests {
         let intent = TypeMembersIntent::new("Values", TypeKind::Class, &[], &colliding, &[]);
         assert!(matches!(
             validate(&Php::new(), intent),
-            Err(SigilStitchError::TypeMemberNameCollision { member_name, .. })
+            Err(SigilStitchError::TypeDeclaration { source: crate::error::TypeDeclarationError::TypeMemberNameCollision { member_name, .. } })
                 if member_name == "getFoo"
         ));
 

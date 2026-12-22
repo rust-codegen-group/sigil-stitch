@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::java::Java;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -56,11 +56,12 @@ pub(crate) fn validate(lang: &Java, type_: TypeIntent<'_>) -> Result<(), SigilSt
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this type declaration".into(),
-            });
+            }
+            .into());
         }
     }
     common::validate_declaration(
@@ -76,10 +77,11 @@ pub(crate) fn validate(lang: &Java, type_: TypeIntent<'_>) -> Result<(), SigilSt
         ],
     )?;
     if lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Java reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     common::validate_ordinary_type_parameters(
         type_,
@@ -89,11 +91,12 @@ pub(crate) fn validate(lang: &Java, type_: TypeIntent<'_>) -> Result<(), SigilSt
     )?;
     for parameter in type_.type_params() {
         if !parameter.context_bounds().is_empty() {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Java type declarations do not support context bounds".to_string(),
-            });
+            }
+            .into());
         }
     }
     common::validate_constraint_subjects(type_, lang.file_extension(), type_.where_constraints())?;
@@ -101,21 +104,22 @@ pub(crate) fn validate(lang: &Java, type_: TypeIntent<'_>) -> Result<(), SigilSt
         &type_.type_params(),
         type_.where_constraints(),
     ) {
-        return Err(SigilStitchError::InvalidTypeParameter {
+        return Err(TypeDeclarationError::InvalidTypeParameter {
             type_name: type_.name().to_string(),
             parameter_name: parameter_name.to_string(),
             reason: format!(
                 "Java bounds {first:?} and {second:?} have the same erased type; distinct bounds require pairwise-distinct erasures"
             ),
-        });
+        }.into());
     }
     if matches!(type_.kind(), TypeKind::Class | TypeKind::Struct)
         && type_.nominal_super_types().len() > 1
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Java classes may extend at most one superclass".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

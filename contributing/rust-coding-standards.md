@@ -17,8 +17,8 @@ default `rustfmt` and `clippy` settings; CI enforces `RUSTFLAGS=-Dwarnings` and
   `pub use foo::*`).
 - **Name imported items explicitly outside unit tests.** Reserve
   `use super::*;` for `#[cfg(test)]` modules and doctests. Avoid non-test glob
-  imports beyond established narrow sites (`snafu::prelude::*` in `error.rs`,
-  function-scoped Unicode category imports).
+  imports beyond established narrow sites (function-scoped Unicode category
+  imports).
 - **Group imports as `std`, external crates, then `crate::` / `super::`**, with
   a blank line between groups and items sorted within each block.
 - **Start private, widen only for a real caller.** Progress from private to
@@ -147,15 +147,10 @@ default `rustfmt` and `clippy` settings; CI enforces `RUSTFLAGS=-Dwarnings` and
   `SigilStitchError`. Reserve panics strictly for tests and violated programmer
   invariants, documented under `# Panics`.
 
-*Transitional note:* While `0.7.x` preserves patch-level semver compatibility
-enforced by `just semver-check`, `SigilStitchError::Io { source: std::io::Error, context }`
-(the sole field currently blocking `Clone + PartialEq + Eq` on
-`SigilStitchError`), the flat 104-variant layout, and legacy `Render` /
-`Template` / `InvalidModulePath` call sites remain in `src/error.rs` until the
-next breaking line (`0.8+`). Every newly added variant, payload enum, and call
-site on `0.7.x` must keep its payloads strictly value-typed (`Clone + PartialEq + Eq`)
-without embedding new foreign error types, expanding catch-all `Render` reuse,
-or introducing primitive internal `Result` carriers.
+**Domain errors are a breaking change from the `0.7.x` flat enum.** Do not
+backport the hierarchy to the patch line. Use `#[snafu(transparent)]` on
+named `source` variants, `.into()` for construction, and borrowed domain
+accessors for inspection. Preserve typed causes when adding diagnostic context.
 
 ## Unsafe code and security
 

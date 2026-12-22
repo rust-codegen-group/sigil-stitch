@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, VariantLoweringError};
 use crate::lang::ruby::Ruby;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
 
@@ -23,12 +23,12 @@ pub(crate) fn collect_validation_errors(
         .iter()
         .filter(|variant| !variant.annotation_specs().is_empty())
     {
-        errors.push(SigilStitchError::InvalidVariantAnnotation {
+        errors.push(VariantLoweringError::InvalidVariantAnnotation {
             language: crate::lang::RendererLang::file_extension(lang).to_string(),
             variant_name: variant.name().to_string(),
             reason: "Ruby has no declaration-metadata syntax; use an opaque annotation block only for target-specific Ruby code"
                 .to_string(),
-        });
+        }.into());
     }
 }
 
