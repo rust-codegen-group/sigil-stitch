@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::code_renderer::CodeRenderer;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{SigilStitchError, TypeDeclarationError};
 use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::capability::{
     FunctionCapabilityProfile, FunctionContext, FunctionForm, LanguageCapabilities, TypeCapability,
@@ -690,7 +690,12 @@ fn strict_adapter_without_complete_type_lowerer_fails_closed() {
         .unwrap()
         .emit(&StrictMissingTypeLang)
         .unwrap_err();
-    assert!(matches!(error, SigilStitchError::MissingTypeLowerer { .. }));
+    assert!(matches!(
+        error,
+        SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::MissingTypeLowerer { .. }
+        }
+    ));
 }
 
 #[test]
@@ -704,7 +709,12 @@ fn complete_type_lowering_rejects_empty_output() {
             .unwrap()
             .emit(lang)
             .unwrap_err();
-        assert!(matches!(error, SigilStitchError::EmptyTypeLowering { .. }));
+        assert!(matches!(
+            error,
+            SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::EmptyTypeLowering { .. }
+            }
+        ));
     }
 }
 
@@ -769,31 +779,46 @@ fn complete_intrinsic_validation_reports_every_invalid_type_shape() {
     );
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::InvalidTypeModifiers { modifiers, .. }
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeModifiers { modifiers, .. } }
             if modifiers == &["static", "readonly", "async", "override", "constructor"]
     )));
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::DuplicateTypeParameterName { parameter_name, .. } if parameter_name == "T"
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::DuplicateTypeParameterName { parameter_name, .. } } if parameter_name == "T"
     )));
     assert!(
         errors
             .iter()
-            .filter(|error| matches!(error, SigilStitchError::InvalidTypeAlias { .. }))
+            .filter(|error| matches!(
+                error,
+                SigilStitchError::TypeDeclaration {
+                    source: TypeDeclarationError::InvalidTypeAlias { .. }
+                }
+            ))
             .count()
             >= 2
     );
     assert!(
         errors
             .iter()
-            .filter(|error| matches!(error, SigilStitchError::InvalidTypeDeclaration { .. }))
+            .filter(|error| matches!(
+                error,
+                SigilStitchError::TypeDeclaration {
+                    source: TypeDeclarationError::InvalidTypeDeclaration { .. }
+                }
+            ))
             .count()
             >= 3
     );
     assert!(
         errors
             .iter()
-            .filter(|error| matches!(error, SigilStitchError::InvalidTypeParameter { .. }))
+            .filter(|error| matches!(
+                error,
+                SigilStitchError::TypeDeclaration {
+                    source: TypeDeclarationError::InvalidTypeParameter { .. }
+                }
+            ))
             .count()
             >= 4
     );
@@ -1383,7 +1408,7 @@ fn go_rejects_a_bare_type_parameter_as_a_newtype_target() {
 
     assert!(matches!(
         error,
-        SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("bare type parameter")
     ));
 }
@@ -1400,7 +1425,12 @@ fn unsupported_newtype_type_parameters_fail_instead_of_being_dropped() {
         .unwrap()
         .emit(&sigil_stitch::lang::c::C::new())
         .unwrap_err();
-    assert!(matches!(c, SigilStitchError::UnsupportedTypeKind { .. }));
+    assert!(matches!(
+        c,
+        SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::UnsupportedTypeKind { .. }
+        }
+    ));
 
     for lang in [
         &sigil_stitch::lang::php::Php::new() as &dyn CodeLang,
@@ -1416,10 +1446,10 @@ fn unsupported_newtype_type_parameters_fail_instead_of_being_dropped() {
         assert!(
             matches!(
                 error,
-                SigilStitchError::UnsupportedTypeDeclarationCapabilities {
+                SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeDeclarationCapabilities {
                     ref capabilities,
                     ..
-                } if capabilities.contains(&TypeDeclarationCapability::ParametricPolymorphism)
+                } } if capabilities.contains(&TypeDeclarationCapability::ParametricPolymorphism)
                     && capabilities.contains(&TypeDeclarationCapability::BoundedPolymorphism)
             ),
             "{error}"
@@ -1609,10 +1639,10 @@ fn test_embedded_ts_interface_fails_closed() {
     let error = spec.emit(&TypeScript::new()).unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedTypeCapabilities {
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities {
             ref capabilities,
             ..
-        } if capabilities == &[TypeCapability::StructuralEmbedding]
+        } } if capabilities == &[TypeCapability::StructuralEmbedding]
     ));
 }
 
@@ -1630,10 +1660,10 @@ fn test_embedded_rust_struct_fails_closed() {
     let error = spec.emit(&Rust::new()).unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedTypeCapabilities {
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities {
             ref capabilities,
             ..
-        } if capabilities == &[TypeCapability::StructuralEmbedding]
+        } } if capabilities == &[TypeCapability::StructuralEmbedding]
     ));
 }
 
@@ -1672,10 +1702,10 @@ fn test_embedded_with_methods_fails_closed() {
     let error = spec.emit(&TypeScript::new()).unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedTypeCapabilities {
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities {
             ref capabilities,
             ..
-        } if capabilities == &[TypeCapability::StructuralEmbedding]
+        } } if capabilities == &[TypeCapability::StructuralEmbedding]
     ));
 }
 
@@ -1759,7 +1789,12 @@ fn test_enum_primary_constructor_rejects_too_many_variant_arguments() {
         )
         .build();
 
-    assert!(matches!(result, Err(SigilStitchError::InvalidEnum { .. })));
+    assert!(matches!(
+        result,
+        Err(SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::InvalidEnum { .. }
+        })
+    ));
 }
 
 #[test]
@@ -1780,7 +1815,12 @@ fn test_enum_primary_constructor_uses_last_required_parameter_position() {
                 .unwrap(),
         )
         .build();
-    assert!(matches!(too_few, Err(SigilStitchError::InvalidEnum { .. })));
+    assert!(matches!(
+        too_few,
+        Err(SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::InvalidEnum { .. }
+        })
+    ));
 
     let complete = TypeSpec::builder("Status", TypeKind::Enum)
         .add_primary_constructor_param(defaulted)
@@ -1847,9 +1887,11 @@ fn unsupported_builtin_type_kinds_fail_closed() {
         assert!(
             matches!(
                 error,
-                sigil_stitch::error::SigilStitchError::UnsupportedTypeKind {
-                    kind: TypeKind::Class,
-                    ..
+                sigil_stitch::error::SigilStitchError::TypeDeclaration {
+                    source: TypeDeclarationError::UnsupportedTypeKind {
+                        kind: TypeKind::Class,
+                        ..
+                    }
                 }
             ),
             "{filename}: {error}"
@@ -1865,9 +1907,11 @@ fn go_enum_fails_closed() {
     assert!(
         matches!(
             error,
-            sigil_stitch::error::SigilStitchError::UnsupportedTypeKind {
-                kind: TypeKind::Enum,
-                ..
+            sigil_stitch::error::SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::UnsupportedTypeKind {
+                    kind: TypeKind::Enum,
+                    ..
+                }
             }
         ),
         "{error}"
@@ -1890,10 +1934,10 @@ fn unsupported_spec_capability_fails_closed() {
     assert!(
         matches!(
             error,
-            sigil_stitch::error::SigilStitchError::UnsupportedTypeCapabilities {
+            sigil_stitch::error::SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities {
                 ref capabilities,
                 ..
-            } if capabilities.contains(&TypeCapability::Methods)
+            } } if capabilities.contains(&TypeCapability::Methods)
         ),
         "{error}"
     );

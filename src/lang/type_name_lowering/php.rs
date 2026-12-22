@@ -53,11 +53,7 @@ fn intersection_member(type_name: &TypeName) -> Result<CodeBlock, SigilStitchErr
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "php".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("php", reason)
 }
 
 #[expect(

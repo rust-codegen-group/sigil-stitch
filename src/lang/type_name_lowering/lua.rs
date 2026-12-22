@@ -6,11 +6,7 @@ use crate::type_name::TypeName;
 use crate::type_name_lowering::structure::{qualified, terminal};
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "lua".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("lua", reason)
 }
 
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {

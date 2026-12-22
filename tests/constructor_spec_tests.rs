@@ -867,7 +867,7 @@ fn test_storage_annotations_require_promoted_primary_constructor_storage() {
     let error = spec.emit(&Kotlin::new()).unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("without property promotion")
     ));
 }
@@ -889,7 +889,7 @@ fn test_storage_annotations_are_rejected_on_function_parameters() {
         .unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::InvalidFunctionTypeParameter { reason, .. }
+        sigil_stitch::error::SigilStitchError::FunctionLowering { source: sigil_stitch::error::FunctionLoweringError::InvalidFunctionTypeParameter { reason, .. } }
             if reason.contains("only on promoted primary-constructor properties")
     ));
 }
@@ -912,9 +912,9 @@ fn test_storage_annotations_are_rejected_when_language_lacks_the_capability() {
         .unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::UnsupportedTypeCapabilities {
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeCapabilities {
             capabilities, ..
-        } if capabilities == vec![TypeCapability::PrimaryConstructorStorageAttributes]
+        } } if capabilities == vec![TypeCapability::PrimaryConstructorStorageAttributes]
     ));
 }
 
@@ -934,7 +934,7 @@ fn test_empty_storage_annotation_blocks_are_rejected() {
     let error = spec.emit(&Kotlin::new()).unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("storage annotation 0") && reason.contains("is empty")
     ));
 }
@@ -955,7 +955,7 @@ fn test_empty_structured_storage_annotation_names_are_rejected() {
     let error = spec.emit(&Kotlin::new()).unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("storage annotation 0") && reason.contains("empty name")
     ));
 }
@@ -1070,7 +1070,7 @@ fn test_storage_visibility_requires_promoted_primary_constructor_storage() {
     let error = spec.emit(&Kotlin::new()).unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("without property promotion")
     ));
 }
@@ -1092,7 +1092,7 @@ fn test_storage_visibility_is_rejected_on_function_parameters() {
         .unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::InvalidFunctionTypeParameter { reason, .. }
+        sigil_stitch::error::SigilStitchError::FunctionLowering { source: sigil_stitch::error::FunctionLoweringError::InvalidFunctionTypeParameter { reason, .. } }
             if reason.contains("only on promoted primary-constructor properties")
     ));
 }
@@ -1115,9 +1115,9 @@ fn test_storage_visibility_is_rejected_when_language_lacks_the_capability() {
         .unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::UnsupportedTypeCapabilities {
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeCapabilities {
             capabilities, ..
-        } if capabilities.contains(&TypeCapability::PrimaryConstructorParameters)
+        } } if capabilities.contains(&TypeCapability::PrimaryConstructorParameters)
             && capabilities.contains(&TypeCapability::PrimaryConstructorStorageVisibility)
     ));
 }
@@ -1137,7 +1137,7 @@ fn test_storage_visibility_rejects_unsupported_visibility_kind() {
     let error = kotlin.emit(&Kotlin::new()).unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("does not support") && reason.contains("PublicSuper")
     ));
 
@@ -1156,7 +1156,7 @@ fn test_storage_visibility_rejects_unsupported_visibility_kind() {
         .unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("does not support") && reason.contains("PublicCrate")
     ));
 }
@@ -1221,10 +1221,10 @@ fn test_ts_rejects_primary_constructor() {
     assert!(
         matches!(
             error,
-            sigil_stitch::error::SigilStitchError::UnsupportedTypeCapabilities {
+            sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeCapabilities {
                 ref capabilities,
                 ..
-            } if capabilities.contains(&TypeCapability::PrimaryConstructorParameters)
+            } } if capabilities.contains(&TypeCapability::PrimaryConstructorParameters)
         ),
         "{error}"
     );

@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, SigilStitchError, SourcePreparationError};
 use crate::lang::function_lowering::{SignatureBuilder, tupled_parameter_list};
 use crate::lang::rust::Rust;
 use crate::lang::{CodeLang, RendererLang};
@@ -25,12 +25,13 @@ pub(crate) fn validate_generic_parameters(
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             } | crate::spec::where_spec::GenericParamDomain::Lifetime
         ) {
-            return Err(SigilStitchError::UnsupportedTypeName {
+            return Err(SourcePreparationError::UnsupportedTypeName {
                 language: lang.file_extension().into(),
                 context: format!("generic_param.{}", parameter.name()),
                 reason: "this binding domain has no representation in this function declaration"
                     .into(),
-            });
+            }
+            .into());
         }
     }
     Ok(())
@@ -43,14 +44,15 @@ pub(crate) fn validate_returns(
     if let Some(returns) = function.returns()
         && returns.len() > 1
     {
-        return Err(SigilStitchError::UnsupportedFunctionReturns {
+        return Err(FunctionLoweringError::UnsupportedFunctionReturns {
             language: lang.file_extension().into(),
             function_name: function.name().into(),
             context: function.function_context(),
             form: function.form(),
             actual: returns.len(),
             reason: "this language supports at most one return slot".into(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

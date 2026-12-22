@@ -4,7 +4,7 @@
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::code_node::LayoutBreakMode;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::python::Python;
 use crate::lang::python_layout;
@@ -24,11 +24,12 @@ pub(crate) fn validate(lang: &Python, type_: TypeIntent<'_>) -> Result<(), Sigil
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this declaration".into(),
-            });
+            }
+            .into());
         }
     }
     common::validate_declaration(
@@ -49,12 +50,13 @@ pub(crate) fn validate(lang: &Python, type_: TypeIntent<'_>) -> Result<(), Sigil
             || !common::is_identifier(parameter.name())
             || lang.reserved_words().contains(&parameter.name())
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Python type parameters require an ordinary non-keyword identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
     if matches!(type_.kind(), TypeKind::TypeAlias | TypeKind::Newtype) && !type_.doc().is_empty() {
@@ -186,8 +188,9 @@ fn emit_decorators(
 }
 
 fn invalid(type_: TypeIntent<'_>, reason: &str) -> SigilStitchError {
-    SigilStitchError::InvalidTypeDeclaration {
+    TypeDeclarationError::InvalidTypeDeclaration {
         type_name: type_.name().to_string(),
         reason: reason.to_string(),
     }
+    .into()
 }

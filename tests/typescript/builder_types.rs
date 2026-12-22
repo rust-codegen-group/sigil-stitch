@@ -297,7 +297,7 @@ fn qualified_types_reject_module_paths_and_non_name_syntax() {
             assert!(
                 matches!(
                     error,
-                    SigilStitchError::UnsupportedTypeName { language, context, reason }
+                    SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, context, reason } }
                         if language == "ts"
                             && context == "standalone.node[0]"
                             && reason.contains("qualified")
@@ -322,7 +322,7 @@ fn qualified_types_reject_roots_that_start_other_type_forms() {
             assert!(
                 matches!(
                     error,
-                    SigilStitchError::UnsupportedTypeName { language, context, reason }
+                    SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, context, reason } }
                         if language == "ts"
                             && context == "standalone.node[0]"
                             && reason.contains("root")
@@ -467,7 +467,7 @@ fn qualified_type_errors_abort_nested_and_sequenced_files() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::UnsupportedTypeName { language, context, reason }
+            SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, context, reason } }
                 if language == "ts"
                     && context == format!("standalone.{path}")
                     && reason.contains("qualified")
@@ -479,7 +479,7 @@ fn qualified_type_errors_abort_nested_and_sequenced_files() {
             .unwrap();
         assert!(matches!(
             file.render(100).unwrap_err(),
-            SigilStitchError::UnsupportedTypeName { language, context, reason }
+            SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, context, reason } }
                 if language == "ts"
                     && context == format!("member[1].block[0].{path}")
                     && reason.contains("qualified")
@@ -489,16 +489,25 @@ fn qualified_type_errors_abort_nested_and_sequenced_files() {
 
 #[test]
 fn qualified_types_keep_intrinsic_input_errors() {
-    for ty in [
-        TypeName::qualified("", "Item"),
-        TypeName::qualified("Domain", ""),
-        TypeName::qualified("Domain\nOther", "Item"),
-        TypeName::qualified("Domain", "Item\nOther"),
-    ] {
-        let block = CodeBlock::of("%T", (ty,)).unwrap();
+    use sigil_stitch::error::SourcePreparationError;
+
+    let failure = |module: &str, name: &str| {
+        CodeBlock::of("%T", (TypeName::qualified(module, name),))
+            .unwrap()
+            .render_standalone(&TypeScript::new(), 100)
+            .unwrap_err()
+    };
+    for module in ["", "Domain\nOther"] {
         assert!(matches!(
-            block.render_standalone(&TypeScript::new(), 100).unwrap_err(),
-            SigilStitchError::InvalidTypeName { context, .. }
+            failure(module, "Item").source_preparation(),
+            Some(SourcePreparationError::InvalidTypeModulePath { context, path, .. })
+                if context == "standalone.node[0]" && path == module
+        ));
+    }
+    for name in ["", "Item\nOther"] {
+        assert!(matches!(
+            failure("Domain", name).source_preparation(),
+            Some(SourcePreparationError::InvalidTypeName { context, .. })
                 if context == "standalone.node[0]"
         ));
     }

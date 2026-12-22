@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::ocaml::OCaml;
 use crate::spec::modifiers::{TypeKind, Visibility};
@@ -22,11 +22,12 @@ pub(crate) fn validate(lang: &OCaml, type_: TypeIntent<'_>) -> Result<(), SigilS
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this declaration".into(),
-            });
+            }
+            .into());
         }
     }
     common::validate_declaration(
@@ -55,12 +56,13 @@ pub(crate) fn validate(lang: &OCaml, type_: TypeIntent<'_>) -> Result<(), SigilS
             || !is_lowercase_identifier(name)
             || lang.reserved_words().contains(&name)
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "OCaml type parameters require a lowercase type-variable identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
     if matches!(type_.kind(), TypeKind::Struct | TypeKind::Class)
@@ -163,8 +165,9 @@ pub(crate) fn is_lowercase_identifier(name: &str) -> bool {
 }
 
 fn invalid(type_: TypeIntent<'_>, reason: &str) -> SigilStitchError {
-    SigilStitchError::InvalidTypeDeclaration {
+    TypeDeclarationError::InvalidTypeDeclaration {
         type_name: type_.name().to_string(),
         reason: reason.to_string(),
     }
+    .into()
 }

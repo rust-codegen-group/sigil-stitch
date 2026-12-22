@@ -295,10 +295,8 @@ impl FileSpec {
                 members,
             })
         } else {
-            let error_count = errors.len();
             Err(SigilStitchError::FileSpecValidation {
                 filename: self.filename.clone(),
-                error_count,
                 errors,
             })
         }
@@ -494,7 +492,8 @@ impl FileSpecBuilder {
     /// # Errors
     ///
     /// Returns [`SigilStitchError::EmptyName`] if `filename` is empty.
-    /// Returns an error if no language was detected or configured.
+    /// Returns [`SigilStitchError::LanguageInferenceFailed`] if no language
+    /// was detected or explicitly configured.
     pub fn build(self) -> Result<FileSpec, SigilStitchError> {
         snafu::ensure!(
             !self.filename.is_empty(),
@@ -502,24 +501,12 @@ impl FileSpecBuilder {
                 builder: "FileSpecBuilder",
             }
         );
-        let lang = self.lang.ok_or_else(|| {
-            let message = match file_extension(&self.filename) {
-                Some(ext) => format!(
-                    "unrecognized file extension '.{ext}' in filename '{}'; \
-                     use FileSpec::builder_with() to specify the language explicitly",
-                    self.filename
-                ),
-                None => format!(
-                    "no file extension in filename '{}'; \
-                     use FileSpec::builder_with() to specify the language explicitly",
-                    self.filename
-                ),
-            };
-            SigilStitchError::Render {
-                context: "FileSpecBuilder::build()".to_string(),
-                message,
-            }
-        })?;
+        let Some(lang) = self.lang else {
+            return Err(SigilStitchError::LanguageInferenceFailed {
+                extension: file_extension(&self.filename).map(str::to_owned),
+                filename: self.filename,
+            });
+        };
         Ok(FileSpec {
             filename: self.filename,
             header: self.header,

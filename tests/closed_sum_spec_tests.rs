@@ -1,5 +1,7 @@
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{
+    ClosedSumError, FieldLoweringError, SigilStitchError, TypeDeclarationError,
+};
 use sigil_stitch::lang::capability::{
     ClosedSumCapabilityProfile, ClosedSumCaseForm, LanguageCapabilities,
 };
@@ -147,7 +149,9 @@ fn record_cases_require_the_scoped_closed_sum_field_profile() {
         .unwrap();
     assert!(matches!(
         spec.validate(&MissingRecordProfile),
-        Err(SigilStitchError::UnsupportedFieldContext { .. })
+        Err(SigilStitchError::FieldLowering {
+            source: FieldLoweringError::UnsupportedFieldContext { .. }
+        })
     ));
 }
 
@@ -213,7 +217,9 @@ fn advertised_closed_sum_without_a_lowerer_fails_closed() {
         .unwrap();
     assert!(matches!(
         spec.emit(&MissingClosedSumLowerer),
-        Err(SigilStitchError::MissingClosedSumLowerer { .. })
+        Err(SigilStitchError::ClosedSum {
+            source: ClosedSumError::MissingClosedSumLowerer { .. }
+        })
     ));
 }
 
@@ -356,7 +362,7 @@ fn swift_and_kotlin_reject_closed_sum_type_parameters() {
     ] {
         assert!(matches!(
             spec.validate(lang.as_ref()),
-            Err(SigilStitchError::UnsupportedTypeDeclarationCapabilities { capabilities, .. })
+            Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeDeclarationCapabilities { capabilities, .. } })
                 if capabilities.contains(&sigil_stitch::lang::capability::TypeDeclarationCapability::ParametricPolymorphism)
         ));
     }
@@ -392,7 +398,7 @@ fn haskell_and_ocaml_reject_explicit_visibility() {
         .unwrap();
     assert!(matches!(
         spec.validate(&Haskell::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("explicit visibility")
     ));
 
@@ -403,7 +409,7 @@ fn haskell_and_ocaml_reject_explicit_visibility() {
         .unwrap();
     assert!(matches!(
         spec.validate(&OCaml::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("explicit visibility")
     ));
 }
@@ -417,7 +423,7 @@ fn closed_sum_visibility_follows_each_target_declaration_grammar() {
         .unwrap();
     assert!(matches!(
         dart.validate(&Dart::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("explicit visibility")
     ));
 
@@ -428,7 +434,7 @@ fn closed_sum_visibility_follows_each_target_declaration_grammar() {
         .unwrap();
     assert!(matches!(
         java.validate(&Java::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("visibility")
     ));
 }
@@ -456,7 +462,7 @@ fn scala_rejects_constraints_that_its_closed_sum_lowerer_cannot_preserve() {
         .unwrap();
     assert!(matches!(
         spec.validate(&Scala::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("declaration constraints")
     ));
 }
@@ -474,7 +480,7 @@ fn rust_closed_sum_rejects_non_lifetime_bounds_on_lifetime_parameters() {
         .unwrap();
     assert!(matches!(
         spec.validate(&Rust::new()),
-        Err(SigilStitchError::InvalidTypeParameter { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeParameter { reason, .. } })
             if reason.contains("lifetime parameters accept only")
     ));
 }
@@ -492,7 +498,7 @@ fn ocaml_closed_sum_rejects_invalid_type_parameter_names() {
         .unwrap();
     assert!(matches!(
         spec.validate(&OCaml::new()),
-        Err(SigilStitchError::InvalidTypeParameter { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeParameter { reason, .. } })
             if reason.contains("lowercase type-variable")
     ));
 }
@@ -506,7 +512,7 @@ fn case_builder_rejects_switching_payload_forms() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::InvalidClosedSumCasePayload { reason, .. }
+        SigilStitchError::ClosedSum { source: ClosedSumError::InvalidClosedSumCasePayload { reason, .. } }
             if reason.contains("cannot combine")
     ));
 }
@@ -519,7 +525,7 @@ fn malformed_case_structured_annotations_fail_intrinsic_validation() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::InvalidClosedSumCasePayload { reason, .. }
+        SigilStitchError::ClosedSum { source: ClosedSumError::InvalidClosedSumCasePayload { reason, .. } }
             if reason.contains("structured annotation")
     ));
 }
@@ -571,9 +577,6 @@ fn project_validation_aggregates_closed_sum_failures_before_rendering() {
     let error = project.render(100).unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::ProjectSpecValidation {
-            invalid_file_count: 1,
-            ..
-        }
+        SigilStitchError::ProjectSpecValidation { errors } if errors.len() == 1
     ));
 }

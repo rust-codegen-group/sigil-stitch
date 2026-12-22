@@ -1,7 +1,7 @@
 //! Policy-free helpers used by complete language-local type lowerers.
 
 use crate::code_block::CodeBlockBuilder;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::CodeLang;
 use crate::spec::modifiers::{TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
@@ -15,26 +15,29 @@ pub(super) fn validate_declaration(
     abstract_kinds: &[TypeKind],
 ) -> Result<(), SigilStitchError> {
     if !is_valid_identifier(type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: format!("{language} requires a valid declaration identifier"),
-        });
+        }
+        .into());
     }
     if !visibilities.contains(&type_.modifiers().visibility) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: format!(
                 "{language} does not support {:?} visibility for this type declaration",
                 type_.modifiers().visibility
             ),
-        });
+        }
+        .into());
     }
     if type_.modifiers().is_abstract && !abstract_kinds.contains(&type_.kind()) {
-        return Err(SigilStitchError::InvalidAbstractType {
+        return Err(TypeDeclarationError::InvalidAbstractType {
             language: language.to_string(),
             kind: type_.kind(),
             type_name: type_.name().to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }
@@ -60,13 +63,14 @@ pub(super) fn validate_ordinary_type_parameters(
             || !is_valid_identifier(parameter.name())
             || reserved_words.contains(&parameter.name())
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: format!(
                     "{language} type parameters require an ordinary non-keyword identifier"
                 ),
-            });
+            }
+            .into());
         }
     }
     Ok(())
@@ -81,26 +85,28 @@ pub(super) fn validate_constraint_subjects(
 ) -> Result<(), SigilStitchError> {
     for constraint in constraints {
         let Some(subject) = constraint.parameter_subject_name() else {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: format!("{:?}", constraint.subject()),
                 reason: format!(
                     "{language} declaration constraints must target a declared type parameter"
                 ),
-            });
+            }
+            .into());
         };
         if !type_
             .type_params()
             .iter()
             .any(|parameter| parameter.name() == subject)
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().to_string(),
                 parameter_name: subject.to_string(),
                 reason: format!(
                     "{language} declaration constraints must target a declared type parameter"
                 ),
-            });
+            }
+            .into());
         }
     }
     Ok(())

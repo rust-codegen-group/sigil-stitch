@@ -515,10 +515,11 @@ impl CodeLang for Lua {
             is_valid_import_alias,
         )?;
         if imports.entries().iter().any(|entry| entry.is_wildcard) {
-            return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+            return Err(crate::error::ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: "Lua has no wildcard import form".to_string(),
-            });
+            }
+            .into());
         }
         Ok(())
     }

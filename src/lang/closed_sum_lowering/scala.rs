@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::scala::Scala;
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
@@ -16,49 +16,54 @@ pub(crate) fn validate(lang: &Scala, sum: ClosedSumIntent<'_>) -> Result<(), Sig
         sum.visibility(),
         Visibility::Inherited | Visibility::Public | Visibility::Private
     ) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: format!(
                 "Scala does not support {:?} visibility for a top-level closed sum",
                 sum.visibility()
             ),
-        });
+        }
+        .into());
     }
     if !crate::lang::type_lowering::scala::is_identifier(sum.name())
         || lang.reserved_words().contains(&sum.name())
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "Scala closed-sum names require a valid non-keyword identifier".to_string(),
-        });
+        }
+        .into());
     }
     if sum.cases().is_empty() {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "Scala closed sums require at least one case".to_string(),
-        });
+        }
+        .into());
     }
     if !sum.type_params().is_empty() {
-        return Err(SigilStitchError::InvalidTypeDeclaration { type_name: sum.name().to_string(), reason: "Scala closed sums with type parameters are unsupported until every case can preserve the root type arguments".to_string() });
+        return Err(TypeDeclarationError::InvalidTypeDeclaration { type_name: sum.name().to_string(), reason: "Scala closed sums with type parameters are unsupported until every case can preserve the root type arguments".to_string() }.into());
     }
     if !sum.where_constraints().is_empty() {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason:
                 "Scala closed sums do not support declaration constraints without generic cases"
                     .to_string(),
-        });
+        }
+        .into());
     }
     for case in sum.cases() {
         if !crate::lang::type_lowering::scala::is_identifier(case.name())
             || lang.reserved_words().contains(&case.name())
         {
-            return Err(SigilStitchError::InvalidClosedSumCase {
+            return Err(ClosedSumError::InvalidClosedSumCase {
                 language: lang.file_extension().to_string(),
                 type_name: sum.name().to_string(),
                 case_name: case.name().to_string(),
                 reason: "case name is not a valid non-keyword identifier".to_string(),
-            });
+            }
+            .into());
         }
     }
     Ok(())

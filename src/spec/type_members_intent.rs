@@ -1,6 +1,6 @@
 //! Owner-level semantic evidence for cross-member validation.
 
-use crate::error::SigilStitchError;
+use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::spec::field_spec::FieldSpec;
 use crate::spec::fun_spec::FunSpec;
 use crate::spec::modifiers::TypeKind;
@@ -68,10 +68,13 @@ impl<'a> TypeMembersIntent<'a> {
         let mut reported_names = std::collections::HashSet::new();
         for property in self.properties {
             if !seen_names.insert(property.name()) && reported_names.insert(property.name()) {
-                errors.push(SigilStitchError::DuplicatePropertyName {
-                    type_name: self.owner_name.to_string(),
-                    property_name: property.name().to_string(),
-                });
+                errors.push(
+                    PropertyLoweringError::DuplicatePropertyName {
+                        type_name: self.owner_name.to_string(),
+                        property_name: property.name().to_string(),
+                    }
+                    .into(),
+                );
             }
         }
     }

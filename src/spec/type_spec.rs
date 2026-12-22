@@ -1,7 +1,7 @@
 //! Type specification for structs, classes, interfaces, traits, enums.
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, SigilStitchError, TypeDeclarationError};
 use crate::lang::CodeLang;
 use crate::lang::capability::{
     FunctionCapability, FunctionForm, LanguageCapabilities, TypeCapability,
@@ -467,11 +467,14 @@ impl TypeSpec {
                             FunctionCapability::AbstractMethod,
                         )
                     {
-                        errors.push(SigilStitchError::AbstractMethodInConcreteType {
-                            language: lang.file_extension().to_string(),
-                            type_name: self.name.clone(),
-                            function_name: method.name().to_string(),
-                        });
+                        errors.push(
+                            FunctionLoweringError::AbstractMethodInConcreteType {
+                                language: lang.file_extension().to_string(),
+                                type_name: self.name.clone(),
+                                function_name: method.name().to_string(),
+                            }
+                            .into(),
+                        );
                     } else {
                         methods.push(method);
                     }
@@ -593,18 +596,24 @@ impl TypeSpec {
             invalid_modifiers.push("constructor");
         }
         if !invalid_modifiers.is_empty() {
-            errors.push(SigilStitchError::InvalidTypeModifiers {
-                type_name: self.name.clone(),
-                modifiers: invalid_modifiers,
-            });
+            errors.push(
+                TypeDeclarationError::InvalidTypeModifiers {
+                    type_name: self.name.clone(),
+                    modifiers: invalid_modifiers,
+                }
+                .into(),
+            );
         }
 
         for (index, annotation) in self.annotations.iter().enumerate() {
             if annotation.is_empty() {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: self.name.clone(),
-                    reason: format!("opaque annotation {index} is empty"),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: self.name.clone(),
+                        reason: format!("opaque annotation {index} is empty"),
+                    }
+                    .into(),
+                );
             }
         }
         for (index, annotation) in self.annotation_specs.iter().enumerate() {
@@ -613,44 +622,47 @@ impl TypeSpec {
                 AnnotationNameRef::Importable(type_name) => type_name.is_empty(),
             };
             if name_is_empty {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: self.name.clone(),
-                    reason: format!("structured annotation {index} has an empty name"),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: self.name.clone(),
+                        reason: format!("structured annotation {index} has an empty name"),
+                    }
+                    .into(),
+                );
             }
         }
         for parameter in &self.primary_constructor {
             let promotes = parameter.is_property() || parameter.is_mutable_property();
             if parameter.has_storage_visibility() && !promotes {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
+                errors.push(TypeDeclarationError::InvalidTypeDeclaration {
                     type_name: self.name.clone(),
                     reason: format!(
                         "primary-constructor parameter {:?} cannot set storage visibility without property promotion",
                         parameter.name()
                     ),
-                });
+                }.into());
             }
             if !parameter.has_storage_annotations() {
                 continue;
             }
             if !promotes {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
+                errors.push(TypeDeclarationError::InvalidTypeDeclaration {
                     type_name: self.name.clone(),
                     reason: format!(
                         "primary-constructor parameter {:?} cannot attach storage metadata without property promotion",
                         parameter.name()
                     ),
-                });
+                }.into());
             }
             for (index, annotation) in parameter.storage_annotations().iter().enumerate() {
                 if annotation.is_empty() {
-                    errors.push(SigilStitchError::InvalidTypeDeclaration {
+                    errors.push(TypeDeclarationError::InvalidTypeDeclaration {
                         type_name: self.name.clone(),
                         reason: format!(
                             "storage annotation {index} on primary-constructor parameter {:?} is empty",
                             parameter.name()
                         ),
-                    });
+                    }.into());
                 }
             }
             for (index, annotation) in parameter.storage_annotation_specs().iter().enumerate() {
@@ -659,22 +671,25 @@ impl TypeSpec {
                     AnnotationNameRef::Importable(type_name) => type_name.is_empty(),
                 };
                 if name_is_empty {
-                    errors.push(SigilStitchError::InvalidTypeDeclaration {
+                    errors.push(TypeDeclarationError::InvalidTypeDeclaration {
                         type_name: self.name.clone(),
                         reason: format!(
                             "storage annotation {index} on primary-constructor parameter {:?} has an empty name",
                             parameter.name()
                         ),
-                    });
+                    }.into());
                 }
             }
         }
         for (index, member) in self.extra_members.iter().enumerate() {
             if member.is_empty() {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: self.name.clone(),
-                    reason: format!("opaque extra member {index} is empty"),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: self.name.clone(),
+                        reason: format!("opaque extra member {index} is empty"),
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -682,44 +697,61 @@ impl TypeSpec {
         let mut reported_type_params = std::collections::HashSet::new();
         for parameter in self.generic_params() {
             if parameter.name().is_empty() {
-                errors.push(SigilStitchError::InvalidTypeParameter {
-                    type_name: self.name.clone(),
-                    parameter_name: String::new(),
-                    reason: "parameter name is empty".to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeParameter {
+                        type_name: self.name.clone(),
+                        parameter_name: String::new(),
+                        reason: "parameter name is empty".to_string(),
+                    }
+                    .into(),
+                );
             }
             if !seen_type_params.insert(parameter.name())
                 && reported_type_params.insert(parameter.name())
             {
-                errors.push(SigilStitchError::DuplicateTypeParameterName {
-                    type_name: self.name.clone(),
-                    parameter_name: parameter.name().to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::DuplicateTypeParameterName {
+                        type_name: self.name.clone(),
+                        parameter_name: parameter.name().to_string(),
+                    }
+                    .into(),
+                );
             }
             if parameter.bounds().iter().any(TypeName::is_empty)
                 || parameter.context_bounds().iter().any(TypeName::is_empty)
             {
-                errors.push(SigilStitchError::InvalidTypeParameter {
-                    type_name: self.name.clone(),
-                    parameter_name: parameter.name().to_string(),
-                    reason: "bounds must not contain an empty type".to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeParameter {
+                        type_name: self.name.clone(),
+                        parameter_name: parameter.name().to_string(),
+                        reason: "bounds must not contain an empty type".to_string(),
+                    }
+                    .into(),
+                );
             }
         }
         for constraint in &self.where_constraints {
             if constraint.subject().is_empty() || constraint.bounds().is_empty() {
-                errors.push(SigilStitchError::InvalidTypeParameter {
-                    type_name: self.name.clone(),
-                    parameter_name: format!("{:?}", constraint.subject()),
-                    reason: "where constraints require a non-empty subject and at least one bound"
-                        .to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeParameter {
+                        type_name: self.name.clone(),
+                        parameter_name: format!("{:?}", constraint.subject()),
+                        reason:
+                            "where constraints require a non-empty subject and at least one bound"
+                                .to_string(),
+                    }
+                    .into(),
+                );
             } else if constraint.bounds().iter().any(TypeName::is_empty) {
-                errors.push(SigilStitchError::InvalidTypeParameter {
-                    type_name: self.name.clone(),
-                    parameter_name: format!("{:?}", constraint.subject()),
-                    reason: "where-constraint bounds must not contain an empty type".to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeParameter {
+                        type_name: self.name.clone(),
+                        parameter_name: format!("{:?}", constraint.subject()),
+                        reason: "where-constraint bounds must not contain an empty type"
+                            .to_string(),
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -732,14 +764,17 @@ impl TypeSpec {
             if self.super_types.len() != 1
                 || self.super_types.first().is_some_and(TypeName::is_empty)
             {
-                errors.push(SigilStitchError::InvalidTypeAlias {
-                    kind,
-                    type_name: self.name.clone(),
-                    reason: format!(
-                        "expected exactly one non-empty target type, got {}",
-                        self.super_types.len()
-                    ),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeAlias {
+                        kind,
+                        type_name: self.name.clone(),
+                        reason: format!(
+                            "expected exactly one non-empty target type, got {}",
+                            self.super_types.len()
+                        ),
+                    }
+                    .into(),
+                );
             }
 
             let mut forbidden = Vec::new();
@@ -768,11 +803,14 @@ impl TypeSpec {
                 forbidden.push("implemented contracts");
             }
             if !forbidden.is_empty() {
-                errors.push(SigilStitchError::InvalidTypeAlias {
-                    kind,
-                    type_name: self.name.clone(),
-                    reason: format!("must not declare {}", forbidden.join(", ")),
-                });
+                errors.push(
+                    TypeDeclarationError::InvalidTypeAlias {
+                        kind,
+                        type_name: self.name.clone(),
+                        reason: format!("must not declare {}", forbidden.join(", ")),
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -785,13 +823,13 @@ impl TypeSpec {
                     variant.constructor_arguments().len()
                 };
                 if !constructor_arity.accepts(argument_count) {
-                    errors.push(SigilStitchError::InvalidEnum {
+                    errors.push(TypeDeclarationError::InvalidEnum {
                         type_name: self.name.clone(),
                         reason: format!(
                             "variant {:?} has a constructor-argument count incompatible with the primary constructor",
                             variant.name()
                         ),
-                    });
+                    }.into());
                 }
             }
         }
@@ -806,11 +844,14 @@ impl TypeSpec {
         let language = lang.file_extension().to_string();
 
         if !capabilities.supports_type_kind(self.kind) {
-            errors.push(SigilStitchError::UnsupportedTypeKind {
-                language,
-                kind: self.kind,
-                type_name: self.name.clone(),
-            });
+            errors.push(
+                TypeDeclarationError::UnsupportedTypeKind {
+                    language,
+                    kind: self.kind,
+                    type_name: self.name.clone(),
+                }
+                .into(),
+            );
             return;
         }
 
@@ -825,11 +866,14 @@ impl TypeSpec {
         })
         .collect();
         if !declaration_missing.is_empty() {
-            errors.push(SigilStitchError::UnsupportedTypeDeclarationCapabilities {
-                language: language.clone(),
-                type_name: self.name.clone(),
-                capabilities: declaration_missing,
-            });
+            errors.push(
+                TypeDeclarationError::UnsupportedTypeDeclarationCapabilities {
+                    language: language.clone(),
+                    type_name: self.name.clone(),
+                    capabilities: declaration_missing,
+                }
+                .into(),
+            );
         }
         let mut missing = Vec::new();
         let require = |capability: TypeCapability, condition: bool, missing: &mut Vec<_>| {
@@ -906,11 +950,14 @@ impl TypeSpec {
             &mut missing,
         );
         if !missing.is_empty() {
-            errors.push(SigilStitchError::UnsupportedTypeCapabilities {
-                language,
-                type_name: self.name.clone(),
-                capabilities: missing,
-            });
+            errors.push(
+                TypeDeclarationError::UnsupportedTypeCapabilities {
+                    language,
+                    type_name: self.name.clone(),
+                    capabilities: missing,
+                }
+                .into(),
+            );
         }
     }
 
@@ -921,11 +968,12 @@ impl TypeSpec {
     ) -> Result<Vec<CodeBlock>, crate::error::SigilStitchError> {
         let blocks = lang.lower_type(validated)?;
         if blocks.is_empty() || blocks.iter().any(CodeBlock::is_empty) {
-            return Err(SigilStitchError::EmptyTypeLowering {
+            return Err(TypeDeclarationError::EmptyTypeLowering {
                 language: lang.file_extension().to_string(),
                 kind: self.kind,
                 type_name: self.name.clone(),
-            });
+            }
+            .into());
         }
         Ok(blocks)
     }
@@ -1093,7 +1141,7 @@ impl TypeSpecBuilder {
     /// # Errors
     ///
     /// Returns [`SigilStitchError::EmptyName`] if `name` is empty.
-    /// Returns [`SigilStitchError::DuplicateFieldName`] if any two fields share the same name.
+    /// Returns [`crate::error::TypeDeclarationError::DuplicateFieldName`] if any two fields share the same name.
     /// Basic alias and newtype target/member-shape errors are also rejected
     /// eagerly; complete intrinsic and target validation runs at emission.
     pub fn build(self) -> Result<TypeSpec, crate::error::SigilStitchError> {
@@ -1108,10 +1156,11 @@ impl TypeSpecBuilder {
         let mut seen = std::collections::HashSet::new();
         for field in &self.fields {
             if !seen.insert(field.name()) {
-                return Err(crate::error::SigilStitchError::DuplicateFieldName {
+                return Err(TypeDeclarationError::DuplicateFieldName {
                     type_name: self.name.clone(),
                     field_name: field.name().to_string(),
-                });
+                }
+                .into());
             }
         }
 
@@ -1123,25 +1172,27 @@ impl TypeSpecBuilder {
                 "Newtype"
             };
             if self.super_types.len() != 1 {
-                return Err(crate::error::SigilStitchError::InvalidTypeAlias {
+                return Err(TypeDeclarationError::InvalidTypeAlias {
                     kind: kind_str,
                     type_name: self.name.clone(),
                     reason: format!(
                         "expected exactly 1 super_type (the target type), got {}",
                         self.super_types.len()
                     ),
-                });
+                }
+                .into());
             }
             if !self.fields.is_empty()
                 || !self.methods.is_empty()
                 || !self.variants.is_empty()
                 || !self.properties.is_empty()
             {
-                return Err(crate::error::SigilStitchError::InvalidTypeAlias {
+                return Err(TypeDeclarationError::InvalidTypeAlias {
                     kind: kind_str,
                     type_name: self.name.clone(),
                     reason: "must not have fields, methods, variants, or properties".to_string(),
-                });
+                }
+                .into());
             }
         }
 
@@ -1157,13 +1208,13 @@ impl TypeSpecBuilder {
                 };
                 !constructor_arity.accepts(argument_count)
             }) {
-                return Err(crate::error::SigilStitchError::InvalidEnum {
+                return Err(TypeDeclarationError::InvalidEnum {
                     type_name: self.name.clone(),
                     reason: format!(
                         "variant {:?} has a constructor-argument count incompatible with the primary constructor",
                         variant.name
                     ),
-                });
+                }.into());
             }
         }
 

@@ -422,11 +422,13 @@ pub trait RendererLang: std::fmt::Debug + 'static {
         &self,
         value: &crate::float_value::FloatValue,
     ) -> Result<CodeBlock, SigilStitchError> {
-        Err(SigilStitchError::UnsupportedFloatValue {
-            language: self.file_extension().to_string(),
-            value: *value,
-            reason: "bit-exact floating-value construction is not implemented by this adapter"
-                .to_string(),
+        Err(SigilStitchError::SourcePreparation {
+            source: crate::error::SourcePreparationError::UnsupportedFloatValue {
+                language: self.file_extension().to_string(),
+                value: *value,
+                reason: "bit-exact floating-value construction is not implemented by this adapter"
+                    .to_string(),
+            },
         })
     }
 
@@ -577,11 +579,12 @@ pub trait CodeLang: RendererLang {
             }
             let binding = entry.resolved_name();
             if binding.trim().is_empty() || binding.chars().any(char::is_control) {
-                return Err(SigilStitchError::InvalidResolvedImports {
+                return Err(crate::error::ImportError::InvalidResolvedImports {
                     language: self.file_extension().to_string(),
                     reason: "a local import binding is blank or contains a control character"
                         .to_string(),
-                });
+                }
+                .into());
             }
         }
         Ok(())
@@ -638,10 +641,12 @@ pub trait CodeLang: RendererLang {
         if self.capabilities().type_validation_is_permissive() {
             type_lowering::lower_compatibility(self, type_)
         } else {
-            Err(SigilStitchError::MissingTypeLowerer {
-                language: self.file_extension().to_string(),
-                kind: type_.kind(),
-                type_name: type_.name().to_string(),
+            Err(SigilStitchError::TypeDeclaration {
+                source: crate::error::TypeDeclarationError::MissingTypeLowerer {
+                    language: self.file_extension().to_string(),
+                    kind: type_.kind(),
+                    type_name: type_.name().to_string(),
+                },
             })
         }
     }
@@ -654,9 +659,11 @@ pub trait CodeLang: RendererLang {
         &self,
         closed_sum: ValidatedClosedSum<'_>,
     ) -> Result<Vec<CodeBlock>, SigilStitchError> {
-        Err(SigilStitchError::MissingClosedSumLowerer {
-            language: self.file_extension().to_string(),
-            type_name: closed_sum.name().to_string(),
+        Err(SigilStitchError::ClosedSum {
+            source: crate::error::ClosedSumError::MissingClosedSumLowerer {
+                language: self.file_extension().to_string(),
+                type_name: closed_sum.name().to_string(),
+            },
         })
     }
 
@@ -863,7 +870,7 @@ pub trait CodeLang: RendererLang {
     /// Lower one fully validated function declaration into structured output.
     ///
     /// Every adapter must override this complete seam or receives
-    /// [`SigilStitchError::MissingFunctionLowerer`], including adapters with
+    /// [`crate::error::FunctionLoweringError::MissingFunctionLowerer`], including adapters with
     /// permissive validation profiles. New
     /// language-specific grammar belongs here, not in another placement or
     /// keyword hook interpreted by `FunSpec`.
@@ -871,11 +878,13 @@ pub trait CodeLang: RendererLang {
         &self,
         function: ValidatedFunction<'_>,
     ) -> Result<CodeBlock, SigilStitchError> {
-        Err(SigilStitchError::MissingFunctionLowerer {
-            language: self.file_extension().to_string(),
-            function_name: function.name().to_string(),
-            context: function.function_context(),
-            form: function.form(),
+        Err(SigilStitchError::FunctionLowering {
+            source: crate::error::FunctionLoweringError::MissingFunctionLowerer {
+                language: self.file_extension().to_string(),
+                function_name: function.name().to_string(),
+                context: function.function_context(),
+                form: function.form(),
+            },
         })
     }
 

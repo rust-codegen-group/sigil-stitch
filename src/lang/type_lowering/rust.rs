@@ -3,8 +3,8 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
-use crate::lang::rust::Rust;
+use crate::error::{SigilStitchError, TypeDeclarationError};
+use crate::lang::rust::{LifetimeSubjectOutcome, Rust, classify_lifetime_subject};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
@@ -23,11 +23,11 @@ pub(crate) fn validate(lang: &Rust, type_: TypeIntent<'_>) -> Result<(), SigilSt
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             } | crate::spec::where_spec::GenericParamDomain::Lifetime
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
-                type_name: type_.name().into(),
-                parameter_name: parameter.name().into(),
-                reason: "this binding domain has no representation in this type declaration".into(),
-            });
+            return Err(invalid_parameter(
+                type_,
+                parameter.name(),
+                "this binding domain has no representation in this type declaration",
+            ));
         }
     }
     common::validate_declaration(
@@ -88,18 +88,17 @@ pub(crate) fn validate(lang: &Rust, type_: TypeIntent<'_>) -> Result<(), SigilSt
         }
     }
     for constraint in type_.where_constraints() {
-        let subject =
-            match crate::lang::rust::lifetime_constraint_subject_name(constraint.subject()) {
-                Ok(Some(subject)) => subject,
-                Ok(None) => continue,
-                Err(()) => {
-                    return Err(invalid_parameter(
-                        type_,
-                        &format!("{:?}", constraint.subject()),
-                        "Rust lifetime constraints must use an unparameterized lifetime subject",
-                    ));
-                }
-            };
+        let subject = match classify_lifetime_subject(constraint.subject()) {
+            LifetimeSubjectOutcome::Name(subject) => subject,
+            LifetimeSubjectOutcome::NotLifetime => continue,
+            LifetimeSubjectOutcome::InvalidShape => {
+                return Err(invalid_parameter(
+                    type_,
+                    &format!("{:?}", constraint.subject()),
+                    "Rust lifetime constraints must use an unparameterized lifetime subject",
+                ));
+            }
+        };
         if !type_.type_params().iter().any(|parameter| {
             parameter.is_lifetime()
                 && parameter.name() == subject
@@ -362,16 +361,18 @@ fn bare_type_parameters(type_: &ValidatedType<'_>) -> String {
 }
 
 fn invalid(type_: TypeIntent<'_>, reason: &str) -> SigilStitchError {
-    SigilStitchError::InvalidTypeDeclaration {
+    TypeDeclarationError::InvalidTypeDeclaration {
         type_name: type_.name().to_string(),
         reason: reason.to_string(),
     }
+    .into()
 }
 
 fn invalid_parameter(type_: TypeIntent<'_>, parameter: &str, reason: &str) -> SigilStitchError {
-    SigilStitchError::InvalidTypeParameter {
+    TypeDeclarationError::InvalidTypeParameter {
         type_name: type_.name().to_string(),
         parameter_name: parameter.to_string(),
         reason: reason.to_string(),
     }
+    .into()
 }

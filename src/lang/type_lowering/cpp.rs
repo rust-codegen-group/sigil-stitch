@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::cpp::Cpp;
 use crate::spec::modifiers::{TypeKind, Visibility};
@@ -28,12 +28,13 @@ pub(crate) fn validate(lang: &Cpp, type_: TypeIntent<'_>) -> Result<(), SigilSti
         ) || (matches!(parameter.domain().as_ref(), GenericParamDomain::Pack { .. })
             && index + 1 != parameters.len())
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: type_.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "C++ type templates require type binders and at most one final type pack"
                     .into(),
-            });
+            }
+            .into());
         }
     }
     common::validate_declaration(
@@ -44,10 +45,11 @@ pub(crate) fn validate(lang: &Cpp, type_: TypeIntent<'_>) -> Result<(), SigilSti
         &[],
     )?;
     if lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "C++ reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     common::validate_ordinary_type_parameters(
         type_,

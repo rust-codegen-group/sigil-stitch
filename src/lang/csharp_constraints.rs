@@ -2,13 +2,15 @@
 
 use std::borrow::Cow;
 
+use crate::error::{FunctionLoweringError, SigilStitchError, TypeDeclarationError};
+use crate::lang::{FunctionIntent, TypeIntent};
 #[cfg(test)]
 #[allow(
     deprecated,
     reason = "exercise released generic and callable compatibility inputs"
 )]
 use crate::spec::where_spec::TypeParamSpec;
-use crate::spec::where_spec::WhereConstraint;
+use crate::spec::where_spec::{GenericParamView, WhereConstraint};
 use crate::type_name::TypeName;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,7 +22,7 @@ enum ConstraintPlacement {
 }
 
 pub(crate) fn merged_constraint_bounds(
-    parameter: &crate::spec::where_spec::GenericParamView<'_>,
+    parameter: &GenericParamView<'_>,
     constraints: &[WhereConstraint],
 ) -> Vec<TypeName> {
     let explicit = constraints
@@ -47,46 +49,83 @@ pub(crate) fn merged_constraint_bounds(
     bounds
 }
 
-pub(crate) fn validate_constraint_bounds(
-    parameter: &crate::spec::where_spec::GenericParamView<'_>,
-    constraints: &[WhereConstraint],
-) -> Result<(), &'static str> {
-    let bounds = merged_constraint_bounds(parameter, constraints);
-    validate_merged_constraint_bounds(&bounds)
+fn invalid_function_parameter(
+    language: &str,
+    function_name: &str,
+    parameter: &GenericParamView<'_>,
+    reason: &str,
+) -> SigilStitchError {
+    FunctionLoweringError::InvalidFunctionTypeParameter {
+        language: language.to_owned(),
+        function_name: function_name.to_owned(),
+        parameter_name: parameter.name().to_owned(),
+        reason: reason.to_owned(),
+    }
+    .into()
 }
 
-pub(crate) fn validate_type_constraint_bounds(
-    parameter: &crate::spec::where_spec::GenericParamView<'_>,
+pub(super) fn validate_function_constraint_bounds(
+    language: &str,
+    function_name: &str,
+    parameter: &GenericParamView<'_>,
     constraints: &[WhereConstraint],
-) -> Result<(), &'static str> {
+) -> Result<(), SigilStitchError> {
     let bounds = merged_constraint_bounds(parameter, constraints);
-    validate_merged_constraint_bounds(&bounds)?;
+    validate_merged_constraint_bounds(&bounds, |reason| {
+        invalid_function_parameter(language, function_name, parameter, reason)
+    })
+}
+
+pub(super) fn validate_type_constraint_bounds(
+    type_: TypeIntent<'_>,
+    parameter: &GenericParamView<'_>,
+) -> Result<(), SigilStitchError> {
+    let invalid = |reason: &str| {
+        TypeDeclarationError::InvalidTypeParameter {
+            type_name: type_.name().to_owned(),
+            parameter_name: parameter.name().to_owned(),
+            reason: reason.to_owned(),
+        }
+        .into()
+    };
+    let bounds = merged_constraint_bounds(parameter, type_.where_constraints());
+    validate_merged_constraint_bounds(&bounds, invalid)?;
     if bounds.iter().any(is_default_constraint) {
-        return Err("C# type declarations cannot use the default constraint");
+        return Err(invalid(
+            "C# type declarations cannot use the default constraint",
+        ));
     }
     Ok(())
 }
 
-pub(crate) fn validate_function_constraint_context(
-    parameter: &crate::spec::where_spec::GenericParamView<'_>,
-    constraints: &[WhereConstraint],
-    is_override: bool,
-) -> Result<(), &'static str> {
-    let bounds = merged_constraint_bounds(parameter, constraints);
+pub(super) fn validate_function_constraint_context(
+    language: &str,
+    function: FunctionIntent<'_>,
+    parameter: &GenericParamView<'_>,
+) -> Result<(), SigilStitchError> {
+    let invalid =
+        |reason: &str| invalid_function_parameter(language, function.name(), parameter, reason);
+    let bounds = merged_constraint_bounds(parameter, function.where_constraints());
+    let is_override = function.modifiers().is_override;
     if !is_override && bounds.iter().any(is_default_constraint) {
-        return Err("C# default constraints require an override method");
+        return Err(invalid("C# default constraints require an override method"));
     }
     if is_override && bounds.iter().any(|bound| !is_override_constraint(bound)) {
-        return Err("C# override methods may specify only class, struct, or default constraints");
+        return Err(invalid(
+            "C# override methods may specify only class, struct, or default constraints",
+        ));
     }
     Ok(())
 }
 
-fn validate_merged_constraint_bounds(bounds: &[TypeName]) -> Result<(), &'static str> {
+fn validate_merged_constraint_bounds(
+    bounds: &[TypeName],
+    invalid: impl Fn(&str) -> SigilStitchError,
+) -> Result<(), SigilStitchError> {
     if bounds.iter().any(invalid_constraint_type_shape) {
-        return Err(
+        return Err(invalid(
             "C# generic constraints require an interface, non-sealed class, or type parameter",
-        );
+        ));
     }
 
     for (index, bound) in bounds.iter().enumerate() {
@@ -94,9 +133,9 @@ fn validate_merged_constraint_bounds(bounds: &[TypeName]) -> Result<(), &'static
             .iter()
             .any(|other| nullable_counterparts(bound, other))
         {
-            return Err(
+            return Err(invalid(
                 "C# cannot constrain one type parameter by both nullable and non-nullable forms of the same type",
-            );
+            ));
         }
     }
 
@@ -105,13 +144,15 @@ fn validate_merged_constraint_bounds(bounds: &[TypeName]) -> Result<(), &'static
         .filter_map(|bound| primary_constraint(bound))
         .collect::<Vec<_>>();
     if primary.len() > 1 {
-        return Err(
+        return Err(invalid(
             "C# type parameters accept at most one class, class?, struct, unmanaged, notnull, or default constraint",
-        );
+        ));
     }
 
     if bounds.iter().any(is_default_constraint) && bounds.len() != 1 {
-        return Err("C# default must be the only constraint on its type parameter");
+        return Err(invalid(
+            "C# default must be the only constraint on its type parameter",
+        ));
     }
 
     let has_constructor = bounds
@@ -122,7 +163,9 @@ fn validate_merged_constraint_bounds(bounds: &[TypeName]) -> Result<(), &'static
             .iter()
             .any(|constraint| matches!(*constraint, "struct" | "unmanaged"))
     {
-        return Err("C# new() constraints cannot be combined with struct or unmanaged");
+        return Err(invalid(
+            "C# new() constraints cannot be combined with struct or unmanaged",
+        ));
     }
 
     let has_ref_struct_anti_constraint = bounds
@@ -133,7 +176,9 @@ fn validate_merged_constraint_bounds(bounds: &[TypeName]) -> Result<(), &'static
             .iter()
             .any(|constraint| matches!(*constraint, "class" | "class?"))
     {
-        return Err("C# allows ref struct cannot be combined with class or class?");
+        return Err(invalid(
+            "C# allows ref struct cannot be combined with class or class?",
+        ));
     }
 
     Ok(())

@@ -346,10 +346,10 @@ fn test_embedded_in_ts_interface_fails_closed() {
         .unwrap_err();
     assert!(matches!(
         error,
-        sigil_stitch::error::SigilStitchError::UnsupportedTypeCapabilities {
+        sigil_stitch::error::SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeCapabilities {
             ref capabilities,
             ..
-        } if capabilities == &[sigil_stitch::lang::capability::TypeCapability::StructuralEmbedding]
+        } } if capabilities == &[sigil_stitch::lang::capability::TypeCapability::StructuralEmbedding]
     ));
 }
 

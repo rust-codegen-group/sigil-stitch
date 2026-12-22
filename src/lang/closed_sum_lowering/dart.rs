@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::dart::Dart;
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
@@ -17,18 +17,20 @@ pub(crate) fn case_class_name(root: &str, case: &str) -> String {
 
 pub(crate) fn validate(lang: &Dart, sum: ClosedSumIntent<'_>) -> Result<(), SigilStitchError> {
     if sum.visibility() != Visibility::Inherited {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "Dart type declarations do not support explicit visibility".to_string(),
-        });
+        }
+        .into());
     }
     if !crate::lang::type_lowering::dart::is_identifier(sum.name())
         || lang.reserved_words().contains(&sum.name())
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "Dart closed-sum names require a valid non-keyword identifier".to_string(),
-        });
+        }
+        .into());
     }
     for case in sum.cases() {
         let generated = case_class_name(sum.name(), case.name());
@@ -37,12 +39,13 @@ pub(crate) fn validate(lang: &Dart, sum: ClosedSumIntent<'_>) -> Result<(), Sigi
             || !crate::lang::type_lowering::dart::is_identifier(&generated)
             || lang.reserved_words().contains(&generated.as_str())
         {
-            return Err(SigilStitchError::InvalidClosedSumCase {
+            return Err(ClosedSumError::InvalidClosedSumCase {
                 language: lang.file_extension().to_string(),
                 type_name: sum.name().to_string(),
                 case_name: case.name().to_string(),
                 reason: "case does not produce a valid root-qualified type name".to_string(),
-            });
+            }
+            .into());
         }
     }
     Ok(())

@@ -2,7 +2,7 @@
 
 use crate::code_block::CodeBlock;
 use crate::code_node::BlockIntent;
-use crate::error::SigilStitchError;
+use crate::error::{ImportError, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
     ClosedSumCapabilityProfile, ClosedSumCaseForm, FunctionBodyPolicy, FunctionCapability,
@@ -422,10 +422,11 @@ impl CodeLang for OCaml {
     ) -> Result<(), crate::error::SigilStitchError> {
         crate::lang::import_validation::reject_aliases(self, imports)?;
         if imports.entries().iter().any(|entry| entry.is_side_effect) {
-            return Err(crate::error::SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: self.file_extension().to_string(),
                 reason: "OCaml has no side-effect import form".to_string(),
-            });
+            }
+            .into());
         }
         Ok(())
     }

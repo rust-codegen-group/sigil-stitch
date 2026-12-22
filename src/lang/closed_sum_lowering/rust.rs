@@ -3,8 +3,8 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
-use crate::lang::rust::Rust;
+use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
+use crate::lang::rust::{LifetimeSubjectOutcome, Rust, classify_lifetime_subject};
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::{ClosedSumIntent, ValidatedClosedSumCase};
 use crate::spec::modifiers::{DeclarationContext, Visibility};
@@ -22,11 +22,12 @@ pub(crate) fn validate(lang: &Rust, sum: ClosedSumIntent<'_>) -> Result<(), Sigi
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             } | crate::spec::where_spec::GenericParamDomain::Lifetime
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this declaration".into(),
-            });
+            }
+            .into());
         }
     }
     if !matches!(
@@ -37,99 +38,107 @@ pub(crate) fn validate(lang: &Rust, sum: ClosedSumIntent<'_>) -> Result<(), Sigi
             | Visibility::PublicCrate
             | Visibility::PublicSuper
     ) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: format!(
                 "Rust does not support {:?} visibility for a top-level closed sum",
                 sum.visibility()
             ),
-        });
+        }
+        .into());
     }
     if !crate::lang::type_lowering::common::is_identifier(sum.name())
         || matches!(sum.name(), "self" | "Self" | "super" | "crate")
         || lang.reserved_words().contains(&sum.name())
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "Rust closed-sum names require a non-keyword identifier".to_string(),
-        });
+        }
+        .into());
     }
     for parameter in sum.type_params() {
         if parameter.is_lifetime() {
             if !crate::lang::rust::is_valid_lifetime_parameter_name(parameter.name()) {
-                return Err(SigilStitchError::InvalidTypeParameter {
+                return Err(TypeDeclarationError::InvalidTypeParameter {
                     type_name: sum.name().to_string(),
                     parameter_name: parameter.name().to_string(),
                     reason: "Rust lifetime parameters require a valid non-keyword declared name"
                         .to_string(),
-                });
+                }
+                .into());
             }
             if parameter.bounds().iter().any(|bound| {
                 !crate::lang::rust::is_valid_generic_lifetime_bound(bound, &sum.type_params())
             }) {
-                return Err(SigilStitchError::InvalidTypeParameter {
+                return Err(TypeDeclarationError::InvalidTypeParameter {
                     type_name: sum.name().to_string(),
                     parameter_name: parameter.name().to_string(),
                     reason:
                         "Rust lifetime parameters accept only declared lifetime or 'static bounds"
                             .to_string(),
-                });
+                }
+                .into());
             }
         } else if !crate::lang::type_lowering::common::is_identifier(parameter.name())
             || parameter.name().starts_with('\'')
             || lang.reserved_words().contains(&parameter.name())
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Rust type parameters require an ordinary non-keyword identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
         if !parameter.context_bounds().is_empty() {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Rust type declarations do not support Scala-style context bounds"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
     for constraint in sum.where_constraints() {
-        let subject =
-            match crate::lang::rust::lifetime_constraint_subject_name(constraint.subject()) {
-                Ok(Some(subject)) => subject,
-                Ok(None) => continue,
-                Err(()) => {
-                    return Err(SigilStitchError::InvalidTypeParameter {
-                        type_name: sum.name().to_string(),
-                        parameter_name: format!("{:?}", constraint.subject()),
-                        reason:
-                            "Rust lifetime constraints must use an unparameterized lifetime subject"
-                                .to_string(),
-                    });
+        let subject = match classify_lifetime_subject(constraint.subject()) {
+            LifetimeSubjectOutcome::Name(subject) => subject,
+            LifetimeSubjectOutcome::NotLifetime => continue,
+            LifetimeSubjectOutcome::InvalidShape => {
+                return Err(TypeDeclarationError::InvalidTypeParameter {
+                    type_name: sum.name().to_string(),
+                    parameter_name: format!("{:?}", constraint.subject()),
+                    reason:
+                        "Rust lifetime constraints must use an unparameterized lifetime subject"
+                            .to_string(),
                 }
-            };
+                .into());
+            }
+        };
         if !sum.type_params().iter().any(|parameter| {
             parameter.is_lifetime()
                 && parameter.name() == subject
                 && crate::lang::rust::is_valid_lifetime_parameter_name(parameter.name())
         }) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().to_string(),
                 parameter_name: subject.to_string(),
                 reason: "Rust lifetime constraints must target a declared lifetime".to_string(),
-            });
+            }
+            .into());
         }
         if constraint.bounds().iter().any(|bound| {
             !crate::lang::rust::is_valid_generic_lifetime_bound(bound, &sum.type_params())
         }) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().to_string(),
                 parameter_name: subject.to_string(),
                 reason: "Rust lifetime constraints accept only declared lifetime or 'static bounds"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
     for parameter in sum.type_params() {
@@ -139,12 +148,13 @@ pub(crate) fn validate(lang: &Rust, sum: ClosedSumIntent<'_>) -> Result<(), Sigi
                 .chain(case.record_payload().iter().map(|field| field.field_type()))
                 .any(|payload| contains_parameter(payload, parameter.name()))
         }) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "Rust closed-sum type parameters must occur in at least one case payload"
                     .to_string(),
-            });
+            }
+            .into());
         }
     }
     for case in sum.cases() {
@@ -152,12 +162,13 @@ pub(crate) fn validate(lang: &Rust, sum: ClosedSumIntent<'_>) -> Result<(), Sigi
             || matches!(case.name(), "self" | "Self" | "super" | "crate")
             || lang.reserved_words().contains(&case.name())
         {
-            return Err(SigilStitchError::InvalidClosedSumCase {
+            return Err(ClosedSumError::InvalidClosedSumCase {
                 language: lang.file_extension().to_string(),
                 type_name: sum.name().to_string(),
                 case_name: case.name().to_string(),
                 reason: "case name is not a valid non-keyword identifier".to_string(),
-            });
+            }
+            .into());
         }
     }
     Ok(())

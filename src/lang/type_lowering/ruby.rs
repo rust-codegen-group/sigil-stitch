@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::ruby::Ruby;
 use crate::spec::modifiers::{TypeKind, Visibility};
@@ -20,23 +20,25 @@ pub(crate) fn validate(lang: &Ruby, type_: TypeIntent<'_>) -> Result<(), SigilSt
         &[],
     )?;
     if !is_constant_name(type_.name()) || lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Ruby class and module declarations require a constant name".to_string(),
-        });
+        }
+        .into());
     }
     if !type_.annotation_specs().is_empty() {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Ruby has no structured declaration annotation syntax; use an opaque target-local annotation block"
                 .to_string(),
-        });
+        }.into());
     }
     if type_.nominal_super_types().len() > 1 {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Ruby classes may inherit from at most one superclass".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }

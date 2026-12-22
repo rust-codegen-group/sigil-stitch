@@ -1,5 +1,5 @@
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FunctionLoweringError, SigilStitchError};
 use sigil_stitch::lang::capability::FunctionCapability;
 use sigil_stitch::lang::haskell::Haskell;
 use sigil_stitch::spec::file_spec::FileSpec;
@@ -103,10 +103,10 @@ fn test_split_signature_rejects_parameter_types_without_return_type() {
     assert!(matches!(
         error,
         SigilStitchError::FileSpecValidation { errors, .. }
-            if matches!(errors.as_slice(), [SigilStitchError::MissingRequiredFunctionCapabilities {
+            if matches!(errors.as_slice(), [SigilStitchError::FunctionLowering { source: FunctionLoweringError::MissingRequiredFunctionCapabilities {
                 capabilities,
                 ..
-            }] if capabilities == &vec![FunctionCapability::ExplicitReturns])
+            } }] if capabilities == &vec![FunctionCapability::ExplicitReturns])
     ));
 }
 
@@ -129,10 +129,10 @@ fn test_split_signature_rejects_untyped_parameters_with_return_type() {
     assert!(matches!(
         error,
         SigilStitchError::FileSpecValidation { errors, .. }
-            if matches!(errors.as_slice(), [SigilStitchError::MissingRequiredFunctionCapabilities {
+            if matches!(errors.as_slice(), [SigilStitchError::FunctionLowering { source: FunctionLoweringError::MissingRequiredFunctionCapabilities {
                 capabilities,
                 ..
-            }] if capabilities == &vec![FunctionCapability::TypedParameters])
+            } }] if capabilities == &vec![FunctionCapability::TypedParameters])
     ));
 }
 
@@ -252,7 +252,7 @@ fn test_function_no_body() {
     assert!(matches!(
         error,
         SigilStitchError::FileSpecValidation { errors, .. }
-            if matches!(errors.as_slice(), [SigilStitchError::FunctionBodyRequired { .. }])
+            if matches!(errors.as_slice(), [SigilStitchError::FunctionLowering { source: FunctionLoweringError::FunctionBodyRequired { .. } }])
     ));
 }
 

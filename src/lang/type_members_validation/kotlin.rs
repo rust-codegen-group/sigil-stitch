@@ -91,9 +91,11 @@ pub(crate) fn validate_accessors(ty: TypeIntent<'_>) -> Result<(), SigilStitchEr
     for field in ty.fields() {
         accessors.field(field, false);
     }
-    let conflict = |name: &str, reason: String| SigilStitchError::InvalidTypeDeclaration {
-        type_name: ty.name().to_string(),
-        reason: format!("property {name:?}: {reason}"),
+    let conflict = |name: &str, reason: String| SigilStitchError::TypeDeclaration {
+        source: crate::error::TypeDeclarationError::InvalidTypeDeclaration {
+            type_name: ty.name().to_string(),
+            reason: format!("property {name:?}: {reason}"),
+        },
     };
     let body_names: HashSet<_> = ty
         .fields()
@@ -167,15 +169,18 @@ pub(crate) fn collect_validation_errors(
         let Some(field_name) = fields.get(property.name()) else {
             continue;
         };
-        errors.push(SigilStitchError::TypeMemberNameCollision {
-            language: lang.file_extension().to_string(),
-            type_name: members.owner_name().to_string(),
-            member_name: property.name().to_string(),
-            first_member: Box::new(TypeMemberNameOrigin::StoredField {
-                field_name: (*field_name).to_string(),
-            }),
-            second_member: Box::new(property_origin(property)),
-        });
+        errors.push(
+            crate::error::TypeDeclarationError::TypeMemberNameCollision {
+                language: lang.file_extension().to_string(),
+                type_name: members.owner_name().to_string(),
+                member_name: property.name().to_string(),
+                first_member: Box::new(TypeMemberNameOrigin::StoredField {
+                    field_name: (*field_name).to_string(),
+                }),
+                second_member: Box::new(property_origin(property)),
+            }
+            .into(),
+        );
     }
 }
 

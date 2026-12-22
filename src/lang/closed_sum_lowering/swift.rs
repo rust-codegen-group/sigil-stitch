@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::swift::Swift;
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
@@ -16,32 +16,35 @@ pub(crate) fn validate(lang: &Swift, sum: ClosedSumIntent<'_>) -> Result<(), Sig
         sum.visibility(),
         Visibility::Inherited | Visibility::Public | Visibility::Private | Visibility::PublicCrate
     ) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: format!(
                 "Swift does not support {:?} visibility for a top-level closed sum",
                 sum.visibility()
             ),
-        });
+        }
+        .into());
     }
     if !crate::lang::field_lowering::swift::is_valid_identifier(sum.name())
         || lang.reserved_words().contains(&sum.name())
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "Swift closed-sum names require a valid non-keyword identifier".to_string(),
-        });
+        }
+        .into());
     }
     for case in sum.cases() {
         if !crate::lang::field_lowering::swift::is_valid_identifier(case.name())
             || lang.reserved_words().contains(&case.name())
         {
-            return Err(SigilStitchError::InvalidClosedSumCase {
+            return Err(ClosedSumError::InvalidClosedSumCase {
                 language: lang.file_extension().to_string(),
                 type_name: sum.name().to_string(),
                 case_name: case.name().to_string(),
                 reason: "case name is not a valid non-keyword identifier".to_string(),
-            });
+            }
+            .into());
         }
     }
     Ok(())

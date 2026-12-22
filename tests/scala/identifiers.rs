@@ -140,7 +140,7 @@ fn inherited_nullary_methods_conflict_with_field_getters() -> Result<(), SigilSt
         let field = FieldSpec::of(name, int());
         assert!(
             matches!(field.emit(&scala, DeclarationContext::Member),
-            Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name),
+            Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name),
             "{name}"
         );
         let result = ClosedSumSpec::builder("Result")
@@ -148,7 +148,7 @@ fn inherited_nullary_methods_conflict_with_field_getters() -> Result<(), SigilSt
             .build()?;
         assert!(
             matches!(result.validate(&scala),
-            Err(SigilStitchError::InvalidField { field_name, context: FieldContext::ClosedSumRecordPayload, .. }) if field_name == name),
+            Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, context: FieldContext::ClosedSumRecordPayload, .. } }) if field_name == name),
             "{name}"
         );
     }
@@ -196,14 +196,14 @@ fn only_parameters_and_properties_that_create_getters_conflict() -> Result<(), S
             .add_primary_constructor_param(parameter)
             .build()?;
         assert!(
-            matches!(ty.emit(&scala), Err(SigilStitchError::InvalidTypeDeclaration { reason, .. }) if reason.contains("wait"))
+            matches!(ty.emit(&scala), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }) if reason.contains("wait"))
         );
     }
     let getter = PropertySpec::builder("notify", int())
         .getter(CodeBlock::of("1", ())?)
         .build()?;
     assert!(
-        matches!(getter.emit(&scala, DeclarationContext::Member), Err(SigilStitchError::InvalidProperty { property_name, .. }) if property_name == "notify")
+        matches!(getter.emit(&scala, DeclarationContext::Member), Err(SigilStitchError::PropertyLowering { source: sigil_stitch::error::PropertyLoweringError::InvalidProperty { property_name, .. } }) if property_name == "notify")
     );
     Ok(())
 }
@@ -227,7 +227,7 @@ fn constructor_parameters_cannot_be_redeclared_as_members() -> Result<(), SigilS
         row()?.add_method(method).build()?,
     ] {
         assert!(
-            matches!(ty.emit(&scala), Err(SigilStitchError::InvalidTypeDeclaration { reason, .. }) if reason.contains("using"))
+            matches!(ty.emit(&scala), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }) if reason.contains("using"))
         );
     }
     Ok(())
@@ -250,7 +250,7 @@ fn a_constructor_var_reserves_only_its_own_setter_signature() -> Result<(), Sigi
             .build()
     };
     assert!(
-        matches!(cell(int())?.emit(&Scala::new()), Err(SigilStitchError::InvalidTypeDeclaration { reason, .. }) if reason.contains("value"))
+        matches!(cell(int())?.emit(&Scala::new()), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }) if reason.contains("value"))
     );
     cell(TypeName::primitive("String"))?.emit(&Scala::new())?;
     Ok(())
@@ -279,7 +279,9 @@ fn product_and_enum_members_depend_on_the_owner() -> Result<(), SigilStitchError
             assert!(
                 matches!(
                     product.emit(&scala),
-                    Err(SigilStitchError::InvalidTypeDeclaration { .. })
+                    Err(SigilStitchError::TypeDeclaration {
+                        source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { .. }
+                    })
                 ),
                 "{name}"
             );
@@ -288,7 +290,7 @@ fn product_and_enum_members_depend_on_the_owner() -> Result<(), SigilStitchError
             .add_case(ClosedSumCaseSpec::record("Ok", vec![field])?)
             .build()?;
         assert!(
-            matches!(result.validate(&scala), Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name),
+            matches!(result.validate(&scala), Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name),
             "{name}"
         );
         let kind = TypeSpec::builder("Kind", TypeKind::Enum)
@@ -300,7 +302,7 @@ fn product_and_enum_members_depend_on_the_owner() -> Result<(), SigilStitchError
             )
             .build()?;
         assert!(
-            matches!(kind.emit(&scala), Err(SigilStitchError::InvalidProperty { property_name, .. }) if property_name == name),
+            matches!(kind.emit(&scala), Err(SigilStitchError::PropertyLowering { source: sigil_stitch::error::PropertyLoweringError::InvalidProperty { property_name, .. } }) if property_name == name),
             "{name}"
         );
     }

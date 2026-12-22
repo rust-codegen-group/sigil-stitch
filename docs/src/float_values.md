@@ -76,7 +76,8 @@ primitive paths. All bit patterns are supported, including subnormals,
 infinities, both signed zeros, and different quiet/signaling NaN encodings.
 
 The other built-in adapters and unchanged external adapters return
-`SigilStitchError::UnsupportedFloatValue` when preparing the block for rendering.
+`SourcePreparationError::UnsupportedFloatValue` through the root error's
+`source_preparation()` accessor when preparing the block for rendering.
 Building a block or template does not require that a target is already selected.
 Unsupported targets do not emit an approximate number,
 change width, return a byte array, or fall back to a decimal string.
@@ -105,8 +106,9 @@ a complete expression rather than another deferred floating-value node.
 Standalone and file rendering share the same source preparer. It rewrites and
 validates the caller's source tree, then lowers floating-value nodes through the
 selected adapter, recursively through nested blocks and sequences. Empty,
-layout-only, structurally malformed, or still-deferred results fail with
-`InvalidFloatValueLowering`; original hook failures propagate unchanged.
+layout-only, or still-deferred results fail with `InvalidFloatValueLowering`.
+Invalid indentation or unresolved markers produce `InvalidFloatValueStructure`
+with the underlying violation. Original hook failures propagate unchanged.
 
 Type references introduced by floating-value construction then pass through
 ordinary type-name lowering and validation before import collection and alias

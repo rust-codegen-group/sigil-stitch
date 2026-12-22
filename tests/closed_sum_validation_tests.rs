@@ -1,7 +1,7 @@
 //! Intrinsic, capability, and complete-lowerer failure contracts.
 
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use sigil_stitch::lang::capability::{
     ClosedSumCapabilityProfile, ClosedSumCaseForm, LanguageCapabilities,
 };
@@ -67,9 +67,11 @@ impl CodeLang for Adapter {
         self.calls.fetch_add(1, Ordering::SeqCst);
         match self.lowering {
             Lowering::Valid => Ok(vec![CodeBlock::of("sum", ())?]),
-            Lowering::Failure => Err(SigilStitchError::InvalidTypeDeclaration {
-                type_name: "adapter failure".to_string(),
-                reason: "lowering failed".to_string(),
+            Lowering::Failure => Err(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidTypeDeclaration {
+                    type_name: "adapter failure".to_string(),
+                    reason: "lowering failed".to_string(),
+                },
             }),
             Lowering::EmptyVector => Ok(vec![]),
             Lowering::EmptyBlock => Ok(vec![CodeBlock::of("sum", ())?, CodeBlock::of("", ())?]),
@@ -113,8 +115,12 @@ fn malformed_deserialized_cases_validate_before_absent_profile() {
         assert!(matches!(
             errors.as_slice(),
             [
-                SigilStitchError::InvalidClosedSumCasePayload { .. },
-                SigilStitchError::UnsupportedClosedSum { .. }
+                SigilStitchError::ClosedSum {
+                    source: ClosedSumError::InvalidClosedSumCasePayload { .. }
+                },
+                SigilStitchError::ClosedSum {
+                    source: ClosedSumError::UnsupportedClosedSum { .. }
+                }
             ]
         ));
         assert_eq!(
@@ -142,10 +148,10 @@ fn duplicate_cases_follow_all_intrinsic_errors_and_are_reported_once() {
     assert!(matches!(
         errors.as_slice(),
         [
-            SigilStitchError::InvalidClosedSumCasePayload { case_name, .. },
-            SigilStitchError::DuplicateClosedSumCaseName { case_name: a, .. },
-            SigilStitchError::DuplicateClosedSumCaseName { case_name: b, .. },
-            SigilStitchError::UnsupportedClosedSum { .. }
+            SigilStitchError::ClosedSum { source: ClosedSumError::InvalidClosedSumCasePayload { case_name, .. } },
+            SigilStitchError::ClosedSum { source: ClosedSumError::DuplicateClosedSumCaseName { case_name: a, .. } },
+            SigilStitchError::ClosedSum { source: ClosedSumError::DuplicateClosedSumCaseName { case_name: b, .. } },
+            SigilStitchError::ClosedSum { source: ClosedSumError::UnsupportedClosedSum { .. } }
         ] if case_name == "B" && a == "A" && b == "B"
     ));
 }
@@ -160,8 +166,8 @@ fn duplicate_record_fields_survive_deserialization_without_ordinary_variant_erro
     assert!(matches!(
         errors.as_slice(),
         [
-            SigilStitchError::DuplicateClosedSumRecordFieldName { case_name, field_name },
-            SigilStitchError::UnsupportedClosedSum { .. }
+            SigilStitchError::ClosedSum { source: ClosedSumError::DuplicateClosedSumRecordFieldName { case_name, field_name } },
+            SigilStitchError::ClosedSum { source: ClosedSumError::UnsupportedClosedSum { .. } }
         ] if case_name == "Ready" && field_name == "value"
     ));
 }
@@ -177,10 +183,14 @@ fn unsupported_record_form_retains_intrinsic_errors_but_skips_target_field_valid
     assert!(matches!(
         errors.as_slice(),
         [
-            SigilStitchError::InvalidClosedSumCasePayload { .. },
-            SigilStitchError::UnsupportedClosedSumCaseForm {
-                form: ClosedSumCaseForm::RecordPayload,
-                ..
+            SigilStitchError::ClosedSum {
+                source: ClosedSumError::InvalidClosedSumCasePayload { .. }
+            },
+            SigilStitchError::ClosedSum {
+                source: ClosedSumError::UnsupportedClosedSumCaseForm {
+                    form: ClosedSumCaseForm::RecordPayload,
+                    ..
+                }
             }
         ]
     ));
@@ -208,9 +218,9 @@ fn concrete_and_extension_routes_preserve_the_same_ordered_diagnostics() {
         concrete.as_slice(),
         [
             SigilStitchError::EmptyName { builder: "ClosedSumSpec" },
-            SigilStitchError::InvalidTypeModifiers { modifiers, .. },
+            SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeModifiers { modifiers, .. } },
             SigilStitchError::EmptyName { builder: "ClosedSumCaseSpec" },
-            SigilStitchError::UnsupportedClosedSum { .. }
+            SigilStitchError::ClosedSum { source: ClosedSumError::UnsupportedClosedSum { .. } }
         ] if modifiers == &["abstract"]
     ));
     assert_eq!(
@@ -232,21 +242,25 @@ fn complete_lowerer_failures_are_preserved_and_empty_outputs_fail_closed() {
         match lowering {
             Lowering::Failure => assert!(matches!(
                 error,
-                SigilStitchError::InvalidTypeDeclaration { type_name, reason }
+                SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { type_name, reason } }
                     if type_name == "adapter failure" && reason == "lowering failed"
             )),
             Lowering::EmptyVector => assert!(matches!(
                 error,
-                SigilStitchError::EmptyClosedSumLowering {
-                    block_index: None,
-                    ..
+                SigilStitchError::ClosedSum {
+                    source: ClosedSumError::EmptyClosedSumLowering {
+                        block_index: None,
+                        ..
+                    }
                 }
             )),
             Lowering::EmptyBlock => assert!(matches!(
                 error,
-                SigilStitchError::EmptyClosedSumLowering {
-                    block_index: Some(1),
-                    ..
+                SigilStitchError::ClosedSum {
+                    source: ClosedSumError::EmptyClosedSumLowering {
+                        block_index: Some(1),
+                        ..
+                    }
                 }
             )),
             Lowering::Valid => unreachable!(),

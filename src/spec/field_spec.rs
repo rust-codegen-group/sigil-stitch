@@ -1,7 +1,7 @@
 //! Field specification for struct fields / class properties.
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError, TypeDeclarationError};
 use crate::lang::CodeLang;
 use crate::lang::capability::{FieldCapability, FieldContext};
 use crate::spec::annotation_spec::AnnotationSpec;
@@ -272,10 +272,13 @@ impl FieldSpec {
                 && reported_names.insert(field.name())
                 && intent.variant_name().is_none()
             {
-                errors.push(SigilStitchError::DuplicateFieldName {
-                    type_name: intent.owner_name().unwrap_or("<direct fields>").to_string(),
-                    field_name: field.name().to_string(),
-                });
+                errors.push(
+                    TypeDeclarationError::DuplicateFieldName {
+                        type_name: intent.owner_name().unwrap_or("<direct fields>").to_string(),
+                        field_name: field.name().to_string(),
+                    }
+                    .into(),
+                );
             }
         }
     }
@@ -288,11 +291,14 @@ impl FieldSpec {
         let context = intent.context();
         let capabilities = lang.capabilities();
         if !capabilities.supports_field_context(context) {
-            errors.push(SigilStitchError::UnsupportedFieldContext {
-                language: lang.file_extension().to_string(),
-                context,
-                owner_name: intent.owner_name().map(str::to_string),
-            });
+            errors.push(
+                FieldLoweringError::UnsupportedFieldContext {
+                    language: lang.file_extension().to_string(),
+                    context,
+                    owner_name: intent.owner_name().map(str::to_string),
+                }
+                .into(),
+            );
             return;
         }
 
@@ -304,12 +310,15 @@ impl FieldSpec {
                 .filter(|capability| !capabilities.supports_field_capability(context, *capability))
                 .collect();
             if !unsupported.is_empty() {
-                errors.push(SigilStitchError::UnsupportedFieldCapabilities {
-                    language: lang.file_extension().to_string(),
-                    field_name: field.name.clone(),
-                    context,
-                    capabilities: unsupported,
-                });
+                errors.push(
+                    FieldLoweringError::UnsupportedFieldCapabilities {
+                        language: lang.file_extension().to_string(),
+                        field_name: field.name.clone(),
+                        context,
+                        capabilities: unsupported,
+                    }
+                    .into(),
+                );
             }
 
             let missing: Vec<_> = capabilities
@@ -319,12 +328,15 @@ impl FieldSpec {
                 .filter(|capability| !requested.contains(capability))
                 .collect();
             if !missing.is_empty() {
-                errors.push(SigilStitchError::MissingRequiredFieldCapabilities {
-                    language: lang.file_extension().to_string(),
-                    field_name: field.name.clone(),
-                    context,
-                    capabilities: missing,
-                });
+                errors.push(
+                    FieldLoweringError::MissingRequiredFieldCapabilities {
+                        language: lang.file_extension().to_string(),
+                        field_name: field.name.clone(),
+                        context,
+                        capabilities: missing,
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -344,11 +356,14 @@ impl FieldSpec {
             });
         }
         if self.initializer.as_ref().is_some_and(CodeBlock::is_empty) {
-            errors.push(SigilStitchError::EmptyFieldOperand {
-                field_name: self.name.clone(),
-                context,
-                operand: "initializer",
-            });
+            errors.push(
+                FieldLoweringError::EmptyFieldOperand {
+                    field_name: self.name.clone(),
+                    context,
+                    operand: "initializer",
+                }
+                .into(),
+            );
         }
 
         let mut invalid_modifiers = Vec::new();
@@ -365,11 +380,14 @@ impl FieldSpec {
             invalid_modifiers.push("constructor");
         }
         if !invalid_modifiers.is_empty() {
-            errors.push(SigilStitchError::InvalidFieldModifiers {
-                field_name: self.name.clone(),
-                context,
-                modifiers: invalid_modifiers,
-            });
+            errors.push(
+                FieldLoweringError::InvalidFieldModifiers {
+                    field_name: self.name.clone(),
+                    context,
+                    modifiers: invalid_modifiers,
+                }
+                .into(),
+            );
         }
     }
 

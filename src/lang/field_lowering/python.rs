@@ -4,7 +4,7 @@
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder, CommentArg};
 use crate::code_node::{CodeNode, LayoutBlock, LayoutBreakMode};
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::python::Python;
 use crate::lang::{CodeLang, RendererLang};
@@ -78,12 +78,15 @@ pub(crate) fn collect_validation_errors(
     for field in fields.fields() {
         // Python permits reads of __debug__ but forbids binding its normalized name.
         if field.name().nfkc().eq("__debug__".chars()) {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Python forbids assignment to __debug__".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Python forbids assignment to __debug__".to_string(),
+                }
+                .into(),
+            );
         }
         let private = field.name().starts_with('_');
         let visibility_is_valid = match field.modifiers().visibility {
@@ -93,22 +96,28 @@ pub(crate) fn collect_validation_errors(
             Visibility::PublicCrate | Visibility::PublicSuper => false,
         };
         if !visibility_is_valid {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Python field visibility is expressed by identifier naming conventions"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Python field visibility is expressed by identifier naming conventions"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if field.field_type().is_empty() && field.initializer().is_none() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "a Python class field requires a type annotation or initializer"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "a Python class field requires a type annotation or initializer"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
     }
 }

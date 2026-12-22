@@ -1,4 +1,4 @@
-use crate::error::SigilStitchError;
+use crate::error::{ImportError, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::CodeLang;
 
@@ -7,10 +7,11 @@ pub(crate) fn reject_aliases(
     imports: &ImportGroup,
 ) -> Result<(), SigilStitchError> {
     if imports.entries().iter().any(|entry| entry.alias.is_some()) {
-        return Err(SigilStitchError::InvalidResolvedImports {
+        return Err(ImportError::InvalidResolvedImports {
             language: lang.file_extension().to_string(),
             reason: "the current target import form cannot express a local alias".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }
@@ -26,10 +27,11 @@ pub(crate) fn validate_identifier_aliases(
         .filter_map(|entry| entry.alias.as_deref())
     {
         if !is_valid(alias) {
-            return Err(SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: lang.file_extension().to_string(),
                 reason: format!("import alias {alias:?} is not a valid target identifier"),
-            });
+            }
+            .into());
         }
     }
     Ok(())
@@ -91,52 +93,55 @@ pub(crate) fn validate_ecmascript_import_bindings(
                 || entry.alias.is_some()
                 || entry.is_type_only
             {
-                return Err(SigilStitchError::InvalidResolvedImports {
+                return Err(ImportError::InvalidResolvedImports {
                     language: lang.file_extension().to_string(),
                     reason: format!(
                         "{language_name} side-effect import cannot carry a name, alias, wildcard, or type-only marker"
                     ),
-                });
+                }.into());
             }
             continue;
         }
         let binding = if entry.is_wildcard {
             if !entry.name.is_empty() || entry.alias.is_some() || entry.is_type_only {
-                return Err(SigilStitchError::InvalidResolvedImports {
+                return Err(ImportError::InvalidResolvedImports {
                     language: lang.file_extension().to_string(),
                     reason: format!(
                         "{language_name} wildcard import cannot carry a name, alias, or type-only marker"
                     ),
-                });
+                }.into());
             }
             ecmascript_namespace_alias(&entry.module)
         } else {
             if !is_ecmascript_identifier_name(&entry.name) {
-                return Err(SigilStitchError::InvalidResolvedImports {
+                return Err(ImportError::InvalidResolvedImports {
                     language: lang.file_extension().to_string(),
                     reason: format!(
                         "{language_name} imported export name {:?} is not a valid identifier name",
                         entry.name
                     ),
-                });
+                }
+                .into());
             }
             entry.resolved_name().to_string()
         };
         if !is_valid_ecmascript_import_binding(&binding) {
-            return Err(SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: lang.file_extension().to_string(),
                 reason: format!(
                     "{language_name} import binding {binding:?} is not a valid identifier"
                 ),
-            });
+            }
+            .into());
         }
         if !bindings.insert(binding.clone()) {
-            return Err(SigilStitchError::InvalidResolvedImports {
+            return Err(ImportError::InvalidResolvedImports {
                 language: lang.file_extension().to_string(),
                 reason: format!(
                     "multiple {language_name} imports produce the local binding {binding:?}"
                 ),
-            });
+            }
+            .into());
         }
     }
     Ok(())

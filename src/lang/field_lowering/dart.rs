@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::closed_sum_lowering::dart::case_class_name;
 use crate::lang::dart::Dart;
@@ -94,23 +94,29 @@ pub(crate) fn collect_validation_errors(
             _ => None,
         };
         if let Some(reason) = conflict {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: reason.to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: reason.to_string(),
+                }
+                .into(),
+            );
         }
         if fields.context() == FieldContext::ClosedSumRecordPayload
             && (!field.doc().is_empty() || field.modifiers().visibility != Visibility::Inherited)
         {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Dart closed-sum case fields require undocumented inherited visibility"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Dart closed-sum case fields require undocumented inherited visibility"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         let private = field.name().starts_with('_');
         let valid = match field.modifiers().visibility {
@@ -120,32 +126,38 @@ pub(crate) fn collect_validation_errors(
             Visibility::Protected | Visibility::PublicCrate | Visibility::PublicSuper => false,
         };
         if !valid {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Dart field privacy is determined by a leading underscore".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Dart field privacy is determined by a leading underscore".to_string(),
+                }
+                .into(),
+            );
         }
         if field.tag().is_some() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "the legacy tag escape hatch is only valid for Go struct fields"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "the legacy tag escape hatch is only valid for Go struct fields"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if field.modifiers().is_static
             && field.initializer().is_none()
             && (field.modifiers().is_readonly || !has_implicit_null_initializer(field.field_type()))
         {
-            errors.push(SigilStitchError::InvalidField {
+            errors.push(FieldLoweringError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: "a Dart static field without an initializer must be mutable and nullable, dynamic, or untyped when late fields cannot be expressed".to_string(),
-            });
+            }.into());
         }
     }
 }

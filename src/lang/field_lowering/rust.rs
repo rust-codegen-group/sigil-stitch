@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::rust::Rust;
 use crate::lang::{CodeLang, RendererLang};
@@ -73,12 +73,15 @@ pub(crate) fn collect_validation_errors(
     );
     for field in fields.fields() {
         if is_forbidden_field_name(field.name()) {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Rust reserves this identifier in field position".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Rust reserves this identifier in field position".to_string(),
+                }
+                .into(),
+            );
         }
         let visibility_is_valid = if matches!(
             fields.context(),
@@ -89,22 +92,28 @@ pub(crate) fn collect_validation_errors(
             !matches!(field.modifiers().visibility, Visibility::Protected)
         };
         if !visibility_is_valid {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "Rust fields do not support this visibility in the selected context"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "Rust fields do not support this visibility in the selected context"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
         if field.tag().is_some() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "the legacy tag escape hatch is only valid for Go struct fields"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "the legacy tag escape hatch is only valid for Go struct fields"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
     }
 }

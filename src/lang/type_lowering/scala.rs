@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::function_lowering::inline_default_value;
 use crate::lang::scala::{Scala, emit_name_and_type, getter_conflict};
 use crate::lang::{CodeLang, RendererLang};
@@ -36,10 +36,11 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
         &[TypeKind::Class],
     )?;
     if lang.reserved_words().contains(&type_.name()) {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Scala reserves this declaration identifier".to_string(),
-        });
+        }
+        .into());
     }
     common::validate_ordinary_type_parameters(
         type_,
@@ -48,13 +49,14 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
         lang.reserved_words(),
     )?;
     if let Some(parameter) = crate::lang::scala::invalid_raw_type_parameter(&type_.type_params()) {
-        return Err(SigilStitchError::InvalidTypeParameter {
+        return Err(TypeDeclarationError::InvalidTypeParameter {
             type_name: type_.name().to_string(),
             parameter_name: parameter.name().to_string(),
             reason:
                 "Scala higher-kinded parameter syntax must be a non-empty balanced bracket suffix"
                     .to_string(),
-        });
+        }
+        .into());
     }
     let mut constructor_parameters = HashMap::new();
     for parameter in type_.primary_constructor_parameters() {
@@ -63,34 +65,37 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
             || parameter.param_type().is_empty()
             || parameter.is_variadic()
         {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "invalid Scala primary-constructor parameter {:?}",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
         if constructor_parameters
             .insert(parameter.name(), parameter)
             .is_some()
         {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "duplicate Scala primary-constructor parameter {:?}",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
         if parameter.is_property() && parameter.is_mutable_property() {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "primary-constructor parameter {:?} cannot be both val and var",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
         // In a case class even a plain constructor parameter is a val.
         if (type_.kind() == TypeKind::Struct
@@ -98,13 +103,14 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
             || parameter.is_mutable_property())
             && let Some(reason) = getter_conflict(parameter.name(), Some(type_.kind()))
         {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "primary-constructor parameter {:?}: {reason}",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
         if parameter.has_storage_visibility()
             && !matches!(
@@ -112,23 +118,25 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
                 Visibility::Public | Visibility::Private | Visibility::Protected
             )
         {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "Scala primary-constructor property {:?} does not support {:?} visibility",
                     parameter.name(),
                     parameter.storage_visibility()
                 ),
-            });
+            }
+            .into());
         }
         if parameter.default_value().is_some_and(CodeBlock::is_empty) {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: format!(
                     "Scala primary-constructor parameter {:?} has an empty default value",
                     parameter.name()
                 ),
-            });
+            }
+            .into());
         }
     }
     if !constructor_parameters.is_empty() {
@@ -138,10 +146,11 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
     if matches!(type_.kind(), TypeKind::Class | TypeKind::Struct)
         && type_.nominal_super_types().len() > 1
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: type_.name().to_string(),
             reason: "Scala classes may inherit from at most one superclass".to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }
@@ -150,9 +159,13 @@ fn validate_constructor_members(
     type_: TypeIntent<'_>,
     parameters: &HashMap<&str, &ParameterSpec>,
 ) -> Result<(), SigilStitchError> {
-    let conflict = |name: &str, member: &str| SigilStitchError::InvalidTypeDeclaration {
-        type_name: type_.name().to_string(),
-        reason: format!("Scala primary-constructor parameter {name:?} conflicts with a {member}"),
+    let conflict = |name: &str, member: &str| SigilStitchError::TypeDeclaration {
+        source: TypeDeclarationError::InvalidTypeDeclaration {
+            type_name: type_.name().to_string(),
+            reason: format!(
+                "Scala primary-constructor parameter {name:?} conflicts with a {member}"
+            ),
+        },
     };
     // Even a plain class parameter occupies a private name inside the class.
     for field in type_.fields() {

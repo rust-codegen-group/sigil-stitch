@@ -96,9 +96,11 @@ impl CodeLang for TraceLang {
     ) -> Result<Vec<CodeBlock>, SigilStitchError> {
         self.event("lower");
         if self.fail {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
-                type_name: "Outcome".into(),
-                reason: "lowerer failed".into(),
+            return Err(SigilStitchError::TypeDeclaration {
+                source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration {
+                    type_name: "Outcome".into(),
+                    reason: "lowerer failed".into(),
+                },
             });
         }
         let mut block = CodeBlock::builder();
@@ -140,7 +142,7 @@ fn project_lowerer_failure_stops_preparation_and_preserves_destination() {
         std::fs::write(dir.join(format!("{label}.sum")), "sentinel").unwrap();
     }
     assert!(
-        matches!(project.write_to(&dir, 80), Err(SigilStitchError::InvalidTypeDeclaration { reason, .. }) if reason == "lowerer failed")
+        matches!(project.write_to(&dir, 80), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }) if reason == "lowerer failed")
     );
     let trace = events.lock().unwrap();
     assert_eq!(

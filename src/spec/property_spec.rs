@@ -5,7 +5,7 @@
 //! or placement policy.
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::lang::CodeLang;
 use crate::lang::capability::{PropertyCapability, PropertyContext};
 use crate::spec::annotation_spec::AnnotationSpec;
@@ -204,31 +204,43 @@ impl PropertySpec {
             });
         }
         if self.getter.is_none() && self.setter.is_none() {
-            errors.push(SigilStitchError::MissingPropertyAccessors {
-                property_name: self.name.clone(),
-                context,
-            });
+            errors.push(
+                PropertyLoweringError::MissingPropertyAccessors {
+                    property_name: self.name.clone(),
+                    context,
+                }
+                .into(),
+            );
         }
         if self.getter.as_ref().is_some_and(CodeBlock::is_empty) {
-            errors.push(SigilStitchError::EmptyPropertyOperand {
-                property_name: self.name.clone(),
-                context,
-                operand: "getter body",
-            });
+            errors.push(
+                PropertyLoweringError::EmptyPropertyOperand {
+                    property_name: self.name.clone(),
+                    context,
+                    operand: "getter body",
+                }
+                .into(),
+            );
         }
         if let Some(setter) = &self.setter {
             if setter.param_name.is_empty() {
-                errors.push(SigilStitchError::EmptyPropertySetterParameter {
-                    property_name: self.name.clone(),
-                    context,
-                });
+                errors.push(
+                    PropertyLoweringError::EmptyPropertySetterParameter {
+                        property_name: self.name.clone(),
+                        context,
+                    }
+                    .into(),
+                );
             }
             if setter.body.is_empty() {
-                errors.push(SigilStitchError::EmptyPropertyOperand {
-                    property_name: self.name.clone(),
-                    context,
-                    operand: "setter body",
-                });
+                errors.push(
+                    PropertyLoweringError::EmptyPropertyOperand {
+                        property_name: self.name.clone(),
+                        context,
+                        operand: "setter body",
+                    }
+                    .into(),
+                );
             }
         }
 
@@ -249,11 +261,14 @@ impl PropertySpec {
             invalid_modifiers.push("constructor");
         }
         if !invalid_modifiers.is_empty() {
-            errors.push(SigilStitchError::InvalidPropertyModifiers {
-                property_name: self.name.clone(),
-                context,
-                modifiers: invalid_modifiers,
-            });
+            errors.push(
+                PropertyLoweringError::InvalidPropertyModifiers {
+                    property_name: self.name.clone(),
+                    context,
+                    modifiers: invalid_modifiers,
+                }
+                .into(),
+            );
         }
     }
 
@@ -277,12 +292,15 @@ impl PropertySpec {
 
         let capabilities = lang.capabilities();
         if !capabilities.supports_property_context(intent.context()) {
-            errors.push(SigilStitchError::UnsupportedPropertyContext {
-                language: lang.file_extension().to_string(),
-                context: intent.context(),
-                property_name: property.name.clone(),
-                owner_name: intent.owner_name().map(str::to_string),
-            });
+            errors.push(
+                PropertyLoweringError::UnsupportedPropertyContext {
+                    language: lang.file_extension().to_string(),
+                    context: intent.context(),
+                    property_name: property.name.clone(),
+                    owner_name: intent.owner_name().map(str::to_string),
+                }
+                .into(),
+            );
             return;
         }
 
@@ -295,12 +313,15 @@ impl PropertySpec {
             })
             .collect();
         if !unsupported.is_empty() {
-            errors.push(SigilStitchError::UnsupportedPropertyCapabilities {
-                language: lang.file_extension().to_string(),
-                property_name: property.name.clone(),
-                context: intent.context(),
-                capabilities: unsupported,
-            });
+            errors.push(
+                PropertyLoweringError::UnsupportedPropertyCapabilities {
+                    language: lang.file_extension().to_string(),
+                    property_name: property.name.clone(),
+                    context: intent.context(),
+                    capabilities: unsupported,
+                }
+                .into(),
+            );
         }
 
         let missing: Vec<_> = capabilities
@@ -310,12 +331,15 @@ impl PropertySpec {
             .filter(|capability| !requested.contains(capability))
             .collect();
         if !missing.is_empty() {
-            errors.push(SigilStitchError::MissingRequiredPropertyCapabilities {
-                language: lang.file_extension().to_string(),
-                property_name: property.name.clone(),
-                context: intent.context(),
-                capabilities: missing,
-            });
+            errors.push(
+                PropertyLoweringError::MissingRequiredPropertyCapabilities {
+                    language: lang.file_extension().to_string(),
+                    property_name: property.name.clone(),
+                    context: intent.context(),
+                    capabilities: missing,
+                }
+                .into(),
+            );
         }
 
         crate::lang::validation::append_isolated(errors, |hook_errors| {

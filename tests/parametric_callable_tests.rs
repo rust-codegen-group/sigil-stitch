@@ -56,7 +56,10 @@ fn callable_return_sequences_keep_native_empty_and_cardinality_rules() {
                 assert!(
                     matches!(
                         lang.lower_type_name(&multiple),
-                        Err(SigilStitchError::UnsupportedTypeName { .. })
+                        Err(SigilStitchError::SourcePreparation {
+                            source:
+                                sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { .. }
+                        })
                     ),
                     "{}",
                     descriptor.id
@@ -67,7 +70,10 @@ fn callable_return_sequences_keep_native_empty_and_cardinality_rules() {
                 assert!(
                     matches!(
                         lang.lower_type_name(&ty),
-                        Err(SigilStitchError::UnsupportedTypeName { .. })
+                        Err(SigilStitchError::SourcePreparation {
+                            source:
+                                sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { .. }
+                        })
                     ),
                     "{}",
                     descriptor.id
@@ -141,7 +147,7 @@ fn later_callable_result_slots_are_validated_and_lowered() {
             .render(120)
     };
     assert!(
-        matches!(render(invalid.clone()), Err(SigilStitchError::InvalidTypeName { context, .. }) if context.contains("callable.returns[1]"))
+        matches!(render(invalid.clone()), Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::InvalidTypeName { context, .. } }) if context.contains("callable.returns[1]"))
     );
     let unsupported = TypeName::callable(
         vec![],
@@ -152,7 +158,9 @@ fn later_callable_result_slots_are_validated_and_lowered() {
     );
     assert!(matches!(
         lang.lower_type_name(&unsupported),
-        Err(SigilStitchError::UnsupportedTypeName { .. })
+        Err(SigilStitchError::SourcePreparation {
+            source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { .. }
+        })
     ));
     let encoded = serde_json::to_value(&invalid).unwrap();
     let decoded: TypeName = serde_json::from_value(encoded).unwrap();
@@ -394,7 +402,12 @@ fn native_type_lowerers_reject_unrepresentable_callable_slots_and_expansions() {
             let ty = TypeName::callable(vec![parameter], vec![TypeName::parameter("R")]);
             let error = lang.lower_type_name(&ty).unwrap_err();
             assert!(
-                matches!(error, SigilStitchError::UnsupportedTypeName { .. }),
+                matches!(
+                    error,
+                    SigilStitchError::SourcePreparation {
+                        source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { .. }
+                    }
+                ),
                 "{id}: {error}"
             );
         }
@@ -1060,7 +1073,10 @@ fn all_binding_owners_reject_duplicate_names_across_input_origins() {
         .unwrap();
     assert!(matches!(
         function.validate(&rust, DeclarationContext::TopLevel),
-        Err(SigilStitchError::DuplicateFunctionTypeParameterName { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source:
+                sigil_stitch::error::FunctionLoweringError::DuplicateFunctionTypeParameterName { .. }
+        })
     ));
     let type_ = TypeSpec::builder("Box", TypeKind::Struct)
         .add_type_param(legacy())
@@ -1131,7 +1147,12 @@ fn external_function_adapter_needs_complete_lowering_for_modern_bindings() {
         .emit(&CompatibilityAdapter, DeclarationContext::TopLevel)
         .unwrap_err();
     assert!(
-        matches!(error, SigilStitchError::MissingFunctionLowerer { .. }),
+        matches!(
+            error,
+            SigilStitchError::FunctionLowering {
+                source: sigil_stitch::error::FunctionLoweringError::MissingFunctionLowerer { .. }
+            }
+        ),
         "{error}"
     );
 }
@@ -1562,6 +1583,6 @@ fn caller_resolver_takes_precedence_over_haskell_default() {
         .render_with_import_alias_resolver(80, &Reject)
         .unwrap_err();
     assert!(
-        matches!(error, SigilStitchError::ImportAliasResolverRejected { reason } if reason == "explicit resolver selected")
+        matches!(error.import(), Some(sigil_stitch::error::ImportError::ImportAliasResolverRejected { rejection }) if rejection.message() == "explicit resolver selected")
     );
 }

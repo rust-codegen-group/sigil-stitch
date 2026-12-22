@@ -5,6 +5,8 @@ use super::{direct::DirectAdapter, pretty::PrettyAdapter};
 
 use crate::code_block::{CodeBlock, CommentArg, StringLitArg, VerbatimStrArg};
 use crate::code_node::{LayoutBlock, LayoutBreakMode, LayoutGroupMode};
+use crate::error::{SourcePreparationError, StructureViolation};
+use crate::float_value::FloatValue;
 use crate::import::ImportGroup;
 use crate::lang::config::BlockSyntaxConfig;
 use crate::lang::typescript::TypeScript;
@@ -202,9 +204,7 @@ fn layout_capsule_survives_file_preparation_pipeline() {
         "",
         "",
         "",
-        vec![CodeNode::FloatValue(
-            crate::float_value::FloatValue::Binary32(0x3f80_0000),
-        )],
+        vec![CodeNode::FloatValue(FloatValue::Binary32(0x3f80_0000))],
     );
     let float_file = FileSpec::builder("float.rs")
         .add_code(CodeBlock {
@@ -392,8 +392,8 @@ fn compatibility_type_lowerer_rejects_string_singletons() {
     let renderer = CodeRenderer::new(&lang, &imports, 80);
 
     assert!(matches!(
-        renderer.render(&block),
-        Err(SigilStitchError::UnsupportedTypeName { reason, .. })
+        renderer.render(&block).unwrap_err().source_preparation(),
+        Some(SourcePreparationError::UnsupportedTypeName { reason, .. })
             if reason == "the 0.6.8 compatibility lowerer does not support string singleton types"
     ));
 }
@@ -616,20 +616,32 @@ fn sequence_soft_break_alone_selects_the_pretty_adapter() {
 }
 
 #[test]
-fn prepared_renderer_rejects_deferred_floating_values() {
+fn prepared_renderer_rejects_non_terminal_types_and_deferred_floating_values() {
     let rust = crate::lang::rust::Rust::new();
     let imports = ImportGroup::new();
     let renderer = CodeRenderer::new(&rust, &imports, 80);
-    let deferred = CodeBlock::of("%L", crate::float_value::FloatValue::Binary32(0)).unwrap();
-
     // Bypass preparation deliberately to check the terminal renderer's invariant.
-    for block in [deferred.clone(), CodeBlock::of("%W%L", deferred).unwrap()] {
-        assert!(matches!(
-            renderer.render_prepared(&block),
-            Err(SigilStitchError::InvalidFloatValueLowering { language, reason })
-                if language == "rs"
-                    && reason == "unresolved floating value reached the prepared renderer"
-        ));
+    for (prefix, path) in [("", RenderPath::Direct), ("%W", RenderPath::Pretty)] {
+        let value = FloatValue::Binary32(0);
+        let deferred = CodeBlock::of(&format!("{prefix}%L"), value).unwrap();
+        assert_eq!(
+            renderer.render_prepared(&deferred),
+            Err(RenderError::UnexpectedFloatValue {
+                path,
+                language: "rs".to_owned(),
+                value
+            }
+            .into())
+        );
+        let deferred_type = CodeBlock::of(
+            &format!("{prefix}%T"),
+            (TypeName::array(TypeName::primitive("u32")),),
+        )
+        .unwrap();
+        assert_eq!(
+            renderer.render_prepared(&deferred_type),
+            Err(RenderError::UnexpectedTypeReference { path }.into())
+        );
     }
     assert_eq!(
         renderer
@@ -642,80 +654,100 @@ fn prepared_renderer_rejects_deferred_floating_values() {
 #[test]
 fn direct_adapter_reports_invalid_internal_operations() {
     let mut adapter = DirectAdapter::new("  ", 80);
-    assert!(matches!(
+    assert_eq!(
         adapter.dedent(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct indentation"
-    ));
-    assert!(matches!(
+        Err(RenderError::DedentUnderflow {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
+    assert_eq!(
         adapter.end_group(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct groups"
-    ));
+        Err(RenderError::UnmatchedGroupEnd {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
 
     let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new());
-    assert!(matches!(
+    assert_eq!(
         adapter.end_layout(&layout),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct layout"
-    ));
+        Err(RenderError::UnmatchedLayoutEnd {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
 
     let mut mismatched = DirectAdapter::new("  ", 80);
     mismatched
         .begin_group(LayoutGroup::IndependentBreaks)
         .unwrap();
-    assert!(matches!(
+    assert_eq!(
         mismatched.end_layout(&layout),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct layout"
-    ));
-    assert!(matches!(
+        Err(RenderError::UnmatchedLayoutEnd {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
+    assert_eq!(
         mismatched.finish(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct groups"
-    ));
+        Err(RenderError::UnclosedGroup {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
 
     let mut mismatched_group = DirectAdapter::new("  ", 80);
     mismatched_group.begin_layout(&layout).unwrap();
-    assert!(matches!(
+    assert_eq!(
         mismatched_group.end_group(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct groups"
-    ));
+        Err(RenderError::UnmatchedGroupEnd {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
 
     let mut underflow = DirectAdapter::new("  ", 80);
     underflow.begin_layout(&layout).unwrap();
-    assert!(matches!(
+    assert_eq!(
         underflow.dedent(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct indentation"
-    ));
+        Err(RenderError::LayoutDedentUnderflow {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
 
     let mut unbalanced = DirectAdapter::new("  ", 80);
     unbalanced.begin_layout(&layout).unwrap();
     unbalanced.indent().unwrap();
-    assert!(matches!(
+    assert_eq!(
         unbalanced.end_layout(&layout),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct indentation"
-    ));
+        Err(RenderError::UnbalancedLayoutIndent {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
 
     let mut global_overflow = DirectAdapter::new("  ", 80);
     global_overflow.set_indent_depth_for_test(usize::MAX);
-    assert!(matches!(
+    assert_eq!(
         global_overflow.indent(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct indentation"
-    ));
+        Err(RenderError::IndentOverflow {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
 
     let mut layout_overflow = DirectAdapter::new("  ", 80);
     layout_overflow.begin_layout(&layout).unwrap();
     layout_overflow.set_layout_indent_for_test(usize::MAX);
-    assert!(matches!(
+    assert_eq!(
         layout_overflow.indent(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer direct indentation"
-    ));
+        Err(RenderError::LayoutIndentOverflow {
+            path: RenderPath::Direct
+        }
+        .into())
+    );
 
     let empty_layout =
         LayoutBlock::consistent(LayoutBreakMode::Empty, "[", "]", "[", "]", Vec::new());
@@ -731,22 +763,28 @@ fn direct_adapter_reports_invalid_internal_operations() {
 #[test]
 fn pretty_adapter_reports_invalid_internal_operations() {
     let mut adapter = PrettyAdapter::new("  ", 80);
-    assert!(matches!(
+    assert_eq!(
         adapter.dedent(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty indentation"
-    ));
-    assert!(matches!(
+        Err(RenderError::DedentUnderflow {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
+    assert_eq!(
         adapter.end_group(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty groups"
-    ));
+        Err(RenderError::UnmatchedGroupEnd {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
     let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new());
-    assert!(matches!(
+    assert_eq!(
         adapter.end_layout(&layout),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty groups"
-    ));
+        Err(RenderError::UnmatchedLayoutEnd {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
     let independent = LayoutBlock::new(
         LayoutGroupMode::Independent,
         LayoutBreakMode::Space,
@@ -762,11 +800,13 @@ fn pretty_adapter_reports_invalid_internal_operations() {
     independent_adapter.end_layout(&independent).unwrap();
 
     adapter.begin_group(LayoutGroup::IndependentBreaks).unwrap();
-    assert!(matches!(
+    assert_eq!(
         adapter.finish(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty groups"
-    ));
+        Err(RenderError::UnclosedGroup {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
 }
 
 #[test]
@@ -775,47 +815,54 @@ fn pretty_adapter_rejects_unbalanced_layout_scopes() {
 
     let mut underflow = PrettyAdapter::new("  ", 80);
     underflow.begin_layout(&layout).unwrap();
-    assert!(matches!(
+    assert_eq!(
         underflow.dedent(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty indentation"
-    ));
+        Err(RenderError::LayoutDedentUnderflow {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
 
     let mut unbalanced = PrettyAdapter::new("  ", 80);
     unbalanced.begin_layout(&layout).unwrap();
     unbalanced.indent().unwrap();
     let mut global_overflow = PrettyAdapter::new("  ", 80);
     global_overflow.set_indent_depth_for_test(usize::MAX);
-    assert!(matches!(
+    assert_eq!(
         global_overflow.indent(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty indentation"
-    ));
+        Err(RenderError::IndentOverflow {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
 
     let mut layout_overflow = PrettyAdapter::new("  ", 80);
     layout_overflow.begin_layout(&layout).unwrap();
     layout_overflow.set_layout_indent_for_test(usize::MAX);
-    assert!(matches!(
+    assert_eq!(
         layout_overflow.indent(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty indentation"
-    ));
+        Err(RenderError::LayoutIndentOverflow {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
 
     let mut continuation_overflow = PrettyAdapter::new("  ", 80);
     continuation_overflow.set_indent_depth_for_test(usize::MAX);
     continuation_overflow.begin_layout(&layout).unwrap();
     continuation_overflow.indent().unwrap();
-    assert!(matches!(
+    assert_eq!(
         continuation_overflow.soft_break(),
-        Err(SigilStitchError::Render { context, message })
-            if context == "CodeRenderer pretty indentation" && message == "indent depth overflow"
-    ));
+        Err(RenderError::ContinuationIndentOverflow.into())
+    );
 
-    assert!(matches!(
+    assert_eq!(
         unbalanced.end_layout(&layout),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty indentation"
-    ));
+        Err(RenderError::UnbalancedLayoutIndent {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
 
     let preferred_comma_layout =
         LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
@@ -831,11 +878,10 @@ fn pretty_adapter_rejects_unbalanced_layout_scopes() {
     preferred_overflow.dedent().unwrap();
     preferred_overflow.layout_edge(LayoutEdge::Close).unwrap();
     preferred_overflow.set_indent_depth_for_test(usize::MAX);
-    assert!(matches!(
+    assert_eq!(
         preferred_overflow.end_layout(&preferred_comma_layout),
-        Err(SigilStitchError::Render { context, message })
-            if context == "CodeRenderer pretty indentation" && message == "indent depth overflow"
-    ));
+        Err(RenderError::ContinuationIndentOverflow.into())
+    );
 }
 
 #[test]
@@ -914,11 +960,13 @@ fn renderer_state_is_local_after_post_rewrite_validation_error() {
     let renderer = CodeRenderer::new(&lang, &imports, 80);
 
     let bad = CodeBlock::of("bad", ()).unwrap();
-    assert!(matches!(
-        renderer.render(&bad),
-        Err(SigilStitchError::InvalidRewrittenSource { context, reason })
-            if context == "standalone" && reason.contains("depth is -1")
-    ));
+    assert_eq!(
+        renderer.render(&bad).unwrap_err().source_preparation(),
+        Some(&SourcePreparationError::InvalidRewrittenSource {
+            context: "standalone".to_owned(),
+            violation: StructureViolation::UnbalancedIndent { depth: -1 },
+        })
+    );
 
     let good = CodeBlock::of("good", ()).unwrap();
     assert_eq!(renderer.render(&good).unwrap(), "good");
@@ -945,10 +993,11 @@ fn renderer_state_is_local_after_checked_rewrite_error() {
                     .any(|node| matches!(node, CodeNode::Literal(text) if text.contains("fail")))
                 {
                     slice.push(CodeNode::Dedent);
-                    return Err(SigilStitchError::Render {
-                        context: "checked-rewrite".to_string(),
-                        message: "rejected by checked rewrite".to_string(),
-                    });
+                    return Err(SourcePreparationError::RewriteRejected {
+                        language: self.file_extension().to_owned(),
+                        reason: "rejected by checked rewrite".to_string(),
+                    }
+                    .into());
                 }
                 Ok(())
             })
@@ -964,9 +1013,9 @@ fn renderer_state_is_local_after_checked_rewrite_error() {
         CodeBlock::of("fail%Wpretty", ()).unwrap(),
     ] {
         assert!(matches!(
-            renderer.render(&bad),
-            Err(SigilStitchError::Render { context, message })
-                if context == "checked-rewrite" && message == "rejected by checked rewrite"
+            renderer.render(&bad).unwrap_err().source_preparation(),
+            Some(SourcePreparationError::RewriteRejected { language, reason })
+                if language == "checked" && reason == "rejected by checked rewrite"
         ));
     }
 
@@ -1344,31 +1393,33 @@ fn pretty_adapter_rejects_mismatched_group_and_layout_ends() {
     group_as_layout
         .begin_group(LayoutGroup::IndependentBreaks)
         .unwrap();
-    assert!(matches!(
+    assert_eq!(
         group_as_layout.end_layout(&layout),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty groups"
-    ));
+        Err(RenderError::UnmatchedLayoutEnd {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
 
     let mut layout_as_group = PrettyAdapter::new("  ", 80);
     layout_as_group.begin_layout(&layout).unwrap();
-    assert!(matches!(
+    assert_eq!(
         layout_as_group.end_group(),
-        Err(SigilStitchError::Render { context, .. })
-            if context == "CodeRenderer pretty groups"
-    ));
+        Err(RenderError::UnmatchedGroupEnd {
+            path: RenderPath::Pretty
+        }
+        .into())
+    );
 
     let incomplete_preferred =
         LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
             .with_preferred_inner_breaks();
     let mut incomplete = PrettyAdapter::new("  ", 80);
     incomplete.begin_layout(&incomplete_preferred).unwrap();
-    assert!(matches!(
+    assert_eq!(
         incomplete.end_layout(&incomplete_preferred),
-        Err(SigilStitchError::Render { context, message })
-            if context == "CodeRenderer pretty groups"
-                && message == "incomplete preferred layout edges"
-    ));
+        Err(RenderError::IncompletePreferredEdges.into())
+    );
 }
 
 #[test]

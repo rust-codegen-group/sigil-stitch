@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::javascript::JavaScript;
 use crate::lang::{CodeLang, RendererLang};
@@ -63,39 +63,48 @@ pub(crate) fn collect_validation_errors(
             Visibility::Protected | Visibility::PublicCrate | Visibility::PublicSuper => false,
         };
         if !visibility_is_valid {
-            errors.push(SigilStitchError::InvalidField {
+            errors.push(FieldLoweringError::InvalidField {
                 language: lang.file_extension().to_string(),
                 field_name: field.name().to_string(),
                 context: fields.context(),
                 reason: "JavaScript class-field visibility is expressed in the field name, such as #private"
                     .to_string(),
-            });
+            }.into());
         }
         let key = text_key(field.name());
         if has_key(&key, "constructor") {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "JavaScript class fields cannot be named constructor".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "JavaScript class fields cannot be named constructor".to_string(),
+                }
+                .into(),
+            );
         }
         if field.modifiers().is_static && !private_name && has_key(&key, "prototype") {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "JavaScript static class fields cannot be named prototype".to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "JavaScript static class fields cannot be named prototype".to_string(),
+                }
+                .into(),
+            );
         }
         if field.tag().is_some() {
-            errors.push(SigilStitchError::InvalidField {
-                language: lang.file_extension().to_string(),
-                field_name: field.name().to_string(),
-                context: fields.context(),
-                reason: "the legacy tag escape hatch is only valid for Go struct fields"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: lang.file_extension().to_string(),
+                    field_name: field.name().to_string(),
+                    context: fields.context(),
+                    reason: "the legacy tag escape hatch is only valid for Go struct fields"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
     }
 }

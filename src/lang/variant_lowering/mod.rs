@@ -26,7 +26,7 @@ pub(crate) mod typescript;
 pub(crate) use compatibility::{lower as lower_compatibility, lower_legacy_into};
 
 use crate::code_block::CodeBlockBuilder;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, VariantLoweringError};
 use crate::lang::CodeLang;
 use crate::spec::enum_variant_spec::{EnumVariantSpec, VariantIntent};
 
@@ -80,10 +80,11 @@ pub(crate) fn reject_legacy_values(
         .iter()
         .find(|variant| variant.legacy_value().is_some())
     {
-        return Err(SigilStitchError::UnsupportedLegacyVariantValue {
+        return Err(VariantLoweringError::UnsupportedLegacyVariantValue {
             language: language.to_string(),
             variant_name: variant.name().to_string(),
-        });
+        }
+        .into());
     }
     Ok(())
 }
@@ -98,9 +99,12 @@ pub(crate) fn collect_legacy_value_errors(
         .iter()
         .filter(|variant| variant.legacy_value().is_some())
     {
-        errors.push(SigilStitchError::UnsupportedLegacyVariantValue {
-            language: language.to_string(),
-            variant_name: variant.name().to_string(),
-        });
+        errors.push(
+            VariantLoweringError::UnsupportedLegacyVariantValue {
+                language: language.to_string(),
+                variant_name: variant.name().to_string(),
+            }
+            .into(),
+        );
     }
 }

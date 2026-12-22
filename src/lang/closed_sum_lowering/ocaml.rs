@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::error::SigilStitchError;
+use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::ocaml::OCaml;
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
@@ -22,27 +22,30 @@ pub(crate) fn validate(lang: &OCaml, sum: ClosedSumIntent<'_>) -> Result<(), Sig
                 kind: None | Some(crate::spec::where_spec::KindExpr::Type)
             }
         ) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "this binding domain has no representation in this declaration".into(),
-            });
+            }
+            .into());
         }
     }
     if sum.visibility() != Visibility::Inherited {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "OCaml type declarations do not support explicit visibility".to_string(),
-        });
+        }
+        .into());
     }
     if sum.name() == "_"
         || !crate::lang::type_lowering::ocaml::is_lowercase_identifier(sum.name())
         || lang.reserved_words().contains(&sum.name())
     {
-        return Err(SigilStitchError::InvalidTypeDeclaration {
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
             type_name: sum.name().to_string(),
             reason: "OCaml closed-sum names require a lowercase non-keyword identifier".to_string(),
-        });
+        }
+        .into());
     }
     let mut parameter_names = std::collections::HashSet::new();
     for parameter in sum.type_params() {
@@ -55,19 +58,21 @@ pub(crate) fn validate(lang: &OCaml, sum: ClosedSumIntent<'_>) -> Result<(), Sig
             || !crate::lang::type_lowering::ocaml::is_lowercase_identifier(name)
             || lang.reserved_words().contains(&name)
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "OCaml type parameters require a lowercase type-variable identifier"
                     .to_string(),
-            });
+            }
+            .into());
         }
         if !parameter_names.insert(name) {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 type_name: sum.name().to_string(),
                 parameter_name: parameter.name().to_string(),
                 reason: "OCaml type parameters must have distinct normalized names".to_string(),
-            });
+            }
+            .into());
         }
     }
     for case in sum.cases() {
@@ -75,20 +80,22 @@ pub(crate) fn validate(lang: &OCaml, sum: ClosedSumIntent<'_>) -> Result<(), Sig
         let valid = chars.next().is_some_and(char::is_uppercase)
             && chars.all(|c| c == '_' || c == '\'' || c.is_alphanumeric());
         if !valid || lang.reserved_words().contains(&case.name()) {
-            return Err(SigilStitchError::InvalidClosedSumCase {
+            return Err(ClosedSumError::InvalidClosedSumCase {
                 language: lang.file_extension().to_string(),
                 type_name: sum.name().to_string(),
                 case_name: case.name().to_string(),
                 reason: "case name is not a valid constructor name".to_string(),
-            });
+            }
+            .into());
         }
         if !case.annotations().is_empty() || !case.annotation_specs().is_empty() {
-            return Err(SigilStitchError::InvalidClosedSumCase {
+            return Err(ClosedSumError::InvalidClosedSumCase {
                 language: lang.file_extension().to_string(),
                 type_name: sum.name().to_string(),
                 case_name: case.name().to_string(),
                 reason: "OCaml cases do not support annotations".to_string(),
-            });
+            }
+            .into());
         }
     }
     Ok(())

@@ -3,7 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
-use crate::error::SigilStitchError;
+use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::php::is_valid_identifier;
 use crate::lang::php::Php;
@@ -40,12 +40,15 @@ pub(crate) fn collect_validation_errors(
 ) {
     let property = intent.property();
     let invalid = |reason: &str, errors: &mut Vec<SigilStitchError>| {
-        errors.push(SigilStitchError::InvalidProperty {
-            language: lang.file_extension().to_string(),
-            property_name: property.name().to_string(),
-            context: intent.context(),
-            reason: reason.to_string(),
-        });
+        errors.push(
+            PropertyLoweringError::InvalidProperty {
+                language: lang.file_extension().to_string(),
+                property_name: property.name().to_string(),
+                context: intent.context(),
+                reason: reason.to_string(),
+            }
+            .into(),
+        );
     };
     if !is_valid_identifier(property.name()) {
         invalid("property name is not a valid PHP identifier", errors);

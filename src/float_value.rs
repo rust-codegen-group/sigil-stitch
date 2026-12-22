@@ -1,10 +1,8 @@
 //! Exact machine floating values, distinct from source spelling and singleton types.
 
-use crate::code_block::{
-    CodeBlock, validate_balanced_indent_markers, validate_no_unresolved_indent_markers,
-};
+use crate::code_block::{CodeBlock, structure_violation};
 use crate::code_node::CodeNode;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, SourcePreparationError};
 use crate::lang::RendererLang;
 
 /// A floating value identified by its format and original bit pattern.
@@ -46,22 +44,23 @@ pub(crate) fn lower(
     language: &dyn RendererLang,
 ) -> Result<CodeBlock, SigilStitchError> {
     let block = language.lower_float_value(value)?;
-    let invalid = |reason: String| SigilStitchError::InvalidFloatValueLowering {
+    let invalid = |reason: &str| SourcePreparationError::InvalidFloatValueLowering {
         language: language.file_extension().to_string(),
-        reason,
+        reason: reason.to_owned(),
     };
     if !contains_source_content(&block.nodes) {
-        return Err(invalid(
-            "output must contain source content, not only layout".to_string(),
-        ));
+        return Err(invalid("output must contain source content, not only layout").into());
     }
-    validate_balanced_indent_markers(&block.nodes).map_err(|error| invalid(error.to_string()))?;
-    validate_no_unresolved_indent_markers(&block.nodes)
-        .map_err(|error| invalid(error.to_string()))?;
+    if let Some(violation) = structure_violation(&block.nodes) {
+        return Err(SourcePreparationError::InvalidFloatValueStructure {
+            language: language.file_extension().to_owned(),
+            value: *value,
+            violation,
+        }
+        .into());
+    }
     if contains_float_value(&block.nodes) {
-        return Err(invalid(
-            "output must not contain unresolved floating values".to_string(),
-        ));
+        return Err(invalid("output must not contain unresolved floating values").into());
     }
     Ok(block)
 }

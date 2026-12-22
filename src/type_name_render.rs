@@ -1,5 +1,6 @@
 use pretty::BoxDoc;
 
+use crate::error::RenderTarget;
 use crate::lang::RendererLang;
 #[expect(deprecated, reason = "0.6.8 type-name compatibility bridge")]
 use crate::lang::config::GenericSyntaxConfig;
@@ -292,14 +293,8 @@ pub(crate) fn render_canonical(
     let doc = to_canonical_doc(tn, resolve);
     let mut buf = Vec::new();
     doc.render(width, &mut buf)
-        .map_err(|e| crate::error::SigilStitchError::Render {
-            context: "TypeName::render".to_string(),
-            message: e.to_string(),
-        })?;
-    String::from_utf8(buf).map_err(|e| crate::error::SigilStitchError::Render {
-        context: "TypeName::render UTF-8 conversion".to_string(),
-        message: e.to_string(),
-    })
+        .map_err(|error| RenderTarget::CanonicalType.write_error(error))?;
+    RenderTarget::CanonicalType.decode(buf)
 }
 
 #[expect(deprecated, reason = "0.6.8 type-name compatibility bridge")]

@@ -33,12 +33,9 @@ fn surround_type(prefix_text: &str, inner: CodeBlock, suffix: &str) -> CodeBlock
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "c".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("c", reason)
 }
+
 #[expect(
     deprecated,
     reason = "one semantic path also accepts released compatibility inputs"

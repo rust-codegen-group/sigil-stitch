@@ -1,6 +1,6 @@
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::code_renderer::CodeRenderer;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FunctionLoweringError, SigilStitchError};
 use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::capability::{FunctionCapability, FunctionContext, FunctionForm};
 use sigil_stitch::lang::rust::Rust;
@@ -235,12 +235,12 @@ fn rust_rejects_unsupported_higher_kinded_type_parameters() {
         .unwrap();
     assert!(matches!(
         fun.emit(&Rust::new(), DeclarationContext::TopLevel),
-        Err(SigilStitchError::UnsupportedFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             context: FunctionContext::TopLevel,
             form: FunctionForm::Function,
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::HigherKindedPolymorphism]
+        } }) if capabilities == vec![FunctionCapability::HigherKindedPolymorphism]
     ));
 }
 

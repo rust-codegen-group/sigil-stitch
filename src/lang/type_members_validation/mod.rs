@@ -6,7 +6,7 @@ pub(crate) mod php;
 pub(crate) mod scala;
 pub(crate) mod swift;
 
-use crate::error::SigilStitchError;
+use crate::error::{FieldLoweringError, SigilStitchError, TypeDeclarationError};
 
 /// Use the target's field and parameter names; the latter are only available
 /// on the complete type, not the stand-alone field sequence.
@@ -23,13 +23,16 @@ pub(crate) fn collect_field_parameter_collisions(
     }
     for field in owner.fields() {
         if parameters.contains(&field_key(field.name())) {
-            errors.push(SigilStitchError::InvalidField {
-                language: language.to_string(),
-                field_name: field.name().to_string(),
-                context: crate::lang::capability::FieldContext::TypeMember(owner.kind()),
-                reason: "a field cannot redeclare a type parameter of its enclosing type"
-                    .to_string(),
-            });
+            errors.push(
+                FieldLoweringError::InvalidField {
+                    language: language.to_string(),
+                    field_name: field.name().to_string(),
+                    context: crate::lang::capability::FieldContext::TypeMember(owner.kind()),
+                    reason: "a field cannot redeclare a type parameter of its enclosing type"
+                        .to_string(),
+                }
+                .into(),
+            );
         }
     }
 }
@@ -59,17 +62,20 @@ pub(crate) fn collect_field_method_collisions(
         }
         let member_name = method_key(method.name());
         if let Some(field_name) = fields.remove(&member_name) {
-            errors.push(SigilStitchError::TypeMemberNameCollision {
-                language: language.to_string(),
-                type_name: members.owner_name().to_string(),
-                member_name,
-                first_member: Box::new(TypeMemberNameOrigin::StoredField {
-                    field_name: field_name.to_string(),
-                }),
-                second_member: Box::new(TypeMemberNameOrigin::ExplicitMethod {
-                    method_name: method.name().to_string(),
-                }),
-            });
+            errors.push(
+                TypeDeclarationError::TypeMemberNameCollision {
+                    language: language.to_string(),
+                    type_name: members.owner_name().to_string(),
+                    member_name,
+                    first_member: Box::new(TypeMemberNameOrigin::StoredField {
+                        field_name: field_name.to_string(),
+                    }),
+                    second_member: Box::new(TypeMemberNameOrigin::ExplicitMethod {
+                        method_name: method.name().to_string(),
+                    }),
+                }
+                .into(),
+            );
         }
     }
 }
@@ -103,10 +109,10 @@ mod tests {
         ] {
             assert!(matches!(
                 lang.validate_type_members(members),
-                Err(SigilStitchError::TypeMemberNameCollision {
+                Err(SigilStitchError::TypeDeclaration { source: crate::error::TypeDeclarationError::TypeMemberNameCollision {
                     member_name,
                     ..
-                }) if member_name == "value"
+                } }) if member_name == "value"
             ));
         }
     }
@@ -133,7 +139,7 @@ mod tests {
             &crate::lang::dart::Dart::new(),
         ] {
             assert!(matches!(lang.validate_type_members(members(&conflict)),
-                Err(SigilStitchError::TypeMemberNameCollision { member_name, .. }) if member_name == "read"));
+                Err(SigilStitchError::TypeDeclaration { source: crate::error::TypeDeclarationError::TypeMemberNameCollision { member_name, .. } }) if member_name == "read"));
         }
         crate::lang::csharp::CSharp::new()
             .validate_type_members(members(&methods))

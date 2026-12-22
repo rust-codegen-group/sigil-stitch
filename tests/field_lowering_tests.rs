@@ -1,7 +1,7 @@
 #![allow(deprecated)]
 
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{FieldLoweringError, SigilStitchError, VariantLoweringError};
 use sigil_stitch::lang::config::{
     BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, OptionalFieldStyle,
     TypeDeclSyntaxConfig,
@@ -78,7 +78,9 @@ fn strict_built_ins_reject_ownerless_top_level_fields() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedFieldContext { .. }
+        SigilStitchError::FieldLowering {
+            source: FieldLoweringError::UnsupportedFieldContext { .. }
+        }
     ));
 }
 
@@ -130,29 +132,30 @@ fn deserialized_field_intrinsics_fail_closed_and_aggregate() {
         )
         .build()
         .unwrap();
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = file.validate().unwrap_err()
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = file.validate().unwrap_err() else {
         panic!("expected aggregate field validation")
     };
-    assert!(error_count >= 4, "{errors:#?}");
+    assert!(errors.len() >= 4, "{errors:#?}");
     assert!(
         errors
             .iter()
             .any(|error| matches!(error, SigilStitchError::EmptyName { .. }))
     );
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        SigilStitchError::FieldLowering {
+            source: FieldLoweringError::InvalidFieldModifiers { .. }
+        }
+    )));
     assert!(
         errors
             .iter()
-            .any(|error| matches!(error, SigilStitchError::InvalidFieldModifiers { .. }))
-    );
-    assert!(
-        errors
-            .iter()
-            .filter(|error| matches!(error, SigilStitchError::EmptyFieldOperand { .. }))
+            .filter(|error| matches!(
+                error,
+                SigilStitchError::FieldLowering {
+                    source: FieldLoweringError::EmptyFieldOperand { .. }
+                }
+            ))
             .count()
             >= 2
     );
@@ -200,7 +203,9 @@ fn escaped_and_normalized_field_name_collisions_are_rejected() {
         assert!(
             matches!(
                 ty.validate(lang.as_ref()),
-                Err(SigilStitchError::InvalidField { .. })
+                Err(SigilStitchError::FieldLowering {
+                    source: FieldLoweringError::InvalidField { .. }
+                })
             ),
             ".{}",
             lang.file_extension()
@@ -219,9 +224,9 @@ fn python_rejects_fields_that_normalize_to_debug_but_allows_reads() {
             .build()
             .unwrap();
         assert!(
-            matches!(ty.validate(&python), Err(SigilStitchError::InvalidField {
+            matches!(ty.validate(&python), Err(SigilStitchError::FieldLowering { source: FieldLoweringError::InvalidField {
                 field_name, reason, ..
-            }) if field_name == name && reason.contains("__debug__")),
+            } }) if field_name == name && reason.contains("__debug__")),
             "{name}"
         );
 
@@ -479,7 +484,7 @@ fn cpp_rejects_static_initializers_that_need_an_unmodelled_definition() {
     let error = render_field(&sigil_stitch::lang::cpp::Cpp::new(), &field).unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::InvalidField { reason, .. }
+        SigilStitchError::FieldLowering { source: FieldLoweringError::InvalidField { reason, .. } }
             if reason.contains("out-of-class definition")
     ));
 }
@@ -507,7 +512,7 @@ fn cpp_rejects_static_const_initializers_without_a_proven_integral_type() {
         let error = render_field(&sigil_stitch::lang::cpp::Cpp::new(), &field).unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::InvalidField { reason, .. }
+            SigilStitchError::FieldLowering { source: FieldLoweringError::InvalidField { reason, .. } }
                 if reason.contains("proven integral type")
         ));
     }
@@ -670,7 +675,9 @@ fn variant_record_payloads_use_their_own_field_profiles() {
         .unwrap();
     assert!(matches!(
         ts.validate(&sigil_stitch::lang::typescript::TypeScript::new()),
-        Err(SigilStitchError::UnsupportedVariantCapabilities { .. })
+        Err(SigilStitchError::VariantLowering {
+            source: VariantLoweringError::UnsupportedVariantCapabilities { .. }
+        })
     ));
 }
 

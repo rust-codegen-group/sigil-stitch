@@ -85,11 +85,7 @@ fn bounds(keyword: &str, values: Vec<CodeBlock>, separator: &str) -> CodeBlock {
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "rs".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("rs", reason)
 }
 
 fn std_collections(name: &str) -> CodeBlock {

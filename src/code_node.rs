@@ -7,7 +7,7 @@
 //! tree traversal for import collection, structural transformation, and rendering.
 
 use crate::code_block::{Arg, CodeBlock, FormatPart, Specifier};
-use crate::error::SigilStitchError;
+use crate::error::{FormatError, SigilStitchError};
 use crate::float_value::FloatValue;
 use crate::type_name::TypeName;
 
@@ -350,19 +350,20 @@ impl LayoutBlock {
         self
     }
 
-    pub(crate) fn validate_edge_structure(&self) -> Result<(), &'static str> {
-        if self.recipe.edges == LayoutEdges::Ordinary {
-            return Ok(());
-        }
-        let valid = self.nodes.len() >= 4
-            && matches!(self.nodes.first(), Some(CodeNode::Indent))
-            && matches!(self.nodes.get(1), Some(CodeNode::SoftBreak))
-            && matches!(self.nodes.get(self.nodes.len() - 2), Some(CodeNode::Dedent))
-            && matches!(self.nodes.last(), Some(CodeNode::SoftBreak));
-        valid
-            .then_some(())
-            .ok_or("layout continuation edge scope is malformed")
+    pub(crate) fn has_valid_edge_structure(&self) -> bool {
+        self.recipe.edges == LayoutEdges::Ordinary
+            || matches!(
+                self.nodes.as_slice(),
+                [
+                    CodeNode::Indent,
+                    CodeNode::SoftBreak,
+                    ..,
+                    CodeNode::Dedent,
+                    CodeNode::SoftBreak
+                ]
+            )
     }
+
     pub(crate) fn edge_at(&self, index: usize) -> Option<LayoutEdge> {
         if self.recipe.edges == LayoutEdges::Ordinary {
             None
@@ -544,13 +545,14 @@ pub(crate) fn parts_args_to_nodes(
         })
         .collect();
     if expected_specifiers.len() != args.len() {
-        return Err(SigilStitchError::FormatArgCount {
+        return Err(FormatError::FormatArgCount {
             format: format.to_string(),
             expected: expected_specifiers.len(),
             actual: args.len(),
             expected_specifiers,
             actual_arg_kinds: args.iter().map(|arg| arg.kind_name().to_string()).collect(),
-        });
+        }
+        .into());
     }
 
     let mut nodes = Vec::with_capacity(parts.len());
@@ -562,12 +564,13 @@ pub(crate) fn parts_args_to_nodes(
             FormatPart::Arg(spec) => {
                 let arg = &args[arg_index];
                 if !spec.matches_arg(arg) {
-                    return Err(SigilStitchError::FormatArgKind {
+                    return Err(FormatError::FormatArgKind {
                         format: format.to_string(),
                         index: arg_index,
                         expected: format!("%{} ({})", spec.format_char(), spec.expected_arg_kind()),
                         actual: arg.kind_name().to_string(),
-                    });
+                    }
+                    .into());
                 }
                 arg_index += 1;
                 match (spec, arg) {
@@ -806,13 +809,13 @@ mod tests {
 
         let error = parts_args_to_nodes("%N", &parts, &args).unwrap_err();
         assert!(matches!(
-            error,
-            SigilStitchError::FormatArgKind {
+            error.format(),
+            Some(FormatError::FormatArgKind {
                 index: 0,
-                ref expected,
-                ref actual,
+                expected,
+                actual,
                 ..
-            } if expected == "%N (Name)" && actual == "Literal"
+            }) if expected == "%N (Name)" && actual == "Literal"
         ));
     }
 

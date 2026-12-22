@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::code_block::CodeBlock;
 use crate::code_node::CodeNode;
-use crate::error::SigilStitchError;
+use crate::error::{LegacyMarkerViolation, SigilStitchError};
 use crate::lang::CodeLang;
 #[expect(
     deprecated,
@@ -98,12 +98,12 @@ impl LegacyTypeMarkers {
 
             let token_tail = &output[start + MARKER_PREFIX.len()..];
             let Some(relative_end) = token_tail.find(MARKER_SUFFIX) else {
-                return Err(self.error("contains a malformed semantic type marker"));
+                return Err(self.error(LegacyMarkerViolation::Malformed));
             };
             let end = start + MARKER_PREFIX.len() + relative_end + MARKER_SUFFIX.len();
             let token = &output[start..end];
             let Some(index) = self.tokens.iter().position(|known| known == token) else {
-                return Err(self.error("contains an unknown or changed semantic type marker"));
+                return Err(self.error(LegacyMarkerViolation::Unknown));
             };
 
             nodes.push(CodeNode::TypeRef(self.types[index].clone()));
@@ -114,7 +114,7 @@ impl LegacyTypeMarkers {
         Self::push_literal(&mut nodes, &output[cursor..]);
 
         if seen.iter().any(|was_seen| !was_seen) {
-            return Err(self.error("discarded or changed a semantic type marker"));
+            return Err(self.error(LegacyMarkerViolation::Discarded));
         }
 
         Ok(CodeBlock { nodes })
@@ -131,9 +131,7 @@ impl LegacyTypeMarkers {
                     output.push_str(marker);
                 }
                 _ => {
-                    return Err(self.error(
-                        "could not preserve the legacy type-parameter format structurally",
-                    ));
+                    return Err(self.error(LegacyMarkerViolation::UnsupportedStructure));
                 }
             }
         }
@@ -146,10 +144,10 @@ impl LegacyTypeMarkers {
         }
     }
 
-    fn error(&self, message: &str) -> SigilStitchError {
-        SigilStitchError::Render {
-            context: format!("0.6.8 compatibility hook {}", self.hook),
-            message: message.to_string(),
+    fn error(&self, violation: LegacyMarkerViolation) -> SigilStitchError {
+        SigilStitchError::LegacyTypeMarker {
+            hook: self.hook,
+            violation,
         }
     }
 }
@@ -166,6 +164,13 @@ mod tests {
         };
 
         let error = markers.flatten_marker_block(&block).unwrap_err();
+        assert_eq!(
+            error,
+            SigilStitchError::LegacyTypeMarker {
+                hook: "test hook",
+                violation: LegacyMarkerViolation::UnsupportedStructure,
+            }
+        );
         assert!(
             error
                 .to_string()

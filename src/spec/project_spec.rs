@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::error::SigilStitchError;
+use crate::error::{IoOperation, ProjectPathViolation, SigilStitchError, WriteTargetViolation};
 use crate::import::ImportAliasConflictResolver;
 use crate::spec::file_spec::{FileSpec, ValidatedFile};
 
@@ -86,11 +86,7 @@ impl ProjectSpec {
         if errors.is_empty() {
             Ok(validated)
         } else {
-            let invalid_file_count = errors.len();
-            Err(SigilStitchError::ProjectSpecValidation {
-                invalid_file_count,
-                errors,
-            })
+            Err(SigilStitchError::ProjectSpecValidation { errors })
         }
     }
 
@@ -131,6 +127,10 @@ impl ProjectSpec {
     /// Render all files and write them to `base_dir`.
     ///
     /// Creates parent directories as needed. Returns the list of written paths.
+    ///
+    /// All file paths and existing target components are checked before the
+    /// first write. A rejected component yields [`SigilStitchError::InvalidWriteTarget`];
+    /// a failed filesystem operation yields [`SigilStitchError::Io`].
     pub fn write_to(
         &self,
         base_dir: &std::path::Path,
@@ -168,22 +168,19 @@ fn has_windows_drive_prefix(segment: &str) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-fn normalize_project_path(raw: &str) -> Result<NormalizedProjectPath, String> {
-    if raw.is_empty() {
-        return Err("project file path must not be empty".to_string());
-    }
+fn normalize_project_path(raw: &str) -> Result<NormalizedProjectPath, SigilStitchError> {
+    let invalid = |violation| SigilStitchError::InvalidProjectPath {
+        path: raw.to_owned(),
+        violation,
+    };
     if raw.chars().any(char::is_control) {
-        return Err(format!(
-            "project file path {raw:?} must not contain control characters"
-        ));
+        return Err(invalid(ProjectPathViolation::ControlCharacter));
     }
     if raw.starts_with(['/', '\\']) {
-        return Err(format!("project file path {raw:?} must be relative"));
+        return Err(invalid(ProjectPathViolation::NotRelative));
     }
     if raw.ends_with(['/', '\\']) {
-        return Err(format!(
-            "project file path {raw:?} must not end with a directory separator"
-        ));
+        return Err(invalid(ProjectPathViolation::MissingFileName));
     }
 
     let mut segments = Vec::new();
@@ -196,14 +193,10 @@ fn normalize_project_path(raw: &str) -> Result<NormalizedProjectPath, String> {
             "." => {
                 last_was_dot = true;
             }
-            ".." => {
-                return Err(format!(
-                    "project file path {raw:?} must not contain '..' segments"
-                ));
-            }
+            ".." => return Err(invalid(ProjectPathViolation::ParentTraversal)),
             _ => {
                 if has_windows_drive_prefix(segment) {
-                    return Err(format!("project file path {raw:?} must be relative"));
+                    return Err(invalid(ProjectPathViolation::NotRelative));
                 }
                 last_was_dot = false;
                 segments.push(segment.to_string());
@@ -212,7 +205,7 @@ fn normalize_project_path(raw: &str) -> Result<NormalizedProjectPath, String> {
     }
 
     if segments.is_empty() || last_was_dot {
-        return Err(format!("project file path {raw:?} must name a file"));
+        return Err(invalid(ProjectPathViolation::MissingFileName));
     }
 
     let canonical = segments.join("/");
@@ -224,14 +217,13 @@ fn normalize_project_path(raw: &str) -> Result<NormalizedProjectPath, String> {
 
 fn validate_project_paths<'a>(
     paths: impl IntoIterator<Item = &'a str>,
-    make_path_error: impl Fn(String) -> SigilStitchError,
 ) -> Result<Vec<NormalizedProjectPath>, SigilStitchError> {
     let mut normalized = Vec::new();
     let mut counts: Vec<(String, usize)> = Vec::new();
     let mut index_by_canonical: HashMap<String, usize> = HashMap::new();
 
     for raw in paths {
-        let path = normalize_project_path(raw).map_err(&make_path_error)?;
+        let path = normalize_project_path(raw)?;
         if let Some(&slot) = index_by_canonical.get(&path.canonical) {
             counts[slot].1 += 1;
         } else {
@@ -259,10 +251,10 @@ fn validate_project_paths<'a>(
                 }
                 prefix.push_str(segment);
                 if file_set.contains(prefix.as_str()) {
-                    return Err(make_path_error(format!(
-                        "project file path {:?} conflicts with directory prefix of {:?}",
-                        prefix, path.canonical
-                    )));
+                    return Err(SigilStitchError::ProjectPathConflict {
+                        file: prefix,
+                        descendant: path.canonical.clone(),
+                    });
                 }
             }
         }
@@ -282,48 +274,27 @@ fn check_target_path_ready(
         match std::fs::symlink_metadata(&current) {
             Ok(metadata) => {
                 let file_type = metadata.file_type();
-                if file_type.is_symlink() {
-                    return Err(SigilStitchError::Io {
-                        source: std::io::Error::new(
-                            std::io::ErrorKind::InvalidInput,
-                            format!(
-                                "refusing to write through symbolic link at {}",
-                                current.display()
-                            ),
-                        ),
-                        context: format!("validating target path {}", normalized.canonical),
-                    });
-                }
-                if index < last_index && !file_type.is_dir() {
-                    return Err(SigilStitchError::Io {
-                        source: std::io::Error::new(
-                            std::io::ErrorKind::AlreadyExists,
-                            format!(
-                                "cannot create directory under non-directory {}",
-                                current.display()
-                            ),
-                        ),
-                        context: format!("validating target path {}", normalized.canonical),
-                    });
-                }
-                if index == last_index && file_type.is_dir() {
-                    return Err(SigilStitchError::Io {
-                        source: std::io::Error::new(
-                            std::io::ErrorKind::IsADirectory,
-                            format!(
-                                "cannot overwrite directory {} with generated file",
-                                current.display()
-                            ),
-                        ),
-                        context: format!("validating target path {}", normalized.canonical),
-                    });
-                }
+                let violation = if file_type.is_symlink() {
+                    WriteTargetViolation::SymbolicLink
+                } else if index < last_index && !file_type.is_dir() {
+                    WriteTargetViolation::ParentNotDirectory
+                } else if index == last_index && file_type.is_dir() {
+                    WriteTargetViolation::TargetIsDirectory
+                } else {
+                    continue;
+                };
+                return Err(SigilStitchError::InvalidWriteTarget {
+                    target: normalized.canonical.clone(),
+                    component: current,
+                    violation,
+                });
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
             Err(source) => {
                 return Err(SigilStitchError::Io {
-                    source,
-                    context: format!("inspecting target path {}", normalized.canonical),
+                    operation: IoOperation::InspectTarget,
+                    path: current,
+                    source: source.into(),
                 });
             }
         }
@@ -335,13 +306,7 @@ fn write_rendered_files(
     base_dir: &Path,
     rendered: &[RenderedFile],
 ) -> Result<Vec<PathBuf>, SigilStitchError> {
-    let normalized_paths =
-        validate_project_paths(rendered.iter().map(|file| file.path.as_str()), |message| {
-            SigilStitchError::Io {
-                source: std::io::Error::new(std::io::ErrorKind::InvalidInput, message),
-                context: "validating project file paths".to_string(),
-            }
-        })?;
+    let normalized_paths = validate_project_paths(rendered.iter().map(|file| file.path.as_str()))?;
 
     for normalized in &normalized_paths {
         check_target_path_ready(base_dir, normalized)?;
@@ -352,13 +317,15 @@ fn write_rendered_files(
         let full_path = base_dir.join(normalized.relative_path());
         if let Some(parent) = full_path.parent() {
             std::fs::create_dir_all(parent).map_err(|source| SigilStitchError::Io {
-                source,
-                context: format!("creating directory for {}", file.path),
+                operation: IoOperation::CreateDirectory,
+                path: parent.to_owned(),
+                source: source.into(),
             })?;
         }
         std::fs::write(&full_path, &file.content).map_err(|source| SigilStitchError::Io {
-            source,
-            context: format!("writing file {}", file.path),
+            operation: IoOperation::WriteFile,
+            path: full_path.clone(),
+            source: source.into(),
         })?;
         written.push(full_path);
     }
@@ -383,17 +350,12 @@ impl ProjectSpecBuilder {
     /// # Errors
     ///
     /// Returns [`SigilStitchError::DuplicateFileName`] if any two files
-    /// share the same normalized relative path, or [`SigilStitchError::Render`]
+    /// share the same normalized relative path, [`SigilStitchError::InvalidProjectPath`]
     /// if a file path is absolute, contains a drive prefix, `..`, or control
-    /// characters, is empty/directory-only, or collides with another file's
-    /// parent directory.
+    /// characters, or does not name a file, and [`SigilStitchError::ProjectPathConflict`]
+    /// if a file is also a parent directory of another file.
     pub fn build(self) -> Result<ProjectSpec, SigilStitchError> {
-        validate_project_paths(self.files.iter().map(FileSpec::filename), |message| {
-            SigilStitchError::Render {
-                context: "ProjectSpecBuilder::build()".to_string(),
-                message,
-            }
-        })?;
+        validate_project_paths(self.files.iter().map(FileSpec::filename))?;
         Ok(ProjectSpec { files: self.files })
     }
 }
@@ -430,14 +392,12 @@ mod tests {
         ];
 
         let error = write_rendered_files(&guard.0, &rendered).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                SigilStitchError::Io { ref source, .. }
-                    if source.kind() == std::io::ErrorKind::InvalidInput
-                        && source.to_string().contains("..")
-            ),
-            "{error:?}"
+        assert_eq!(
+            error,
+            SigilStitchError::InvalidProjectPath {
+                path: "../escape.ts".to_owned(),
+                violation: ProjectPathViolation::ParentTraversal,
+            }
         );
         assert!(!guard.0.exists());
 
@@ -446,14 +406,12 @@ mod tests {
             content: String::new(),
         }];
         let empty_error = write_rendered_files(&guard.0, &empty_path).unwrap_err();
-        assert!(
-            matches!(
-                empty_error,
-                SigilStitchError::Io { ref source, .. }
-                    if source.kind() == std::io::ErrorKind::InvalidInput
-                        && source.to_string().contains("must not be empty")
-            ),
-            "{empty_error:?}"
+        assert_eq!(
+            empty_error,
+            SigilStitchError::InvalidProjectPath {
+                path: String::new(),
+                violation: ProjectPathViolation::MissingFileName,
+            }
         );
         assert!(!guard.0.exists());
     }
@@ -496,13 +454,15 @@ mod tests {
             }],
         )
         .unwrap_err();
-        assert!(
-            matches!(
-                error,
-                SigilStitchError::Io { ref context, .. }
-                    if context.contains("inspecting target path")
-            ),
-            "{error:?}"
+        let path = file_base.0.join("index.ts");
+        let source = std::fs::symlink_metadata(&path).unwrap_err();
+        assert_eq!(
+            error,
+            SigilStitchError::Io {
+                operation: IoOperation::InspectTarget,
+                path,
+                source: source.into(),
+            }
         );
     }
 }

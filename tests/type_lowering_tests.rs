@@ -1,6 +1,6 @@
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::code_renderer::CodeRenderer;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{SigilStitchError, TypeDeclarationError};
 use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::CodeLang;
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
@@ -89,14 +89,15 @@ fn type_validation_aggregates_intrinsic_adapter_and_child_errors() {
         panic!("expected aggregate type validation");
     };
 
-    assert!(
-        errors
-            .iter()
-            .any(|error| matches!(error, SigilStitchError::InvalidTypeModifiers { .. }))
-    );
     assert!(errors.iter().any(|error| matches!(
         error,
-        SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::InvalidTypeModifiers { .. }
+        }
+    )));
+    assert!(errors.iter().any(|error| matches!(
+        error,
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("Rust reserves")
     )));
     assert!(
@@ -184,7 +185,9 @@ fn alias_and_newtype_inputs_that_have_no_grammar_fail_instead_of_disappearing() 
         .unwrap();
     assert!(matches!(
         alias.emit(&sigil_stitch::lang::rust::Rust::new()),
-        Err(SigilStitchError::InvalidTypeAlias { .. })
+        Err(SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::InvalidTypeAlias { .. }
+        })
     ));
 
     let newtype = TypeSpec::builder("Wrapper", TypeKind::Newtype)
@@ -194,7 +197,9 @@ fn alias_and_newtype_inputs_that_have_no_grammar_fail_instead_of_disappearing() 
         .unwrap();
     assert!(matches!(
         newtype.emit(&sigil_stitch::lang::kotlin::Kotlin::new()),
-        Err(SigilStitchError::InvalidTypeAlias { .. })
+        Err(SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::InvalidTypeAlias { .. }
+        })
     ));
 }
 
@@ -250,7 +255,9 @@ fn target_local_type_identifiers_preserve_dollar_names() {
 
     assert!(matches!(
         generic().emit(&sigil_stitch::lang::rust::Rust::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { .. })
+        Err(SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::InvalidTypeDeclaration { .. }
+        })
     ));
 }
 
@@ -270,7 +277,7 @@ fn scala_validates_raw_higher_kinded_type_parameters() {
 
         assert!(matches!(
             error,
-            SigilStitchError::InvalidTypeParameter { reason, .. }
+            SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeParameter { reason, .. } }
                 if reason.contains("higher-kinded")
         ));
     }
@@ -404,7 +411,7 @@ fn kotlin_data_classes_require_structured_constructor_properties() {
         .unwrap();
     assert!(matches!(
         empty.emit(&sigil_stitch::lang::kotlin::Kotlin::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("data classes require")
     ));
 
@@ -414,7 +421,7 @@ fn kotlin_data_classes_require_structured_constructor_properties() {
         .unwrap();
     assert!(matches!(
         plain_parameter.emit(&sigil_stitch::lang::kotlin::Kotlin::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("must declare a val or var property")
     ));
 }
@@ -432,7 +439,7 @@ fn primary_constructor_validation_rejects_names_and_empty_defaults_without_targe
             .unwrap();
         assert!(matches!(
             duplicate.emit(lang),
-            Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+            Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
                 if reason.contains("duplicate")
         ));
 
@@ -447,7 +454,7 @@ fn primary_constructor_validation_rejects_names_and_empty_defaults_without_targe
             .unwrap();
         assert!(matches!(
             empty_default.emit(lang),
-            Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+            Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
                 if reason.contains("empty default value")
         ));
     }
@@ -488,7 +495,7 @@ fn typescript_contracts_reject_decorators_that_cannot_be_emitted() {
         .unwrap();
     assert!(matches!(
         type_.emit(&sigil_stitch::lang::typescript::TypeScript::new()),
-        Err(SigilStitchError::UnsupportedTypeDeclarationCapabilities { capabilities, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeDeclarationCapabilities { capabilities, .. } })
             if capabilities == vec![sigil_stitch::lang::capability::TypeDeclarationCapability::Attributes]
     ));
 }
@@ -561,7 +568,9 @@ fn non_context_bound_languages_reject_context_bound_intent() {
         assert!(
             matches!(
                 type_.emit(lang),
-                Err(SigilStitchError::InvalidTypeParameter { .. })
+                Err(SigilStitchError::TypeDeclaration {
+                    source: TypeDeclarationError::InvalidTypeParameter { .. }
+                })
             ),
             ".{}",
             lang.file_extension()
@@ -707,7 +716,9 @@ fn attached_constraint_languages_reject_unknown_subjects() {
         assert!(
             matches!(
                 type_.emit(lang),
-                Err(SigilStitchError::InvalidTypeParameter { .. })
+                Err(SigilStitchError::TypeDeclaration {
+                    source: TypeDeclarationError::InvalidTypeParameter { .. }
+                })
             ),
             ".{}",
             lang.file_extension()
@@ -732,7 +743,9 @@ fn single_inheritance_adapters_reject_multiple_nominal_supertypes() {
         assert!(
             matches!(
                 type_.emit(lang),
-                Err(SigilStitchError::InvalidTypeDeclaration { .. })
+                Err(SigilStitchError::TypeDeclaration {
+                    source: TypeDeclarationError::InvalidTypeDeclaration { .. }
+                })
             ),
             ".{}",
             lang.file_extension()
@@ -748,7 +761,7 @@ fn swift_structs_reject_nominal_inheritance() {
         .unwrap();
     assert!(matches!(
         type_.emit(&sigil_stitch::lang::swift::Swift::new()),
-        Err(SigilStitchError::UnsupportedTypeCapabilities { capabilities, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::UnsupportedTypeCapabilities { capabilities, .. } })
             if capabilities == vec![sigil_stitch::lang::capability::TypeCapability::NominalSubtyping]
     ));
 }
@@ -761,7 +774,7 @@ fn empty_structured_type_annotation_names_fail_before_lowering() {
         .unwrap();
     assert!(matches!(
         type_.emit(&sigil_stitch::lang::typescript::TypeScript::new()),
-        Err(SigilStitchError::InvalidTypeDeclaration { reason, .. })
+        Err(SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } })
             if reason.contains("structured annotation")
     ));
 }
@@ -793,7 +806,9 @@ fn top_level_type_visibility_must_have_target_syntax() {
         assert!(
             matches!(
                 type_.emit(lang),
-                Err(SigilStitchError::InvalidTypeDeclaration { .. })
+                Err(SigilStitchError::TypeDeclaration {
+                    source: TypeDeclarationError::InvalidTypeDeclaration { .. }
+                })
             ),
             ".{}",
             lang.file_extension()
@@ -930,7 +945,7 @@ fn every_builtin_type_lowerer_rejects_reserved_declaration_names() {
             .emit(lang)
             .unwrap_err();
         assert!(
-            matches!(error, SigilStitchError::InvalidTypeDeclaration { ref reason, .. }
+            matches!(error, SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { ref reason, .. } }
                 if reason.contains("reserves")
                     || reason.contains("keyword")
                     || reason.contains("constant name")),
@@ -951,7 +966,7 @@ fn shared_type_validation_rejects_invalid_identifiers_and_parameter_subjects() {
         .unwrap_err();
     assert!(matches!(
         invalid_name,
-        SigilStitchError::InvalidTypeDeclaration { reason, .. }
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }
             if reason.contains("valid declaration identifier")
     ));
 
@@ -963,7 +978,7 @@ fn shared_type_validation_rejects_invalid_identifiers_and_parameter_subjects() {
         .unwrap_err();
     assert!(matches!(
         lifetime,
-        SigilStitchError::InvalidTypeParameter { reason, .. }
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeParameter { reason, .. } }
             if reason.contains("ordinary non-keyword identifier")
     ));
 
@@ -982,7 +997,7 @@ fn shared_type_validation_rejects_invalid_identifiers_and_parameter_subjects() {
         .unwrap_err();
     assert!(matches!(
         complex_subject,
-        SigilStitchError::InvalidTypeParameter { reason, .. }
+        SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeParameter { reason, .. } }
             if reason.contains("must target a declared type parameter")
     ));
 }

@@ -390,7 +390,7 @@ be returned unchanged.
 
 ```rust,ignore
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{SigilStitchError, TypeDeclarationError};
 use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::capability::{
     FieldCapability, FieldCapabilityProfile, FieldContext, LanguageCapabilities,
@@ -522,25 +522,25 @@ impl CodeLang for YourLang {
             .is_some_and(|first| first == '_' || first.is_ascii_alphabetic())
             && chars.all(|ch| ch == '_' || ch.is_ascii_alphanumeric());
         if !valid_identifier || self.reserved_words().contains(&type_.name()) {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: "YourLang requires a non-keyword identifier".to_string(),
-            });
+            }.into());
         }
         if !matches!(
             type_.modifiers().visibility,
             Visibility::Inherited | Visibility::Public
         ) {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: "YourLang types support only inherited or public visibility".to_string(),
-            });
+            }.into());
         }
         if type_.modifiers().is_abstract || !type_.extra_members().is_empty() {
-            return Err(SigilStitchError::InvalidTypeDeclaration {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
                 type_name: type_.name().to_string(),
                 reason: "YourLang classes do not support abstract or opaque members".to_string(),
-            });
+            }.into());
         }
         Ok(())
     }

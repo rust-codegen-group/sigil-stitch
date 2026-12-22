@@ -2,7 +2,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::{LayoutGroup, RenderAdapter};
 use crate::code_node::{LayoutBlock, LayoutBreakMode};
-use crate::error::SigilStitchError;
+use crate::error::{RenderError, RenderPath, SigilStitchError};
 
 struct DirectGroup {
     break_mode: LayoutBreakMode,
@@ -49,16 +49,15 @@ impl<'a> DirectAdapter<'a> {
 
     pub(super) fn finish(self) -> Result<String, SigilStitchError> {
         if self.groups.len() != 1 {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer direct groups".to_string(),
-                message: "unclosed document group".to_string(),
-            });
+            return Err(RenderError::UnclosedGroup { path: Self::PATH }.into());
         }
         Ok(self.output)
     }
 }
 
 impl RenderAdapter for DirectAdapter<'_> {
+    const PATH: RenderPath = RenderPath::Direct;
+
     fn raw_text(&mut self, text: &str) -> Result<(), SigilStitchError> {
         debug_assert!(!text.contains('\n'));
         self.output.push_str(text);
@@ -109,20 +108,14 @@ impl RenderAdapter for DirectAdapter<'_> {
 
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
         if self.groups.len() <= 1 || !self.groups.last().is_some_and(|group| group.is_layout) {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer direct layout".to_string(),
-                message: "layout end without layout begin".to_string(),
-            });
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
         }
         if self
             .groups
             .last()
             .is_some_and(|group| group.conditional_indent != 0)
         {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer direct indentation".to_string(),
-                message: "unbalanced layout indentation scope".to_string(),
-            });
+            return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
         }
         self.groups.pop();
         self.structured_text(layout.flat_suffix())
@@ -130,42 +123,30 @@ impl RenderAdapter for DirectAdapter<'_> {
 
     fn indent(&mut self) -> Result<(), SigilStitchError> {
         if let Some(group) = self.groups.last_mut().filter(|group| group.is_layout) {
-            group.conditional_indent =
-                group.conditional_indent.checked_add(1).ok_or_else(|| {
-                    SigilStitchError::Render {
-                        context: "CodeRenderer direct indentation".to_string(),
-                        message: "indent depth overflow".to_string(),
-                    }
-                })?;
+            group.conditional_indent = group
+                .conditional_indent
+                .checked_add(1)
+                .ok_or(RenderError::LayoutIndentOverflow { path: Self::PATH })?;
         } else {
-            self.indent_depth =
-                self.indent_depth
-                    .checked_add(1)
-                    .ok_or_else(|| SigilStitchError::Render {
-                        context: "CodeRenderer direct indentation".to_string(),
-                        message: "indent depth overflow".to_string(),
-                    })?;
+            self.indent_depth = self
+                .indent_depth
+                .checked_add(1)
+                .ok_or(RenderError::IndentOverflow { path: Self::PATH })?;
         }
         Ok(())
     }
 
     fn dedent(&mut self) -> Result<(), SigilStitchError> {
         if let Some(group) = self.groups.last_mut().filter(|group| group.is_layout) {
-            group.conditional_indent =
-                group.conditional_indent.checked_sub(1).ok_or_else(|| {
-                    SigilStitchError::Render {
-                        context: "CodeRenderer direct indentation".to_string(),
-                        message: "dedent below zero".to_string(),
-                    }
-                })?;
+            group.conditional_indent = group
+                .conditional_indent
+                .checked_sub(1)
+                .ok_or(RenderError::LayoutDedentUnderflow { path: Self::PATH })?;
         } else {
-            self.indent_depth =
-                self.indent_depth
-                    .checked_sub(1)
-                    .ok_or_else(|| SigilStitchError::Render {
-                        context: "CodeRenderer direct indentation".to_string(),
-                        message: "dedent below zero".to_string(),
-                    })?;
+            self.indent_depth = self
+                .indent_depth
+                .checked_sub(1)
+                .ok_or(RenderError::DedentUnderflow { path: Self::PATH })?;
         }
         Ok(())
     }
@@ -181,10 +162,7 @@ impl RenderAdapter for DirectAdapter<'_> {
 
     fn end_group(&mut self) -> Result<(), SigilStitchError> {
         if self.groups.len() <= 1 || self.groups.last().is_some_and(|group| group.is_layout) {
-            return Err(SigilStitchError::Render {
-                context: "CodeRenderer direct groups".to_string(),
-                message: "group end without group begin".to_string(),
-            });
+            return Err(RenderError::UnmatchedGroupEnd { path: Self::PATH }.into());
         }
         self.groups.pop();
         Ok(())

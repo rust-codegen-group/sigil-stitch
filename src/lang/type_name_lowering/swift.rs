@@ -53,11 +53,7 @@ fn bounds(keyword: &str, values: Vec<CodeBlock>) -> CodeBlock {
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "swift".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("swift", reason)
 }
 
 fn parenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {

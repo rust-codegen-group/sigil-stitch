@@ -65,11 +65,7 @@ fn associated_dot(base: CodeBlock, member: &str) -> CodeBlock {
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
-    SigilStitchError::UnsupportedTypeName {
-        language: "py".to_string(),
-        context: "root".to_string(),
-        reason: reason.to_string(),
-    }
+    super::unsupported_type_name("py", reason)
 }
 
 fn typing(name: &str) -> CodeBlock {

@@ -33,13 +33,13 @@ fn java_compares_emitted_identifiers_without_ignorable_characters() {
         for (first, second) in [(a, b), (b, a)] {
             assert!(matches!(
                 pair(first, second, "int").validate(&java),
-                Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == second
+                Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == second
             ));
             assert!(matches!(
                 record(&[first, second], "int").validate(&java),
-                Err(SigilStitchError::InvalidField {
+                Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField {
                     field_name, context: FieldContext::ClosedSumRecordPayload, ..
-                }) if field_name == second
+                } }) if field_name == second
             ));
         }
     }
@@ -74,7 +74,7 @@ fn python_mangles_private_fields_with_the_normalized_owner() {
             assert!(
                 matches!(
                     class(owner, first, second),
-                    Err(SigilStitchError::InvalidField { field_name, reason, .. })
+                    Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, reason, .. } })
                         if field_name == second && reason.contains("_Sample__v")
                 ),
                 "{owner}, {first}, {second}"
@@ -116,7 +116,7 @@ fn kotlin_enum_properties_cannot_hide_name_or_ordinal() -> Result<(), SigilStitc
             .build()?;
         assert!(matches!(
             kind.validate(&kt),
-            Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == name
+            Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == name
         ));
         let kind = TypeSpec::builder("Kind", TypeKind::Enum)
             .add_variant(EnumVariantSpec::new("Item")?)
@@ -128,7 +128,7 @@ fn kotlin_enum_properties_cannot_hide_name_or_ordinal() -> Result<(), SigilStitc
             .build()?;
         assert!(matches!(
             kind.validate(&kt),
-            Err(SigilStitchError::InvalidProperty { property_name, .. }) if property_name == name
+            Err(SigilStitchError::PropertyLowering { source: sigil_stitch::error::PropertyLoweringError::InvalidProperty { property_name, .. } }) if property_name == name
         ));
     }
     pair("name", "ordinal", "Int").validate(&kt)?;
@@ -157,7 +157,7 @@ fn kotlin_default_accessors_compare_signatures_not_just_names() -> Result<(), Si
         assert!(
             matches!(
                 pair(a, b, "Int").validate(&kt),
-                Err(SigilStitchError::InvalidField { field_name, reason, .. })
+                Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, reason, .. } })
                     if field_name == b && reason.contains(accessor)
             ),
             "{a} and {b}"
@@ -165,9 +165,11 @@ fn kotlin_default_accessors_compare_signatures_not_just_names() -> Result<(), Si
     }
     assert!(matches!(
         record(&["foo", "Foo"], "Int").validate(&kt),
-        Err(SigilStitchError::InvalidField {
-            context: FieldContext::ClosedSumRecordPayload,
-            ..
+        Err(SigilStitchError::FieldLowering {
+            source: sigil_stitch::error::FieldLoweringError::InvalidField {
+                context: FieldContext::ClosedSumRecordPayload,
+                ..
+            }
         })
     ));
     record(&["foo", "isFoo"], "Int").validate(&kt)?;
@@ -241,7 +243,7 @@ fn kotlin_constructor_and_computed_properties_contribute_accessors() -> Result<(
     ] {
         assert!(matches!(
             row.validate(&kt),
-            Err(SigilStitchError::InvalidTypeDeclaration { reason, .. }) if reason.contains("getFoo")
+            Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }) if reason.contains("getFoo")
         ));
     }
     class()
@@ -292,7 +294,7 @@ fn kotlin_constructor_properties_but_not_plain_parameters_own_names() -> Result<
     ] {
         assert!(matches!(
             row.validate(&kt),
-            Err(SigilStitchError::InvalidTypeDeclaration { reason, .. }) if reason.contains("value")
+            Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration { reason, .. } }) if reason.contains("value")
         ));
     }
     Ok(())
@@ -315,7 +317,7 @@ fn ecmascript_fields_reject_equivalent_property_keys() {
             assert!(
                 matches!(
                     row.validate(lang),
-                    Err(SigilStitchError::InvalidField { field_name, reason, .. })
+                    Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, reason, .. } })
                         if field_name == second && reason.contains("same property key")
                 ),
                 ".{}: {first}, {second}",
@@ -334,7 +336,7 @@ fn ecmascript_fields_reject_equivalent_property_keys() {
             let field = FieldSpec::of(bad, TypeName::primitive(ty));
             assert!(matches!(
                 field.emit(lang, DeclarationContext::Member),
-                Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == bad
+                Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == bad
             ));
         }
     }
@@ -360,7 +362,9 @@ fn ecmascript_distinguishes_public_scopes_but_shares_private_names() -> Result<(
             .build()?;
         assert!(matches!(
             repeated.validate(lang),
-            Err(SigilStitchError::InvalidField { .. })
+            Err(SigilStitchError::FieldLowering {
+                source: sigil_stitch::error::FieldLoweringError::InvalidField { .. }
+            })
         ));
         let getter = |name: &str| -> Result<_, SigilStitchError> {
             PropertySpec::builder(name, TypeName::primitive(ty))
@@ -380,7 +384,9 @@ fn ecmascript_distinguishes_public_scopes_but_shares_private_names() -> Result<(
         assert!(
             matches!(
                 repeated.validate(lang),
-                Err(SigilStitchError::TypeMemberNameCollision { .. })
+                Err(SigilStitchError::TypeDeclaration {
+                    source: sigil_stitch::error::TypeDeclarationError::TypeMemberNameCollision { .. }
+                })
             ),
             ".{}",
             lang.file_extension()
@@ -443,14 +449,18 @@ fn typescript_does_not_allow_bigint_property_literals() -> Result<(), SigilStitc
         let field = FieldSpec::of(name, TypeName::primitive("number"));
         assert!(matches!(
             field.emit(&ts, DeclarationContext::Member),
-            Err(SigilStitchError::InvalidField { .. })
+            Err(SigilStitchError::FieldLowering {
+                source: sigil_stitch::error::FieldLoweringError::InvalidField { .. }
+            })
         ));
         let property = PropertySpec::builder(name, TypeName::primitive("number"))
             .getter(CodeBlock::of("return 1", ())?)
             .build()?;
         assert!(matches!(
             property.emit(&ts, DeclarationContext::Member),
-            Err(SigilStitchError::InvalidProperty { .. })
+            Err(SigilStitchError::PropertyLowering {
+                source: sigil_stitch::error::PropertyLoweringError::InvalidProperty { .. }
+            })
         ));
     }
     pair("'1n'", "n", "number").validate(&ts)?;
@@ -472,8 +482,8 @@ fn typescript_does_not_allow_bigint_property_literals() -> Result<(), SigilStitc
     };
     assert!(
         matches!(errors.as_slice(), [
-        SigilStitchError::InvalidField { field_name: first, .. },
-        SigilStitchError::InvalidField { field_name: second, .. }
+        SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name: first, .. } },
+        SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name: second, .. } }
     ] if first == "1n" && second == "2n"),
         "{errors:#?}"
     );
@@ -503,7 +513,7 @@ fn ecmascript_numeric_keys_compare_by_value_without_rewriting_source() {
             assert!(
                 matches!(
                     pair(number, key, ty).validate(lang),
-                    Err(SigilStitchError::InvalidField { field_name, .. }) if field_name == key
+                    Err(SigilStitchError::FieldLowering { source: sigil_stitch::error::FieldLoweringError::InvalidField { field_name, .. } }) if field_name == key
                 ),
                 "{number} and {key}"
             );

@@ -7,7 +7,7 @@
 //! declaration lowerers own their complete target grammar locally.
 
 use crate::code_block::Arg;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, SourcePreparationError, TypeDeclarationError};
 use crate::lang::CodeLang;
 use crate::type_name::TypeName;
 
@@ -355,22 +355,24 @@ impl GenericParamSpec {
     /// Validate the binding's own structure.
     pub fn validate(&self) -> Result<(), SigilStitchError> {
         if self.name.trim().is_empty() {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 parameter_name: self.name.clone(),
                 type_name: String::new(),
                 reason: "binding name must not be blank".to_string(),
-            });
+            }
+            .into());
         }
         if self
             .name
             .chars()
             .any(|character| character.is_control() || matches!(character, '\u{2028}' | '\u{2029}'))
         {
-            return Err(SigilStitchError::InvalidTypeParameter {
+            return Err(TypeDeclarationError::InvalidTypeParameter {
                 parameter_name: self.name.clone(),
                 type_name: String::new(),
                 reason: "binding name must not contain control characters".to_string(),
-            });
+            }
+            .into());
         }
         match &self.domain {
             GenericParamDomain::Single { kind: Some(kind) }
@@ -430,10 +432,11 @@ fn validate_kind(kind: &KindExpr) -> Result<(), SigilStitchError> {
                 value,
                 TypeName::Primitive(_) | TypeName::Importable { .. } | TypeName::Parameter(_)
             ) {
-                return Err(SigilStitchError::InvalidTypeName {
+                return Err(SourcePreparationError::InvalidTypeName {
                     context: "generic_param.kind".into(),
                     reason: "a named kind requires a named leaf, not raw or compound source".into(),
-                });
+                }
+                .into());
             }
             crate::type_name_lowering::validation::validate_type_name(
                 value,
@@ -614,12 +617,13 @@ impl<'a> GenericParamView<'a> {
             self.domain.as_ref(),
             GenericParamDomain::Single { kind: None } | GenericParamDomain::Lifetime
         ) {
-            return Err(SigilStitchError::UnsupportedTypeName {
+            return Err(SourcePreparationError::UnsupportedTypeName {
                 language: language.to_string(),
                 context: format!("generic_param.{}", self.name),
                 reason: "the compatibility declaration lowerer cannot preserve this binding domain"
                     .into(),
-            });
+            }
+            .into());
         }
         Ok(self.compatibility_metadata())
     }

@@ -1,6 +1,6 @@
 use crate::code_block::CodeBlock;
 use crate::code_node::CodeNode;
-use crate::error::SigilStitchError;
+use crate::error::{SigilStitchError, SourcePreparationError};
 use crate::lang::RendererLang;
 use crate::type_name::TypeName;
 use crate::type_name_lowering::DiagnosticPath;
@@ -80,19 +80,15 @@ impl<'a> SourcePreparer<'a> {
         path: &DiagnosticPath,
     ) -> Result<CodeBlock, SigilStitchError> {
         validate_type_name(type_name, path)?;
-        let lowered = self
-            .lang
-            .lower_type_name(type_name)
-            .map_err(|error| match error {
-                SigilStitchError::UnsupportedTypeName {
-                    language, reason, ..
-                } => SigilStitchError::UnsupportedTypeName {
-                    language,
-                    context: path.to_string(),
-                    reason,
-                },
-                other => other,
-            })?;
+        let lowered = self.lang.lower_type_name(type_name).map_err(|mut error| {
+            if let SigilStitchError::SourcePreparation {
+                source: SourcePreparationError::UnsupportedTypeName { context, .. },
+            } = &mut error
+            {
+                *context = path.to_string();
+            }
+            error
+        })?;
         validate_lowered_block(&lowered, self.lang.file_extension(), path)?;
         Ok(lowered)
     }

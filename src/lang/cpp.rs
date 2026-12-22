@@ -2,7 +2,7 @@
 
 use crate::code_block::CodeBlock;
 use crate::code_node::{BlockIntent, CodeNode};
-use crate::error::SigilStitchError;
+use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::import::{ImportEntry, ImportGroup};
 use crate::lang::capability::{
     FunctionCapability, FunctionCapabilityProfile, FunctionContext, FunctionForm,
@@ -506,29 +506,31 @@ impl CodeLang for Cpp {
                 || !crate::lang::type_lowering::is_identifier(parameter.name())
                 || self.reserved_words().contains(&parameter.name())
             {
-                return Err(SigilStitchError::InvalidFunctionTypeParameter {
+                return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                     language: self.file_extension().into(), function_name: function.name().into(),
                     parameter_name: parameter.name().into(),
                     reason: "C++ function templates require identifier-named type or type-pack binders without kind or bound annotations".into(),
-                });
+                }.into());
             }
         }
         if let Some(parameter) = function.generic_params().next()
             && (function.modifiers().is_abstract || function.modifiers().is_override)
         {
-            return Err(SigilStitchError::InvalidFunctionTypeParameter {
+            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
                 language: self.file_extension().into(),
                 function_name: function.name().into(),
                 parameter_name: parameter.name().into(),
                 reason: "C++ member function templates cannot be virtual or overriding".into(),
-            });
+            }
+            .into());
         }
         if !function.where_constraints().is_empty() {
-            return Err(SigilStitchError::InvalidFunctionConstraintSubject {
+            return Err(FunctionLoweringError::InvalidFunctionConstraintSubject {
                 language: self.file_extension().into(),
                 function_name: function.name().into(),
                 subject: "C++ function template constraints require target-specific source".into(),
-            });
+            }
+            .into());
         }
         Ok(())
     }

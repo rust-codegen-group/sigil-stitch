@@ -1,5 +1,7 @@
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{
+    FunctionLoweringError, SigilStitchError, SourcePreparationError, TypeDeclarationError,
+};
 use sigil_stitch::lang::c::C;
 use sigil_stitch::lang::capability::{
     FunctionCapability, FunctionCapabilityProfile, FunctionContext, FunctionForm,
@@ -116,13 +118,13 @@ fn validate_and_emit_report_the_same_missing_capability() {
     for error in [&validate_error, &emit_error] {
         assert!(matches!(
             error,
-            SigilStitchError::UnsupportedFunctionCapabilities {
+            SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
                 language,
                 function_name,
                 context: FunctionContext::TopLevel,
                 form: FunctionForm::Function,
                 capabilities,
-            } if language == "lua"
+            } } if language == "lua"
                 && function_name == "load"
                 && capabilities == &vec![FunctionCapability::AsyncEffect]
         ));
@@ -139,9 +141,11 @@ fn unsupported_function_context_has_its_own_error() {
 
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedFunctionContext {
-            context: FunctionContext::TopLevel,
-            ..
+        SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::UnsupportedFunctionContext {
+                context: FunctionContext::TopLevel,
+                ..
+            }
         }
     ));
 }
@@ -157,10 +161,10 @@ fn declared_exceptions_are_rejected_by_strict_languages_without_the_capability()
 
     assert!(matches!(
         function.validate(&TypeScript::new(), DeclarationContext::TopLevel),
-        Err(SigilStitchError::UnsupportedFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::DeclaredExceptions]
+        } }) if capabilities == vec![FunctionCapability::DeclaredExceptions]
     ));
 }
 
@@ -178,7 +182,7 @@ fn declared_exception_types_keep_indexed_intrinsic_diagnostics() {
 
     assert!(matches!(
         function.validate(&TypeScript::new(), DeclarationContext::TopLevel),
-        Err(SigilStitchError::InvalidTypeName { context, .. })
+        Err(SigilStitchError::SourcePreparation { source: SourcePreparationError::InvalidTypeName { context, .. } })
             if context.contains("function.read.throws[0].application.base")
     ));
 }
@@ -192,10 +196,10 @@ fn permissive_adapters_must_opt_into_declared_exceptions() {
 
     assert!(matches!(
         function.validate(&LegacyVirtualLang, DeclarationContext::TopLevel),
-        Err(SigilStitchError::UnsupportedFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::DeclaredExceptions]
+        } }) if capabilities == vec![FunctionCapability::DeclaredExceptions]
     ));
 }
 
@@ -229,11 +233,11 @@ fn go_distinguishes_generic_free_functions_from_receiver_methods() {
 
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedFunctionCapabilities {
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             context: FunctionContext::ReceiverMethod,
             capabilities,
             ..
-        } if capabilities == vec![FunctionCapability::ParametricPolymorphism]
+        } } if capabilities == vec![FunctionCapability::ParametricPolymorphism]
     ));
 }
 
@@ -247,11 +251,11 @@ fn typed_receivers_request_the_typed_parameters_capability() {
 
     assert!(matches!(
         method.validate(&StrictReceiverLang, DeclarationContext::TopLevel),
-        Err(SigilStitchError::UnsupportedFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             context: FunctionContext::ReceiverMethod,
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::TypedParameters]
+        } }) if capabilities == vec![FunctionCapability::TypedParameters]
     ));
 }
 
@@ -261,10 +265,10 @@ fn haskell_interface_methods_require_a_type_signature() {
 
     assert!(matches!(
         method.validate(&Haskell::new(), DeclarationContext::InterfaceMember),
-        Err(SigilStitchError::MissingRequiredFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::MissingRequiredFunctionCapabilities {
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::ExplicitReturns]
+        } }) if capabilities == vec![FunctionCapability::ExplicitReturns]
     ));
 }
 
@@ -287,9 +291,11 @@ fn receiver_is_rejected_inside_a_type_body() {
 
     assert!(matches!(
         error,
-        SigilStitchError::InvalidFunctionPlacement {
-            context: DeclarationContext::Member,
-            ..
+        SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionPlacement {
+                context: DeclarationContext::Member,
+                ..
+            }
         }
     ));
 }
@@ -313,10 +319,10 @@ fn receiver_parameter_features_are_rejected_before_rendering() {
 
     assert!(matches!(
         error,
-        SigilStitchError::InvalidReceiverCapabilities {
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidReceiverCapabilities {
             capabilities,
             ..
-        } if capabilities == vec![
+        } } if capabilities == vec![
             FunctionCapability::DefaultParameters,
             FunctionCapability::VariadicParameters,
             FunctionCapability::ConstructorProperties,
@@ -329,11 +335,11 @@ fn constructor_names_are_classified_and_validated_in_type_context() {
     let async_constructor = FunSpec::builder("constructor").is_async().build().unwrap();
     assert!(matches!(
         async_constructor.validate(&TypeScript::new(), DeclarationContext::Member),
-        Err(SigilStitchError::UnsupportedFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             form: FunctionForm::Constructor,
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::AsyncEffect]
+        } }) if capabilities == vec![FunctionCapability::AsyncEffect]
     ));
 
     let invalid_typescript = TypeSpec::builder("Widget", TypeKind::Class)
@@ -348,11 +354,11 @@ fn constructor_names_are_classified_and_validated_in_type_context() {
         .unwrap();
     assert!(matches!(
         invalid_typescript.validate(&TypeScript::new()),
-        Err(SigilStitchError::InvalidConstructorName {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidConstructorName {
             type_name,
             constructor_name,
             ..
-        }) if type_name.as_deref() == Some("Widget") && constructor_name == "make"
+        } }) if type_name.as_deref() == Some("Widget") && constructor_name == "make"
     ));
 
     let invalid_java = TypeSpec::builder("Widget", TypeKind::Class)
@@ -367,11 +373,11 @@ fn constructor_names_are_classified_and_validated_in_type_context() {
         .unwrap();
     assert!(matches!(
         invalid_java.validate(&Java::new()),
-        Err(SigilStitchError::InvalidConstructorName {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidConstructorName {
             type_name,
             constructor_name,
             ..
-        }) if type_name.as_deref() == Some("Widget") && constructor_name == "Other"
+        } }) if type_name.as_deref() == Some("Widget") && constructor_name == "Other"
     ));
 
     let java_method_named_like_owner = TypeSpec::builder("Widget", TypeKind::Class)
@@ -403,11 +409,11 @@ fn constructor_names_are_classified_and_validated_in_type_context() {
             .unwrap();
         assert!(matches!(
             invalid.validate(lang),
-            Err(SigilStitchError::UnsupportedFunctionCapabilities {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
                 form: FunctionForm::Constructor,
                 capabilities,
                 ..
-            }) if capabilities == vec![FunctionCapability::ExplicitReturns]
+            } }) if capabilities == vec![FunctionCapability::ExplicitReturns]
         ));
     }
 }
@@ -422,11 +428,11 @@ fn direct_fixed_name_constructors_reject_invalid_names_without_an_owner() {
 
     assert!(matches!(
         constructor.validate(&TypeScript::new(), DeclarationContext::Member),
-        Err(SigilStitchError::InvalidConstructorName {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidConstructorName {
             type_name: None,
             constructor_name,
             ..
-        }) if constructor_name == "make"
+        } }) if constructor_name == "make"
     ));
 }
 
@@ -495,11 +501,11 @@ fn static_constructor_names_follow_language_specific_classification() {
 
         assert!(matches!(
             invalid.validate(lang),
-            Err(SigilStitchError::UnsupportedFunctionCapabilities {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
                 form: FunctionForm::Constructor,
                 capabilities,
                 ..
-            }) if capabilities == vec![FunctionCapability::StaticConstructor]
+            } }) if capabilities == vec![FunctionCapability::StaticConstructor]
         ));
     }
 }
@@ -602,7 +608,7 @@ fn dart_and_swift_validate_constructor_name_grammar() {
             .unwrap();
         assert!(matches!(
             invalid.validate(&Dart::new()),
-            Err(SigilStitchError::InvalidConstructorName { constructor_name, .. })
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidConstructorName { constructor_name, .. } })
                 if constructor_name == name
         ));
 
@@ -613,11 +619,11 @@ fn dart_and_swift_validate_constructor_name_grammar() {
             .unwrap();
         assert!(matches!(
             direct.validate(&Dart::new(), DeclarationContext::Member),
-            Err(SigilStitchError::InvalidConstructorName {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidConstructorName {
                 type_name: None,
                 constructor_name,
                 ..
-            }) if constructor_name == name
+            } }) if constructor_name == name
         ));
     }
 
@@ -662,9 +668,11 @@ fn abstract_type_modifiers_follow_language_and_type_kind_rules() {
             .unwrap();
         assert!(matches!(
             invalid.validate(lang),
-            Err(SigilStitchError::InvalidAbstractType {
-                kind: TypeKind::Enum,
-                ..
+            Err(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidAbstractType {
+                    kind: TypeKind::Enum,
+                    ..
+                }
             })
         ));
     }
@@ -680,9 +688,11 @@ fn abstract_type_modifiers_follow_language_and_type_kind_rules() {
             .unwrap();
         assert!(matches!(
             invalid.validate(lang),
-            Err(SigilStitchError::InvalidAbstractType {
-                kind: TypeKind::Class,
-                ..
+            Err(SigilStitchError::TypeDeclaration {
+                source: TypeDeclarationError::InvalidAbstractType {
+                    kind: TypeKind::Class,
+                    ..
+                }
             })
         ));
     }
@@ -711,11 +721,11 @@ fn abstract_methods_require_an_abstract_concrete_type() {
             .unwrap();
         assert!(matches!(
             concrete.validate(lang),
-            Err(SigilStitchError::AbstractMethodInConcreteType {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::AbstractMethodInConcreteType {
                 type_name,
                 function_name,
                 ..
-            }) if type_name == "Widget" && function_name == "work"
+            } }) if type_name == "Widget" && function_name == "work"
         ));
     }
 
@@ -750,10 +760,10 @@ fn constructor_features_are_rejected_on_ordinary_methods() {
 
     assert!(matches!(
         error,
-        SigilStitchError::InvalidConstructorFeaturePlacement {
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidConstructorFeaturePlacement {
             capabilities,
             ..
-        } if capabilities == vec![
+        } } if capabilities == vec![
             FunctionCapability::ConstructorDelegation,
             FunctionCapability::ConstructorProperties,
         ]
@@ -770,7 +780,9 @@ fn abstract_function_with_a_body_is_rejected() {
 
     assert!(matches!(
         method.validate(&Java::new(), DeclarationContext::Member),
-        Err(SigilStitchError::AbstractFunctionWithBody { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::AbstractFunctionWithBody { .. }
+        })
     ));
 }
 
@@ -803,7 +815,9 @@ fn permissive_validation_does_not_supply_abstract_function_lowering() {
     );
     assert!(matches!(
         method.emit(&LegacyVirtualLang, DeclarationContext::Member),
-        Err(SigilStitchError::MissingFunctionLowerer { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::MissingFunctionLowerer { .. }
+        })
     ));
 }
 
@@ -899,14 +913,14 @@ fn unmatched_inline_where_constraint_fails_closed() {
     let validation_error = fun.validate(&lang, DeclarationContext::Member).unwrap_err();
     assert!(matches!(
         validation_error,
-        SigilStitchError::InvalidFunctionConstraintSubject { subject, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidFunctionConstraintSubject { subject, .. } }
             if subject == "U"
     ));
 
     let error = fun.emit(&lang, DeclarationContext::Member).unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::InvalidFunctionConstraintSubject { subject, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidFunctionConstraintSubject { subject, .. } }
             if subject == "U"
     ));
 }
@@ -923,7 +937,7 @@ fn typescript_rejects_decorators_on_top_level_functions() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::Attributes]
     ));
 }
@@ -1011,7 +1025,7 @@ fn dart_rejects_unrepresentable_defaults_and_python_keeps_decorator_statics() {
         .unwrap_err();
     assert!(matches!(
         dart_error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::DefaultParameters]
     ));
 
@@ -1044,7 +1058,7 @@ fn dart_rejects_unrepresentable_defaults_and_python_keeps_decorator_statics() {
         .unwrap_err();
     assert!(matches!(
         python_error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::StaticMethod]
     ));
 
@@ -1058,7 +1072,7 @@ fn dart_rejects_unrepresentable_defaults_and_python_keeps_decorator_statics() {
         .unwrap_err();
     assert!(matches!(
         decorator_error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::StaticMethod]
     ));
 
@@ -1072,7 +1086,7 @@ fn dart_rejects_unrepresentable_defaults_and_python_keeps_decorator_statics() {
         .unwrap_err();
     assert!(matches!(
         annotation_error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::StaticMethod]
     ));
 
@@ -1087,7 +1101,7 @@ fn dart_rejects_unrepresentable_defaults_and_python_keeps_decorator_statics() {
         .unwrap_err();
     assert!(matches!(
         constructor_error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::StaticConstructor]
     ));
 }
@@ -1105,7 +1119,7 @@ fn java_rejects_static_constructors_without_a_dedicated_capability() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::StaticConstructor]
     ));
 }
@@ -1149,10 +1163,12 @@ fn csharp_static_constructors_enforce_language_rules() {
         .unwrap();
     assert!(matches!(
         with_parameter.validate(&CSharp::new()),
-        Err(SigilStitchError::TooManyFunctionParameters {
-            maximum: 0,
-            actual: 1,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::TooManyFunctionParameters {
+                maximum: 0,
+                actual: 1,
+                ..
+            }
         })
     ));
 
@@ -1170,9 +1186,11 @@ fn csharp_static_constructors_enforce_language_rules() {
         .unwrap();
     assert!(matches!(
         public.validate(&CSharp::new()),
-        Err(SigilStitchError::InvalidFunctionVisibility {
-            visibility: sigil_stitch::spec::modifiers::Visibility::Public,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionVisibility {
+                visibility: sigil_stitch::spec::modifiers::Visibility::Public,
+                ..
+            }
         })
     ));
 
@@ -1188,9 +1206,11 @@ fn csharp_static_constructors_enforce_language_rules() {
         .unwrap();
     assert!(matches!(
         bodyless.validate(&CSharp::new()),
-        Err(SigilStitchError::FunctionBodyRequired {
-            form: FunctionForm::Constructor,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::FunctionBodyRequired {
+                form: FunctionForm::Constructor,
+                ..
+            }
         })
     ));
 
@@ -1207,7 +1227,9 @@ fn csharp_static_constructors_enforce_language_rules() {
         .unwrap();
     assert!(matches!(
         wrong_name.validate(&CSharp::new()),
-        Err(SigilStitchError::InvalidConstructorName { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidConstructorName { .. }
+        })
     ));
 }
 
@@ -1231,7 +1253,7 @@ fn built_in_constructors_reject_abstract_modifiers() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+            SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
                 if capabilities == vec![expected]
         ));
     }
@@ -1246,7 +1268,7 @@ fn built_in_constructors_reject_abstract_modifiers() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::Override]
     ));
 }
@@ -1271,7 +1293,7 @@ fn async_and_overriding_constructors_use_form_profiles() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+            SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
                 if capabilities == vec![FunctionCapability::AsyncEffect]
         ));
     }
@@ -1330,11 +1352,11 @@ fn constructor_form_separates_generic_and_attribute_capabilities() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::UnsupportedFunctionCapabilities {
+            SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
                 form: FunctionForm::Constructor,
                 capabilities,
                 ..
-            } if capabilities == vec![FunctionCapability::ParametricPolymorphism]
+            } } if capabilities == vec![FunctionCapability::ParametricPolymorphism]
         ));
     }
 
@@ -1385,11 +1407,11 @@ fn constructor_form_separates_generic_and_attribute_capabilities() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedFunctionCapabilities {
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             form: FunctionForm::Constructor,
             capabilities,
             ..
-        } if capabilities == vec![FunctionCapability::Attributes]
+        } } if capabilities == vec![FunctionCapability::Attributes]
     ));
 
     let java = render_function(
@@ -1421,7 +1443,7 @@ fn explicit_return_types_fail_closed_when_the_form_cannot_render_them() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+            SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
                 if capabilities == vec![FunctionCapability::ExplicitReturns]
         ));
     }
@@ -1443,11 +1465,11 @@ fn explicit_return_types_fail_closed_when_the_form_cannot_render_them() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::UnsupportedFunctionCapabilities {
+            SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
                 form: FunctionForm::Constructor,
                 capabilities,
                 ..
-            } if capabilities == vec![FunctionCapability::ExplicitReturns]
+            } } if capabilities == vec![FunctionCapability::ExplicitReturns]
         ));
     }
 
@@ -1471,7 +1493,9 @@ fn explicit_return_types_fail_closed_when_the_form_cannot_render_them() {
         python_value
             .validate(&Python::new(), DeclarationContext::Member)
             .unwrap_err(),
-        SigilStitchError::InvalidConstructorReturnType { .. }
+        SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidConstructorReturnType { .. }
+        }
     ));
 }
 
@@ -1587,7 +1611,7 @@ fn incompatible_method_modifiers_fail_closed_by_profile() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::IncompatibleFunctionCapabilities { capabilities, .. }
+            SigilStitchError::FunctionLowering { source: FunctionLoweringError::IncompatibleFunctionCapabilities { capabilities, .. } }
                 if capabilities == expected
         ));
     }
@@ -1621,10 +1645,10 @@ fn php_supports_abstract_constructor_contracts() {
         .unwrap();
     assert!(matches!(
         interface_constructor.validate(&Php::new(), DeclarationContext::InterfaceMember),
-        Err(SigilStitchError::UnsupportedFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::AbstractMethod]
+        } }) if capabilities == vec![FunctionCapability::AbstractMethod]
     ));
 }
 
@@ -1646,11 +1670,11 @@ fn variadic_parameters_cannot_also_have_defaults() {
             .unwrap_err();
         assert!(matches!(
             error,
-            SigilStitchError::IncompatibleParameterCapabilities {
+            SigilStitchError::FunctionLowering { source: FunctionLoweringError::IncompatibleParameterCapabilities {
                 parameter_name,
                 capabilities,
                 ..
-            } if parameter_name == "values"
+            } } if parameter_name == "values"
                 && capabilities == vec![
                     FunctionCapability::VariadicParameters,
                     FunctionCapability::DefaultParameters,
@@ -1706,10 +1730,10 @@ fn required_parameters_cannot_follow_defaults_in_ordered_default_languages() {
         let function = builder.build().unwrap();
         assert!(matches!(
             function.validate(lang, context),
-            Err(SigilStitchError::RequiredParameterAfterDefault {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::RequiredParameterAfterDefault {
                 parameter_name,
                 ..
-            }) if parameter_name == "second"
+            } }) if parameter_name == "second"
         ));
     }
 
@@ -1728,10 +1752,10 @@ fn required_parameters_cannot_follow_defaults_in_ordered_default_languages() {
             .unwrap();
         assert!(matches!(
             constructor.validate(lang, DeclarationContext::Member),
-            Err(SigilStitchError::RequiredParameterAfterDefault {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::RequiredParameterAfterDefault {
                 parameter_name,
                 ..
-            }) if parameter_name == "second"
+            } }) if parameter_name == "second"
         ));
     }
 
@@ -1775,11 +1799,11 @@ fn variadic_constructor_parameters_cannot_be_promoted_to_properties() {
             .unwrap();
         assert!(matches!(
             constructor.validate(&TypeScript::new(), DeclarationContext::Member),
-            Err(SigilStitchError::IncompatibleParameterCapabilities {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::IncompatibleParameterCapabilities {
                 parameter_name,
                 capabilities,
                 ..
-            }) if parameter_name == "values"
+            } }) if parameter_name == "values"
                 && capabilities == vec![
                     FunctionCapability::VariadicParameters,
                     FunctionCapability::ConstructorProperties,
@@ -1810,10 +1834,10 @@ fn constructor_property_mutability_markers_are_mutually_exclusive() {
             .unwrap();
         assert!(matches!(
             constructor.validate(lang, DeclarationContext::Member),
-            Err(SigilStitchError::ConflictingConstructorPropertyMutability {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::ConflictingConstructorPropertyMutability {
                 function_name,
                 parameter_name,
-            }) if function_name == "constructor" && parameter_name == "value"
+            } }) if function_name == "constructor" && parameter_name == "value"
         ));
     }
 }
@@ -1887,10 +1911,10 @@ fn required_return_types_fail_closed_without_rejecting_cpp_destructors() {
     let c_function = FunSpec::builder("work").build().unwrap();
     assert!(matches!(
         c_function.validate(&C::new(), DeclarationContext::TopLevel),
-        Err(SigilStitchError::MissingRequiredFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::MissingRequiredFunctionCapabilities {
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::ExplicitReturns]
+        } }) if capabilities == vec![FunctionCapability::ExplicitReturns]
     ));
 
     let member = |body| {
@@ -1913,10 +1937,10 @@ fn required_return_types_fail_closed_without_rejecting_cpp_destructors() {
     ] {
         assert!(matches!(
             type_spec.validate(lang),
-            Err(SigilStitchError::MissingRequiredFunctionCapabilities {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::MissingRequiredFunctionCapabilities {
                 capabilities,
                 ..
-            }) if capabilities == vec![FunctionCapability::ExplicitReturns]
+            } }) if capabilities == vec![FunctionCapability::ExplicitReturns]
         ));
     }
 
@@ -1939,11 +1963,13 @@ fn cpp_destructors_require_zero_parameters_and_the_declaring_type_name() {
         .unwrap();
     assert!(matches!(
         parameterized.validate(&Cpp::new(), DeclarationContext::Member),
-        Err(SigilStitchError::TooManyFunctionParameters {
-            form: FunctionForm::Destructor,
-            maximum: 0,
-            actual: 1,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::TooManyFunctionParameters {
+                form: FunctionForm::Destructor,
+                maximum: 0,
+                actual: 1,
+                ..
+            }
         })
     ));
 
@@ -1953,11 +1979,11 @@ fn cpp_destructors_require_zero_parameters_and_the_declaring_type_name() {
         .unwrap();
     assert!(matches!(
         mismatched.validate(&Cpp::new()),
-        Err(SigilStitchError::InvalidDestructorName {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::InvalidDestructorName {
             type_name,
             destructor_name,
             ..
-        }) if type_name == "Widget" && destructor_name == "~Other"
+        } }) if type_name == "Widget" && destructor_name == "~Other"
     ));
 }
 
@@ -2021,10 +2047,10 @@ fn c_family_and_java_require_types_on_declared_parameters() {
     ] {
         assert!(matches!(
             function.validate(lang, context),
-            Err(SigilStitchError::MissingRequiredFunctionCapabilities {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::MissingRequiredFunctionCapabilities {
                 capabilities,
                 ..
-            }) if capabilities == vec![FunctionCapability::TypedParameters]
+            } }) if capabilities == vec![FunctionCapability::TypedParameters]
         ));
     }
 }
@@ -2040,7 +2066,9 @@ fn body_policies_reject_missing_implementations_and_interface_bodies() {
     for function in [&java_method, &java_constructor] {
         assert!(matches!(
             function.validate(&Java::new(), DeclarationContext::Member),
-            Err(SigilStitchError::FunctionBodyRequired { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::FunctionBodyRequired { .. }
+            })
         ));
     }
 
@@ -2055,7 +2083,9 @@ fn body_policies_reject_missing_implementations_and_interface_bodies() {
     ] {
         assert!(matches!(
             interface_method.validate(lang, DeclarationContext::InterfaceMember),
-            Err(SigilStitchError::FunctionBodyForbidden { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::FunctionBodyForbidden { .. }
+            })
         ));
     }
 
@@ -2077,7 +2107,9 @@ fn body_policies_reject_missing_implementations_and_interface_bodies() {
         .unwrap();
     assert!(matches!(
         java_interface_body.validate(&Java::new(), DeclarationContext::InterfaceMember),
-        Err(SigilStitchError::FunctionBodyForbidden { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::FunctionBodyForbidden { .. }
+        })
     ));
 
     let java_static_declaration = FunSpec::builder("work")
@@ -2087,7 +2119,9 @@ fn body_policies_reject_missing_implementations_and_interface_bodies() {
         .unwrap();
     assert!(matches!(
         java_static_declaration.validate(&Java::new(), DeclarationContext::InterfaceMember),
-        Err(SigilStitchError::FunctionBodyRequired { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::FunctionBodyRequired { .. }
+        })
     ));
 
     let java_static_definition = FunSpec::builder("work")
@@ -2123,9 +2157,11 @@ fn static_csharp_and_dart_contract_members_require_bodies() {
     ] {
         assert!(matches!(
             declaration.validate(lang, DeclarationContext::InterfaceMember),
-            Err(SigilStitchError::FunctionBodyRequired {
-                context: FunctionContext::InterfaceMember,
-                ..
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::FunctionBodyRequired {
+                    context: FunctionContext::InterfaceMember,
+                    ..
+                }
             })
         ));
         assert!(
@@ -2147,9 +2183,11 @@ fn kotlin_secondary_constructors_require_bodies() {
     for constructor in [&declaration, &delegated] {
         assert!(matches!(
             constructor.validate(&Kotlin::new(), DeclarationContext::Member),
-            Err(SigilStitchError::FunctionBodyRequired {
-                form: FunctionForm::Constructor,
-                ..
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::FunctionBodyRequired {
+                    form: FunctionForm::Constructor,
+                    ..
+                }
             })
         ));
     }
@@ -2169,10 +2207,12 @@ fn shell_function_specs_reject_declared_parameters() {
     ] {
         assert!(matches!(
             function.validate(lang, DeclarationContext::TopLevel),
-            Err(SigilStitchError::TooManyFunctionParameters {
-                maximum: 0,
-                actual: 1,
-                ..
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::TooManyFunctionParameters {
+                    maximum: 0,
+                    actual: 1,
+                    ..
+                }
             })
         ));
     }
@@ -2192,10 +2232,10 @@ fn untyped_languages_reject_parameter_annotations() {
     ] {
         assert!(matches!(
             function.validate(lang, DeclarationContext::TopLevel),
-            Err(SigilStitchError::UnsupportedFunctionCapabilities {
+            Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
                 capabilities,
                 ..
-            }) if capabilities == vec![FunctionCapability::TypedParameters]
+            } }) if capabilities == vec![FunctionCapability::TypedParameters]
         ));
     }
 }
@@ -2215,7 +2255,9 @@ fn rest_parameters_are_unique_and_last() {
         .unwrap();
     assert!(matches!(
         duplicate.validate(&JavaScript::new(), DeclarationContext::TopLevel),
-        Err(SigilStitchError::MultipleVariadicParameters { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::MultipleVariadicParameters { .. }
+        })
     ));
 
     let trailing = FunSpec::builder("collect")
@@ -2225,7 +2267,9 @@ fn rest_parameters_are_unique_and_last() {
         .unwrap();
     assert!(matches!(
         trailing.validate(&JavaScript::new(), DeclarationContext::TopLevel),
-        Err(SigilStitchError::VariadicParameterNotLast { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::VariadicParameterNotLast { .. }
+        })
     ));
 }
 
@@ -2253,10 +2297,10 @@ fn typescript_rejects_invalid_abstract_combinations() {
         .unwrap();
     assert!(matches!(
         abstract_static.validate(&TypeScript::new(), DeclarationContext::Member),
-        Err(SigilStitchError::IncompatibleFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::IncompatibleFunctionCapabilities {
             capabilities,
             ..
-        }) if capabilities == vec![
+        } }) if capabilities == vec![
             FunctionCapability::AbstractMethod,
             FunctionCapability::StaticMethod,
         ]
@@ -2273,10 +2317,10 @@ fn typescript_rejects_invalid_abstract_combinations() {
         .unwrap();
     assert!(matches!(
         abstract_default.validate(&TypeScript::new(), DeclarationContext::Member),
-        Err(SigilStitchError::IncompatibleFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::IncompatibleFunctionCapabilities {
             capabilities,
             ..
-        }) if capabilities == vec![
+        } }) if capabilities == vec![
             FunctionCapability::AbstractMethod,
             FunctionCapability::DefaultParameters,
         ]
@@ -2292,10 +2336,10 @@ fn csharp_interface_async_fails_closed() {
         .unwrap();
     assert!(matches!(
         function.validate(&CSharp::new(), DeclarationContext::InterfaceMember),
-        Err(SigilStitchError::UnsupportedFunctionCapabilities {
+        Err(SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities {
             capabilities,
             ..
-        }) if capabilities == vec![FunctionCapability::AsyncEffect]
+        } }) if capabilities == vec![FunctionCapability::AsyncEffect]
     ));
 }
 
@@ -2308,9 +2352,11 @@ fn permissive_constructor_requires_complete_lowering() {
         .unwrap();
     assert!(matches!(
         constructor.emit(&LegacyVirtualLang, DeclarationContext::Member),
-        Err(SigilStitchError::MissingFunctionLowerer {
-            form: FunctionForm::Constructor,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::MissingFunctionLowerer {
+                form: FunctionForm::Constructor,
+                ..
+            }
         })
     ));
 }
@@ -2332,7 +2378,7 @@ fn kotlin_secondary_constructors_reject_property_parameters() {
         .unwrap_err();
     assert!(matches!(
         error,
-        SigilStitchError::UnsupportedFunctionCapabilities { capabilities, .. }
+        SigilStitchError::FunctionLowering { source: FunctionLoweringError::UnsupportedFunctionCapabilities { capabilities, .. } }
             if capabilities == vec![FunctionCapability::ConstructorProperties]
     ));
 }
@@ -2359,10 +2405,12 @@ fn interface_methods_use_the_interface_profile() {
     for error in [&direct_error, &type_error, &errors[0]] {
         assert!(matches!(
             error,
-            SigilStitchError::UnsupportedFunctionForm {
-                context: FunctionContext::InterfaceMember,
-                form: FunctionForm::Constructor,
-                ..
+            SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::UnsupportedFunctionForm {
+                    context: FunctionContext::InterfaceMember,
+                    form: FunctionForm::Constructor,
+                    ..
+                }
             }
         ));
     }
@@ -2435,21 +2483,17 @@ fn file_validation_aggregates_top_level_function_errors() {
         .unwrap();
 
     let error = file.validate().unwrap_err();
-    let SigilStitchError::FileSpecValidation {
-        filename,
-        error_count,
-        errors,
-    } = error
-    else {
+    let SigilStitchError::FileSpecValidation { filename, errors } = error else {
         panic!("expected FileSpecValidation, got {error:?}");
     };
 
     assert_eq!(filename, "load.bash");
-    assert_eq!(error_count, 2);
     assert_eq!(errors.len(), 2);
     assert!(errors.iter().all(|error| matches!(
         error,
-        SigilStitchError::UnsupportedFunctionCapabilities { .. }
+        SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::UnsupportedFunctionCapabilities { .. }
+        }
     )));
 }
 
@@ -2464,25 +2508,24 @@ fn type_error_does_not_hide_contained_method_error() {
         .build()
         .unwrap();
 
-    let SigilStitchError::FileSpecValidation {
-        error_count,
-        errors,
-        ..
-    } = file.validate().unwrap_err()
-    else {
+    let SigilStitchError::FileSpecValidation { errors, .. } = file.validate().unwrap_err() else {
         panic!("expected FileSpecValidation");
     };
 
-    assert_eq!(error_count, 2);
+    assert_eq!(errors.len(), 2);
     assert!(matches!(
         errors[0],
-        SigilStitchError::UnsupportedTypeKind { .. }
+        SigilStitchError::TypeDeclaration {
+            source: TypeDeclarationError::UnsupportedTypeKind { .. }
+        }
     ));
     assert!(matches!(
         errors[1],
-        SigilStitchError::UnsupportedFunctionContext {
-            context: FunctionContext::Member,
-            ..
+        SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::UnsupportedFunctionContext {
+                context: FunctionContext::Member,
+                ..
+            }
         }
     ));
 }
@@ -2525,7 +2568,9 @@ fn csharp_rejects_constraints_on_non_parameter_subjects() {
 
     assert!(matches!(
         function.validate(&CSharp::new(), DeclarationContext::Member),
-        Err(SigilStitchError::InvalidFunctionConstraintSubject { .. })
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionConstraintSubject { .. }
+        })
     ));
 }
 
@@ -2602,7 +2647,9 @@ fn strict_local_lowerers_preserve_or_reject_interface_visibility() {
                 .unwrap();
             assert!(matches!(
                 function.validate(lang, DeclarationContext::InterfaceMember),
-                Err(SigilStitchError::InvalidFunctionVisibility { .. })
+                Err(SigilStitchError::FunctionLowering {
+                    source: FunctionLoweringError::InvalidFunctionVisibility { .. }
+                })
             ));
         }
     }
@@ -2618,9 +2665,11 @@ fn cpp_rejects_explicit_function_visibility() {
 
     assert!(matches!(
         function.validate(&Cpp::new(), DeclarationContext::Member),
-        Err(SigilStitchError::InvalidFunctionVisibility {
-            visibility: Visibility::Public,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionVisibility {
+                visibility: Visibility::Public,
+                ..
+            }
         })
     ));
 
@@ -2641,9 +2690,11 @@ fn kotlin_rejects_protected_top_level_functions() {
         .unwrap();
     assert!(matches!(
         protected_kotlin.validate(&Kotlin::new(), DeclarationContext::TopLevel),
-        Err(SigilStitchError::InvalidFunctionVisibility {
-            visibility: Visibility::Protected,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionVisibility {
+                visibility: Visibility::Protected,
+                ..
+            }
         })
     ));
 }
@@ -2665,9 +2716,11 @@ fn compatibility_lowerers_reject_unrepresentable_visibility() {
             .unwrap();
         assert!(matches!(
             function.validate(lang, DeclarationContext::TopLevel),
-            Err(SigilStitchError::InvalidFunctionVisibility {
-                visibility: Visibility::Private,
-                ..
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionVisibility {
+                    visibility: Visibility::Private,
+                    ..
+                }
             })
         ));
     }
@@ -2679,9 +2732,11 @@ fn compatibility_lowerers_reject_unrepresentable_visibility() {
         .unwrap();
     assert!(matches!(
         private_javascript.validate(&JavaScript::new(), DeclarationContext::Member),
-        Err(SigilStitchError::InvalidFunctionVisibility {
-            visibility: Visibility::Private,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionVisibility {
+                visibility: Visibility::Private,
+                ..
+            }
         })
     ));
 }
@@ -2699,7 +2754,9 @@ fn go_visibility_must_match_identifier_export_status() {
             .unwrap();
         assert!(matches!(
             function.validate(&Go::new(), DeclarationContext::TopLevel),
-            Err(SigilStitchError::InvalidFunctionVisibility { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionVisibility { .. }
+            })
         ));
     }
 
@@ -2741,9 +2798,11 @@ fn scala_rejects_crate_visibility_instead_of_narrowing_it() {
             &sigil_stitch::lang::scala::Scala::new(),
             DeclarationContext::Member,
         ),
-        Err(SigilStitchError::InvalidFunctionVisibility {
-            visibility: Visibility::PublicCrate,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionVisibility {
+                visibility: Visibility::PublicCrate,
+                ..
+            }
         })
     ));
 }
@@ -2775,7 +2834,9 @@ fn scala_rejects_inexact_function_visibility_mappings() {
 
         assert!(matches!(
             function.validate(&sigil_stitch::lang::scala::Scala::new(), context),
-            Err(SigilStitchError::InvalidFunctionVisibility { .. })
+            Err(SigilStitchError::FunctionLowering {
+                source: FunctionLoweringError::InvalidFunctionVisibility { .. }
+            })
         ));
     }
 }
@@ -2790,9 +2851,11 @@ fn swift_rejects_parent_module_visibility_instead_of_file_visibility() {
 
     assert!(matches!(
         function.validate(&Swift::new(), DeclarationContext::Member),
-        Err(SigilStitchError::InvalidFunctionVisibility {
-            visibility: Visibility::PublicSuper,
-            ..
+        Err(SigilStitchError::FunctionLowering {
+            source: FunctionLoweringError::InvalidFunctionVisibility {
+                visibility: Visibility::PublicSuper,
+                ..
+            }
         })
     ));
 }

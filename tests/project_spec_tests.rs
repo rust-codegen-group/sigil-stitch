@@ -2,7 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use sigil_stitch::code_block::CodeBlock;
-use sigil_stitch::error::SigilStitchError;
+use sigil_stitch::error::{
+    CustomSpecOperation, ProjectPathViolation, SigilStitchError, SourcePreparationError,
+    WriteTargetViolation,
+};
 use sigil_stitch::import::{
     ImportAliasAssignment, ImportAliasConflictResolver, ImportAliasConflicts, ImportAliasRejection,
 };
@@ -25,14 +28,13 @@ struct ProjectValidationProbe {
 impl Emittable for ProjectValidationProbe {
     fn collect_validation_errors(&self, _lang: &dyn CodeLang, errors: &mut Vec<SigilStitchError>) {
         self.validation_events.borrow_mut().push(self.label);
-        errors.extend(
-            self.validation_errors
-                .iter()
-                .map(|message| SigilStitchError::Render {
-                    context: format!("validating {}", self.label),
-                    message: (*message).to_string(),
-                }),
-        );
+        errors.extend(self.validation_errors.iter().map(|message| {
+            SigilStitchError::CustomSpecRejected {
+                spec: self.label.to_owned(),
+                operation: CustomSpecOperation::Validate,
+                reason: (*message).to_string(),
+            }
+        }));
     }
 
     fn emit_members(&self, _lang: &dyn CodeLang) -> Result<Vec<CodeBlock>, SigilStitchError> {
@@ -168,15 +170,16 @@ fn project_validation_aggregates_complete_file_errors_in_project_order() {
         .unwrap();
 
     let error = project.validate().unwrap_err();
+    assert_eq!(error, error.clone());
     let display = error.to_string();
     let mut remaining_display = display.as_str();
     for expected in [
         "ProjectSpec has 2 invalid file(s):",
         "FileSpec \"first.ts\" has 2 validation error(s):",
-        "1. validating first: first-a",
-        "2. validating first: first-b",
+        "1. custom spec \"first\" rejected Validate: first-a",
+        "2. custom spec \"first\" rejected Validate: first-b",
         "FileSpec \"third.ts\" has 1 validation error(s):",
-        "1. validating third: third-a",
+        "1. custom spec \"third\" rejected Validate: third-a",
     ] {
         let Some((_, remaining)) = remaining_display.split_once(expected) else {
             panic!("expected {expected:?} in order within {display:?}");
@@ -184,40 +187,38 @@ fn project_validation_aggregates_complete_file_errors_in_project_order() {
         remaining_display = remaining;
     }
 
-    let SigilStitchError::ProjectSpecValidation {
-        invalid_file_count,
-        errors,
-    } = error
-    else {
+    let SigilStitchError::ProjectSpecValidation { errors } = error else {
         panic!("expected ProjectSpecValidation");
     };
 
-    assert_eq!(invalid_file_count, 2);
     assert_eq!(errors.len(), 2);
     let SigilStitchError::FileSpecValidation {
         filename,
-        error_count,
         errors: member_errors,
     } = &errors[0]
     else {
         panic!("expected first FileSpecValidation");
     };
     assert_eq!(filename, "first.ts");
-    assert_eq!(*error_count, 2);
-    assert!(member_errors[0].to_string().contains("first-a"));
-    assert!(member_errors[1].to_string().contains("first-b"));
+    let rejected = |spec: &str, reason: &str| SigilStitchError::CustomSpecRejected {
+        spec: spec.to_owned(),
+        operation: CustomSpecOperation::Validate,
+        reason: reason.to_owned(),
+    };
+    assert_eq!(
+        member_errors,
+        &[rejected("first", "first-a"), rejected("first", "first-b")]
+    );
 
     let SigilStitchError::FileSpecValidation {
         filename,
-        error_count,
         errors: member_errors,
     } = &errors[1]
     else {
         panic!("expected third FileSpecValidation");
     };
     assert_eq!(filename, "third.ts");
-    assert_eq!(*error_count, 1);
-    assert!(member_errors[0].to_string().contains("third-a"));
+    assert_eq!(member_errors, &[rejected("third", "third-a")]);
     assert_eq!(
         validation_events.borrow().as_slice(),
         &["first", "valid", "third"]
@@ -251,10 +252,7 @@ fn project_render_validates_every_file_before_emitting_any_file() {
 
     assert!(matches!(
         error,
-        SigilStitchError::ProjectSpecValidation {
-            invalid_file_count: 1,
-            ..
-        }
+        SigilStitchError::ProjectSpecValidation { errors } if errors.len() == 1
     ));
     assert_eq!(validation_events.borrow().as_slice(), &["valid", "invalid"]);
     assert_eq!(emission_count.get(), 0);
@@ -291,10 +289,7 @@ fn project_write_performs_no_writes_when_validation_fails() {
 
     assert!(matches!(
         error,
-        SigilStitchError::ProjectSpecValidation {
-            invalid_file_count: 1,
-            ..
-        }
+        SigilStitchError::ProjectSpecValidation { errors } if errors.len() == 1
     ));
     assert_eq!(emission_count.get(), 0);
     assert!(!output_dir.exists());
@@ -538,31 +533,33 @@ fn project_custom_resolver_is_file_local_and_write_is_all_or_error() {
 
 #[test]
 fn project_builder_rejects_unsafe_relative_and_absolute_paths() {
+    use ProjectPathViolation::{ControlCharacter, MissingFileName, NotRelative, ParentTraversal};
+
     let invalid_paths = [
-        "/abs/escape.ts",
-        "\\abs\\escape.ts",
-        "C:/escape.ts",
-        "C:\\escape.ts",
-        "C:escape.ts",
-        "./C:escape.ts",
-        "./C:/escape.ts",
-        ".\\c:\\escape.ts",
-        "src/C:escape.ts",
-        "../escape.ts",
-        "src/../escape.ts",
-        "..\\escape.ts",
-        "src/escape.ts/",
-        "src/escape.ts\\",
-        "src/models/.",
-        "dir.rs/.",
-        ".",
-        "./.",
-        ".\\.",
-        "bad\0name.ts",
-        "bad\nname.ts",
+        ("/abs/escape.ts", NotRelative),
+        ("\\abs\\escape.ts", NotRelative),
+        ("C:/escape.ts", NotRelative),
+        ("C:\\escape.ts", NotRelative),
+        ("C:escape.ts", NotRelative),
+        ("./C:escape.ts", NotRelative),
+        ("./C:/escape.ts", NotRelative),
+        (".\\c:\\escape.ts", NotRelative),
+        ("src/C:escape.ts", NotRelative),
+        ("../escape.ts", ParentTraversal),
+        ("src/../escape.ts", ParentTraversal),
+        ("..\\escape.ts", ParentTraversal),
+        ("src/escape.ts/", MissingFileName),
+        ("src/escape.ts\\", MissingFileName),
+        ("src/models/.", MissingFileName),
+        ("dir.rs/.", MissingFileName),
+        (".", MissingFileName),
+        ("./.", MissingFileName),
+        (".\\.", MissingFileName),
+        ("bad\0name.ts", ControlCharacter),
+        ("bad\nname.ts", ControlCharacter),
     ];
 
-    for path in invalid_paths {
+    for (path, violation) in invalid_paths {
         let file = FileSpec::builder_with(path, sigil_stitch::lang::typescript::TypeScript::new())
             .add_code(CodeBlock::of("export const x = 1", ()).unwrap())
             .build()
@@ -571,9 +568,12 @@ fn project_builder_rejects_unsafe_relative_and_absolute_paths() {
             .add_file(file)
             .build()
             .expect_err(&format!("expected path {path:?} to be rejected"));
-        assert!(
-            matches!(error, SigilStitchError::Render { .. }),
-            "unexpected error for {path:?}: {error:?}"
+        assert_eq!(
+            error,
+            SigilStitchError::InvalidProjectPath {
+                path: path.to_owned(),
+                violation,
+            }
         );
     }
 }
@@ -629,11 +629,11 @@ fn project_builder_rejects_file_and_directory_prefix_collisions() {
         )
         .add_file(FileSpec::builder("src/models/user.ts").build().unwrap())
         .build();
-    assert!(matches!(
-        file_as_dir,
-        Err(SigilStitchError::Render { ref message, .. })
-            if message.contains("conflicts with directory prefix")
-    ));
+    let conflict = SigilStitchError::ProjectPathConflict {
+        file: "src/models".to_owned(),
+        descendant: "src/models/user.ts".to_owned(),
+    };
+    assert_eq!(file_as_dir.unwrap_err(), conflict);
 
     let dir_then_file = ProjectSpec::builder()
         .add_file(FileSpec::builder("src\\models\\user.ts").build().unwrap())
@@ -646,11 +646,7 @@ fn project_builder_rejects_file_and_directory_prefix_collisions() {
             .unwrap(),
         )
         .build();
-    assert!(matches!(
-        dir_then_file,
-        Err(SigilStitchError::Render { ref message, .. })
-            if message.contains("conflicts with directory prefix")
-    ));
+    assert_eq!(dir_then_file.unwrap_err(), conflict);
 }
 
 struct TempDirGuard(std::path::PathBuf);
@@ -691,9 +687,13 @@ fn project_write_rejects_existing_directory_or_file_conflicts_before_writing() {
         .build()
         .unwrap();
     let dir_error = overwrite_dir.write_to(root, 80).unwrap_err();
-    assert!(
-        matches!(dir_error, SigilStitchError::Io { ref source, .. } if source.kind() == std::io::ErrorKind::IsADirectory),
-        "{dir_error:?}"
+    assert_eq!(
+        dir_error,
+        SigilStitchError::InvalidWriteTarget {
+            component: root.join("existing_dir"),
+            target: "existing_dir".to_owned(),
+            violation: WriteTargetViolation::TargetIsDirectory,
+        }
     );
     assert!(!root.join("safe.ts").exists());
 
@@ -713,9 +713,13 @@ fn project_write_rejects_existing_directory_or_file_conflicts_before_writing() {
         .build()
         .unwrap();
     let file_error = under_file.write_to(root, 80).unwrap_err();
-    assert!(
-        matches!(file_error, SigilStitchError::Io { ref source, .. } if source.kind() == std::io::ErrorKind::AlreadyExists),
-        "{file_error:?}"
+    assert_eq!(
+        file_error,
+        SigilStitchError::InvalidWriteTarget {
+            component: root.join("existing_file"),
+            target: "existing_file/child.ts".to_owned(),
+            violation: WriteTargetViolation::ParentNotDirectory,
+        }
     );
     assert!(!root.join("safe.ts").exists());
 }
@@ -751,14 +755,13 @@ fn project_write_rejects_symlink_inside_base_dir_before_writing_anything() {
         .unwrap();
 
     let error = project.write_to(&base_dir, 80).unwrap_err();
-    assert!(
-        matches!(
-            error,
-            SigilStitchError::Io { ref source, .. }
-                if source.kind() == std::io::ErrorKind::InvalidInput
-                    && source.to_string().contains("symbolic link")
-        ),
-        "{error:?}"
+    assert_eq!(
+        error,
+        SigilStitchError::InvalidWriteTarget {
+            component: base_dir.join("linked"),
+            target: "linked/escape.ts".to_owned(),
+            violation: WriteTargetViolation::SymbolicLink,
+        }
     );
     assert!(!base_dir.join("safe.ts").exists());
     assert!(!outside_dir.join("escape.ts").exists());
@@ -784,14 +787,13 @@ fn project_write_rejects_symlink_inside_base_dir_before_writing_anything() {
         .build()
         .unwrap();
     let link_error = file_link_project.write_to(&base_dir, 80).unwrap_err();
-    assert!(
-        matches!(
-            link_error,
-            SigilStitchError::Io { ref source, .. }
-                if source.kind() == std::io::ErrorKind::InvalidInput
-                    && source.to_string().contains("symbolic link")
-        ),
-        "{link_error:?}"
+    assert_eq!(
+        link_error,
+        SigilStitchError::InvalidWriteTarget {
+            component: base_dir.join("target_link.ts"),
+            target: "target_link.ts".to_owned(),
+            violation: WriteTargetViolation::SymbolicLink,
+        }
     );
     assert!(!base_dir.join("safe.ts").exists());
     assert!(!outside_dir.join("dangling.ts").exists());
@@ -818,10 +820,11 @@ fn project_validate_skips_source_rewrite_and_write_performs_no_writes_on_rewrite
             _nodes: &mut Vec<sigil_stitch::code_node::CodeNode>,
         ) -> Result<(), SigilStitchError> {
             self.rewrite_calls.set(self.rewrite_calls.get() + 1);
-            Err(SigilStitchError::Render {
-                context: "project-source-rewrite".to_string(),
-                message: "second file rewrite rejected".to_string(),
-            })
+            Err(SourcePreparationError::RewriteRejected {
+                language: self.file_extension().to_owned(),
+                reason: "second file rewrite rejected".to_owned(),
+            }
+            .into())
         }
     }
 
@@ -863,11 +866,13 @@ fn project_validate_skips_source_rewrite_and_write_performs_no_writes_on_rewrite
     let _ = std::fs::remove_dir_all(&guard.0);
 
     let error = project.write_to(&guard.0, 80).unwrap_err();
-    assert!(matches!(
-        error,
-        SigilStitchError::Render { ref context, ref message }
-            if context == "project-source-rewrite" && message == "second file rewrite rejected"
-    ));
+    assert_eq!(
+        error.source_preparation(),
+        Some(&SourcePreparationError::RewriteRejected {
+            language: "checked".to_owned(),
+            reason: "second file rewrite rejected".to_owned(),
+        })
+    );
     assert_eq!(rewrite_calls.get(), 1);
     assert!(
         !guard.0.exists(),
@@ -973,9 +978,11 @@ fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_
         ) {
             self.record("validate-type");
             if self.fail_validate {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: type_.name().to_string(),
-                    reason: format!("{} invalid type", self.label),
+                errors.push(SigilStitchError::TypeDeclaration {
+                    source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: type_.name().to_string(),
+                        reason: format!("{} invalid type", self.label),
+                    },
                 });
             }
         }
@@ -992,9 +999,10 @@ fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_
             };
             self.record(kind);
             if self.fail_validate {
-                errors.push(SigilStitchError::Render {
-                    context: format!("{}:{kind}", self.label),
-                    message: "invalid field".to_string(),
+                errors.push(SigilStitchError::CustomSpecRejected {
+                    spec: format!("{}:{kind}", self.label),
+                    operation: CustomSpecOperation::Validate,
+                    reason: "invalid field".to_owned(),
                 });
             }
         }
@@ -1002,9 +1010,10 @@ fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_
         fn validate_function(&self, function: FunctionIntent<'_>) -> Result<(), SigilStitchError> {
             self.record(&format!("validate-fn:{}", function.name()));
             if self.fail_validate {
-                return Err(SigilStitchError::Render {
-                    context: format!("{}:fn:{}", self.label, function.name()),
-                    message: "invalid fn".to_string(),
+                return Err(SigilStitchError::CustomSpecRejected {
+                    spec: format!("{}:fn:{}", self.label, function.name()),
+                    operation: CustomSpecOperation::Validate,
+                    reason: "invalid fn".to_owned(),
                 });
             }
             Ok(())
@@ -1025,9 +1034,11 @@ fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_
         ) {
             self.record("validate-sum");
             if self.fail_validate {
-                errors.push(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: sum.name().to_string(),
-                    reason: format!("{} invalid sum", self.label),
+                errors.push(SigilStitchError::TypeDeclaration {
+                    source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: sum.name().to_string(),
+                        reason: format!("{} invalid sum", self.label),
+                    },
                 });
             }
         }
@@ -1066,9 +1077,11 @@ fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_
         ) -> Result<Vec<CodeBlock>, SigilStitchError> {
             self.record("lower-sum");
             if self.fail_emit_sum {
-                return Err(SigilStitchError::InvalidTypeDeclaration {
-                    type_name: sum.name().to_string(),
-                    reason: format!("{} sum emit failed", self.label),
+                return Err(SigilStitchError::TypeDeclaration {
+                    source: sigil_stitch::error::TypeDeclarationError::InvalidTypeDeclaration {
+                        type_name: sum.name().to_string(),
+                        reason: format!("{} sum emit failed", self.label),
+                    },
                 });
             }
             let mut cb = CodeBlock::builder();
@@ -1205,7 +1218,7 @@ fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_
     invalid_events.borrow_mut().clear();
 
     let render_err = invalid_project.render(80).unwrap_err();
-    assert_eq!(validate_err.to_string(), render_err.to_string());
+    assert_eq!(validate_err, render_err);
     assert_eq!(validate_trace, *invalid_events.borrow());
     assert_eq!(
         validate_trace
@@ -1224,25 +1237,15 @@ fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_
         invalid_events.borrow()
     );
 
-    let SigilStitchError::ProjectSpecValidation {
-        invalid_file_count,
-        errors,
-    } = &validate_err
-    else {
+    let SigilStitchError::ProjectSpecValidation { errors } = &validate_err else {
         panic!("expected ProjectSpecValidation, got {validate_err:?}");
     };
-    assert_eq!(*invalid_file_count, 2);
     assert_eq!(errors.len(), 2);
     let ordered_file_summaries: Vec<(&str, usize)> = errors
         .iter()
         .map(|error| match error {
-            SigilStitchError::FileSpecValidation {
-                filename,
-                error_count,
-                errors,
-            } => {
-                assert_eq!(*error_count, errors.len());
-                (filename.as_str(), *error_count)
+            SigilStitchError::FileSpecValidation { filename, errors } => {
+                (filename.as_str(), errors.len())
             }
             other => panic!("expected FileSpecValidation, got {other:?}"),
         })
@@ -1258,7 +1261,7 @@ fn project_single_pass_validation_runs_once_per_declaration_preserves_order_and_
     )));
     let _ = std::fs::remove_dir_all(&val_guard.0);
     let write_val_err = invalid_project.write_to(&val_guard.0, 80).unwrap_err();
-    assert_eq!(write_val_err.to_string(), validate_err.to_string());
+    assert_eq!(write_val_err, validate_err);
     assert!(!val_guard.0.exists());
 
     // 3. Post-validation emission error in file 2 writes zero files to disk and validates
@@ -1366,17 +1369,11 @@ fn project_missing_lang_parity_across_validate_render_and_write_with_resolver() 
     assert!(!guard.0.exists());
     assert_eq!(resolver.calls.get(), 0);
 
-    let expected_display = validate_err.to_string();
-    for error in [validate_err, render_err, write_err, write_resolver_err] {
-        assert_eq!(error.to_string(), expected_display);
-        let SigilStitchError::ProjectSpecValidation {
-            invalid_file_count,
-            errors,
-        } = error
-        else {
+    for error in [render_err, write_err, write_resolver_err] {
+        assert_eq!(error, validate_err);
+        let SigilStitchError::ProjectSpecValidation { errors } = error else {
             panic!("expected ProjectSpecValidation, got {error:?}");
         };
-        assert_eq!(invalid_file_count, 2);
         assert_eq!(errors.len(), 2);
         assert!(matches!(
             &errors[0],
@@ -1386,12 +1383,11 @@ fn project_missing_lang_parity_across_validate_render_and_write_with_resolver() 
             &errors[1],
             SigilStitchError::FileSpecValidation {
                 filename,
-                error_count: 1,
                 errors: file_errors,
             } if filename == "bad.bash"
                 && matches!(
                     file_errors.as_slice(),
-                    [SigilStitchError::UnsupportedTypeKind { type_name, .. }]
+                    [SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeKind { type_name, .. } }]
                         if type_name == "User"
                 )
         ));

@@ -1,5 +1,6 @@
 //! Exact floating values compose through the existing structured source interface.
 
+use sigil_stitch::error::{SourcePreparationError, StructureViolation};
 use sigil_stitch::lang::rust::Rust;
 use sigil_stitch::prelude::*;
 use sigil_stitch::{code_renderer::CodeRenderer, import::ImportGroup};
@@ -65,22 +66,51 @@ impl CodeLang for SuppliedOutput {
 fn invalid_adapter_output_fails_instead_of_dropping_or_corrupting_the_expression() {
     let empty = CodeBlock::builder().build().unwrap();
     let nested_empty = CodeBlock::of("%L", empty.clone()).unwrap();
-    let mut unbalanced = CodeBlock::of("value", ()).unwrap();
-    unbalanced.nodes_mut().push(CodeNode::Dedent);
-    let mut unresolved = CodeBlock::of("value", ()).unwrap();
-    unresolved
-        .nodes_mut()
-        .push(CodeNode::InlineLiteral("%>".to_owned()));
-
-    for output in [empty, nested_empty, unbalanced, unresolved] {
+    for output in [empty, nested_empty] {
         let language = SuppliedOutput(output);
         let error = render_value(FloatValue::Binary64(0), &language).unwrap_err();
         assert!(error.to_string().contains("invalid floating-value output"));
         assert!(matches!(
-            error,
-            SigilStitchError::InvalidFloatValueLowering { language, reason }
+            error.source_preparation(),
+            Some(SourcePreparationError::InvalidFloatValueLowering { language, reason })
                 if language == "custom" && !reason.is_empty()
         ));
+    }
+}
+
+#[test]
+fn invalid_float_structure_preserves_the_original_value_and_violation() {
+    let value = FloatValue::Binary64(0x7ff8_0000_0000_0042);
+    for (node, violation) in [
+        (
+            CodeNode::Dedent,
+            StructureViolation::UnbalancedIndent { depth: -1 },
+        ),
+        (
+            CodeNode::InlineLiteral("%>".to_owned()),
+            StructureViolation::UnresolvedIndentMarker {
+                marker: "%>".to_owned(),
+                context: "%L literal".to_owned(),
+            },
+        ),
+    ] {
+        let mut output = CodeBlock::of("value", ()).unwrap();
+        output.nodes_mut().push(node);
+        let language = SuppliedOutput(output);
+        let error = render_value(value, &language).unwrap_err();
+        assert_eq!(
+            error.source_preparation(),
+            Some(&SourcePreparationError::InvalidFloatValueStructure {
+                language: "custom".to_owned(),
+                value,
+                violation,
+            })
+        );
+        assert!(error.to_string().contains("invalid floating-value output"));
+        assert_ne!(
+            error,
+            render_value(FloatValue::Binary64(0), &language).unwrap_err()
+        );
     }
 }
 
@@ -106,8 +136,8 @@ fn layout_only_float_lowering_fails_in_standalone_and_file_rendering() {
                 for result in [standalone, file] {
                     assert!(
                         matches!(
-                            &result,
-                            Err(SigilStitchError::InvalidFloatValueLowering { language, reason })
+                            result.as_ref().unwrap_err().source_preparation(),
+                            Some(SourcePreparationError::InvalidFloatValueLowering { language, reason })
                                 if language == "custom" && !reason.is_empty()
                         ),
                         "layout {format:?} in {source:?} unexpectedly returned {result:?}"
@@ -175,12 +205,12 @@ fn every_other_builtin_rejects_exact_float_construction_without_a_fallback() {
                 } else {
                     assert!(
                         matches!(
-                            result,
-                            Err(SigilStitchError::UnsupportedFloatValue {
+                            result.unwrap_err().source_preparation(),
+                            Some(SourcePreparationError::UnsupportedFloatValue {
                                 language,
                                 value: rejected,
                                 reason,
-                            }) if language == registered.extension && rejected == value && !reason.is_empty()
+                            }) if language == registered.extension && *rejected == value && !reason.is_empty()
                         ),
                         "{} unexpectedly accepted {value:?}",
                         registered.id
@@ -206,8 +236,8 @@ fn unchanged_external_adapters_reject_and_explicit_hook_errors_propagate() {
     let error = render_value(FloatValue::from_f32(1.0), &Unchanged).unwrap_err();
     let message = error.to_string();
     assert!(message.contains("unchanged") && message.contains("Binary32"));
-    assert!(matches!(error,
-        SigilStitchError::UnsupportedFloatValue { language, .. } if language == "unchanged"
+    assert!(matches!(error.source_preparation(),
+        Some(SourcePreparationError::UnsupportedFloatValue { language, .. }) if language == "unchanged"
     ));
 
     #[derive(Debug)]
@@ -219,18 +249,20 @@ fn unchanged_external_adapters_reject_and_explicit_hook_errors_propagate() {
         fn line_comment_prefix(&self) -> &str {
             "//"
         }
-        fn lower_float_value(&self, _: &FloatValue) -> Result<CodeBlock, SigilStitchError> {
-            Err(SigilStitchError::Render {
-                context: "custom float construction".to_string(),
-                message: "original failure".to_string(),
-            })
+        fn lower_float_value(&self, value: &FloatValue) -> Result<CodeBlock, SigilStitchError> {
+            Err(SourcePreparationError::UnsupportedFloatValue {
+                language: self.file_extension().to_owned(),
+                value: *value,
+                reason: "original failure".to_owned(),
+            }
+            .into())
         }
     }
-    assert!(matches!(
-        render_value(FloatValue::from_f64(1.0), &Failing),
-        Err(SigilStitchError::Render { context, message })
-            if context == "custom float construction" && message == "original failure"
-    ));
+    let value = FloatValue::from_f64(1.0);
+    assert_eq!(
+        render_value(value, &Failing).unwrap_err(),
+        Failing.lower_float_value(&value).unwrap_err()
+    );
 }
 
 #[test]
@@ -341,8 +373,8 @@ fn float_lowering_must_return_an_expression_without_another_deferred_value() {
 
     for output in [direct, nested, sequence] {
         assert!(matches!(
-            render_value(FloatValue::Binary32(0), &DeferredOutput(output)),
-            Err(SigilStitchError::InvalidFloatValueLowering { language, .. })
+            render_value(FloatValue::Binary32(0), &DeferredOutput(output)).unwrap_err().source_preparation(),
+            Some(SourcePreparationError::InvalidFloatValueLowering { language, .. })
                 if language == "deferred"
         ));
     }
@@ -369,8 +401,8 @@ fn one_source_uses_the_selected_adapter_without_binding_or_mutating_the_value() 
         .build()
         .unwrap();
     assert!(matches!(
-        unsupported.render(80),
-        Err(SigilStitchError::UnsupportedFloatValue { .. })
+        unsupported.render(80).unwrap_err().source_preparation(),
+        Some(SourcePreparationError::UnsupportedFloatValue { .. })
     ));
     assert_eq!(serde_json::to_string(&block).unwrap(), original);
 }
@@ -482,8 +514,9 @@ fn type_lowering_cannot_smuggle_a_deferred_float_into_a_type_expression() {
     }
     let source = CodeBlock::of("%T", TypeName::primitive("f32")).unwrap();
     assert!(matches!(
-        CodeRenderer::new(&ValueAsType, &ImportGroup::new(), 80).render(&source),
-        Err(SigilStitchError::InvalidTypeNameLowering { language, .. })
+        CodeRenderer::new(&ValueAsType, &ImportGroup::new(), 80)
+            .render(&source).unwrap_err().source_preparation(),
+        Some(SourcePreparationError::InvalidTypeNameLowering { language, .. })
             if language == "value-as-type"
     ));
 }
