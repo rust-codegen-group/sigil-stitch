@@ -234,8 +234,9 @@ impl FileSpec {
 
     /// Validate every spec member against the active language capabilities.
     ///
-    /// Unknown external adapters inherit the permissive legacy capability
-    /// profile, so this is strict only when the adapter declares a matrix.
+    /// External adapters inherit a permissive capability profile unless they
+    /// declare a stricter matrix. Successful validation does not guarantee that
+    /// the adapter implements every required declaration lowerer.
     ///
     /// Validation is collected rather than fail-fast: every invalid type
     /// member is checked and all resulting errors are returned in one

@@ -16,18 +16,17 @@ fn render(block: &CodeBlock) -> String {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_imports() {
-    let hashmap = TypeName::generic(
+    let hashmap = TypeName::application(
         TypeName::importable("std::collections", "HashMap"),
-        vec![TypeName::primitive("String"), TypeName::primitive("i32")],
+        vec![
+            TypeArgument::Single(TypeName::primitive("String")),
+            TypeArgument::Single(TypeName::primitive("i32")),
+        ],
     );
-    let vec_deque = TypeName::generic(
+    let vec_deque = TypeName::application(
         TypeName::importable("std::collections", "VecDeque"),
-        vec![TypeName::primitive("String")],
+        vec![TypeArgument::Single(TypeName::primitive("String"))],
     );
     let block = sigil_quote!(Rust {
         fn demo() {

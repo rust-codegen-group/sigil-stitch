@@ -20,7 +20,7 @@ pub(crate) fn lower(
         emit_structured_annotations(&mut block, variant, "[", "]")?;
         emit_raw_annotations(&mut block, variant);
         block.add("%L", variant.name());
-        if let Some(discriminant) = variant.discriminant().or_else(|| variant.legacy_value()) {
+        if let Some(discriminant) = variant.discriminant() {
             block.add(" = %L", discriminant.clone());
         }
         if index + 1 != count {

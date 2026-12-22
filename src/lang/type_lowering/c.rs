@@ -8,6 +8,7 @@ use crate::lang::RendererLang;
 use crate::lang::c::C;
 use crate::spec::modifiers::{TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
+use crate::spec::where_spec::{CallableParam, CallableParamPresence};
 use crate::type_name::TypeName;
 
 use super::common;
@@ -46,7 +47,60 @@ pub(crate) fn validate(lang: &C, type_: TypeIntent<'_>) -> Result<(), SigilStitc
         }
         .into());
     }
+    if type_.kind() == TypeKind::TypeAlias
+        && let Some(TypeName::Callable {
+            parameters,
+            returns,
+        }) = type_.target_type()
+    {
+        callback_result(type_.name(), returns)?;
+        for parameter in parameters {
+            let ty = callback_parameter(type_.name(), parameter)?;
+            if parameters.len() > 1
+                && matches!(ty, TypeName::Primitive(name) if name.trim() == "void")
+            {
+                return Err(TypeDeclarationError::InvalidTypeDeclaration {
+                    type_name: type_.name().to_owned(),
+                    reason: "void must be the only parameter in a C function pointer alias".into(),
+                }
+                .into());
+            }
+        }
+    }
     Ok(())
+}
+
+fn callback_result<'a>(
+    name: &str,
+    returns: &'a [TypeName],
+) -> Result<&'a TypeName, SigilStitchError> {
+    if let [result] = returns {
+        return Ok(result);
+    }
+    Err(TypeDeclarationError::InvalidTypeDeclaration {
+        type_name: name.to_owned(),
+        reason: "C function pointer aliases require a single explicit return type".into(),
+    }
+    .into())
+}
+
+fn callback_parameter<'a>(
+    name: &str,
+    parameter: &'a CallableParam,
+) -> Result<&'a TypeName, SigilStitchError> {
+    if let CallableParam::Single {
+        name: None,
+        type_name,
+        presence: CallableParamPresence::Required,
+    } = parameter
+    {
+        return Ok(type_name);
+    }
+    Err(TypeDeclarationError::InvalidTypeDeclaration {
+        type_name: name.to_owned(),
+        reason: "C function pointer aliases require unnamed, required parameters".into(),
+    }
+    .into())
 }
 
 pub(crate) fn lower(
@@ -89,10 +143,6 @@ pub(crate) fn lower(
     Ok(vec![block.build()?])
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 fn lower_alias(lang: &C, type_: &ValidatedType<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
     common::emit_doc(&mut block, lang, type_);
@@ -100,18 +150,24 @@ fn lower_alias(lang: &C, type_: &ValidatedType<'_>) -> Result<CodeBlock, SigilSt
         .target_type()
         .expect("validated aliases have a target");
     match target {
-        TypeName::Function {
-            params,
-            return_type,
+        TypeName::Callable {
+            parameters,
+            returns,
         } => {
-            let format = format!(
-                "typedef %T (*{})({});",
-                type_.name(),
-                vec!["%T"; params.len()].join(", ")
-            );
-            let mut arguments = vec![Arg::TypeName((**return_type).clone())];
-            arguments.extend(params.iter().cloned().map(Arg::TypeName));
-            block.add(&format, arguments);
+            let result = callback_result(type_.name(), returns)?;
+            block.add("typedef %T (*%L)(", (result.clone(), type_.name()));
+            // Before C23, () leaves the argument list unspecified.
+            if parameters.is_empty() {
+                block.add("void", ());
+            }
+            for (index, parameter) in parameters.iter().enumerate() {
+                let type_name = callback_parameter(type_.name(), parameter)?;
+                if index > 0 {
+                    block.add(", ", ());
+                }
+                block.add("%T", type_name.clone());
+            }
+            block.add(");", ());
         }
         target => {
             block.add(&format!("typedef %T {};", type_.name()), target.clone());

@@ -7,11 +7,7 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::GenericParamSpec;
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
@@ -73,12 +69,8 @@ fn test_async_method() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_generic_method() {
-    let tp = TypeParamSpec::new("T");
+    let tp = GenericParamSpec::single("T").unwrap();
 
     let body = CodeBlock::of("return a.CompareTo(b) > 0 ? a : b;", ()).unwrap();
 
@@ -88,7 +80,7 @@ fn test_generic_method() {
             FunSpec::builder("Max")
                 .visibility(Visibility::Public)
                 .is_static()
-                .add_type_param(tp)
+                .add_generic_param(tp)
                 .add_where_constraint(
                     TypeName::primitive("T"),
                     vec![TypeName::primitive("IComparable<T>")],

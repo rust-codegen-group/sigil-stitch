@@ -1,6 +1,6 @@
 //! Scala language implementation.
 
-use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
+use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::{FunctionLoweringError, ImportError, SigilStitchError, SourcePreparationError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
@@ -11,11 +11,6 @@ use crate::lang::capability::{
 };
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::{TypeParamKind, TypeParamSpec, render_type_params_for};
 use crate::type_name::TypeName;
 
 /// Scala language implementation.
@@ -151,38 +146,6 @@ pub(super) fn emit_name_and_type(block: &mut CodeBlockBuilder, name: String, ty:
     }
 }
 
-fn is_valid_raw_type_parameter_kind(raw: &str) -> bool {
-    let raw = raw.trim();
-    if !raw.starts_with('[') || !raw.ends_with(']') || raw[1..raw.len() - 1].trim().is_empty() {
-        return false;
-    }
-
-    let mut depth = 0usize;
-    for character in raw.chars() {
-        match character {
-            '[' => depth += 1,
-            ']' if depth == 0 => return false,
-            ']' => depth -= 1,
-            '\n' | '\r' => return false,
-            _ if depth == 0 => return false,
-            _ => {}
-        }
-    }
-    depth == 0
-}
-
-#[expect(
-    deprecated,
-    reason = "retain released compatibility metadata and hooks"
-)]
-pub(crate) fn invalid_raw_type_parameter<'view, 'data>(
-    type_params: &'view [crate::spec::where_spec::GenericParamView<'data>],
-) -> Option<&'view crate::spec::where_spec::GenericParamView<'data>> {
-    type_params.iter().find(|parameter| {
-        matches!(parameter.kind(), Some(TypeParamKind::Raw(raw)) if !is_valid_raw_type_parameter_kind(raw))
-    })
-}
-
 pub(crate) fn generic_kind_suffix(
     kind: &crate::spec::where_spec::KindExpr,
 ) -> Result<String, SigilStitchError> {
@@ -284,39 +247,6 @@ impl RendererLang for Scala {
         "//"
     }
 
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> {
-        crate::lang::config::TypePresentationConfig {
-            array: crate::type_name::TypePresentation::GenericWrap { name: "Array" },
-            readonly_array: Some(crate::type_name::TypePresentation::GenericWrap { name: "List" }),
-            optional: crate::type_name::TypePresentation::GenericWrap { name: "Option" },
-            intersection: crate::type_name::TypePresentation::Infix { sep: " with " },
-            associated_type: crate::type_name::AssociatedTypeStyle::DotAccess,
-            wildcard: crate::type_name::WildcardPresentation {
-                unbounded: "_",
-                upper_keyword: "_ <: ",
-                lower_keyword: "_ >: ",
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-        crate::lang::config::GenericSyntaxConfig {
-            open: "[",
-            close: "]",
-            constraint_keyword: " <: ",
-            constraint_separator: " with ",
-            context_bound_keyword: " : ",
-            ..Default::default()
-        }
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -347,16 +277,6 @@ impl RendererLang for Scala {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> {
-        crate::lang::config::BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: "",
-            ..Default::default()
-        }
     }
 }
 
@@ -524,6 +444,7 @@ const SCALA_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_required_capabilities(&[FunctionCapability::TypedParameters]),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Scala {
     fn validate_function(
         &self,
@@ -652,21 +573,6 @@ impl CodeLang for Scala {
         );
     }
 
-    fn validate_variants(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-    ) -> Result<(), SigilStitchError> {
-        crate::lang::variant_lowering::scala::validate(self, variants)
-    }
-
-    fn collect_variant_validation_errors(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-        errors: &mut Vec<SigilStitchError>,
-    ) {
-        crate::lang::variant_lowering::scala::collect_validation_errors(self, variants, errors);
-    }
-
     fn lower_variants(
         &self,
         variants: crate::lang::ValidatedVariants<'_>,
@@ -693,15 +599,6 @@ impl CodeLang for Scala {
                     .to_string(),
             }
             .into());
-        }
-        if let Some(parameter) = invalid_raw_type_parameter(type_params) {
-            return Err(FunctionLoweringError::InvalidFunctionTypeParameter {
-                language: self.file_extension().to_string(),
-                function_name: function_name.to_string(),
-                parameter_name: parameter.name().to_string(),
-                reason: "Scala higher-kinded parameter syntax must be a non-empty balanced bracket suffix"
-                    .to_string(),
-            }.into());
         }
         crate::lang::function_lowering::validate_constraints_target_declared_type_params(
             self.file_extension(),
@@ -732,10 +629,6 @@ impl CodeLang for Scala {
             ),
             FunctionContext::ReceiverMethod => false,
         }
-    }
-
-    fn abstract_type_modifier_is_valid(&self, kind: TypeKind) -> bool {
-        kind == TypeKind::Class
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {
@@ -817,105 +710,9 @@ impl CodeLang for Scala {
             Visibility::PublicSuper => "protected ",
         }
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "def"
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class => "class",
-            TypeKind::Struct => "case class",
-            TypeKind::Interface | TypeKind::Trait => "trait",
-            TypeKind::Enum => "enum",
-            TypeKind::TypeAlias => "type",
-            TypeKind::Newtype => "class",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::TypeWrap {
-            open: "Option[",
-            close: "]",
-        }
-    }
-
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn render_type_param_kind(&self, kind: &crate::spec::where_spec::TypeParamKind) -> String {
-        match kind {
-            crate::spec::where_spec::TypeParamKind::Constructor1 => "[_]".to_string(),
-            crate::spec::where_spec::TypeParamKind::Constructor2 => "[_, _]".to_string(),
-            crate::spec::where_spec::TypeParamKind::Raw(s) => s.clone(),
-        }
-    }
-
-    fn render_newtype_line(&self, visibility: &str, name: &str, inner: &str) -> String {
-        format!("{visibility}class {name}(val value: {inner})")
-    }
-
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_newtype_decl(
-        &self,
-        visibility: &str,
-        name: &str,
-        type_params: &[TypeParamSpec],
-        inner: &TypeName,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        let mut args = Vec::new();
-        let type_params = render_type_params_for(type_params, self, &mut args);
-        args.push(Arg::TypeName(inner.clone()));
-        CodeBlock::of(
-            &format!("{visibility}class {name}{type_params}(val value: %T)"),
-            args,
-        )
-    }
-
-    fn fun_block_open(&self) -> &str {
-        " = {"
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> {
-        crate::lang::config::FunctionSyntaxConfig {
-            abstract_keyword: "",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> {
-        crate::lang::config::TypeDeclSyntaxConfig {
-            super_type_keyword: " extends ",
-            super_type_subsequent_separator: Some(" with "),
-            implements_keyword: " with ",
-            supports_primary_constructor: true,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> {
-        crate::lang::config::EnumAndAnnotationConfig {
-            readonly_keyword: "val ",
-            mutable_field_keyword: "var ",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
     use crate::import::ImportEntry;
@@ -1086,17 +883,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_keyword() {
-        let sc = Scala::new();
-        assert_eq!(sc.type_keyword(TypeKind::Class), "class");
-        assert_eq!(sc.type_keyword(TypeKind::Struct), "case class");
-        assert_eq!(sc.type_keyword(TypeKind::Interface), "trait");
-        assert_eq!(sc.type_keyword(TypeKind::Trait), "trait");
-        assert_eq!(sc.type_keyword(TypeKind::Enum), "enum");
-        assert_eq!(sc.type_keyword(TypeKind::TypeAlias), "type");
-    }
-
-    #[test]
     fn test_visibility() {
         let sc = Scala::new();
         assert_eq!(
@@ -1116,21 +902,7 @@ mod tests {
     #[test]
     fn test_no_semicolons() {
         let sc = Scala::new();
-        assert!(!sc.block_syntax().uses_semicolons);
-    }
-
-    #[test]
-    fn test_generic_brackets() {
-        let sc = Scala::new();
-        assert_eq!(sc.generic_syntax().open, "[");
-        assert_eq!(sc.generic_syntax().close, "]");
-    }
-
-    #[test]
-    fn test_field_keywords() {
-        let sc = Scala::new();
-        assert_eq!(sc.enum_and_annotation().readonly_keyword, "val ");
-        assert_eq!(sc.enum_and_annotation().mutable_field_keyword, "var ");
+        assert_eq!(sc.render_statement_end().unwrap(), "");
     }
 
     #[test]
@@ -1143,60 +915,24 @@ mod tests {
     }
 
     #[test]
-    fn test_hkt_rendering() {
-        let sc = Scala::new();
-        use crate::spec::where_spec::TypeParamKind;
-        assert_eq!(
-            sc.render_type_param_kind(&TypeParamKind::Constructor1),
-            "[_]"
-        );
-        assert_eq!(
-            sc.render_type_param_kind(&TypeParamKind::Constructor2),
-            "[_, _]"
-        );
-        assert_eq!(
-            sc.render_type_param_kind(&TypeParamKind::Raw("[_[_]]".to_string())),
-            "[_[_]]"
-        );
-    }
-
-    #[test]
     fn test_scala_builder_fluent() {
         let sc = Scala::new().with_indent("\t").with_extension("sc");
         assert_eq!(sc.file_extension(), "sc");
-        assert_eq!(sc.block_syntax().indent_unit, "\t");
+        assert_eq!(sc.indent_unit(), "\t");
     }
 
     #[test]
-    fn test_super_type_subsequent_separator() {
+    fn newtype_exposes_the_wrapped_value() {
         let sc = Scala::new();
-        assert_eq!(
-            sc.type_decl_syntax().super_type_subsequent_separator,
-            Some(" with ")
-        );
-    }
-
-    #[test]
-    fn test_context_bound_keyword() {
-        let sc = Scala::new();
-        assert_eq!(sc.generic_syntax().context_bound_keyword, " : ");
-    }
-
-    #[test]
-    fn test_emit_newtype_decl() {
-        let sc = Scala::new();
-        let declaration = sc
-            .emit_newtype_decl("", "Meters", &[], &TypeName::primitive("Double"))
+        let blocks = crate::spec::type_spec::TypeSpec::builder("Meters", TypeKind::Newtype)
+            .extends(TypeName::primitive("Double"))
+            .build()
+            .unwrap()
+            .emit(&sc)
             .unwrap();
         assert_eq!(
-            declaration.render_standalone(&sc, 80).unwrap(),
+            blocks[0].render_standalone(&sc, 80).unwrap().trim_end(),
             "class Meters(val value: Double)"
         );
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let sc = Scala::new();
-        assert_eq!(sc.module_separator(), Some("."));
     }
 }

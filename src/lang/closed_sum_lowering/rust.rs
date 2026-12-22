@@ -174,10 +174,6 @@ pub(crate) fn validate(lang: &Rust, sum: ClosedSumIntent<'_>) -> Result<(), Sigi
     Ok(())
 }
 
-#[expect(
-    deprecated,
-    reason = "walk released compatibility variants alongside modern type expressions"
-)]
 fn contains_parameter(ty: &crate::type_name::TypeName, name: &str) -> bool {
     use crate::type_name::TypeName;
     match ty {
@@ -190,10 +186,6 @@ fn contains_parameter(ty: &crate::type_name::TypeName, name: &str) -> bool {
         TypeName::Reference {
             inner, lifetime, ..
         } => lifetime.as_deref() == Some(name) || contains_parameter(inner, name),
-        TypeName::Generic { base, params } => {
-            contains_parameter(base, name)
-                || params.iter().any(|param| contains_parameter(param, name))
-        }
         TypeName::Application { base, arguments } => {
             contains_parameter(base, name)
                 || arguments.iter().any(|argument| match argument {
@@ -213,13 +205,6 @@ fn contains_parameter(ty: &crate::type_name::TypeName, name: &str) -> bool {
         }
         TypeName::Map { key, value } => {
             contains_parameter(key, name) || contains_parameter(value, name)
-        }
-        TypeName::Function {
-            params,
-            return_type,
-        } => {
-            params.iter().any(|param| contains_parameter(param, name))
-                || contains_parameter(return_type, name)
         }
         TypeName::Callable {
             parameters,

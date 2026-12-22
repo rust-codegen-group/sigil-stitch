@@ -8,7 +8,7 @@ use crate::lang::CodeLang;
 use crate::lang::haskell::Haskell;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
 
-use super::{collect_legacy_value_errors, emit_doc};
+use super::emit_doc;
 
 pub(crate) fn validate(
     lang: &Haskell,
@@ -23,7 +23,6 @@ pub(crate) fn collect_validation_errors(
     errors: &mut Vec<SigilStitchError>,
 ) {
     let language = crate::lang::RendererLang::file_extension(lang);
-    collect_legacy_value_errors(language, &variants, errors);
     let mut record_selectors = std::collections::HashMap::new();
     for variant in variants.variants() {
         for field in variant.record_payload() {
@@ -61,7 +60,7 @@ pub(crate) fn lower(
         block.add("%L", variant.name());
         if !variant.positional_payload().is_empty() {
             for payload in variant.positional_payload() {
-                if crate::type_name_render::is_compound_type(payload) {
+                if crate::type_name::is_compound_type(payload) {
                     block.add(" (%T)", payload.clone());
                 } else {
                     block.add(" %T", payload.clone());

@@ -7,6 +7,5 @@ fn sigil_quote_compile_failures() {
 #[test]
 fn parametric_public_api_diagnostics() {
     let cases = trybuild::TestCases::new();
-    cases.compile_fail("tests/ui/parametric/legacy_inputs.rs");
     cases.pass("tests/ui/parametric/modern_inputs.rs");
 }

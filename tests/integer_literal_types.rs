@@ -69,38 +69,26 @@ fn constructors_and_json_store_text_without_normalizing_or_validating_it() {
 }
 
 #[test]
-#[expect(
-    deprecated,
-    reason = "released facades reject new semantic singleton forms"
-)]
-fn external_compatibility_lowerers_and_legacy_document_facades_reject_integer_types() {
+fn default_type_lowerer_rejects_integer_types() {
     #[derive(Debug)]
-    struct LegacyAdapter;
+    struct MinimalAdapter;
 
-    impl RendererLang for LegacyAdapter {
+    impl RendererLang for MinimalAdapter {
         fn file_extension(&self) -> &str {
-            "legacy"
+            "minimal"
         }
 
         fn line_comment_prefix(&self) -> &str {
             "//"
         }
     }
-    impl CodeLang for LegacyAdapter {}
+    impl CodeLang for MinimalAdapter {}
 
     let value = TypeName::integer_literal("200");
-    let resolve = |_: &str, name: &str| name.to_owned();
-    assert!(value.render(80, &resolve).is_err());
-    assert!(
-        value
-            .to_doc_with_lang(&resolve, &TypeScript::new())
-            .render(80, &mut Vec::new())
-            .is_err()
-    );
     assert!(matches!(
-        render_type(value, &LegacyAdapter, false, 80),
+        render_type(value, &MinimalAdapter, false, 80),
         Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, reason, .. } })
-            if language == "legacy" && reason.contains("does not support integer singleton types")
+            if language == "minimal" && reason.contains("terminal references")
     ));
 }
 

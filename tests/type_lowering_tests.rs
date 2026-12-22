@@ -11,11 +11,9 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::{TypeParamKind, TypeParamSpec};
+use sigil_stitch::spec::where_spec::{
+    GenericParamDomain, GenericParamSpec, KindExpr, TypeArgument,
+};
 use sigil_stitch::type_name::TypeName;
 
 fn render_type(lang: impl CodeLang, filename: &str, type_: TypeSpec) -> String {
@@ -204,14 +202,10 @@ fn alias_and_newtype_inputs_that_have_no_grammar_fail_instead_of_disappearing() 
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn target_local_type_identifiers_preserve_dollar_names() {
     let generic = || {
         TypeSpec::builder("$Widget", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("$T"))
+            .add_generic_param(GenericParamSpec::single("$T").unwrap())
             .build()
             .unwrap()
     };
@@ -262,32 +256,23 @@ fn target_local_type_identifiers_preserve_dollar_names() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-fn scala_validates_raw_higher_kinded_type_parameters() {
-    for raw in [" ", "not-a-kind", "[_"] {
-        let error = TypeSpec::builder("Container", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("F").with_kind(TypeParamKind::Raw(raw.to_string())))
-            .build()
-            .unwrap()
-            .emit(&sigil_stitch::lang::scala::Scala::new())
-            .unwrap_err();
-
-        assert!(matches!(
-            error,
-            SigilStitchError::TypeDeclaration { source: TypeDeclarationError::InvalidTypeParameter { reason, .. } }
-                if reason.contains("higher-kinded")
-        ));
-    }
-
+fn scala_preserves_nested_constructor_kinds() {
+    let constructor = |argument| KindExpr::Constructor {
+        parameters: vec![argument],
+        result: Box::new(KindExpr::Type),
+    };
     let valid = render_type(
         sigil_stitch::lang::scala::Scala::new(),
         "Container.scala",
         TypeSpec::builder("Container", TypeKind::Class)
-            .add_type_param(
-                TypeParamSpec::new("F").with_kind(TypeParamKind::Raw("[_[_]]".to_string())),
+            .add_generic_param(
+                GenericParamSpec::new(
+                    "F",
+                    GenericParamDomain::Single {
+                        kind: Some(constructor(constructor(KindExpr::Type))),
+                    },
+                )
+                .unwrap(),
             )
             .build()
             .unwrap(),
@@ -310,16 +295,15 @@ fn c_alias_preserves_documentation() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn csharp_merges_direct_context_and_explicit_constraints() {
     let type_ = TypeSpec::builder("Box", TypeKind::Class)
-        .add_type_param(
-            TypeParamSpec::new("T")
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
                 .with_bound(TypeName::primitive("Direct"))
-                .with_context_bound(TypeName::primitive("Context")),
+                .unwrap()
+                .with_context_bound(TypeName::primitive("Context"))
+                .unwrap(),
         )
         .add_where_constraint(
             TypeName::primitive("T"),
@@ -335,16 +319,15 @@ fn csharp_merges_direct_context_and_explicit_constraints() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn kotlin_emits_additional_and_explicit_bounds_on_constrained_newtypes() {
     let type_ = TypeSpec::builder("Wrapper", TypeKind::Newtype)
-        .add_type_param(
-            TypeParamSpec::new("T")
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
                 .with_bound(TypeName::primitive("First"))
-                .with_bound(TypeName::primitive("Second")),
+                .unwrap()
+                .with_bound(TypeName::primitive("Second"))
+                .unwrap(),
         )
         .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("Third")])
         .extends(TypeName::primitive("T"))
@@ -375,10 +358,6 @@ fn javascript_emits_structured_type_annotations() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn c_and_cpp_place_structured_type_attributes_in_valid_grammar_positions() {
     let c = TypeSpec::builder("Packed", TypeKind::Struct)
         .annotate(AnnotationSpec::new("packed"))
@@ -394,7 +373,7 @@ fn c_and_cpp_place_structured_type_attributes_in_valid_grammar_positions() {
 
     let cpp = TypeSpec::builder("Task", TypeKind::Class)
         .annotate(AnnotationSpec::new("nodiscard"))
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .build()
         .unwrap();
     let cpp = render_type(sigil_stitch::lang::cpp::Cpp::new(), "task.hpp", cpp);
@@ -527,14 +506,15 @@ fn kotlin_and_scala_aliases_preserve_docs_and_visibility() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn typescript_type_aliases_preserve_direct_bounds() {
     let alias = TypeSpec::builder("Box", TypeKind::TypeAlias)
         .visibility(Visibility::Public)
-        .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("object")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_bound(TypeName::primitive("object"))
+                .unwrap(),
+        )
         .extends(TypeName::primitive("T"))
         .build()
         .unwrap();
@@ -547,10 +527,6 @@ fn typescript_type_aliases_preserve_direct_bounds() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn non_context_bound_languages_reject_context_bound_intent() {
     for lang in [
         &sigil_stitch::lang::dart::Dart::new() as &dyn CodeLang,
@@ -560,8 +536,11 @@ fn non_context_bound_languages_reject_context_bound_intent() {
         &sigil_stitch::lang::typescript::TypeScript::new(),
     ] {
         let type_ = TypeSpec::builder("Box", TypeKind::Class)
-            .add_type_param(
-                TypeParamSpec::new("T").with_context_bound(TypeName::primitive("Ordering")),
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_context_bound(TypeName::primitive("Ordering"))
+                    .unwrap(),
             )
             .build()
             .unwrap();
@@ -579,10 +558,6 @@ fn non_context_bound_languages_reject_context_bound_intent() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn inline_constraint_languages_lower_explicit_type_constraints() {
     for (lang, expected) in [
         (
@@ -607,7 +582,7 @@ fn inline_constraint_languages_lower_explicit_type_constraints() {
         ),
     ] {
         let type_ = TypeSpec::builder("Box", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("Bound")])
             .build()
             .unwrap();
@@ -621,10 +596,6 @@ fn inline_constraint_languages_lower_explicit_type_constraints() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn inline_constraint_languages_deduplicate_direct_and_explicit_bounds() {
     for lang in [
         &sigil_stitch::lang::dart::Dart::new() as &dyn CodeLang,
@@ -634,7 +605,12 @@ fn inline_constraint_languages_deduplicate_direct_and_explicit_bounds() {
         &sigil_stitch::lang::typescript::TypeScript::new(),
     ] {
         let type_ = TypeSpec::builder("Box", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("Bound")))
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_bound(TypeName::primitive("Bound"))
+                    .unwrap(),
+            )
             .add_where_constraint(TypeName::primitive("T"), vec![TypeName::primitive("Bound")])
             .build()
             .unwrap();
@@ -649,10 +625,6 @@ fn inline_constraint_languages_deduplicate_direct_and_explicit_bounds() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn inline_constraint_languages_preserve_direct_then_explicit_bound_order() {
     for (lang, expected) in [
         (
@@ -673,7 +645,12 @@ fn inline_constraint_languages_preserve_direct_then_explicit_bound_order() {
         ),
     ] {
         let type_ = TypeSpec::builder("Box", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("First")))
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_bound(TypeName::primitive("First"))
+                    .unwrap(),
+            )
             .add_where_constraint(
                 TypeName::primitive("T"),
                 vec![TypeName::primitive("Second")],
@@ -690,10 +667,6 @@ fn inline_constraint_languages_preserve_direct_then_explicit_bound_order() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn attached_constraint_languages_reject_unknown_subjects() {
     for lang in [
         &sigil_stitch::lang::csharp::CSharp::new() as &dyn CodeLang,
@@ -706,7 +679,7 @@ fn attached_constraint_languages_reject_unknown_subjects() {
         &sigil_stitch::lang::typescript::TypeScript::new(),
     ] {
         let type_ = TypeSpec::builder("Box", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .add_where_constraint(
                 TypeName::primitive("Unknown"),
                 vec![TypeName::primitive("Bound")],
@@ -956,10 +929,6 @@ fn every_builtin_type_lowerer_rejects_reserved_declaration_names() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn shared_type_validation_rejects_invalid_identifiers_and_parameter_subjects() {
     let invalid_name = minimal_type("not-valid", TypeKind::Class, "ts")
         .emit(&sigil_stitch::lang::typescript::TypeScript::new())
@@ -971,7 +940,7 @@ fn shared_type_validation_rejects_invalid_identifiers_and_parameter_subjects() {
     ));
 
     let lifetime = TypeSpec::builder("Lifetime", TypeKind::Class)
-        .add_type_param(TypeParamSpec::lifetime("'a"))
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
         .build()
         .unwrap()
         .emit(&sigil_stitch::lang::typescript::TypeScript::new())
@@ -983,11 +952,11 @@ fn shared_type_validation_rejects_invalid_identifiers_and_parameter_subjects() {
     ));
 
     let complex_subject = TypeSpec::builder("ComplexSubject", TypeKind::Class)
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(
-            TypeName::generic(
+            TypeName::application(
                 TypeName::primitive("Subject"),
-                vec![TypeName::primitive("T")],
+                vec![TypeArgument::Single(TypeName::primitive("T"))],
             ),
             vec![TypeName::primitive("Bound")],
         )
@@ -1003,17 +972,16 @@ fn shared_type_validation_rejects_invalid_identifiers_and_parameter_subjects() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn rust_type_lifetime_bounds_target_declared_lifetimes() {
     let static_bound = render_type(
         sigil_stitch::lang::rust::Rust::new(),
         "StaticBound.rs",
         TypeSpec::builder("StaticBound", TypeKind::Class)
-            .add_type_param(
-                TypeParamSpec::lifetime("'a").with_bound(TypeName::primitive("'static")),
+            .add_generic_param(
+                GenericParamSpec::lifetime("'a")
+                    .unwrap()
+                    .with_bound(TypeName::primitive("'static"))
+                    .unwrap(),
             )
             .build()
             .unwrap(),
@@ -1027,8 +995,13 @@ fn rust_type_lifetime_bounds_target_declared_lifetimes() {
         sigil_stitch::lang::rust::Rust::new(),
         "DeclaredBound.rs",
         TypeSpec::builder("DeclaredBound", TypeKind::Class)
-            .add_type_param(TypeParamSpec::lifetime("'b"))
-            .add_type_param(TypeParamSpec::lifetime("'a").with_bound(TypeName::primitive("'b")))
+            .add_generic_param(GenericParamSpec::lifetime("'b").unwrap())
+            .add_generic_param(
+                GenericParamSpec::lifetime("'a")
+                    .unwrap()
+                    .with_bound(TypeName::primitive("'b"))
+                    .unwrap(),
+            )
             .build()
             .unwrap(),
     );
@@ -1041,7 +1014,7 @@ fn rust_type_lifetime_bounds_target_declared_lifetimes() {
         sigil_stitch::lang::rust::Rust::new(),
         "ExplicitStaticBound.rs",
         TypeSpec::builder("ExplicitStaticBound", TypeKind::Class)
-            .add_type_param(TypeParamSpec::lifetime("'a"))
+            .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
             .add_where_constraint(
                 TypeName::primitive("'a"),
                 vec![TypeName::primitive("'static")],
@@ -1058,7 +1031,7 @@ fn rust_type_lifetime_bounds_target_declared_lifetimes() {
         sigil_stitch::lang::rust::Rust::new(),
         "CompoundTypeBound.rs",
         TypeSpec::builder("CompoundTypeBound", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .add_where_constraint(
                 TypeName::array(TypeName::primitive("T")),
                 vec![TypeName::primitive("Clone")],
@@ -1073,10 +1046,6 @@ fn rust_type_lifetime_bounds_target_declared_lifetimes() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
     fn assert_invalid(type_: TypeSpec, lang: &dyn CodeLang, expected: &str) {
         let error = type_.emit(lang).unwrap_err();
@@ -1095,7 +1064,7 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
 
     assert_invalid(
         TypeSpec::builder("Sample", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .build()
             .unwrap(),
         &sigil_stitch::lang::haskell::Haskell::new(),
@@ -1103,7 +1072,7 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
     );
     assert_invalid(
         TypeSpec::builder("Sample", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("a"))
+            .add_generic_param(GenericParamSpec::single("a").unwrap())
             .add_where_constraint(TypeName::primitive("b"), vec![TypeName::primitive("Bound")])
             .build()
             .unwrap(),
@@ -1128,7 +1097,7 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
     assert_invalid(
         TypeSpec::builder("sample", TypeKind::Class)
             .add_field(field())
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .build()
             .unwrap(),
         &sigil_stitch::lang::ocaml::OCaml::new(),
@@ -1170,7 +1139,7 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
     assert_invalid(
         TypeSpec::builder("Sample", TypeKind::Class)
             .add_field(field())
-            .add_type_param(TypeParamSpec::lifetime("'a"))
+            .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
             .build()
             .unwrap(),
         &sigil_stitch::lang::go::Go::new(),
@@ -1179,8 +1148,11 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
     assert_invalid(
         TypeSpec::builder("Sample", TypeKind::Class)
             .add_field(field())
-            .add_type_param(
-                TypeParamSpec::new("T").with_context_bound(TypeName::primitive("Bound")),
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_context_bound(TypeName::primitive("Bound"))
+                    .unwrap(),
             )
             .build()
             .unwrap(),
@@ -1188,24 +1160,33 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
         "do not support context bounds",
     );
     for (parameter, expected) in [
-        (TypeParamSpec::lifetime("a"), "lifetime"),
-        (TypeParamSpec::lifetime("'static"), "lifetime"),
-        (TypeParamSpec::lifetime("'_"), "lifetime"),
-        (TypeParamSpec::lifetime("'self"), "lifetime"),
+        (GenericParamSpec::lifetime("a").unwrap(), "lifetime"),
+        (GenericParamSpec::lifetime("'static").unwrap(), "lifetime"),
+        (GenericParamSpec::lifetime("'_").unwrap(), "lifetime"),
+        (GenericParamSpec::lifetime("'self").unwrap(), "lifetime"),
         (
-            TypeParamSpec::lifetime("'a").with_bound(TypeName::primitive("Clone")),
+            GenericParamSpec::lifetime("'a")
+                .unwrap()
+                .with_bound(TypeName::primitive("Clone"))
+                .unwrap(),
             "lifetime",
         ),
-        (TypeParamSpec::new("type"), "ordinary non-keyword"),
         (
-            TypeParamSpec::new("T").with_context_bound(TypeName::primitive("Bound")),
+            GenericParamSpec::single("type").unwrap(),
+            "ordinary non-keyword",
+        ),
+        (
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_context_bound(TypeName::primitive("Bound"))
+                .unwrap(),
             "context bounds",
         ),
     ] {
         assert_invalid(
             TypeSpec::builder("Sample", TypeKind::Class)
                 .add_field(field())
-                .add_type_param(parameter)
+                .add_generic_param(parameter)
                 .build()
                 .unwrap(),
             &sigil_stitch::lang::rust::Rust::new(),
@@ -1215,7 +1196,7 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
     assert_invalid(
         TypeSpec::builder("Sample", TypeKind::Class)
             .add_field(field())
-            .add_type_param(TypeParamSpec::lifetime("'a"))
+            .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
             .add_where_constraint(
                 TypeName::primitive("'a"),
                 vec![TypeName::primitive("Clone")],
@@ -1299,7 +1280,12 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
     }
     assert_invalid(
         TypeSpec::builder("Sample", TypeKind::Class)
-            .add_type_param(TypeParamSpec::new("T").with_bound(TypeName::primitive("First")))
+            .add_generic_param(
+                GenericParamSpec::single("T")
+                    .unwrap()
+                    .with_bound(TypeName::primitive("First"))
+                    .unwrap(),
+            )
             .add_where_constraint(
                 TypeName::primitive("T"),
                 vec![TypeName::primitive("Second")],
@@ -1339,7 +1325,7 @@ fn target_specific_type_validation_rejects_grammar_invalid_shapes() {
     );
     assert_invalid(
         TypeSpec::builder("Sample", TypeKind::TypeAlias)
-            .add_type_param(TypeParamSpec::lifetime("'a"))
+            .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
             .extends(TypeName::primitive("Value"))
             .build()
             .unwrap(),

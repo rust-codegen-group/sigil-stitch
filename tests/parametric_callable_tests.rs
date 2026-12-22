@@ -263,29 +263,18 @@ fn later_callable_return_slots_count_as_declaration_binder_uses_before_lowering(
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "compare released and modern input meanings through complete native files"
-)]
-fn ordinary_modern_type_inputs_preserve_nested_native_output_and_imports() {
-    let leaf = || TypeName::importable("Values", "Value");
-    let result = || TypeName::importable("Results", "Result");
-    let old_callable = TypeName::function(vec![leaf()], result());
-    let modern_callable = TypeName::callable(
+fn nested_callable_applications_preserve_native_output_and_imports_at_both_widths() {
+    let callable = TypeName::callable(
         vec![CallableParam::Single {
             name: None,
-            type_name: leaf(),
+            type_name: TypeName::importable("Values", "Value"),
             presence: CallableParamPresence::Required,
         }],
-        vec![result()],
+        vec![TypeName::importable("Results", "Result")],
     );
-    let old_application = TypeName::generic(
+    let application = TypeName::application(
         TypeName::importable("Containers", "Container"),
-        vec![old_callable.clone()],
-    );
-    let modern_application = TypeName::application(
-        TypeName::importable("Containers", "Container"),
-        vec![TypeArgument::Single(modern_callable.clone())],
+        vec![TypeArgument::Single(callable.clone())],
     );
     for descriptor in languages_registry::BUILT_IN_LANGUAGES {
         if ![
@@ -305,26 +294,23 @@ fn ordinary_modern_type_inputs_preserve_nested_native_output_and_imports() {
         {
             continue;
         }
-        for (legacy, modern) in [
-            (old_application.clone(), modern_application.clone()),
-            (
-                TypeName::optional(old_callable.clone()),
-                TypeName::optional(modern_callable.clone()),
-            ),
-        ] {
+        for ty in [application.clone(), TypeName::optional(callable.clone())] {
             for width in [8, 120] {
-                let render = |type_name| {
-                    FileSpec::builder(&format!("input.{}", descriptor.extension))
-                        .add_code(CodeBlock::of("type%W%T", (type_name,)).unwrap())
-                        .build()
-                        .unwrap()
-                        .render(width)
-                        .unwrap()
-                };
-                assert_eq!(
-                    render(legacy.clone()),
-                    render(modern.clone()),
-                    "{}",
+                let output = FileSpec::builder(&format!("input.{}", descriptor.extension))
+                    .add_code(CodeBlock::of("type%W%T", (ty.clone(),)).unwrap())
+                    .build()
+                    .unwrap()
+                    .render(width)
+                    .unwrap();
+                let (imports, body) = output.split_once("\ntype").unwrap();
+                assert!(
+                    imports.contains("Values") && imports.contains("Results"),
+                    "{}: {output}",
+                    descriptor.id
+                );
+                assert!(
+                    body.contains("Value") && body.contains("Result"),
+                    "{}: {output}",
                     descriptor.id
                 );
             }
@@ -340,33 +326,25 @@ fn render_type(lang: &dyn CodeLang, ty: &TypeName) -> String {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "empty applications must be rejected for both input representations"
-)]
 fn empty_applications_follow_target_grammar_in_complete_rendering() {
     for extension in ["ts", "scala", "cpp"] {
-        for ty in [
-            TypeName::application(TypeName::primitive("Bundle"), vec![]),
-            TypeName::generic(TypeName::primitive("Bundle"), vec![]),
-        ] {
-            for width in [8, 120] {
-                let result = FileSpec::builder(&format!("Empty.{extension}"))
-                    .add_code(CodeBlock::of("%T%W", (ty.clone(),)).unwrap())
-                    .build()
-                    .unwrap()
-                    .render(width);
-                if extension == "cpp" {
-                    assert_eq!(result.unwrap().trim(), "Bundle<>");
-                } else {
-                    let error = result.unwrap_err();
-                    assert!(
-                        error
-                            .to_string()
-                            .contains("type argument lists must not be empty"),
-                        "{error}"
-                    );
-                }
+        let ty = TypeName::application(TypeName::primitive("Bundle"), vec![]);
+        for width in [8, 120] {
+            let result = FileSpec::builder(&format!("Empty.{extension}"))
+                .add_code(CodeBlock::of("%T%W", (ty.clone(),)).unwrap())
+                .build()
+                .unwrap()
+                .render(width);
+            if extension == "cpp" {
+                assert_eq!(result.unwrap().trim(), "Bundle<>");
+            } else {
+                let error = result.unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .contains("type argument lists must not be empty"),
+                    "{error}"
+                );
             }
         }
     }
@@ -779,22 +757,22 @@ fn java_modern_application_bounds_preserve_erasure_rejection() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "verify constraint identity across released and modern type inputs"
-)]
-fn csharp_application_bounds_merge_across_representations_without_losing_qualification() {
+fn csharp_application_bounds_merge_without_losing_qualification() {
     let base = || TypeName::importable("Constraints", "IContainer");
-    let value = || TypeName::importable_type("Values", "Value");
-    let legacy = TypeName::generic(base(), vec![value()]);
-    let modern = TypeName::application(
+    let imported = TypeName::application(
+        base(),
+        vec![TypeArgument::Single(TypeName::importable_type(
+            "Values", "Value",
+        ))],
+    );
+    let qualified = TypeName::application(
         base(),
         vec![TypeArgument::Single(TypeName::qualified("Values", "Value"))],
     );
     for (first, second) in [
-        (legacy.clone(), modern.clone()),
-        (modern.clone(), legacy),
-        (modern.clone(), modern),
+        (imported.clone(), qualified.clone()),
+        (qualified.clone(), imported),
+        (qualified.clone(), qualified),
     ] {
         let function = FunSpec::builder("Work")
             .add_generic_param(
@@ -921,7 +899,7 @@ fn haskell_indexed_function_preserves_kinds_and_operator_imports() {
 }
 
 #[test]
-fn scala_modern_constructor_kinds_do_not_use_legacy_suffix_storage() {
+fn scala_constructor_kinds_preserve_parameter_shape() {
     let constructor = KindExpr::Constructor {
         parameters: vec![KindExpr::Type],
         result: Box::new(KindExpr::Type),
@@ -964,7 +942,7 @@ fn scala_modern_constructor_kinds_do_not_use_legacy_suffix_storage() {
 }
 
 #[test]
-fn modern_domains_are_borrowed_and_not_projected_into_compatibility_metadata() {
+fn generic_parameter_views_borrow_domains() {
     let function = FunSpec::builder("pack")
         .add_generic_param(GenericParamSpec::pack("Ts").unwrap())
         .build()
@@ -974,13 +952,6 @@ fn modern_domains_are_borrowed_and_not_projected_into_compatibility_metadata() {
         parameter.domain(),
         std::borrow::Cow::Borrowed(GenericParamDomain::Pack { element_kind: None })
     ));
-    #[expect(
-        deprecated,
-        reason = "verify modern bindings have no legacy-kind metadata"
-    )]
-    {
-        assert!(parameter.legacy_kind().is_none());
-    }
 }
 
 #[test]
@@ -1058,17 +1029,12 @@ fn haskell_type_and_closed_sum_binders_preserve_imported_kinds() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-fn all_binding_owners_reject_duplicate_names_across_input_origins() {
-    let legacy = || TypeParamSpec::new("T");
-    let modern = || GenericParamSpec::single("T").unwrap();
+fn all_binding_owners_reject_duplicate_names() {
+    let binding = || GenericParamSpec::single("T").unwrap();
     let rust = sigil_stitch::lang::rust::Rust::new();
     let function = FunSpec::builder("identity")
-        .add_type_param(legacy())
-        .add_generic_param(modern())
+        .add_generic_param(binding())
+        .add_generic_param(binding())
         .build()
         .unwrap();
     assert!(matches!(
@@ -1079,14 +1045,14 @@ fn all_binding_owners_reject_duplicate_names_across_input_origins() {
         })
     ));
     let type_ = TypeSpec::builder("Box", TypeKind::Struct)
-        .add_type_param(legacy())
-        .add_generic_param(modern())
+        .add_generic_param(binding())
+        .add_generic_param(binding())
         .build()
         .unwrap();
     assert!(type_.validate(&rust).is_err());
     let sum = ClosedSumSpec::builder("Choice")
-        .add_type_param(legacy())
-        .add_generic_param(modern())
+        .add_generic_param(binding())
+        .add_generic_param(binding())
         .build()
         .unwrap();
     assert!(sum.validate(&rust).is_err());
@@ -1104,7 +1070,7 @@ fn deserialized_modern_kinds_are_revalidated_by_type_and_closed_sum_owners() {
         .build()
         .unwrap();
     let malformed = |mut encoded: serde_json::Value| {
-        encoded["generic_entries"][0]["Modern"]["domain"] =
+        encoded["generic_entries"][0]["domain"] =
             serde_json::json!({"Single": {"kind": {"Named": {"Raw": "Nat"}}}});
         encoded
     };
@@ -1129,22 +1095,22 @@ fn deserialized_modern_kinds_are_revalidated_by_type_and_closed_sum_owners() {
 #[test]
 fn external_function_adapter_needs_complete_lowering_for_modern_bindings() {
     #[derive(Debug)]
-    struct CompatibilityAdapter;
-    impl sigil_stitch::lang::RendererLang for CompatibilityAdapter {
+    struct ExternalAdapter;
+    impl sigil_stitch::lang::RendererLang for ExternalAdapter {
         fn file_extension(&self) -> &str {
-            "compatibility"
+            "external"
         }
         fn line_comment_prefix(&self) -> &str {
             "//"
         }
     }
-    impl CodeLang for CompatibilityAdapter {}
+    impl CodeLang for ExternalAdapter {}
     let function = FunSpec::builder("pack")
         .add_generic_param(GenericParamSpec::pack("Ts").unwrap())
         .build()
         .unwrap();
     let error = function
-        .emit(&CompatibilityAdapter, DeclarationContext::TopLevel)
+        .emit(&ExternalAdapter, DeclarationContext::TopLevel)
         .unwrap_err();
     assert!(
         matches!(
@@ -1218,24 +1184,19 @@ fn haskell_lowers_basic_parameter_application_and_callable() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn declaration_views_preserve_mixed_order_through_same_version_roundtrip() {
     let function = FunSpec::builder("identity")
-        .add_type_param(TypeParamSpec::new("Legacy"))
-        .add_generic_param(GenericParamSpec::single("Modern").unwrap())
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(GenericParamSpec::pack("Ts").unwrap())
         .build()
         .unwrap();
     let names: Vec<_> = function
         .generic_params()
         .map(|parameter| parameter.name().to_string())
         .collect();
-    assert_eq!(names, ["Legacy", "Modern"]);
+    assert_eq!(names, ["T", "Ts"]);
 
     let encoded = serde_json::to_value(&function).unwrap();
-    assert!(encoded.get("type_params").is_none());
     let decoded: FunSpec = serde_json::from_value(encoded).unwrap();
     assert_eq!(
         decoded
@@ -1422,42 +1383,29 @@ fn typescript_callable_labels_are_preserved_or_rejected_before_rendering() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "invalid applied bases must fail for both input representations"
-)]
 fn typescript_rejects_non_named_bases_but_preserves_nested_arguments() {
     let leaf = TypeName::primitive("string");
-    let inner = TypeName::application(
-        TypeName::parameter("Foo"),
-        vec![TypeArgument::Single(leaf.clone())],
-    );
-    let legacy_inner = TypeName::generic(TypeName::parameter("Foo"), vec![leaf]);
+    let inner = TypeName::application(TypeName::parameter("Foo"), vec![TypeArgument::Single(leaf)]);
     for base in [
         inner.clone(),
-        legacy_inner,
         TypeName::AssociatedType {
             base: Box::new(TypeName::parameter("Container")),
             qualifier: None,
             member: "value".into(),
         },
     ] {
-        for ty in [
-            TypeName::application(
-                base.clone(),
-                vec![TypeArgument::Single(TypeName::primitive("number"))],
-            ),
-            TypeName::generic(base, vec![TypeName::primitive("number")]),
-        ] {
-            for width in [8, 120] {
-                let error = FileSpec::builder("application.ts")
-                    .add_code(CodeBlock::of("type Bad = %T;", (ty.clone(),)).unwrap())
-                    .build()
-                    .unwrap()
-                    .render(width)
-                    .unwrap_err();
-                assert!(error.to_string().contains("base"), "{error}");
-            }
+        let ty = TypeName::application(
+            base,
+            vec![TypeArgument::Single(TypeName::primitive("number"))],
+        );
+        for width in [8, 120] {
+            let error = FileSpec::builder("application.ts")
+                .add_code(CodeBlock::of("type Bad = %T;", (ty.clone(),)).unwrap())
+                .build()
+                .unwrap()
+                .render(width)
+                .unwrap_err();
+            assert!(error.to_string().contains("base"), "{error}");
         }
     }
     let nested = TypeName::application(
@@ -1475,7 +1423,7 @@ fn deserialized_named_kind_is_revalidated_before_declaration_emission() {
         .build()
         .unwrap();
     let mut encoded = serde_json::to_value(&function).unwrap();
-    encoded["generic_entries"][0]["Modern"]["domain"] = serde_json::json!({
+    encoded["generic_entries"][0]["domain"] = serde_json::json!({
         "Single": { "kind": { "Named": { "Raw": "Nat" } } }
     });
     let decoded: FunSpec = serde_json::from_value(encoded).unwrap();

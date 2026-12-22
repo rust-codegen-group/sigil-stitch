@@ -16,13 +16,7 @@ use crate::spec::modifiers::{Modifiers, TypeKind, Visibility};
 use crate::spec::parameter_spec::ParameterSpec;
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
 use crate::spec::type_members_intent::TypeMembersIntent;
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::{
-    GenericParamEntry, GenericParamIter, GenericParamSpec, TypeParamSpec, WhereConstraint,
-};
+use crate::spec::where_spec::{GenericParamSpec, GenericParamView, WhereConstraint};
 use crate::type_name::TypeName;
 
 /// A type declaration (struct, class, interface, trait, enum).
@@ -69,7 +63,7 @@ pub struct TypeSpec {
     pub(crate) properties: Vec<PropertySpec>,
     pub(crate) methods: Vec<FunSpec>,
     #[serde(default)]
-    pub(crate) generic_entries: Vec<GenericParamEntry>,
+    pub(crate) generic_entries: Vec<GenericParamSpec>,
     pub(crate) super_types: Vec<TypeName>,
     pub(crate) impl_types: Vec<TypeName>,
     pub(crate) annotations: Vec<CodeBlock>,
@@ -122,11 +116,9 @@ impl<'a> TypeIntent<'a> {
         &self.spec.embedded_types
     }
 
-    /// Ordered modern and compatibility generic-parameter view.
-    pub fn generic_params(
-        self,
-    ) -> impl Iterator<Item = crate::spec::where_spec::GenericParamView<'a>> {
-        GenericParamIter::new(&self.spec.generic_entries)
+    /// Generic parameters in declaration order.
+    pub fn generic_params(self) -> impl Iterator<Item = GenericParamView<'a>> {
+        self.spec.generic_params()
     }
 
     /// Declared fields.
@@ -145,7 +137,7 @@ impl<'a> TypeIntent<'a> {
     }
 
     /// Declared type parameters.
-    pub(crate) fn type_params(self) -> Vec<crate::spec::where_spec::GenericParamView<'a>> {
+    pub(crate) fn type_params(self) -> Vec<GenericParamView<'a>> {
         self.generic_params().collect()
     }
 
@@ -273,14 +265,12 @@ impl<'a> ValidatedType<'a> {
     }
 
     /// Declared type parameters.
-    pub(crate) fn type_params(&self) -> Vec<crate::spec::where_spec::GenericParamView<'a>> {
+    pub(crate) fn type_params(&self) -> Vec<GenericParamView<'a>> {
         self.intent.type_params()
     }
 
-    /// Ordered modern and compatibility generic-parameter view.
-    pub fn generic_params(
-        &self,
-    ) -> impl Iterator<Item = crate::spec::where_spec::GenericParamView<'a>> {
+    /// Generic parameters in declaration order.
+    pub fn generic_params(&self) -> impl Iterator<Item = GenericParamView<'a>> {
         self.intent.generic_params()
     }
 
@@ -331,10 +321,8 @@ impl<'a> ValidatedType<'a> {
 }
 
 impl TypeSpec {
-    pub(crate) fn generic_params(
-        &self,
-    ) -> impl Iterator<Item = crate::spec::where_spec::GenericParamView<'_>> {
-        GenericParamIter::new(&self.generic_entries)
+    pub(crate) fn generic_params(&self) -> impl Iterator<Item = GenericParamView<'_>> {
+        self.generic_entries.iter().map(GenericParamView::new)
     }
     /// Create a new builder for a type declaration with the given name and kind.
     pub fn builder(name: &str, kind: TypeKind) -> TypeSpecBuilder {
@@ -566,13 +554,7 @@ impl TypeSpec {
     }
 
     fn collect_intrinsic_type_validation_errors(&self, errors: &mut Vec<SigilStitchError>) {
-        for entry in &self.generic_entries {
-            if let GenericParamEntry::Modern(parameter) = entry
-                && let Err(error) = parameter.validate()
-            {
-                errors.push(error);
-            }
-        }
+        GenericParamSpec::collect_validation_errors(&self.generic_entries, &self.name, errors);
         if self.name.is_empty() {
             errors.push(SigilStitchError::EmptyName {
                 builder: "TypeSpec",
@@ -696,16 +678,6 @@ impl TypeSpec {
         let mut seen_type_params = std::collections::HashSet::new();
         let mut reported_type_params = std::collections::HashSet::new();
         for parameter in self.generic_params() {
-            if parameter.name().is_empty() {
-                errors.push(
-                    TypeDeclarationError::InvalidTypeParameter {
-                        type_name: self.name.clone(),
-                        parameter_name: String::new(),
-                        reason: "parameter name is empty".to_string(),
-                    }
-                    .into(),
-                );
-            }
             if !seen_type_params.insert(parameter.name())
                 && reported_type_params.insert(parameter.name())
             {
@@ -817,12 +789,7 @@ impl TypeSpec {
         if self.kind == TypeKind::Enum && !self.primary_constructor.is_empty() {
             let constructor_arity = ConstructorArity::from_parameters(&self.primary_constructor);
             for variant in &self.variants {
-                let argument_count = if variant.constructor_arguments().is_empty() {
-                    usize::from(variant.legacy_value().is_some())
-                } else {
-                    variant.constructor_arguments().len()
-                };
-                if !constructor_arity.accepts(argument_count) {
+                if !constructor_arity.accepts(variant.constructor_arguments().len()) {
                     errors.push(TypeDeclarationError::InvalidEnum {
                         type_name: self.name.clone(),
                         reason: format!(
@@ -999,7 +966,7 @@ pub struct TypeSpecBuilder {
     fields: Vec<FieldSpec>,
     properties: Vec<PropertySpec>,
     methods: Vec<FunSpec>,
-    generic_entries: Vec<GenericParamEntry>,
+    generic_entries: Vec<GenericParamSpec>,
     super_types: Vec<TypeName>,
     impl_types: Vec<TypeName>,
     annotations: Vec<CodeBlock>,
@@ -1061,21 +1028,9 @@ impl TypeSpecBuilder {
         self
     }
 
-    /// Add a type parameter (generic).
-    #[deprecated(note = "legacy declaration binding; use add_generic_param(GenericParamSpec)")]
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    pub fn add_type_param(mut self, tp: TypeParamSpec) -> Self {
-        self.generic_entries.push(GenericParamEntry::Legacy(tp));
-        self
-    }
-
-    /// Add a modern semantic generic parameter.
+    /// Add a generic parameter.
     pub fn add_generic_param(mut self, parameter: GenericParamSpec) -> Self {
-        self.generic_entries
-            .push(GenericParamEntry::Modern(parameter));
+        self.generic_entries.push(parameter);
         self
     }
 
@@ -1200,14 +1155,11 @@ impl TypeSpecBuilder {
         // enum-entry constructor arguments.
         if self.kind == TypeKind::Enum && !self.primary_constructor.is_empty() {
             let constructor_arity = ConstructorArity::from_parameters(&self.primary_constructor);
-            if let Some(variant) = self.variants.iter().find(|variant| {
-                let argument_count = if variant.constructor_arguments.is_empty() {
-                    usize::from(variant.value.is_some())
-                } else {
-                    variant.constructor_arguments.len()
-                };
-                !constructor_arity.accepts(argument_count)
-            }) {
+            if let Some(variant) = self
+                .variants
+                .iter()
+                .find(|variant| !constructor_arity.accepts(variant.constructor_arguments().len()))
+            {
                 return Err(TypeDeclarationError::InvalidEnum {
                     type_name: self.name.clone(),
                     reason: format!(

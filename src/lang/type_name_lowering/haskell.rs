@@ -2,45 +2,19 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
-use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, join, literal, name, qualified, surround, terminal,
-};
+use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
+use crate::type_name::{TypeName, is_compound_type};
+use crate::type_name_lowering::structure::{concat, join, literal, qualified, surround, terminal};
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 fn is_compound(type_name: &TypeName) -> bool {
-    matches!(
-        type_name,
-        TypeName::Generic { .. }
-            | TypeName::Application { .. }
-            | TypeName::Union(_)
-            | TypeName::Intersection(_)
-            | TypeName::Function { .. }
-            | TypeName::Callable { .. }
-            | TypeName::Tuple(_)
-            | TypeName::Optional(_)
-            | TypeName::Map { .. }
-    )
+    matches!(type_name, TypeName::Map { .. }) || is_compound_type(type_name)
 }
 
-fn terminal_type(type_name: &TypeName, qualified_separator: Option<&str>) -> Option<CodeBlock> {
-    match type_name {
-        TypeName::Importable {
-            module,
-            name: imported_name,
-            qualified: true,
-            ..
-        } => Some(match qualified_separator {
-            Some(separator) => qualified(module, separator, imported_name),
-            None => name(imported_name.clone()),
-        }),
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            Some(terminal(type_name))
-        }
-        _ => None,
+fn symbolic_name(name: &str, block: CodeBlock) -> CodeBlock {
+    if crate::lang::haskell::is_symbolic_name(name) {
+        surround("(", block, ")")
+    } else {
+        block
     }
 }
 
@@ -83,58 +57,37 @@ fn data_map() -> CodeBlock {
     terminal(&TypeName::importable("Data.Map", "Map"))
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 fn function_parameter(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
     let lowered = lower(type_name)?;
-    if matches!(
-        type_name,
-        TypeName::Function { .. } | TypeName::Callable { .. }
-    ) {
+    if matches!(type_name, TypeName::Callable { .. }) {
         Ok(surround("(", lowered, ")"))
     } else {
         Ok(lowered)
     }
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    if let Some(terminal) = terminal_type(type_name, Some(".")) {
-        return Ok(
-            if type_name
-                .simple_name()
-                .is_some_and(crate::lang::haskell::is_symbolic_name)
-            {
-                surround("(", terminal, ")")
-            } else {
-                terminal
-            },
-        );
-    }
     Ok(match type_name {
+        TypeName::Importable {
+            module,
+            name,
+            qualified: true,
+            ..
+        } => symbolic_name(name, qualified(module, ".", name)),
+        TypeName::Importable { name, .. } | TypeName::Primitive(name) | TypeName::Raw(name) => {
+            symbolic_name(name, terminal(type_name))
+        }
         TypeName::Array(inner) | TypeName::ReadonlyArray(inner) => {
             delimited("[", vec![lower(inner)?], "", "]")
         }
-        TypeName::Generic { base, params } => generic_prefix(
-            application_base(base)?,
-            params
-                .iter()
-                .map(|parameter| Ok((lower(parameter)?, is_compound(parameter))))
-                .collect::<Result<_, SigilStitchError>>()?,
-        ),
         TypeName::Application { base, arguments } => {
             let mut params = Vec::with_capacity(arguments.len());
             for argument in arguments {
                 match argument {
-                    crate::spec::where_spec::TypeArgument::Single(value) => {
+                    TypeArgument::Single(value) => {
                         params.push((lower(value)?, is_compound(value)));
                     }
-                    crate::spec::where_spec::TypeArgument::Expansion { .. } => {
+                    TypeArgument::Expansion { .. } => {
                         return Err(unsupported(
                             "Haskell does not support C++-style type argument expansion",
                         ));
@@ -172,23 +125,6 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             ")",
         ),
         TypeName::Reference { .. } => Err(unsupported("Haskell has no reference type expression"))?,
-        TypeName::Function {
-            params,
-            return_type: _,
-        } if params.is_empty() => Err(unsupported(
-            "Haskell has no nullary function type distinct from its result type",
-        ))?,
-        TypeName::Function {
-            params,
-            return_type,
-        } => curried(
-            params
-                .iter()
-                .map(function_parameter)
-                .collect::<Result<_, _>>()?,
-            lower(return_type)?,
-            " -> ",
-        ),
         TypeName::Callable {
             parameters,
             returns,
@@ -196,18 +132,18 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             let mut lowered = Vec::with_capacity(parameters.len());
             for parameter in parameters {
                 match parameter {
-                    crate::spec::where_spec::CallableParam::Single { name: Some(_), .. }
-                    | crate::spec::where_spec::CallableParam::Single {
-                        presence: crate::spec::where_spec::CallableParamPresence::Optional,
+                    CallableParam::Single { name: Some(_), .. }
+                    | CallableParam::Single {
+                        presence: CallableParamPresence::Optional,
                         ..
                     }
-                    | crate::spec::where_spec::CallableParam::Repeated { .. }
-                    | crate::spec::where_spec::CallableParam::Expansion { .. } => {
+                    | CallableParam::Repeated { .. }
+                    | CallableParam::Expansion { .. } => {
                         return Err(unsupported(
                             "Haskell callable types cannot preserve labelled or variadic segments",
                         ));
                     }
-                    crate::spec::where_spec::CallableParam::Single {
+                    CallableParam::Single {
                         name: None,
                         type_name,
                         ..
@@ -244,9 +180,6 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::StringLiteral(_) => Err(unsupported(
             "Haskell has no string singleton type expression",
         ))?,
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            unreachable!("terminal variants returned above")
-        }
     })
 }
 

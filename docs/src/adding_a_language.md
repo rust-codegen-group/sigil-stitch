@@ -1,22 +1,13 @@
 # Adding a Language
 
-This guide uses the implemented complete type-name-lowering, fallible import
-resolution, and direct renderer-event interfaces. The current source still
-exposes compatibility-backed renderer defaults described in the legacy
-appendix, but new adapters implement the complete events directly.
+Implement `RendererLang` to render standalone `CodeBlock`s. For declaration
+specs and files, also implement `CodeLang`, which extends `RendererLang` with
+validation, declaration lowering and file-level behavior.
 
-sigil-stitch supports new languages by implementing two traits: `RendererLang` (renderer-only methods) and `CodeLang` (spec-layer methods). `CodeLang` extends `RendererLang`, so implementing `CodeLang` requires both. If you only need `CodeBlock`-level rendering without specs, `RendererLang` alone is sufficient.
-
-`RendererLang` covers rendering essentials. `CodeLang` adds declaration
-validation, materialization, and file-level behavior. The trait retains
-deprecated pre-0.6.8 grammar hooks only so existing external adapters can use
-the frozen compatibility lowerers.
-
-Do not treat those declaration syntax structs as an extensible universal
-grammar. New syntax dimensions belong in complete language-local lowering. See
+The adapter owns the grammar for every declaration family it supports. See
 [Declaration Specs and Language Lowering](declaration_lowering.md) for the
-ownership model and [0.6.8 Legacy Compatibility and
-Migration](legacy_compatibility_and_migration.md) for the deprecated surface.
+ownership model or [Migrating to 0.8](migration.md#external-adapters) to update
+an existing adapter.
 
 This guide walks through the process using a hypothetical language, with references to real implementations you can study.
 
@@ -54,24 +45,21 @@ Only two methods have no default:
 | `reserved_words()` | Empty | Words that need escaping |
 | `render_string_literal()` | C-style double quotes | Language-specific string quoting |
 | `render_verbatim_string()` | Delegates to `render_string_literal()` | Minimal escaping for interpolated strings |
-| `indent_unit()` | Delegates to legacy `block_syntax()` | Exact indentation bytes |
-| `render_statement_end()` | Delegates to legacy `block_syntax()` | Complete statement-end suffix |
-| `render_block_open()` | Delegates to legacy block hooks | Complete opener suffix for one `BlockIntent` |
-| `render_block_close()` | Delegates to legacy block hooks | Complete final closer |
-| `render_branch_transition()` | Delegates to legacy block hooks | Outgoing closer plus connector whitespace |
-| `try_rewrite_nodes()` | Delegates once to legacy `rewrite_nodes()` | Fallible language-local source-tree fixups before lowering |
-| `lower_type_name()` | Frozen pre-0.6.8 compatibility lowering | Validate and lower one complete type expression |
+| `indent_unit()` | Two spaces | Exact indentation bytes |
+| `render_statement_end()` | `";"` | Complete statement-end suffix |
+| `render_block_open()` | `" {"` | Complete opener suffix for one `BlockIntent` |
+| `render_block_close()` | `"}"` | Complete final closer |
+| `render_branch_transition()` | `render_block_close()` plus a space if non-empty | Outgoing closer plus connector whitespace |
+| `try_rewrite_nodes()` | Leaves the tree unchanged | Fallible language-local source-tree fixups before lowering |
+| `lower_type_name()` | Unqualified `Importable`, `Primitive` and `Raw` only | Validate and lower one complete type expression |
 | `lower_float_value()` | Returns `UnsupportedFloatValue` | Construct one exact floating value as a structured expression |
 | `comment_layout()` | `WidthAware` | Whether a target-specific comment participates in width-aware layout |
 
 Override `render_verbatim_string()` if your language has string interpolation (e.g., Bash `"$x"`, TypeScript `` `${x}` ``, Python `f"{x}"`).
 
-Implement all five renderer-event methods as local target-language behavior.
+Override the renderer events whose defaults do not match your target.
 For keyword-delimited languages, match on `BlockIntent`; for brace languages,
-several arms may deliberately return the same bytes. The legacy
-`block_syntax()`, `block_open_for()`, `block_close_for()`, and intent-aware
-bridge hooks remain supported only for old nodes and external adapters. A new
-adapter does not assemble current renderer behavior from that shared config.
+several arms may deliberately return the same bytes.
 
 `try_rewrite_nodes()` is the fallible language-local source-tree correction
 seam for cases that require a tree-level view after macro expansion or
@@ -82,9 +70,7 @@ without mutating the caller's block. On `Ok(())`, the core validates the
 rewritten tree, lowers floating values and every `TypeRef`, collects imports,
 resolves aliases, and renders without rewriting again. The hook sees semantic,
 unaliased type references and must not depend on resolved imports or rendered
-type text. The deprecated `rewrite_nodes()` hook remains only behind the
-provided 0.6.8 compatibility default; overriding `try_rewrite_nodes()`
-supersedes it so a block is never rewritten twice.
+type text.
 
 Use `lang::rewrite::try_walk_nodes_mut()` (or `walk_nodes_mut()`) when a rule
 must visit `Nested`, `Layout`, or `Sequence` children; the core does not call
@@ -99,12 +85,10 @@ a successful rewrite fail during the core's post-rewrite validation.
 Prefer intent-keyed structural rewrites for blocks. Declaration grammar belongs
 to language-local declaration lowering, and type grammar belongs to
 `lower_type_name()`. Do not add rewrite context, capability, configuration, or
-per-syntax hooks. The existing declaration syntax structs are a compatibility
-path, not the place to add another ordering or placement concept.
+per-syntax hooks.
 
-Every new adapter must override `lower_type_name()`. Its provided default
-exists only so a pre-0.6.8 external adapter can continue to compile while it
-uses the frozen presentation configuration. A new implementation matches the
+Override `lower_type_name()` to support qualified references, compound types,
+or any other nonterminal form. An implementation matches the
 complete `TypeName`, returns a non-empty structured `CodeBlock` for every
 accepted form, and returns `SigilStitchError` for unsupported forms. See
 [TypeName Validation and Lowering](type_name_lowering.md) for the output
@@ -151,11 +135,9 @@ them. Use `with_required_capabilities()` for semantic facts that every
 declaration must provide, `with_body_policy()` for required or forbidden
 implementation bodies, and `with_incompatible_capabilities()` for supported
 features that cannot be combined. Use `with_maximum_parameters()` for
-form-specific arity limits, such as a zero-parameter destructor. Adapters
-written for sigil-stitch 0.6.8 inherit
-`LanguageCapabilities::permissive()` so their existing `CodeLang`
-implementations remain source-compatible except for the explicit function
-lowering change: permissive profiles do not provide function grammar.
+form-specific arity limits, such as a zero-parameter destructor. The default
+`LanguageCapabilities::permissive()` does not supply declaration grammar.
+Without an implementation, each declaration `lower_*` method returns an error.
 
 Variant profiles distinguish `Discriminant`, `ConstructorArguments`,
 `PositionalPayload`, `RecordPayload`, and `Attributes`. They must not encode
@@ -199,7 +181,7 @@ read access, write access, attributes, and static behavior. Require
 spelling and whether the target uses accessor declarations, a field-style
 body, or ordinary methods are lowering decisions, not capabilities.
 
-### Declaration Lowering and Compatibility Methods
+### Declaration Lowering
 
 `CodeLang::validate_type()` receives one complete, read-only `TypeIntent`.
 Override `collect_type_validation_errors()` when independent target-local
@@ -245,10 +227,9 @@ lowerer chooses the sequence's placement. Use
 an importable annotation name as a structured `%T` reference.
 
 Closed-sum validation and lowering own the complete declaration topology. Do
-not route the new family through `validate_type()`, `validate_variants()`, or
-the compatibility type/variant lowerers. A lowerer may reuse private field
-helpers, but it returns all nested or sibling declarations together. Record
-payloads use the dedicated `FieldContext::ClosedSumRecordPayload` profile,
+not route a closed sum through ordinary type or variant hooks. A lowerer may
+reuse private field helpers, but it returns all nested or sibling declarations
+together. Record payloads use the dedicated `FieldContext::ClosedSumRecordPayload` profile,
 configured with `ClosedSumCapabilityProfile::with_record_fields(...)`; this
 context is never inferred from ordinary field profiles.
 
@@ -283,19 +264,17 @@ case-folded accessor/method collisions. It has no matching lowerer: properties
 still lower one at a time through `lower_property()`, and the intent must not
 grow placement, namespace-layout, or other grammar policy.
 
-The remaining interface mixes semantic validation hooks with older grammar
-fragments used by compatibility lowerers. Grammar-oriented methods must be
-absorbed by complete language-local lowering rather than multiplied:
+Use these hooks to check declaration intent and lower validated declarations:
 
 | Method | Example | Purpose |
 |--------|---------|---------|
 | `capabilities()` | Strict type, function, field, property, and variant profiles | Declare semantic representability by context and form |
 | `validate_type()` | `TypeIntent -> Result<(), _>` | Add target-local checks after crate-owned complete-type validation |
 | `collect_type_validation_errors()` | `TypeIntent + error sink` | Add independent target-local type failures during file validation |
-| `lower_type()` | `ValidatedType -> non-empty Vec<CodeBlock>` | Own complete type-declaration grammar; permissive adapters default to frozen compatibility lowering |
+| `lower_type()` | `ValidatedType -> non-empty Vec<CodeBlock>` | Own complete type-declaration grammar; default: `MissingTypeLowerer` |
+| `lower_closed_sum()` | `ValidatedClosedSum -> non-empty Vec<CodeBlock>` | Own the root and all case declarations; default: `MissingClosedSumLowerer` |
 | `render_visibility()` | `"public "`, `"pub "` | Visibility prefix |
-| `function_keyword()` | `"function"`, `"fn"` | Function declaration keyword |
-| `abstract_modifier_capability()` | `AbstractMethod`, `VirtualMethod` | Semantic meaning of the legacy abstract modifier |
+| `abstract_modifier_capability()` | `AbstractMethod`, `VirtualMethod` | Semantic meaning of the abstract modifier |
 | `function_form()` | `Function`, `Constructor`, `Destructor` | Classify declaration form for capability validation |
 | `constructor_name_matches()` | `constructor`, `init`, or declaring type | Recognize implicit constructor spellings with or without an owning type |
 | `static_constructor_name_matches()` | `true` / `false` for name and owner | Decide whether a constructor-shaped static member is still a constructor |
@@ -313,21 +292,15 @@ absorbed by complete language-local lowering rather than multiplied:
 | `lower_function()` | `ValidatedFunction -> CodeBlock` | Own complete function grammar; missing overrides fail with `MissingFunctionLowerer` |
 | `validate_fields()` | `FieldSequenceIntent -> Result<(), _>` | Add target-local checks after crate-owned field validation |
 | `collect_field_validation_errors()` | `FieldSequenceIntent + error sink` | Add independent target-local sibling errors during file validation |
-| `lower_fields()` | `ValidatedFields -> CodeBlock` | Own complete field-sequence grammar; defaults to frozen compatibility lowering |
+| `lower_fields()` | `ValidatedFields -> CodeBlock` | Own complete field-sequence grammar; default: `UnsupportedFieldContext` |
 | `validate_property()` | `PropertyIntent -> Result<(), _>` | Add target-local checks after crate-owned property validation |
 | `collect_property_validation_errors()` | `PropertyIntent + error sink` | Add independent target-local property errors during file validation |
-| `lower_property()` | `ValidatedProperty -> Vec<CodeBlock>` | Own complete property grammar; defaults to frozen compatibility lowering |
+| `lower_property()` | `ValidatedProperty -> Vec<CodeBlock>` | Own complete property grammar; default: `UnsupportedPropertyContext` |
 | `validate_type_members()` | `TypeMembersIntent -> Result<(), _>` | Add target-local checks across semantic member families after per-family validation |
 | `collect_type_members_validation_errors()` | `TypeMembersIntent + error sink` | Add independent target-derived cross-member errors during file validation |
 | `validate_variants()` | `VariantIntent -> Result<(), _>` | Add target-local checks after crate-owned sequence validation |
 | `collect_variant_validation_errors()` | `VariantIntent + error sink` | Add independent target-local sibling errors during file validation |
-| `lower_variants()` | `ValidatedVariants -> CodeBlock` | Own complete variant-sequence grammar; defaults to frozen compatibility lowering |
-
-Legacy type hooks such as `type_keyword()`,
-`methods_inside_type_body()`, `emit_newtype_decl()`,
-`abstract_type_modifier_is_valid()`, and `type_decl_syntax()` exist only for
-the permissive compatibility lowerer. A new adapter does not implement them.
-See the [legacy surface matrix](legacy_compatibility_and_migration.md#legacy-surface-matrix).
+| `lower_variants()` | `ValidatedVariants -> CodeBlock` | Own complete variant-sequence grammar; default: `UnsupportedVariantOwner` |
 
 ### Renderer Events
 
@@ -343,29 +316,23 @@ render_branch_transition(intent, condition) -> outgoing closer and connector or 
 
 These methods expose operations the renderer actually performs, not a public
 grammar matrix. A language may use private local helpers, but punctuation,
-keywords, and event ordering stay in its module. The provided defaults read
-`BlockSyntaxConfig` only to preserve 0.6.8 external adapters. The shared config
-is deprecated compatibility state and receives no new fields.
+keywords, and event ordering stay in its module.
 
 #### Standalone Override Methods
 
-These methods don't belong to a config struct but have sensible defaults you can override:
+Override these defaults as needed:
 
 - `escape_reserved()` -- how reserved words are escaped.
 - `qualify_import_reference()` -- receives the module, original name, and
   resolved name after complete-set alias assignment. The default returns the
   resolved name; Go prefixes its package and Haskell uses a module-qualified
   original name when an alias was assigned, paired with a `qualified` import
-  for that symbol. The two-argument `qualify_import_name()` is the frozen
-  0.6.8 bridge.
+  for that symbol.
 - `line_comment_suffix()` -- suffix for line comments (default `""`).
 - `render_imports_with_width()` -- width-aware import rendering; the default delegates to `render_imports()`.
 - `top_level_member_separator()` -- separator between complete top-level members; the default preserves existing output.
 - `import_only_file_suffix()` -- suffix policy for import-only files; the default preserves existing output.
 - `trim_trailing_blank_lines()` -- whether structured member output trims trailing blank lines; the default preserves existing output.
-Deprecated standalone declaration hooks such as type fragments, preamble
-ordering, optional-field style, and property style are listed with their replacements in the
-[legacy surface matrix](legacy_compatibility_and_migration.md#legacy-surface-matrix).
 
 `render_imports()` receives a deduplicated, alias-resolved `ImportGroup` and
 emits the file's import header. `render_doc_comment()` emits spec-level doc
@@ -383,13 +350,13 @@ families.
 
 ### 1. Create the language file
 
-Create `src/lang/your_lang.rs`. Keep semantic types in `%T` slots. Fragment
-hooks omit surrounding whitespace, while complete lowerers own the internal
-and terminating line boundaries required by their grammar. Hook errors should
-be returned unchanged.
+Create `src/lang/your_lang.rs`. Keep semantic types in `%T` slots. Complete
+lowerers own the internal and terminating line boundaries required by their
+grammar. Propagate hook errors unchanged.
 
 ```rust,ignore
 use sigil_stitch::code_block::CodeBlock;
+use sigil_stitch::code_node::BlockIntent;
 use sigil_stitch::error::{SigilStitchError, TypeDeclarationError};
 use sigil_stitch::import::ImportGroup;
 use sigil_stitch::lang::capability::{
@@ -397,8 +364,7 @@ use sigil_stitch::lang::capability::{
     TypeCapability, TypeKindCapabilityProfile,
 };
 use sigil_stitch::lang::{
-    BlockIntent, CodeLang, RendererLang, TypeIntent, ValidatedFields,
-    ValidatedType,
+    CodeLang, RendererLang, TypeIntent, ValidatedFields, ValidatedType,
 };
 use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use sigil_stitch::type_name::TypeName;
@@ -646,10 +612,12 @@ mod builder_basic;
 
 **`tests/your_lang/quote_basic.rs`** -- `sigil_quote!` macro tests:
 ```rust,ignore
+use sigil_stitch::lang::your_lang::YourLang;
 use sigil_stitch::prelude::*;
+use super::golden;
 
 fn render(block: &CodeBlock) -> String {
-    FileSpec::builder("test.yl")
+    FileSpec::builder_with("test.yl", YourLang::new())
         .add_code(block.clone())
         .build()
         .unwrap()
@@ -661,7 +629,7 @@ fn render(block: &CodeBlock) -> String {
 fn test_basic_statement() {
     let block = sigil_quote!(YourLang {
         const x = 1;
-    });
+    }).unwrap();
     golden::assert_golden("your_lang/basic_statement.yl", &render(&block));
 }
 ```
@@ -686,29 +654,20 @@ just bless
 
 This runs tests with `BLESS=1` and writes `test-goldens/your_lang/*.yl` from the
 actual output. Use it only when the output change is intentional, then inspect
-every changed fixture. A strict adapter that advertises a type profile but
+every changed fixture. An adapter that advertises a type profile but
 omits `lower_type()` fails closed with `MissingTypeLowerer`; blessing cannot
 turn an incomplete adapter into a valid one. Returning an empty vector or
-empty block likewise fails with `EmptyTypeLowering`. Follow the [external-adapter
-migration sequence](legacy_compatibility_and_migration.md#external-adapter-migration)
-when migrating an existing adapter family by family.
+empty block likewise fails with `EmptyTypeLowering`.
 
 `lower_type_name()` owns generic application and every other type-expression
 form. Declaration placement—where declared type parameters, bounds, bases,
 constructors, and members appear—belongs in the relevant complete declaration
-lowerer. Spell the complete generic declaration grammar locally; do not call
-`generic_syntax()` or `render_type_params()` from a new lowerer. Every adapter
-without `lower_function()` fails closed with
-`MissingFunctionLowerer`, just as an incomplete strict type family fails with
-`MissingTypeLowerer`.
+lowerer.
 
 Use the owner's `generic_params()` iterator and borrowed `GenericParamView`
 accessors for binding intent. Ordinary, named, and constructor kinds are not
 interchangeable: preserve the supplied domain and kind or reject them with
-`SigilStitchError`. Do not copy modern bindings into deprecated
-`TypeParamSpec` values to invoke a native lowerer. That conversion is reserved
-for the frozen compatibility boundary, which rejects unrepresentable modern
-domains instead of dropping metadata.
+`SigilStitchError`.
 
 Type applications and callable sequences likewise retain complete expansion
 patterns, labels, and presence intent until local type-name lowering. Targets
@@ -768,9 +727,8 @@ leaf. Scala chooses native `Int`/`Long` literal syntax and rejects values outsid
 the signed Long range rather than selecting a floating or wrapper type. Leave
 no unresolved `IntegerLiteral` TypeRef in the lowered block.
 
-After source rewrite, the core recursively invokes the hook for `TypeRef` nodes
-in direct, nested, and sequenced blocks before import collection, validates each
-returned block, and aborts the complete file on any failure. Direct and pretty
-rendering then consume the same fully lowered tree. The complete contract and
-compatibility rules are in [TypeName Validation and
-Lowering](type_name_lowering.md).
+After source rewrite, the core visits `TypeRef` nodes throughout the tree,
+including `Nested`, `Layout` and `Sequence` children. It validates each
+returned block before import collection and aborts the complete file on any
+failure. Direct and pretty rendering then consume the same fully lowered tree.
+See [TypeName Validation and Lowering](type_name_lowering.md).

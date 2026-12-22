@@ -2,11 +2,6 @@
 
 use sigil_stitch::lang::{dart::Dart, java::Java, ocaml::OCaml, swift::Swift};
 use sigil_stitch::prelude::*;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
 
 #[test]
 fn java_record_cases_reject_forbidden_component_names() {
@@ -38,14 +33,10 @@ fn java_record_cases_reject_forbidden_component_names() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn ocaml_rejects_type_parameters_with_the_same_lowered_name() {
     let sum = ClosedSumSpec::builder("outcome")
-        .add_type_param(TypeParamSpec::new("a"))
-        .add_type_param(TypeParamSpec::new("'a"))
+        .add_generic_param(GenericParamSpec::single("a").unwrap())
+        .add_generic_param(GenericParamSpec::single("'a").unwrap())
         .add_case(ClosedSumCaseSpec::unit("Ok").unwrap())
         .build()
         .unwrap();
@@ -55,13 +46,9 @@ fn ocaml_rejects_type_parameters_with_the_same_lowered_name() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn ordinary_declaration_capabilities_precede_type_specific_capabilities() {
     let spec = TypeSpec::builder("Outcome", TypeKind::Enum)
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_field(FieldSpec::of("value", TypeName::raw("Int")))
         .build()
         .unwrap();
@@ -188,17 +175,21 @@ impl CodeLang for NoFeatures {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn declaration_capability_diagnostics_preserve_feature_order_and_empty_groups() {
-    use sigil_stitch::spec::where_spec::TypeParamKind;
     let declaration = TypeSpec::builder("Container", TypeKind::Class)
-        .add_type_param(
-            TypeParamSpec::new("F")
-                .with_kind(TypeParamKind::Constructor1)
-                .with_bound(TypeName::raw("Bound")),
+        .add_generic_param(
+            GenericParamSpec::new(
+                "F",
+                GenericParamDomain::Single {
+                    kind: Some(KindExpr::Constructor {
+                        parameters: vec![KindExpr::Type],
+                        result: Box::new(KindExpr::Type),
+                    }),
+                },
+            )
+            .unwrap()
+            .with_bound(TypeName::raw("Bound"))
+            .unwrap(),
         )
         .annotate(AnnotationSpec::new("Marker"));
     let spec = declaration.build().unwrap();
@@ -228,7 +219,7 @@ fn declaration_capability_diagnostics_preserve_feature_order_and_empty_groups() 
         matches!(type_only.validate(&NoFeatures), Err(SigilStitchError::TypeDeclaration { source: sigil_stitch::error::TypeDeclarationError::UnsupportedTypeCapabilities { capabilities, .. } }) if capabilities == vec![TypeCapability::RecordFields])
     );
     let unsupported = TypeSpec::builder("Container", TypeKind::Enum)
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .build()
         .unwrap();
     assert!(matches!(

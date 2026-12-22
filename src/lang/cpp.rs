@@ -119,16 +119,14 @@ impl Cpp {
     }
 
     /// Returns true for lambda-body closes that need a trailing semicolon.
-    #[expect(deprecated, reason = "0.6.8 block-node compatibility bridge")]
     fn is_lambda_block_close(node: &CodeNode) -> bool {
-        match node {
+        matches!(
+            node,
             CodeNode::BlockCloseIntent {
                 intent: BlockIntent::Lambda,
                 ..
-            } => true,
-            CodeNode::BlockClose(s) => s.contains('['),
-            _ => false,
-        }
+            }
+        )
     }
 
     /// Rewrite lambda blocks: insert `;` after `}` for lambda bodies.
@@ -139,8 +137,7 @@ impl Cpp {
                 i += 1;
                 continue;
             }
-            // BlockClose is now followed by a Newline from end_control_flow().
-            // Consume both BlockClose and the trailing Newline.
+            // Replace the trailing newline from end_control_flow() along with the closer.
             let remove_count = if i + 1 < nodes.len() && matches!(&nodes[i + 1], CodeNode::Newline)
             {
                 2
@@ -215,51 +212,6 @@ impl RendererLang for Cpp {
         format!("[[{text}]]")
     }
 
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> {
-        crate::lang::config::TypePresentationConfig {
-            array: crate::type_name::TypePresentation::GenericWrap {
-                name: "std::vector",
-            },
-            readonly_array: Some(crate::type_name::TypePresentation::GenericWrap {
-                name: "std::vector",
-            }),
-            optional: crate::type_name::TypePresentation::GenericWrap {
-                name: "std::optional",
-            },
-            map: crate::type_name::TypePresentation::GenericWrap { name: "std::map" },
-            pointer: crate::type_name::TypePresentation::Postfix { suffix: "*" },
-            reference: crate::type_name::TypePresentation::Surround {
-                prefix: "const ",
-                suffix: "&",
-            },
-            reference_mut: crate::type_name::TypePresentation::Postfix { suffix: "&" },
-            function: crate::type_name::FunctionPresentation {
-                arrow: "",
-                return_first: true,
-                wrapper_open: "std::function<",
-                wrapper_close: ">",
-                ..Default::default()
-            },
-            tuple: crate::type_name::TypePresentation::GenericWrap { name: "std::tuple" },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-        crate::lang::config::GenericSyntaxConfig {
-            constraint_keyword: "",
-            constraint_separator: "",
-            context_bound_keyword: "",
-            ..Default::default()
-        }
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some("::")
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -290,20 +242,6 @@ impl RendererLang for Cpp {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> {
-        crate::lang::config::BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            field_terminator: ";",
-            type_close_terminator: ";",
-            ..Default::default()
-        }
-    }
-
-    fn rewrite_nodes(&self, nodes: &mut Vec<crate::code_node::CodeNode>) {
-        crate::lang::rewrite::walk_nodes_mut(nodes, &Self::rewrite_lambda_semicolon);
     }
 
     fn try_rewrite_nodes(
@@ -485,6 +423,7 @@ const CPP_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_maximum_parameters(0),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Cpp {
     fn validate_function(
         &self,
@@ -500,8 +439,7 @@ impl CodeLang for Cpp {
                 } | GenericParamDomain::Pack {
                     element_kind: None | Some(KindExpr::Type)
                 }
-            ) || parameter.kind().is_some()
-                || !parameter.bounds().is_empty()
+            ) || !parameter.bounds().is_empty()
                 || !parameter.context_bounds().is_empty()
                 || !crate::lang::type_lowering::is_identifier(parameter.name())
                 || self.reserved_words().contains(&parameter.name())
@@ -707,80 +645,15 @@ impl CodeLang for Cpp {
         ""
     }
 
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        // C++ has no function keyword.
-        ""
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class => "class",
-            TypeKind::Struct => "struct",
-            TypeKind::Enum => "enum class",
-            TypeKind::Interface | TypeKind::Trait => "class",
-            TypeKind::TypeAlias => "using",
-            TypeKind::Newtype => "struct",
-        }
-    }
-
-    fn methods_inside_type_body(&self, kind: TypeKind) -> bool {
-        match kind {
-            TypeKind::Class | TypeKind::Interface | TypeKind::Trait => true,
-            TypeKind::Struct | TypeKind::Enum | TypeKind::TypeAlias | TypeKind::Newtype => false,
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        // Note: callers must `#include <optional>` to use `std::optional<T>`.
-        crate::lang::config::OptionalFieldStyle::TypeWrap {
-            open: "std::optional<",
-            close: ">",
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> {
-        crate::lang::config::FunctionSyntaxConfig {
-            return_type_separator: " ",
-            abstract_keyword: "virtual ",
-            override_keyword: "",
-            constructor_delegation_style:
-                crate::spec::modifiers::ConstructorDelegationStyle::Signature,
-            ..Default::default()
-        }
-    }
-
     fn lower_function(
         &self,
         function: crate::spec::fun_spec::ValidatedFunction<'_>,
     ) -> Result<CodeBlock, SigilStitchError> {
         crate::lang::cpp_function_lowering::lower(self, function)
     }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> {
-        crate::lang::config::TypeDeclSyntaxConfig {
-            type_before_name: true,
-            return_type_is_prefix: true,
-            super_type_keyword: " : public ",
-            super_type_separator: ", public ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> {
-        crate::lang::config::EnumAndAnnotationConfig {
-            annotation_prefix: "[[",
-            annotation_suffix: "]]",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
 
@@ -926,60 +799,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_before_name() {
-        let cpp = Cpp::new();
-        assert!(cpp.type_decl_syntax().type_before_name);
-    }
-
-    #[test]
-    fn test_return_type_is_prefix() {
-        let cpp = Cpp::new();
-        assert!(cpp.type_decl_syntax().return_type_is_prefix);
-    }
-
-    #[test]
-    fn test_type_close_terminator() {
-        let cpp = Cpp::new();
-        assert_eq!(cpp.block_syntax().type_close_terminator, ";");
-    }
-
-    #[test]
-    fn test_type_keyword() {
-        let cpp = Cpp::new();
-        assert_eq!(cpp.type_keyword(TypeKind::Class), "class");
-        assert_eq!(cpp.type_keyword(TypeKind::Struct), "struct");
-        assert_eq!(cpp.type_keyword(TypeKind::Enum), "enum class");
-        assert_eq!(cpp.type_keyword(TypeKind::Interface), "class");
-    }
-
-    #[test]
-    fn test_abstract_keyword() {
-        let cpp = Cpp::new();
-        assert_eq!(cpp.function_syntax().abstract_keyword, "virtual ");
-    }
-
-    #[test]
-    fn test_super_type_keyword() {
-        let cpp = Cpp::new();
-        assert_eq!(cpp.type_decl_syntax().super_type_keyword, " : public ");
-    }
-
-    #[test]
-    fn test_super_type_separator() {
-        let cpp = Cpp::new();
-        assert_eq!(cpp.type_decl_syntax().super_type_separator, ", public ");
-    }
-
-    #[test]
-    fn test_methods_inside_type_body() {
-        let cpp = Cpp::new();
-        assert!(cpp.methods_inside_type_body(TypeKind::Class));
-        assert!(cpp.methods_inside_type_body(TypeKind::Interface));
-        assert!(!cpp.methods_inside_type_body(TypeKind::Struct));
-        assert!(!cpp.methods_inside_type_body(TypeKind::Enum));
-    }
-
-    #[test]
     fn test_is_system_header() {
         assert!(is_system_header("iostream"));
         assert!(is_system_header("vector"));
@@ -992,12 +811,6 @@ mod tests {
     fn test_cpp_builder_fluent() {
         let cpp = Cpp::new().with_indent("  ").with_extension("cxx");
         assert_eq!(cpp.file_extension(), "cxx");
-        assert_eq!(cpp.block_syntax().indent_unit, "  ");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let cpp = Cpp::new();
-        assert_eq!(cpp.module_separator(), Some("::"));
+        assert_eq!(cpp.indent_unit(), "  ");
     }
 }

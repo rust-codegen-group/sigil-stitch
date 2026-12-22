@@ -12,11 +12,9 @@ use sigil_stitch::spec::field_spec::FieldSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::{
+    CallableParam, CallableParamPresence, GenericParamSpec, TypeArgument,
+};
 use sigil_stitch::type_name::TypeName;
 
 #[test]
@@ -202,13 +200,9 @@ fn closed_sum_record_fields_require_implicit_component_metadata() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
     let rust = ClosedSumSpec::builder("Maybe")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_case(ClosedSumCaseSpec::unit("None").unwrap())
         .add_case(
             ClosedSumCaseSpec::builder("Some")
@@ -224,7 +218,7 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
     );
 
     let rust_lifetime = ClosedSumSpec::builder("Borrowed")
-        .add_type_param(TypeParamSpec::lifetime("'a"))
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
         .add_case(
             ClosedSumCaseSpec::builder("Value")
                 .positional_payload(TypeName::reference_with_lifetime(
@@ -247,7 +241,7 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
     );
 
     let unused = ClosedSumSpec::builder("Phantom")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_case(ClosedSumCaseSpec::unit("Only").unwrap())
         .build()
         .unwrap();
@@ -258,7 +252,7 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
     ));
 
     let haskell = ClosedSumSpec::builder("Maybe")
-        .add_type_param(TypeParamSpec::new("a"))
+        .add_generic_param(GenericParamSpec::single("a").unwrap())
         .add_case(ClosedSumCaseSpec::unit("None").unwrap())
         .add_case(
             ClosedSumCaseSpec::builder("Some")
@@ -279,7 +273,7 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
     );
 
     let ocaml = ClosedSumSpec::builder("maybe")
-        .add_type_param(TypeParamSpec::new("a"))
+        .add_generic_param(GenericParamSpec::single("a").unwrap())
         .add_case(ClosedSumCaseSpec::unit("None").unwrap())
         .add_case(
             ClosedSumCaseSpec::builder("Some")
@@ -300,7 +294,7 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
     );
 
     let scala = ClosedSumSpec::builder("Maybe")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_case(ClosedSumCaseSpec::unit("None").unwrap())
         .build()
         .unwrap();
@@ -312,19 +306,15 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn rust_closed_sum_parameter_occurrence_traverses_nested_type_names() {
     let parameter = || TypeName::primitive("T");
     let payloads = vec![
         TypeName::array(TypeName::readonly_array(TypeName::pointer(
             TypeName::slice(TypeName::optional(parameter())),
         ))),
-        TypeName::generic(
+        TypeName::application(
             TypeName::importable("example", "Wrapper"),
-            vec![parameter()],
+            vec![TypeArgument::Single(parameter())],
         ),
         TypeName::union(vec![TypeName::string_literal("other"), parameter()]),
         TypeName::intersection(vec![TypeName::raw("Other"), parameter()]),
@@ -332,8 +322,22 @@ fn rust_closed_sum_parameter_occurrence_traverses_nested_type_names() {
         TypeName::impl_trait(vec![TypeName::raw("Other"), parameter()]),
         TypeName::dyn_trait(vec![TypeName::raw("Other"), parameter()]),
         TypeName::map(TypeName::raw("Key"), parameter()),
-        TypeName::function(vec![parameter()], TypeName::raw("Output")),
-        TypeName::function(vec![TypeName::raw("Input")], parameter()),
+        TypeName::callable(
+            vec![CallableParam::Single {
+                name: None,
+                type_name: parameter(),
+                presence: CallableParamPresence::Required,
+            }],
+            vec![TypeName::raw("Output")],
+        ),
+        TypeName::callable(
+            vec![CallableParam::Single {
+                name: None,
+                type_name: TypeName::raw("Input"),
+                presence: CallableParamPresence::Required,
+            }],
+            vec![parameter()],
+        ),
         TypeName::associated_type(TypeName::raw("Base"), Some(parameter()), "Member"),
         TypeName::wildcard_extends(parameter()),
         TypeName::wildcard_super(parameter()),
@@ -341,7 +345,7 @@ fn rust_closed_sum_parameter_occurrence_traverses_nested_type_names() {
 
     for payload in payloads {
         let type_ = ClosedSumSpec::builder("Contains")
-            .add_type_param(TypeParamSpec::new("T"))
+            .add_generic_param(GenericParamSpec::single("T").unwrap())
             .add_case(
                 ClosedSumCaseSpec::builder("Value")
                     .positional_payload(payload)
@@ -737,20 +741,16 @@ fn dart_record_case_constructors_use_the_validated_emitted_field_name() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn closed_sum_payloads_exercise_wide_and_narrow_renderer_paths() {
     let type_ = |name: &str| {
         ClosedSumSpec::builder(name)
             .add_case(
                 ClosedSumCaseSpec::builder("Value")
-                    .positional_payload(TypeName::generic(
+                    .positional_payload(TypeName::application(
                         TypeName::raw("Container"),
                         vec![
-                            TypeName::raw("VeryLongFirstPayload"),
-                            TypeName::raw("VeryLongSecondPayload"),
+                            TypeArgument::Single(TypeName::raw("VeryLongFirstPayload")),
+                            TypeArgument::Single(TypeName::raw("VeryLongSecondPayload")),
                         ],
                     ))
                     .build()

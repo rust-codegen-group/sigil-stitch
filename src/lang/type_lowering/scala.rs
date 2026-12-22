@@ -48,16 +48,6 @@ pub(crate) fn validate(lang: &Scala, type_: TypeIntent<'_>) -> Result<(), SigilS
         is_identifier,
         lang.reserved_words(),
     )?;
-    if let Some(parameter) = crate::lang::scala::invalid_raw_type_parameter(&type_.type_params()) {
-        return Err(TypeDeclarationError::InvalidTypeParameter {
-            type_name: type_.name().to_string(),
-            parameter_name: parameter.name().to_string(),
-            reason:
-                "Scala higher-kinded parameter syntax must be a non-empty balanced bracket suffix"
-                    .to_string(),
-        }
-        .into());
-    }
     let mut constructor_parameters = HashMap::new();
     for parameter in type_.primary_constructor_parameters() {
         if !is_identifier(parameter.name())
@@ -313,9 +303,6 @@ fn type_parameters(
             format.push_str(", ");
         }
         format.push_str(parameter.name());
-        if let Some(kind) = parameter.kind() {
-            format.push_str(&scala_kind(kind));
-        }
         if let crate::spec::where_spec::GenericParamDomain::Single { kind: Some(kind) } =
             parameter.domain().as_ref()
         {
@@ -356,18 +343,6 @@ fn parameter_bounds<'a>(
         }
     }
     bounds
-}
-
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
-fn scala_kind(kind: &crate::spec::where_spec::TypeParamKind) -> String {
-    match kind {
-        crate::spec::where_spec::TypeParamKind::Constructor1 => "[_]".to_string(),
-        crate::spec::where_spec::TypeParamKind::Constructor2 => "[_, _]".to_string(),
-        crate::spec::where_spec::TypeParamKind::Raw(value) => value.clone(),
-    }
 }
 
 fn preamble(

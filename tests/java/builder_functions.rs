@@ -5,11 +5,7 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::GenericParamSpec;
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
@@ -41,19 +37,16 @@ fn test_function_with_doc() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_generic_type_params_before_return_type() {
-    use sigil_stitch::spec::where_spec::TypeParamSpec;
-
-    let tp = TypeParamSpec::new("T").with_bound(TypeName::primitive("Comparable"));
+    let tp = GenericParamSpec::single("T")
+        .unwrap()
+        .with_bound(TypeName::primitive("Comparable"))
+        .unwrap();
     let body = CodeBlock::of("Collections.sort(list);\nreturn list;", ()).unwrap();
     let fun = FunSpec::builder("sortList")
         .visibility(Visibility::Public)
         .is_static()
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .add_param(ParameterSpec::new("list", TypeName::primitive("List<T>")).unwrap())
         .returns(vec![TypeName::primitive("List<T>")])
         .body(body)
@@ -109,12 +102,11 @@ fn test_override_annotation() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_generic_params_before_return_golden() {
-    let tp = TypeParamSpec::new("T").with_bound(TypeName::primitive("Comparable"));
+    let tp = GenericParamSpec::single("T")
+        .unwrap()
+        .with_bound(TypeName::primitive("Comparable"))
+        .unwrap();
     let body = CodeBlock::of("Collections.sort(list);\nreturn list;", ()).unwrap();
 
     let ts = TypeSpec::builder("Utils", TypeKind::Class)
@@ -123,7 +115,7 @@ fn test_generic_params_before_return_golden() {
             FunSpec::builder("sortList")
                 .visibility(Visibility::Public)
                 .is_static()
-                .add_type_param(tp)
+                .add_generic_param(tp)
                 .add_param(ParameterSpec::new("list", TypeName::primitive("List<T>")).unwrap())
                 .returns(vec![TypeName::primitive("List<T>")])
                 .body(body)

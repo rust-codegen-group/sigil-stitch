@@ -1,18 +1,13 @@
-#![allow(deprecated)]
-
 use sigil_stitch::code_block::CodeBlock;
 use sigil_stitch::error::{FieldLoweringError, SigilStitchError, VariantLoweringError};
-use sigil_stitch::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, OptionalFieldStyle,
-    TypeDeclSyntaxConfig,
-};
-use sigil_stitch::lang::{CodeLang, RendererLang};
+use sigil_stitch::lang::CodeLang;
 use sigil_stitch::spec::annotation_spec::AnnotationSpec;
 use sigil_stitch::spec::enum_variant_spec::EnumVariantSpec;
 use sigil_stitch::spec::field_spec::FieldSpec;
 use sigil_stitch::spec::file_spec::FileSpec;
 use sigil_stitch::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use sigil_stitch::spec::type_spec::TypeSpec;
+use sigil_stitch::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use sigil_stitch::type_name::TypeName;
 
 fn render_field(lang: &dyn CodeLang, field: &FieldSpec) -> Result<String, SigilStitchError> {
@@ -392,9 +387,13 @@ fn c_and_cpp_reject_interleaved_declarators_and_preserve_binding_constness() {
     for ty in [
         TypeName::array(TypeName::primitive("int")),
         TypeName::slice(TypeName::primitive("int")),
-        TypeName::function(
-            vec![TypeName::primitive("int")],
-            TypeName::primitive("void"),
+        TypeName::callable(
+            vec![CallableParam::Single {
+                name: None,
+                type_name: TypeName::primitive("int"),
+                presence: CallableParamPresence::Required,
+            }],
+            vec![TypeName::primitive("void")],
         ),
         TypeName::pointer(TypeName::array(TypeName::primitive("int"))),
     ] {
@@ -710,8 +709,8 @@ fn c_rejects_every_nested_interleaved_declarator_shape() {
     let int = || TypeName::primitive("int");
     let array = || TypeName::array(int());
     let types = [
-        TypeName::generic(array(), vec![int()]),
-        TypeName::generic(int(), vec![array()]),
+        TypeName::application(array(), vec![TypeArgument::Single(int())]),
+        TypeName::application(int(), vec![TypeArgument::Single(array())]),
         TypeName::union(vec![array()]),
         TypeName::intersection(vec![array()]),
         TypeName::tuple(vec![array()]),
@@ -772,10 +771,13 @@ fn target_local_field_restrictions_reject_invalid_combinations() {
         tagged("_private", typed(), Visibility::Public),
         tagged("public", typed(), Visibility::Private),
         tagged("value", typed(), Visibility::Protected),
-        FieldSpec::builder("generic", TypeName::generic(typed(), vec![typed()]))
-            .is_static()
-            .build()
-            .unwrap(),
+        FieldSpec::builder(
+            "generic",
+            TypeName::application(typed(), vec![TypeArgument::Single(typed())]),
+        )
+        .is_static()
+        .build()
+        .unwrap(),
     ] {
         assert!(render_field(&dart, &invalid).is_err());
     }
@@ -1112,167 +1114,5 @@ fn record_payload_field_rules_see_docs_and_multiple_fields() {
             .unwrap();
         assert!(output.contains("first"), "{output}");
         assert!(output.contains("second"), "{output}");
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct LegacyFieldLang {
-    style: OptionalFieldStyle,
-    type_before_name: bool,
-}
-
-impl RendererLang for LegacyFieldLang {
-    fn file_extension(&self) -> &str {
-        "legacy-fields"
-    }
-
-    fn line_comment_prefix(&self) -> &str {
-        "//"
-    }
-
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            field_terminator: ";",
-            ..BlockSyntaxConfig::default()
-        }
-    }
-}
-
-impl CodeLang for LegacyFieldLang {
-    fn render_visibility(&self, visibility: Visibility, _: DeclarationContext) -> &str {
-        if visibility == Visibility::Public {
-            "public "
-        } else {
-            ""
-        }
-    }
-
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            static_keyword: "shared ",
-            ..FunctionSyntaxConfig::default()
-        }
-    }
-
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            type_before_name: self.type_before_name,
-            ..TypeDeclSyntaxConfig::default()
-        }
-    }
-
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            annotation_prefix: "@[",
-            annotation_suffix: "]",
-            readonly_keyword: "fixed ",
-            mutable_field_keyword: "var ",
-            ..EnumAndAnnotationConfig::default()
-        }
-    }
-
-    fn variable_prefix(&self) -> &str {
-        "$"
-    }
-
-    fn optional_field_style(&self) -> OptionalFieldStyle {
-        self.style
-    }
-
-    fn doc_before_annotations(&self) -> bool {
-        false
-    }
-
-    fn type_keyword(&self, _: TypeKind) -> &str {
-        "record"
-    }
-}
-
-fn legacy_optional_field(style: OptionalFieldStyle, type_before_name: bool) -> String {
-    let lang = LegacyFieldLang {
-        style,
-        type_before_name,
-    };
-    let field = FieldSpec::builder("name", TypeName::primitive("T"))
-        .is_optional()
-        .build()
-        .unwrap();
-    render_field(&lang, &field).unwrap().trim().to_string()
-}
-
-#[test]
-fn external_adapters_keep_every_frozen_optional_field_style() {
-    assert_eq!(
-        legacy_optional_field(OptionalFieldStyle::NameSuffix("?"), false),
-        "var $name?: T;"
-    );
-    assert_eq!(
-        legacy_optional_field(OptionalFieldStyle::TypeSuffix("?"), false),
-        "var $name: T?;"
-    );
-    assert_eq!(
-        legacy_optional_field(
-            OptionalFieldStyle::TypeWrap {
-                open: "Maybe<",
-                close: ">"
-            },
-            false
-        ),
-        "var $name: Maybe<T>;"
-    );
-    assert_eq!(
-        legacy_optional_field(OptionalFieldStyle::TypePrefix("*"), false),
-        "var $name: *T;"
-    );
-    assert_eq!(
-        legacy_optional_field(OptionalFieldStyle::TypePrefix("*"), true),
-        "T *$name;"
-    );
-    assert_eq!(
-        legacy_optional_field(OptionalFieldStyle::UnionWithNone(" | "), false),
-        "var $name: T | None;"
-    );
-    assert_eq!(
-        legacy_optional_field(OptionalFieldStyle::Ignored, false),
-        "var $name: T;"
-    );
-}
-
-#[test]
-fn external_adapter_keeps_rich_direct_and_type_sequence_compatibility() {
-    let lang = LegacyFieldLang {
-        style: OptionalFieldStyle::NameSuffix("?"),
-        type_before_name: false,
-    };
-    let field = FieldSpec::builder("name", TypeName::primitive("T"))
-        .visibility(Visibility::Public)
-        .is_static()
-        .is_readonly()
-        .is_optional()
-        .doc("docs")
-        .annotate(AnnotationSpec::new("tracked"))
-        .annotation(CodeBlock::of("@raw", ()).unwrap())
-        .initializer(CodeBlock::of("seed", ()).unwrap())
-        .tag("json:\"name\"")
-        .build()
-        .unwrap();
-    let expected =
-        "@[tracked]\n@raw\n// docs\npublic shared fixed $name?: T = seed `json:\"name\"`;\n";
-    assert_eq!(render_field(&lang, &field).unwrap(), expected);
-
-    let output = render_type(
-        lang,
-        "owner.legacy-fields",
-        TypeSpec::builder("Owner", TypeKind::Class)
-            .add_field(field)
-            .build()
-            .unwrap(),
-    )
-    .unwrap();
-    for line in expected.lines() {
-        assert!(
-            output.lines().any(|candidate| candidate.trim() == line),
-            "missing {line:?} in:\n{output}"
-        );
     }
 }

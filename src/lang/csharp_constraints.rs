@@ -5,11 +5,7 @@ use std::borrow::Cow;
 use crate::error::{FunctionLoweringError, SigilStitchError, TypeDeclarationError};
 use crate::lang::{FunctionIntent, TypeIntent};
 #[cfg(test)]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use crate::spec::where_spec::TypeParamSpec;
+use crate::spec::where_spec::GenericParamSpec;
 use crate::spec::where_spec::{GenericParamView, WhereConstraint};
 use crate::type_name::TypeName;
 
@@ -300,10 +296,6 @@ fn terminal_constraint_spelling(type_name: &TypeName) -> Option<Cow<'_, str>> {
     }
 }
 
-#[expect(
-    deprecated,
-    reason = "retain released compatibility metadata and hooks"
-)]
 fn merge_constraint_presentation(existing: &mut TypeName, duplicate: &TypeName) {
     match (existing, duplicate) {
         (
@@ -327,19 +319,6 @@ fn merge_constraint_presentation(existing: &mut TypeName, duplicate: &TypeName) 
             merge_constraint_presentation(existing, duplicate);
         }
         (
-            TypeName::Generic {
-                base: existing_base,
-                params: existing_params,
-            },
-            TypeName::Generic {
-                base: duplicate_base,
-                params: duplicate_params,
-            },
-        ) => {
-            merge_constraint_presentation(existing_base, duplicate_base);
-            merge_constraint_presentations(existing_params, duplicate_params);
-        }
-        (
             TypeName::Application {
                 base: existing_base,
                 arguments: existing,
@@ -361,40 +340,6 @@ fn merge_constraint_presentation(existing: &mut TypeName, duplicate: &TypeName) 
                         crate::spec::where_spec::TypeArgument::Expansion { pattern: duplicate },
                     ) => merge_constraint_presentation(existing, duplicate),
                     _ => {}
-                }
-            }
-        }
-        (
-            TypeName::Generic {
-                base: existing_base,
-                params: existing,
-            },
-            TypeName::Application {
-                base: duplicate_base,
-                arguments: duplicate,
-            },
-        ) => {
-            merge_constraint_presentation(existing_base, duplicate_base);
-            for (existing, duplicate) in existing.iter_mut().zip(duplicate) {
-                if let crate::spec::where_spec::TypeArgument::Single(duplicate) = duplicate {
-                    merge_constraint_presentation(existing, duplicate);
-                }
-            }
-        }
-        (
-            TypeName::Application {
-                base: existing_base,
-                arguments: existing,
-            },
-            TypeName::Generic {
-                base: duplicate_base,
-                params: duplicate,
-            },
-        ) => {
-            merge_constraint_presentation(existing_base, duplicate_base);
-            for (existing, duplicate) in existing.iter_mut().zip(duplicate) {
-                if let crate::spec::where_spec::TypeArgument::Single(existing) = existing {
-                    merge_constraint_presentation(existing, duplicate);
                 }
             }
         }
@@ -433,10 +378,6 @@ fn same_terminal_constraint_spelling(left: &TypeName, right: &TypeName) -> bool 
     )
 }
 
-#[expect(
-    deprecated,
-    reason = "retain released compatibility metadata and hooks"
-)]
 fn same_constraint_type(left: &TypeName, right: &TypeName) -> bool {
     if same_terminal_constraint_spelling(left, right) {
         return true;
@@ -460,42 +401,31 @@ fn same_constraint_type(left: &TypeName, right: &TypeName) -> bool {
             same_constraint_type(left, right)
         }
         (
-            TypeName::Generic {
+            TypeName::Application {
                 base: left_base,
-                params: left_params,
+                arguments: left,
             },
-            TypeName::Generic {
+            TypeName::Application {
                 base: right_base,
-                params: right_params,
+                arguments: right,
             },
         ) => {
             same_constraint_type(left_base, right_base)
-                && same_constraint_types(left_params, right_params)
-        }
-        (
-            TypeName::Application { base: left_base, arguments: left },
-            TypeName::Application { base: right_base, arguments: right },
-        ) => {
-            same_constraint_type(left_base, right_base)
                 && left.len() == right.len()
-                && left.iter().zip(right).all(|(left, right)| match (left, right) {
-                    (crate::spec::where_spec::TypeArgument::Single(left), crate::spec::where_spec::TypeArgument::Single(right))
-                    | (crate::spec::where_spec::TypeArgument::Expansion { pattern: left }, crate::spec::where_spec::TypeArgument::Expansion { pattern: right }) =>
-                        same_constraint_type(left, right),
-                    _ => false,
-                })
-        }
-        (
-            TypeName::Generic { base: left_base, params: left },
-            TypeName::Application { base: right_base, arguments: right },
-        ) | (
-            TypeName::Application { base: right_base, arguments: right },
-            TypeName::Generic { base: left_base, params: left },
-        ) => {
-            same_constraint_type(left_base, right_base)
-                && left.len() == right.len()
-                && left.iter().zip(right).all(|(left, right)|
-                    matches!(right, crate::spec::where_spec::TypeArgument::Single(right) if same_constraint_type(left, right)))
+                && left
+                    .iter()
+                    .zip(right)
+                    .all(|(left, right)| match (left, right) {
+                        (
+                            crate::spec::where_spec::TypeArgument::Single(left),
+                            crate::spec::where_spec::TypeArgument::Single(right),
+                        )
+                        | (
+                            crate::spec::where_spec::TypeArgument::Expansion { pattern: left },
+                            crate::spec::where_spec::TypeArgument::Expansion { pattern: right },
+                        ) => same_constraint_type(left, right),
+                        _ => false,
+                    })
         }
         (TypeName::Tuple(left), TypeName::Tuple(right)) => same_constraint_types(left, right),
         (
@@ -526,18 +456,16 @@ fn same_constraint_types(left: &[TypeName], right: &[TypeName]) -> bool {
 mod tests {
     use super::*;
 
-    #[allow(
-        deprecated,
-        reason = "exercise released generic and callable compatibility inputs"
-    )]
     fn merge_duplicate(first: TypeName, duplicate: TypeName) -> TypeName {
-        let parameter = TypeParamSpec::new("T")
-            .with_bound(first)
-            .with_context_bound(duplicate);
-        let mut merged = merged_constraint_bounds(
-            &crate::spec::where_spec::GenericParamView::from_legacy(&parameter),
-            &[],
-        );
+        let parameter = GenericParamSpec::builder(
+            "T",
+            crate::spec::where_spec::GenericParamDomain::Single { kind: None },
+        )
+        .with_bound(first)
+        .with_context_bound(duplicate)
+        .build()
+        .unwrap();
+        let mut merged = merged_constraint_bounds(&GenericParamView::new(&parameter), &[]);
         assert_eq!(merged.len(), 1);
         merged.pop().unwrap()
     }
@@ -589,31 +517,28 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        deprecated,
-        reason = "exercise released generic and callable compatibility inputs"
-    )]
     fn distinct_compound_constraints_remain_distinct() {
-        let parameter = TypeParamSpec::new("T")
-            .with_bound(TypeName::array(TypeName::importable("first", "Bound")))
-            .with_context_bound(TypeName::array(TypeName::importable("second", "Bound")))
-            .with_context_bound(TypeName::tuple(vec![TypeName::primitive("A")]))
-            .with_context_bound(TypeName::tuple(vec![
-                TypeName::primitive("A"),
-                TypeName::primitive("B"),
-            ]))
-            .with_context_bound(TypeName::member_type(TypeName::primitive("Owner"), "First"))
-            .with_context_bound(TypeName::member_type(
-                TypeName::primitive("Owner"),
-                "Second",
-            ));
+        let parameter = GenericParamSpec::builder(
+            "T",
+            crate::spec::where_spec::GenericParamDomain::Single { kind: None },
+        )
+        .with_bound(TypeName::array(TypeName::importable("first", "Bound")))
+        .with_context_bound(TypeName::array(TypeName::importable("second", "Bound")))
+        .with_context_bound(TypeName::tuple(vec![TypeName::primitive("A")]))
+        .with_context_bound(TypeName::tuple(vec![
+            TypeName::primitive("A"),
+            TypeName::primitive("B"),
+        ]))
+        .with_context_bound(TypeName::member_type(TypeName::primitive("Owner"), "First"))
+        .with_context_bound(TypeName::member_type(
+            TypeName::primitive("Owner"),
+            "Second",
+        ))
+        .build()
+        .unwrap();
 
         assert_eq!(
-            merged_constraint_bounds(
-                &crate::spec::where_spec::GenericParamView::from_legacy(&parameter),
-                &[]
-            )
-            .len(),
+            merged_constraint_bounds(&GenericParamView::new(&parameter), &[]).len(),
             6
         );
     }

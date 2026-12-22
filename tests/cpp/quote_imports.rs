@@ -16,14 +16,10 @@ fn render(block: &CodeBlock) -> String {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_imports() {
-    let vector = TypeName::generic(
+    let vector = TypeName::application(
         TypeName::importable("vector", "std::vector"),
-        vec![TypeName::primitive("int")],
+        vec![TypeArgument::Single(TypeName::primitive("int"))],
     );
     let string = TypeName::importable("string", "std::string");
     let block = sigil_quote!(Cpp {

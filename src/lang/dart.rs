@@ -163,41 +163,6 @@ impl RendererLang for Dart {
         "//"
     }
 
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> crate::lang::config::TypePresentationConfig<'_> {
-        crate::lang::config::TypePresentationConfig {
-            array: crate::type_name::TypePresentation::GenericWrap { name: "List" },
-            readonly_array: Some(crate::type_name::TypePresentation::GenericWrap { name: "List" }),
-            optional: crate::type_name::TypePresentation::Postfix { suffix: "?" },
-            function: crate::type_name::FunctionPresentation {
-                keyword: " Function",
-                params_open: "(",
-                params_sep: ", ",
-                params_close: ")",
-                arrow: "",
-                return_first: true,
-                curried: false,
-                wrapper_open: "",
-                wrapper_close: "",
-            },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> crate::lang::config::GenericSyntaxConfig<'_> {
-        crate::lang::config::GenericSyntaxConfig {
-            constraint_keyword: " extends ",
-            constraint_separator: ", ",
-            context_bound_keyword: " extends ",
-            ..Default::default()
-        }
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -228,15 +193,6 @@ impl RendererLang for Dart {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> crate::lang::config::BlockSyntaxConfig<'_> {
-        crate::lang::config::BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            field_terminator: ";",
-            ..Default::default()
-        }
     }
 }
 
@@ -408,6 +364,7 @@ const DART_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     ),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Dart {
     fn validate_function(
         &self,
@@ -531,21 +488,6 @@ impl CodeLang for Dart {
         );
     }
 
-    fn validate_variants(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-    ) -> Result<(), SigilStitchError> {
-        crate::lang::variant_lowering::dart::validate(self, variants)
-    }
-
-    fn collect_variant_validation_errors(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-        errors: &mut Vec<SigilStitchError>,
-    ) {
-        crate::lang::variant_lowering::dart::collect_validation_errors(self, variants, errors);
-    }
-
     fn lower_variants(
         &self,
         variants: crate::lang::ValidatedVariants<'_>,
@@ -638,10 +580,6 @@ impl CodeLang for Dart {
         }
     }
 
-    fn abstract_type_modifier_is_valid(&self, kind: TypeKind) -> bool {
-        matches!(kind, TypeKind::Class | TypeKind::Struct)
-    }
-
     fn function_body_policy(
         &self,
         context: FunctionContext,
@@ -723,66 +661,9 @@ impl CodeLang for Dart {
         // Dart has no visibility keywords; privacy is via _ prefix naming.
         ""
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        // Dart has no function keyword (like Java/C).
-        ""
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class | TypeKind::Struct => "class",
-            TypeKind::Interface | TypeKind::Trait => "abstract class",
-            TypeKind::Enum => "enum",
-            TypeKind::TypeAlias => "typedef",
-            TypeKind::Newtype => "class",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::TypeSuffix("?")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> crate::lang::config::FunctionSyntaxConfig<'_> {
-        crate::lang::config::FunctionSyntaxConfig {
-            return_type_separator: " ",
-            abstract_keyword: "",
-            async_keyword: "",
-            async_suffix: " async",
-            constructor_delegation_style:
-                crate::spec::modifiers::ConstructorDelegationStyle::Signature,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> crate::lang::config::TypeDeclSyntaxConfig<'_> {
-        crate::lang::config::TypeDeclSyntaxConfig {
-            type_before_name: true,
-            return_type_is_prefix: true,
-            super_type_keyword: " extends ",
-            implements_keyword: " implements ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> crate::lang::config::EnumAndAnnotationConfig<'_> {
-        crate::lang::config::EnumAndAnnotationConfig {
-            readonly_keyword: "final ",
-            ..Default::default()
-        }
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
     use crate::import::ImportEntry;
@@ -942,16 +823,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_keyword() {
-        let d = Dart::new();
-        assert_eq!(d.type_keyword(TypeKind::Class), "class");
-        assert_eq!(d.type_keyword(TypeKind::Struct), "class");
-        assert_eq!(d.type_keyword(TypeKind::Interface), "abstract class");
-        assert_eq!(d.type_keyword(TypeKind::Trait), "abstract class");
-        assert_eq!(d.type_keyword(TypeKind::Enum), "enum");
-    }
-
-    #[test]
     fn test_no_visibility_keywords() {
         let d = Dart::new();
         assert_eq!(
@@ -969,36 +840,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_before_name() {
-        let d = Dart::new();
-        assert!(d.type_decl_syntax().type_before_name);
-    }
-
-    #[test]
-    fn test_return_type_is_prefix() {
-        let d = Dart::new();
-        assert!(d.type_decl_syntax().return_type_is_prefix);
-    }
-
-    #[test]
-    fn test_readonly_keyword() {
-        let d = Dart::new();
-        assert_eq!(d.enum_and_annotation().readonly_keyword, "final ");
-    }
-
-    #[test]
-    fn test_no_async_keyword() {
-        let d = Dart::new();
-        assert_eq!(d.function_syntax().async_keyword, "");
-    }
-
-    #[test]
-    fn test_async_suffix() {
-        let d = Dart::new();
-        assert_eq!(d.function_syntax().async_suffix, " async");
-    }
-
-    #[test]
     fn test_import_group_order() {
         assert_eq!(import_group_order("dart:async"), 0);
         assert_eq!(import_group_order("dart:io"), 0);
@@ -1012,12 +853,6 @@ mod tests {
     fn test_dart_builder_fluent() {
         let d = Dart::new().with_indent("    ").with_extension("g.dart");
         assert_eq!(d.file_extension(), "g.dart");
-        assert_eq!(d.block_syntax().indent_unit, "    ");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let d = Dart::new();
-        assert_eq!(d.module_separator(), Some("."));
+        assert_eq!(d.indent_unit(), "    ");
     }
 }

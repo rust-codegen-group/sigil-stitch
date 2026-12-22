@@ -6,6 +6,7 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
+use sigil_stitch::spec::where_spec::TypeArgument;
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
@@ -78,13 +79,12 @@ fn test_annotated_method() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_full_module() {
     let list = TypeName::importable("java.util", "List");
-    let list_user = TypeName::generic(list, vec![TypeName::primitive("User")]);
+    let list_user = TypeName::application(
+        list,
+        vec![TypeArgument::Single(TypeName::primitive("User"))],
+    );
     let array_list = TypeName::importable("java.util", "ArrayList");
     let nullable = TypeName::importable("javax.annotation", "Nullable");
 

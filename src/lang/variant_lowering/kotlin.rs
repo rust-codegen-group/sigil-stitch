@@ -23,15 +23,9 @@ pub(crate) fn collect_validation_errors(
     }
 
     for variant in variants.variants() {
-        let has_arguments =
-            !variant.constructor_arguments().is_empty() || variant.legacy_value().is_some();
-        let argument_count = if variant.constructor_arguments().is_empty() {
-            usize::from(variant.legacy_value().is_some())
-        } else {
-            variant.constructor_arguments().len()
-        };
+        let argument_count = variant.constructor_arguments().len();
         if !variants.has_declared_constructor() {
-            if has_arguments {
+            if argument_count != 0 {
                 errors.push(
                     VariantLoweringError::MissingVariantConstructor {
                         language: crate::lang::RendererLang::file_extension(lang).to_string(),
@@ -75,8 +69,6 @@ pub(crate) fn lower(
                 block.add("%L", argument.clone());
             }
             block.add(")", ());
-        } else if let Some(value) = variant.legacy_value() {
-            block.add("(%L)", value.clone());
         }
         if index + 1 != count {
             block.add(",", ());

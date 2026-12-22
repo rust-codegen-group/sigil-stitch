@@ -1,18 +1,17 @@
-#![expect(deprecated, reason = "0.6.8 renderer compatibility assertions")]
-
 use super::*;
 use super::{direct::DirectAdapter, pretty::PrettyAdapter};
 
 use crate::code_block::{CodeBlock, CommentArg, StringLitArg, VerbatimStrArg};
-use crate::code_node::{LayoutBlock, LayoutBreakMode, LayoutGroupMode};
+use crate::code_node::{BlockIntent, LayoutBlock, LayoutBreakMode, LayoutGroupMode};
 use crate::error::{SourcePreparationError, StructureViolation};
 use crate::float_value::FloatValue;
 use crate::import::ImportGroup;
-use crate::lang::config::BlockSyntaxConfig;
 use crate::lang::typescript::TypeScript;
 use crate::lang::{CommentLayout, RendererLang};
 use crate::spec::file_spec::FileSpec;
+use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
+
 #[derive(Debug)]
 struct TestLang {
     indent: &'static str,
@@ -30,11 +29,8 @@ impl RendererLang for TestLang {
         "//"
     }
 
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            indent_unit: self.indent,
-            ..BlockSyntaxConfig::default()
-        }
+    fn indent_unit(&self) -> &str {
+        self.indent
     }
 
     fn comment_layout(&self, _text: &str) -> CommentLayout {
@@ -56,12 +52,13 @@ impl RendererLang for TestLang {
         self.render_string_literal(value)
     }
 
-    fn rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) {
+    fn try_rewrite_nodes(&self, nodes: &mut Vec<CodeNode>) -> Result<(), SigilStitchError> {
         if self.reject_bad_after_rewrite
             && matches!(nodes.first(), Some(CodeNode::Literal(text)) if text == "bad")
         {
             nodes.push(CodeNode::Dedent);
         }
+        Ok(())
     }
 }
 
@@ -135,7 +132,7 @@ fn layout_capsule_chooses_flat_and_broken_delimiter_alternatives() {
 }
 
 #[test]
-fn legacy_layout_edges_keep_commas_off_empty_and_flat_groups() {
+fn layout_edges_keep_commas_off_empty_and_flat_groups() {
     let wrap = |body| {
         CodeBlock::__sigil_layout_with_edges(
             body, true, false, true, true, "call(", ")", "call(", ")",
@@ -276,81 +273,78 @@ fn test_if_else() {
 }
 
 #[test]
-fn legacy_block_nodes_render_through_external_hooks_and_keyword_delimiters() {
+fn block_intents_render_through_external_hooks_and_keyword_delimiters() {
     #[derive(Debug)]
-    struct LegacyBlockLang;
+    struct BlockLang;
 
-    impl RendererLang for LegacyBlockLang {
+    impl RendererLang for BlockLang {
         fn file_extension(&self) -> &str {
-            "legacy"
+            "block"
         }
 
         fn line_comment_prefix(&self) -> &str {
             "//"
         }
 
-        fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-            BlockSyntaxConfig {
-                indent_unit: "  ",
-                uses_semicolons: true,
-                block_open: "<legacy-open>",
-                block_close: "<legacy-close>",
-                close_on_transition: true,
-                ..BlockSyntaxConfig::default()
-            }
+        fn indent_unit(&self) -> &str {
+            "  "
         }
 
-        fn block_open_for(&self, condition: &str) -> Option<&str> {
-            if condition.starts_with("if ") {
-                Some(" <legacy-if-open>")
-            } else if condition == "else" {
-                Some(" <legacy-else-open>")
-            } else {
-                None
-            }
+        fn render_statement_end(&self) -> Result<&str, SigilStitchError> {
+            Ok(";")
         }
 
-        fn block_close_for(&self, _condition: &str) -> Option<&str> {
-            Some("<legacy-close>")
+        fn render_block_open(
+            &self,
+            intent: BlockIntent,
+            condition: &str,
+        ) -> Result<&str, SigilStitchError> {
+            Ok(match (intent, condition) {
+                (BlockIntent::If, "if ready") => " <if-open>",
+                (BlockIntent::Else, "else") => " <else-open>",
+                other => panic!("unexpected block: {other:?}"),
+            })
+        }
+
+        fn render_block_close(
+            &self,
+            intent: BlockIntent,
+            condition: &str,
+        ) -> Result<&str, SigilStitchError> {
+            assert_eq!((intent, condition), (BlockIntent::If, "if ready"));
+            Ok("<close>")
+        }
+
+        fn render_branch_transition(
+            &self,
+            intent: BlockIntent,
+            condition: &str,
+        ) -> Result<String, SigilStitchError> {
+            assert_eq!((intent, condition), (BlockIntent::If, "if ready"));
+            Ok("<branch> ".into())
         }
     }
 
-    let block = CodeBlock {
-        nodes: vec![
-            CodeNode::Literal("if legacy".to_string()),
-            CodeNode::BlockOpen("if legacy".to_string()),
-            CodeNode::Newline,
-            CodeNode::Indent,
-            CodeNode::Literal("first".to_string()),
-            CodeNode::StatementEnd,
-            CodeNode::Newline,
-            CodeNode::Dedent,
-            CodeNode::BranchClose("if legacy".to_string()),
-            CodeNode::Literal("else".to_string()),
-            CodeNode::BlockOpen("else".to_string()),
-            CodeNode::Newline,
-            CodeNode::Indent,
-            CodeNode::Literal("second".to_string()),
-            CodeNode::StatementEnd,
-            CodeNode::Newline,
-            CodeNode::Dedent,
-            CodeNode::BlockClose("else".to_string()),
-            CodeNode::Newline,
-        ],
-    };
+    let mut builder = CodeBlock::builder();
+    builder.begin_control_flow("if ready", ());
+    builder.add_statement("first", ());
+    builder.next_control_flow("else", ());
+    builder.add_statement("second", ());
+    builder.end_control_flow();
+    let block = builder.build().unwrap();
     let imports = ImportGroup::new();
 
     assert_eq!(
-        CodeRenderer::new(&LegacyBlockLang, &imports, 80)
+        CodeRenderer::new(&BlockLang, &imports, 80)
             .render(&block)
             .unwrap(),
-        "if legacy <legacy-if-open>\n  first;\n<legacy-close> else <legacy-else-open>\n  second;\n<legacy-close>\n"
+        "if ready <if-open>\n  first;\n<branch> else <else-open>\n  second;\n<close>\n"
     );
     assert_eq!(
         CodeRenderer::new(&crate::lang::bash::Bash::new(), &imports, 80)
             .render(&block)
             .unwrap(),
-        "if legacy; then\n    first\nelse\n    second\nfi\n"
+        "if ready; then\n    first\nelse\n    second\nfi\n"
     );
 }
 
@@ -385,7 +379,7 @@ fn test_string_literal() {
 }
 
 #[test]
-fn compatibility_type_lowerer_rejects_string_singletons() {
+fn default_type_lowerer_rejects_string_singletons() {
     let block = CodeBlock::of("%T", (TypeName::string_literal("active"),)).unwrap();
     let lang = test_lang("  ");
     let imports = ImportGroup::new();
@@ -393,8 +387,8 @@ fn compatibility_type_lowerer_rejects_string_singletons() {
 
     assert!(matches!(
         renderer.render(&block).unwrap_err().source_preparation(),
-        Some(SourcePreparationError::UnsupportedTypeName { reason, .. })
-            if reason == "the 0.6.8 compatibility lowerer does not support string singleton types"
+        Some(SourcePreparationError::UnsupportedTypeName { language, .. })
+            if language == "test"
     ));
 }
 
@@ -455,7 +449,7 @@ fn test_multiline_literal_direct_reindents_each_line() {
 }
 
 #[test]
-fn test_block_open_for_override() {
+fn haskell_class_opens_with_where() {
     use crate::lang::haskell::Haskell;
 
     let haskell = Haskell::new();
@@ -886,12 +880,17 @@ fn pretty_adapter_rejects_unbalanced_layout_scopes() {
 
 #[test]
 fn multiline_type_continuations_use_block_indent_once() {
+    let required = |name| CallableParam::Single {
+        name: None,
+        type_name: TypeName::primitive(name),
+        presence: CallableParamPresence::Required,
+    };
     let compound_types = [
-        TypeName::generic(
+        TypeName::application(
             TypeName::primitive("Result"),
             vec![
-                TypeName::primitive("VeryLongSuccess"),
-                TypeName::primitive("VeryLongFailure"),
+                TypeArgument::Single(TypeName::primitive("VeryLongSuccess")),
+                TypeArgument::Single(TypeName::primitive("VeryLongFailure")),
             ],
         ),
         TypeName::union(vec![
@@ -902,12 +901,9 @@ fn multiline_type_continuations_use_block_indent_once() {
             TypeName::primitive("VeryLongSuccess"),
             TypeName::primitive("VeryLongFailure"),
         ]),
-        TypeName::function(
-            vec![
-                TypeName::primitive("VeryLongSuccess"),
-                TypeName::primitive("VeryLongFailure"),
-            ],
-            TypeName::primitive("VeryLongReturn"),
+        TypeName::callable(
+            vec![required("VeryLongSuccess"), required("VeryLongFailure")],
+            vec![TypeName::primitive("VeryLongReturn")],
         ),
     ];
 

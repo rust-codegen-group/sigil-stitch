@@ -330,8 +330,8 @@ impl ImportGroup {
 
     /// Request evidence for the original `(module, name)` identity, not its alias.
     ///
-    /// `None` means evidence was not retained, including on frozen compatibility
-    /// resolution and direct entry construction paths.
+    /// `None` means there is no request evidence for that identity, as when
+    /// constructing a group directly from resolved entries.
     pub fn request_summary(&self, module: &str, name: &str) -> Option<ImportRequestSummary> {
         self.request_summaries
             .get(&(module.to_string(), name.to_string()))
@@ -341,23 +341,6 @@ impl ImportGroup {
     /// Read-only access to the resolved import entries.
     pub fn entries(&self) -> &[ImportEntry] {
         &self.entries
-    }
-
-    /// Resolve a list of raw import references into a deduplicated ImportGroup.
-    /// First-encountered wins the simple name; later duplicates get aliases.
-    /// Preferred aliases from `TypeName::with_alias()` take precedence.
-    #[deprecated(note = "legacy 0.6.8 infallible resolver; use ImportGroup::try_resolve in 0.7")]
-    pub fn resolve(refs: &[ImportRef]) -> Self {
-        crate::import_compatibility::resolve(refs)
-    }
-
-    /// Resolve import references, merging with explicit (user-specified) entries.
-    ///
-    /// Explicit entries are processed first so their aliases and names take
-    /// precedence over auto-generated aliases from conflict resolution.
-    #[deprecated(note = "legacy 0.6.8 infallible resolver; use ImportGroup::try_resolve in 0.7")]
-    pub fn resolve_with_explicit(refs: &[ImportRef], explicit: Vec<ImportEntry>) -> Self {
-        crate::import_compatibility::resolve_with_explicit(refs, explicit)
     }
 
     /// Look up the resolved name for a given (module, name) pair.
@@ -767,7 +750,6 @@ pub(crate) fn module_path_violation(path: &str) -> Option<ModulePathViolation> {
 }
 
 #[cfg(test)]
-#[allow(deprecated)] // Exercises the frozen 0.6.8 resolver contract.
 mod tests {
     use std::cell::Cell;
 
@@ -1350,7 +1332,7 @@ mod tests {
     }
 
     #[test]
-    fn request_summary_uses_original_identity_and_does_not_reconstruct_legacy_evidence() {
+    fn request_summary_uses_original_identity_and_cannot_be_inferred_from_entries() {
         let refs = conflicting_refs();
         let group = ImportGroup::try_resolve(&refs, vec![]).unwrap();
         for import in group.entries() {
@@ -1366,12 +1348,6 @@ mod tests {
         let direct = ImportGroup::from(group.entries().to_vec());
         assert!(
             direct
-                .request_summary(&refs[0].module, &refs[0].name)
-                .is_none()
-        );
-        let legacy = ImportGroup::resolve(&refs);
-        assert!(
-            legacy
                 .request_summary(&refs[0].module, &refs[0].name)
                 .is_none()
         );
@@ -1512,6 +1488,10 @@ mod tests {
 
     #[test]
     fn module_to_prefix_handles_hyphenated_scoped_backslash_and_degenerate_paths() {
+        assert_eq!(module_to_prefix("./models"), "Models");
+        assert_eq!(module_to_prefix("std::collections"), "Collections");
+        assert_eq!(module_to_prefix("github.com/foo/bar"), "Bar");
+        assert_eq!(module_to_prefix("net/http"), "Http");
         assert_eq!(module_to_prefix("@scope/my-pkg"), "MyPkg");
         assert_eq!(module_to_prefix("my-lib/models"), "Models");
         assert_eq!(module_to_prefix("my-lib/user-models"), "UserModels");

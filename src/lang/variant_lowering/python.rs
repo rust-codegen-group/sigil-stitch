@@ -21,7 +21,7 @@ pub(crate) fn lower(
             }
             block.add_line();
         }
-        if let Some(discriminant) = variant.discriminant().or_else(|| variant.legacy_value()) {
+        if let Some(discriminant) = variant.discriminant() {
             block.add(&format!("{} = %L", variant.name()), discriminant.clone());
         } else {
             block.add(

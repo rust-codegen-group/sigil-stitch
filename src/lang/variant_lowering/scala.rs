@@ -6,24 +6,9 @@ use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::RendererLang;
 use crate::lang::scala::Scala;
-use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
+use crate::spec::enum_variant_spec::ValidatedVariants;
 
-use super::{
-    collect_legacy_value_errors, emit_doc, emit_raw_annotations, emit_structured_annotations,
-    reject_legacy_values,
-};
-
-pub(crate) fn validate(lang: &Scala, variants: VariantIntent<'_>) -> Result<(), SigilStitchError> {
-    reject_legacy_values(lang.file_extension(), &variants)
-}
-
-pub(crate) fn collect_validation_errors(
-    lang: &Scala,
-    variants: VariantIntent<'_>,
-    errors: &mut Vec<SigilStitchError>,
-) {
-    collect_legacy_value_errors(lang.file_extension(), &variants, errors);
-}
+use super::{emit_doc, emit_raw_annotations, emit_structured_annotations};
 
 pub(crate) fn lower(
     lang: &Scala,

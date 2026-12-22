@@ -55,7 +55,7 @@ reviewing a PR. For general Rust rules, see the
 
 ## Source rewriting, `TypeName` lowering, and `%` parsing
 
-- **Override `RendererLang::try_rewrite_nodes` (not deprecated `rewrite_nodes`)
+- **Override `RendererLang::try_rewrite_nodes`
   and walk every container.** `SourcePreparer::prepare_source_block` runs
   `CodeBlock::rewrite_source` once per owned block; errors short-circuit before
   post-rewrite validation. Always walk `Nested`, `Layout`, and `Sequence` via
@@ -79,9 +79,8 @@ reviewing a PR. For general Rust rules, see the
 - **Validate and promote `ImportRef`s before deduplication.** In
   [import.rs](../src/import.rs), validate preferred aliases before
   deduplicating, promote `Natural`↔`Preferred` symmetrically, reject
-  conflicting preferred aliases without rejecting a self-alias, and keep
-  frozen 0.6.8 first-claim behavior isolated inside
-  [import_compatibility.rs](../src/import_compatibility.rs).
+  conflicting preferred aliases without rejecting a self-alias, and propagate
+  resolution errors instead of picking the first claimant.
 - **Enforce target-specific import and identifier rules.** Keep ECMAScript
   strict-mode `BindingIdentifier` validation, Python leading `from __future__`
   ordering and NFKC/`__debug__` rules, Rust bare `crate`/`super`/`self`
@@ -104,10 +103,9 @@ reviewing a PR. For general Rust rules, see the
   [file_spec.rs](../src/spec/file_spec.rs). Validate relative paths, traversal,
   collisions, and pre-existing symlinks in memory before creating `base_dir` or
   writing files in [project_spec.rs](../src/spec/project_spec.rs).
-- **Preserve `0.7.x` semver and `#![deny(deprecated)]` firewalls.** Never drop
-  `#![deny(deprecated)]` on modern lowering modules or mutate existing enum
-  discriminants on `0.7.x`; verify with `just semver-check` and
-  [compatibility_0_6_8.rs](../tests/compatibility_0_6_8.rs).
+- **Preserve patch semver and `#![deny(deprecated)]` firewalls.** Verify
+  patch releases with `just semver-check`. Exercise external adapter defaults
+  in [adapter_defaults.rs](../tests/adapter_defaults.rs).
 - **Route every library failure through value-typed `SigilStitchError`
   payloads.** Avoid expanding catch-all `Render { context, message }`,
   synthesized `io::Error::new(...)`, or primitive internal `Result` carriers,

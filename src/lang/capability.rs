@@ -599,9 +599,8 @@ impl<T> CapabilityProfiles<'_, T> {
 ///
 /// Built-in languages construct a fail-closed matrix with [`Self::strict`].
 /// The [`CodeLang`](crate::lang::CodeLang) default uses [`Self::permissive`]
-/// so adapters written for sigil-stitch 0.6.8 continue to compile and retain
-/// their previous behavior. New capabilities that require an explicit opt-in
-/// may still be disabled by the permissive default.
+/// for validation only. Declaration grammar always requires a lowerer.
+/// New capabilities may still require an explicit opt-in.
 #[derive(Debug, Clone, Copy)]
 pub struct LanguageCapabilities<'a> {
     types: CapabilityProfiles<'a, TypeKindCapabilityProfile<'a>>,
@@ -863,10 +862,6 @@ impl<'a> LanguageCapabilities<'a> {
         })
     }
 
-    pub(crate) fn variant_validation_is_permissive(&self) -> bool {
-        self.variants.uses_permissive_validation()
-    }
-
     /// Whether this language declares a profile for `context`.
     pub fn supports_field_context(&self, context: FieldContext) -> bool {
         if context == FieldContext::ClosedSumRecordPayload {
@@ -975,7 +970,6 @@ mod tests {
             capabilities
                 .supports_variant_capability(TypeKind::Enum, VariantCapability::RecordPayload)
         );
-        assert!(capabilities.variant_validation_is_permissive());
         assert!(
             capabilities.supports_property_context(PropertyContext::TypeMember(TypeKind::Class))
         );
@@ -1083,7 +1077,6 @@ mod tests {
             !capabilities
                 .supports_variant_capability(TypeKind::Enum, VariantCapability::RecordPayload)
         );
-        assert!(!capabilities.variant_validation_is_permissive());
         let property_context = PropertyContext::TypeMember(TypeKind::Struct);
         assert!(capabilities.supports_property_context(property_context));
         assert!(

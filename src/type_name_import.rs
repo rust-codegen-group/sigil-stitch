@@ -1,10 +1,6 @@
 use crate::import::ImportRef;
 use crate::type_name::TypeName;
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 pub fn collect_imports(tn: &TypeName, out: &mut Vec<ImportRef>) {
     match tn {
         TypeName::Importable {
@@ -34,12 +30,6 @@ pub fn collect_imports(tn: &TypeName, out: &mut Vec<ImportRef>) {
         TypeName::Reference { inner, .. } => {
             collect_imports(inner, out);
         }
-        TypeName::Generic { base, params } => {
-            collect_imports(base, out);
-            for p in params {
-                collect_imports(p, out);
-            }
-        }
         TypeName::Application { base, arguments } => {
             collect_imports(base, out);
             for argument in arguments {
@@ -59,15 +49,6 @@ pub fn collect_imports(tn: &TypeName, out: &mut Vec<ImportRef>) {
         TypeName::Map { key, value } => {
             collect_imports(key, out);
             collect_imports(value, out);
-        }
-        TypeName::Function {
-            params,
-            return_type,
-        } => {
-            for p in params {
-                collect_imports(p, out);
-            }
-            collect_imports(return_type, out);
         }
         TypeName::Callable {
             parameters,

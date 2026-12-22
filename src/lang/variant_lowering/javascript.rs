@@ -16,7 +16,7 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     for variant in variants.variants() {
         emit_doc(&mut block, lang, variant);
-        if let Some(discriminant) = variant.discriminant().or_else(|| variant.legacy_value()) {
+        if let Some(discriminant) = variant.discriminant() {
             block.add(
                 &format!("static {} = %L", variant.name()),
                 discriminant.clone(),

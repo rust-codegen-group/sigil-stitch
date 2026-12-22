@@ -3,26 +3,7 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{concat, literal, name, qualified, terminal};
-
-fn terminal_type(type_name: &TypeName, qualified_separator: Option<&str>) -> Option<CodeBlock> {
-    match type_name {
-        TypeName::Importable {
-            module,
-            name: imported_name,
-            qualified: true,
-            ..
-        } => Some(match qualified_separator {
-            Some(separator) => qualified(module, separator, imported_name),
-            None => name(imported_name.clone()),
-        }),
-        TypeName::Parameter(value) => Some(literal(value.clone())),
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            Some(terminal(type_name))
-        }
-        _ => None,
-    }
-}
+use crate::type_name_lowering::structure::{concat, literal, terminal};
 
 fn postfix(inner: CodeBlock, suffix: &str) -> CodeBlock {
     concat([inner, literal(suffix)])
@@ -36,33 +17,25 @@ fn unsupported(reason: &str) -> SigilStitchError {
     super::unsupported_type_name("c", reason)
 }
 
-#[expect(
-    deprecated,
-    reason = "one semantic path also accepts released compatibility inputs"
-)]
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    if matches!(
-        type_name,
-        TypeName::Importable {
-            qualified: true,
-            ..
-        }
-    ) {
-        return Err(unsupported(
-            "qualified type references have no C representation",
-        ));
-    }
-    if let Some(terminal) = terminal_type(type_name, None) {
-        return Ok(terminal);
-    }
     Ok(match type_name {
+        TypeName::Importable {
+            qualified: true, ..
+        } => {
+            return Err(unsupported(
+                "qualified type references have no C representation",
+            ));
+        }
+        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
+            terminal(type_name)
+        }
+        TypeName::Parameter(value) => literal(value.clone()),
         TypeName::Array(_) => Err(unsupported(
             "array declarators require an owning C declaration",
         ))?,
         TypeName::ReadonlyArray(_) => Err(unsupported(
             "C has no standalone readonly-array type expression",
         ))?,
-        TypeName::Generic { .. } => Err(unsupported("C has no generic type application syntax"))?,
         TypeName::Union(_) => Err(unsupported("C has no union type expression"))?,
         TypeName::Intersection(_) => Err(unsupported("C has no intersection type expression"))?,
         TypeName::Pointer(inner) => postfix(lower(inner)?, "*"),
@@ -79,9 +52,6 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             None if *mutable => postfix(lower(inner)?, "*"),
             None => surround_type("const ", lower(inner)?, "*"),
         },
-        TypeName::Function { .. } => Err(unsupported(
-            "function declarators require an owning C declaration",
-        ))?,
         TypeName::AssociatedType { .. } => Err(unsupported("C has no associated-type expression"))?,
         TypeName::ImplTrait { .. } => Err(unsupported("C has no impl-trait type expression"))?,
         TypeName::DynTrait { .. } => Err(unsupported("C has no dynamic-trait type expression"))?,
@@ -92,12 +62,9 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::StringLiteral(_) => {
             Err(unsupported("C has no string singleton type expression"))?
         }
-        TypeName::Parameter(_) | TypeName::Application { .. } | TypeName::Callable { .. } => Err(
-            unsupported("C does not support the modern structured type expression"),
-        )?,
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
-            unreachable!("terminal variants returned above")
-        }
+        TypeName::Application { .. } | TypeName::Callable { .. } => Err(unsupported(
+            "C does not support the modern structured type expression",
+        ))?,
     })
 }
 

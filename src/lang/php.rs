@@ -50,21 +50,8 @@ use crate::lang::capability::{
     FunctionForm, LanguageCapabilities, TypeCapability, TypeDeclarationCapability,
     TypeKindCapabilityProfile, VariantCapability, VariantCapabilityProfile,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, OptionalFieldStyle,
-    TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::TypeParamSpec;
-use crate::type_name::TypeName;
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::type_name::{AssociatedTypeStyle, TypePresentation};
 
 /// PHP language implementation.
 ///
@@ -159,10 +146,6 @@ impl RendererLang for Php {
         PHP_RESERVED
     }
 
-    fn module_separator(&self) -> Option<&str> {
-        Some("\\")
-    }
-
     fn render_string_literal(&self, s: &str) -> String {
         format!(
             "\"{}\"",
@@ -218,27 +201,6 @@ impl RendererLang for Php {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok("} ".to_string())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            indent_unit: &self.indent,
-            field_terminator: ";",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            array: TypePresentation::GenericWrap { name: "array" },
-            readonly_array: Some(TypePresentation::GenericWrap { name: "array" }),
-            optional: TypePresentation::Prefix { prefix: "?" },
-            optional_absent_literal: "null",
-            associated_type: AssociatedTypeStyle::DotAccess,
-            ..Default::default()
-        }
     }
 }
 
@@ -376,6 +338,7 @@ const PHP_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     .with_body_policy(FunctionBodyPolicy::Forbidden),
 ];
 
+#[deny(deprecated)]
 impl CodeLang for Php {
     fn validate_function(
         &self,
@@ -496,21 +459,6 @@ impl CodeLang for Php {
         crate::lang::type_members_validation::php::collect_validation_errors(self, members, errors);
     }
 
-    fn validate_variants(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-    ) -> Result<(), crate::error::SigilStitchError> {
-        crate::lang::variant_lowering::php::validate(self, variants)
-    }
-
-    fn collect_variant_validation_errors(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-        errors: &mut Vec<SigilStitchError>,
-    ) {
-        crate::lang::variant_lowering::php::collect_validation_errors(self, variants, errors);
-    }
-
     fn lower_variants(
         &self,
         variants: crate::lang::ValidatedVariants<'_>,
@@ -557,14 +505,6 @@ impl CodeLang for Php {
         } else {
             DeclarationContext::Member
         }
-    }
-
-    fn abstract_type_modifier_is_valid(&self, kind: TypeKind) -> bool {
-        matches!(kind, TypeKind::Class | TypeKind::Struct)
-    }
-
-    fn variable_prefix(&self) -> &str {
-        "$"
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {
@@ -634,93 +574,9 @@ impl CodeLang for Php {
             },
         }
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "function"
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::Class | TypeKind::Struct => "class",
-            TypeKind::Interface => "interface",
-            TypeKind::Trait => "trait",
-            TypeKind::Enum => "enum",
-            TypeKind::TypeAlias | TypeKind::Newtype => "class",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> OptionalFieldStyle {
-        OptionalFieldStyle::TypePrefix("?")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: ": ",
-            constructor_keyword: "function",
-            async_keyword: "",
-            abstract_keyword: "abstract ",
-            override_keyword: "",
-            override_annotation: "#[Override]",
-            static_keyword: "static ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            type_before_name: true,
-            return_type_is_prefix: false,
-            super_type_keyword: " extends ",
-            implements_keyword: " implements ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            annotation_prefix: "#[",
-            annotation_suffix: "]",
-            readonly_keyword: "readonly ",
-            ..Default::default()
-        }
-    }
-
-    fn render_newtype_line(&self, visibility: &str, name: &str, inner: &str) -> String {
-        format!(
-            "{visibility}class {name} {{ public function __construct(private {inner} $value) {{}} }}"
-        )
-    }
-
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_newtype_decl(
-        &self,
-        visibility: &str,
-        name: &str,
-        _type_params: &[TypeParamSpec],
-        inner: &TypeName,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        CodeBlock::of(
-            &format!(
-                "{visibility}class {name} {{ public function __construct(private %T $value) {{}} }}"
-            ),
-            inner.clone(),
-        )
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
     use crate::import::ImportEntry;
@@ -773,19 +629,20 @@ mod tests {
     }
 
     #[test]
-    fn test_block_syntax() {
+    fn test_block_rendering() {
         let php = Php::new();
-        let bs = php.block_syntax();
-        assert_eq!(bs.block_open, " {");
-        assert_eq!(bs.block_close, "}");
-        assert!(bs.uses_semicolons);
-        assert_eq!(bs.indent_unit, "    ");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let php = Php::new();
-        assert_eq!(php.module_separator(), Some("\\"));
+        assert_eq!(
+            php.render_block_open(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            " {"
+        );
+        assert_eq!(
+            php.render_block_close(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            "}"
+        );
+        assert_eq!(php.render_statement_end().unwrap(), ";");
+        assert_eq!(php.indent_unit(), "    ");
     }
 
     #[test]
@@ -926,76 +783,15 @@ mod tests {
     }
 
     #[test]
-    fn test_function_keyword() {
+    fn newtype_promotes_the_wrapped_value() {
         let php = Php::new();
-        assert_eq!(
-            php.function_keyword(DeclarationContext::TopLevel),
-            "function"
-        );
-    }
-
-    #[test]
-    fn test_type_keyword() {
-        let php = Php::new();
-        assert_eq!(php.type_keyword(TypeKind::Class), "class");
-        assert_eq!(php.type_keyword(TypeKind::Struct), "class");
-        assert_eq!(php.type_keyword(TypeKind::Interface), "interface");
-        assert_eq!(php.type_keyword(TypeKind::Trait), "trait");
-        assert_eq!(php.type_keyword(TypeKind::Enum), "enum");
-    }
-
-    #[test]
-    fn test_type_before_name() {
-        let php = Php::new();
-        assert!(php.type_decl_syntax().type_before_name);
-    }
-
-    #[test]
-    fn test_return_type_is_prefix() {
-        let php = Php::new();
-        assert!(!php.type_decl_syntax().return_type_is_prefix);
-    }
-
-    #[test]
-    fn test_return_type_separator() {
-        let php = Php::new();
-        assert_eq!(php.function_syntax().return_type_separator, ": ");
-    }
-
-    #[test]
-    fn test_readonly_keyword() {
-        let php = Php::new();
-        assert_eq!(php.enum_and_annotation().readonly_keyword, "readonly ");
-    }
-
-    #[test]
-    fn test_abstract_keyword() {
-        let php = Php::new();
-        assert_eq!(php.function_syntax().abstract_keyword, "abstract ");
-    }
-
-    #[test]
-    fn test_static_keyword() {
-        let php = Php::new();
-        assert_eq!(php.function_syntax().static_keyword, "static ");
-    }
-
-    #[test]
-    fn test_optional_field_style() {
-        let php = Php::new();
-        assert!(matches!(
-            php.optional_field_style(),
-            OptionalFieldStyle::TypePrefix("?")
-        ));
-    }
-
-    #[test]
-    fn test_emit_newtype_decl() {
-        let php = Php::new();
-        let declaration = php
-            .emit_newtype_decl("", "Name", &[], &TypeName::primitive("string"))
+        let blocks = crate::spec::type_spec::TypeSpec::builder("Name", TypeKind::Newtype)
+            .extends(crate::type_name::TypeName::primitive("string"))
+            .build()
+            .unwrap()
+            .emit(&php)
             .unwrap();
-        let line = declaration.render_standalone(&php, 80).unwrap();
+        let line = blocks[0].render_standalone(&php, 80).unwrap();
         assert!(line.contains("class Name"));
         assert!(line.contains("__construct"));
         assert!(line.contains("private string $value"));
@@ -1005,14 +801,6 @@ mod tests {
     fn test_builder_fluent() {
         let php = Php::new().with_indent("\t").with_extension("phtml");
         assert_eq!(php.file_extension(), "phtml");
-        assert_eq!(php.block_syntax().indent_unit, "\t");
-    }
-
-    #[test]
-    fn test_annotation_config() {
-        let php = Php::new();
-        let ea = php.enum_and_annotation();
-        assert_eq!(ea.annotation_prefix, "#[");
-        assert_eq!(ea.annotation_suffix, "]");
+        assert_eq!(php.indent_unit(), "\t");
     }
 }

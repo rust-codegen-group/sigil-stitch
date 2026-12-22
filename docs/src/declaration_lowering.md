@@ -1,10 +1,7 @@
 # Declaration Specs and Language Lowering
 
 This chapter defines the implemented ownership model for structured
-declarations in `spec/*` and the built-in `lang/*` adapters. Frozen pre-0.6.8
-compatibility paths for external adapters and legacy direct facades are
-described in [0.6.8 Legacy Compatibility and
-Migration](legacy_compatibility_and_migration.md).
+declarations in `spec/*` and the built-in `lang/*` adapters.
 
 ## Decision
 
@@ -95,9 +92,8 @@ annotations, suffixes, or other escape hatches. These payloads are explicitly
 opaque to generic specs and shared lowerers: their presence does not make the
 declaration shell or its grammar a shared syntax model. Lowering composes them
 structurally and preserves their `TypeRef` nodes, but does not reinterpret their
-literal syntax. A private Python validator recognizes the documented 0.6.8
-`is_static` plus decorator pattern as a frozen adapter-local compatibility
-exception; new behavior must use semantic intent instead of extending it.
+literal syntax. For example, Python's rules for combining `is_static` with a
+`staticmethod` or `classmethod` decorator belong to its own validator.
 
 Function declared exception types are a separate structured `TypeName` list.
 The selected adapter decides whether that semantic intent is representable and
@@ -301,7 +297,7 @@ is still present but may hold the target language's option or null
 representation. An adapter must not substitute one meaning for the other.
 
 `PropertyIntent` provides one property and its semantic `PropertyContext`:
-direct emission with the legacy declaration context, or a member of an owning
+direct emission with a `DeclarationContext`, or a member of an owning
 `TypeKind`. Property profiles distinguish explicit type information, read and
 write behavior, attributes, and static behavior. A getter or setter body is
 semantic implementation input; whether the target expresses it as accessor
@@ -326,10 +322,9 @@ without adding a new variant to a shared grammar interface.
 
 Built-in type and function lowerers spell declaration generics locally,
 including bounds, lifetimes, kinds, context bounds, and explicit constraint
-clauses. Only the frozen permissive compatibility path interprets the
-deprecated shared generic configuration for families other than functions.
-Every adapter that omits `lower_function()` fails with
-`MissingFunctionLowerer` instead of silently selecting compatibility grammar.
+clauses. A permissive profile does not supply default declaration syntax.
+An adapter that omits a declaration lowerer returns an error when that
+operation is requested, such as `MissingFunctionLowerer` for `lower_function()`.
 
 A useful locality test is to add a language with a previously unseen syntax.
 The change should be confined to that adapter, its private helpers, and its
@@ -364,7 +359,7 @@ Closed sums describe these case shapes independently of ordinary enum storage:
 | Positional payload | One named alternative carrying types in order |
 | Record payload | One named alternative carrying named typed fields |
 
-Discriminants, legacy variant values, and enum-entry constructor arguments are
+Discriminants and enum-entry constructor arguments are
 invalid on a closed sum. They describe a value representation or an expression
 evaluated at an enum declaration, not data carried by a sum case. Structured
 and opaque case annotations remain metadata, while wire discriminators and
@@ -401,28 +396,6 @@ an exact named uninhabited declaration. Each accepted case shape still follows t
 intrinsic validation, target capability checks, complete target-local
 validation, non-empty `CodeBlock` output checks, type-name lowering, import
 resolution, and rendering pipeline.
-
-## Compatibility and Migration
-
-Public declaration grammar that was already part of the 0.6.8 adapter surface
-may remain behind a deprecated, frozen compatibility lowerer. Compatibility is
-not permission to extend that design:
-
-- Do not add new shared declaration-placement enums, flags, or keyword fields.
-- Do not add new branches in specs to interpret target grammar.
-- New built-in behavior should enter through a complete language-owned lowering
-  seam.
-- Concepts introduced after 0.6.8 may be changed or removed instead of being
-  preserved as another compatibility layer.
-- External adapters can migrate one declaration family at a time, with
-  rendered-output tests at the adapter seam and parity coverage across direct
-  and pretty paths. Built-in adapters already use complete lowerers.
-
-Compatibility is bounded by validity: a built-in adapter may restrict an old
-entry point rather than emit malformed or unverifiable target code. The full
-version boundary, deprecated-surface matrix, builder recipes, and
-external-adapter sequence are centralized in [0.6.8
-Legacy Compatibility and Migration](legacy_compatibility_and_migration.md).
 
 ## Scope of This Decision
 

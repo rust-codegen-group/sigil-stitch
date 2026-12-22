@@ -13,11 +13,8 @@ which explains how data flows through the implementation.
 - [Language-Aware Tokenizer](macrolang.md) describes the private typed pipeline
   used by `sigil_quote!`.
 
-Design chapters describe the accepted 0.7 built-in architecture. Declaration
-lowering, type-name lowering, and complete-set import resolution are
-implemented. Frozen 0.6.8 compatibility lowerers remain for external adapters
-and legacy direct facades; each chapter points to the compatibility appendix
-where that boundary matters.
+For changes to existing generators and external adapters, see
+[Migrating to 0.8](migration.md).
 
 These chapters document the selected design and its invariants, not a catalogue
 of every rejected alternative. When the history of a hard-to-reverse trade-off

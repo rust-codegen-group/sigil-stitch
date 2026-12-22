@@ -7,20 +7,12 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{TypeKind, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::{GenericParamDomain, GenericParamSpec, TypeArgument};
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_struct_with_impl() {
     let derive = CodeBlock::of(
         "#[derive(%T, %T)]",
@@ -50,9 +42,12 @@ fn test_struct_with_impl() {
         .add_field(
             FieldSpec::builder(
                 "values",
-                TypeName::generic(
+                TypeName::application(
                     TypeName::importable("std::collections", "HashMap"),
-                    vec![TypeName::primitive("String"), TypeName::primitive("i64")],
+                    vec![
+                        TypeArgument::Single(TypeName::primitive("String")),
+                        TypeArgument::Single(TypeName::primitive("i64")),
+                    ],
                 ),
             )
             .visibility(Visibility::Public)
@@ -80,23 +75,24 @@ fn test_struct_with_impl() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_generic_struct() {
-    let tp = TypeParamSpec::new("T")
+    let tp = GenericParamSpec::builder("T", GenericParamDomain::Single { kind: None })
         .with_bound(TypeName::primitive("Clone"))
-        .with_bound(TypeName::primitive("Send"));
+        .with_bound(TypeName::primitive("Send"))
+        .build()
+        .unwrap();
 
     let body = CodeBlock::of("self.items.len()", ()).unwrap();
     let tb = TypeSpec::builder("Container", TypeKind::Struct)
         .visibility(Visibility::Public)
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .add_field(
             FieldSpec::builder(
                 "items",
-                TypeName::generic(TypeName::primitive("Vec"), vec![TypeName::primitive("T")]),
+                TypeName::application(
+                    TypeName::primitive("Vec"),
+                    vec![TypeArgument::Single(TypeName::parameter("T"))],
+                ),
             )
             .visibility(Visibility::Public)
             .build()
@@ -143,10 +139,6 @@ fn test_enum() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_enum_tuple_variants() {
     let derive = CodeBlock::of("#[derive(Debug, Clone)]", ()).unwrap();
     let tb = TypeSpec::builder("Expr", TypeKind::Enum)
@@ -161,13 +153,13 @@ fn test_enum_tuple_variants() {
         )
         .add_variant(
             EnumVariantSpec::builder("Add")
-                .positional_payload(TypeName::generic(
+                .positional_payload(TypeName::application(
                     TypeName::primitive("Box"),
-                    vec![TypeName::primitive("Expr")],
+                    vec![TypeArgument::Single(TypeName::primitive("Expr"))],
                 ))
-                .positional_payload(TypeName::generic(
+                .positional_payload(TypeName::application(
                     TypeName::primitive("Box"),
-                    vec![TypeName::primitive("Expr")],
+                    vec![TypeArgument::Single(TypeName::primitive("Expr"))],
                 ))
                 .build()
                 .unwrap(),

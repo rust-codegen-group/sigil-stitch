@@ -34,7 +34,7 @@ same PR when observable behavior changes:
 | `TypeName` validation and lowering | [docs/src/type_name_lowering.md](docs/src/type_name_lowering.md) |
 | `sigil_quote!` tokenizer and `MacroLang` | [docs/src/macrolang.md](docs/src/macrolang.md) |
 | Adding or updating a language adapter | [docs/src/adding_a_language.md](docs/src/adding_a_language.md) |
-| 0.6.8 compatibility bridge | [docs/src/legacy_compatibility_and_migration.md](docs/src/legacy_compatibility_and_migration.md) |
+| Breaking changes and migration | [docs/src/migration.md](docs/src/migration.md) |
 
 ## Workspace layout
 

@@ -7,11 +7,7 @@ use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::TypeKind;
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::TypeParamSpec;
+use sigil_stitch::spec::where_spec::GenericParamSpec;
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
@@ -151,16 +147,15 @@ fn test_enum() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_generic_class() {
-    let tp = TypeParamSpec::new("T").with_bound(TypeName::primitive("Comparable"));
+    let tp = GenericParamSpec::single("T")
+        .unwrap()
+        .with_bound(TypeName::primitive("Comparable"))
+        .unwrap();
 
     let add_body = CodeBlock::of("items.add(item);\nitems.sort();", ()).unwrap();
     let ts = TypeSpec::builder("SortedList", TypeKind::Class)
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .doc("A sorted list with bounded type parameter.")
         .add_field(
             FieldSpec::builder("items", TypeName::primitive("List<T>"))

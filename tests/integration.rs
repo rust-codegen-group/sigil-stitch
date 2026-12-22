@@ -1,5 +1,6 @@
 mod shared;
 
+mod adapter_defaults;
 mod annotation_spec_tests;
 mod assert_quote_tests;
 mod capability_matrix_tests;

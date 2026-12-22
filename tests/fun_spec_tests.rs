@@ -9,11 +9,9 @@ use sigil_stitch::spec::emittable::Emittable;
 use sigil_stitch::spec::fun_spec::FunSpec;
 use sigil_stitch::spec::modifiers::{DeclarationContext, Visibility};
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::{TypeParamKind, TypeParamSpec};
+use sigil_stitch::spec::where_spec::{
+    GenericParamDomain, GenericParamSpec, KindExpr, TypeArgument,
+};
 use sigil_stitch::type_name::TypeName;
 
 fn emit_fun_ts(spec: &FunSpec, ctx: DeclarationContext) -> String {
@@ -48,17 +46,13 @@ fn test_ts_simple_function() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_ts_async_method() {
     let body = CodeBlock::of("return db.find(id)", ()).unwrap();
     let fun = FunSpec::builder("getUser")
         .add_param(ParameterSpec::new("id", TypeName::primitive("string")).unwrap())
-        .returns(vec![TypeName::generic(
+        .returns(vec![TypeName::application(
             TypeName::primitive("Promise"),
-            vec![TypeName::primitive("User")],
+            vec![TypeArgument::Single(TypeName::primitive("User"))],
         )])
         .is_async()
         .visibility(Visibility::Public)
@@ -97,15 +91,14 @@ fn test_rust_simple_function() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_fun_with_type_params() {
-    let tp = TypeParamSpec::new("T").with_bound(TypeName::primitive("Serializable"));
+    let tp = GenericParamSpec::single("T")
+        .unwrap()
+        .with_bound(TypeName::primitive("Serializable"))
+        .unwrap();
     let body = CodeBlock::of("return JSON.stringify(value)", ()).unwrap();
     let fun = FunSpec::builder("serialize")
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .add_param(ParameterSpec::new("value", TypeName::primitive("T")).unwrap())
         .returns(vec![TypeName::primitive("string")])
         .body(body)
@@ -128,14 +121,10 @@ fn test_build_empty_name_errors() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_where_clause_rust_function() {
     let fun = FunSpec::builder("process")
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::new("U"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(GenericParamSpec::single("U").unwrap())
         .add_where_constraint(
             TypeName::primitive("T"),
             vec![TypeName::primitive("Clone"), TypeName::primitive("Send")],
@@ -162,13 +151,9 @@ fn test_where_clause_rust_function() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_where_clause_ts_merges_into_inline_type_parameter() {
     let fun = FunSpec::builder("process")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .add_where_constraint(
             TypeName::primitive("T"),
             vec![TypeName::primitive("Serializable")],
@@ -188,13 +173,9 @@ fn test_where_clause_ts_merges_into_inline_type_parameter() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_where_bound_convenience() {
     let fun = FunSpec::builder("example")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .where_bound("T", TypeName::primitive("Clone"))
         .where_bound("T", TypeName::primitive("Send"))
         .body(CodeBlock::of("todo!()", ()).unwrap())
@@ -208,13 +189,9 @@ fn test_where_bound_convenience() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_type_param_kind_none_unchanged() {
     let fun = FunSpec::builder("foo")
-        .add_type_param(TypeParamSpec::new("T"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
         .body(CodeBlock::of("return null", ()).unwrap())
         .build()
         .unwrap();
@@ -223,13 +200,20 @@ fn test_type_param_kind_none_unchanged() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn rust_rejects_unsupported_higher_kinded_type_parameters() {
     let fun = FunSpec::builder("apply")
-        .add_type_param(TypeParamSpec::new("F").with_kind(TypeParamKind::Constructor1))
+        .add_generic_param(
+            GenericParamSpec::new(
+                "F",
+                GenericParamDomain::Single {
+                    kind: Some(KindExpr::Constructor {
+                        parameters: vec![KindExpr::Type],
+                        result: Box::new(KindExpr::Type),
+                    }),
+                },
+            )
+            .unwrap(),
+        )
         .body(CodeBlock::of("todo!()", ()).unwrap())
         .build()
         .unwrap();
@@ -245,14 +229,10 @@ fn rust_rejects_unsupported_higher_kinded_type_parameters() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_lifetime_params_before_type_params() {
     let fun = FunSpec::builder("longest")
-        .add_type_param(TypeParamSpec::new("T"))
-        .add_type_param(TypeParamSpec::lifetime("'a"))
+        .add_generic_param(GenericParamSpec::single("T").unwrap())
+        .add_generic_param(GenericParamSpec::lifetime("'a").unwrap())
         .add_param(
             ParameterSpec::new(
                 "x",

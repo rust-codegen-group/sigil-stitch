@@ -8,11 +8,9 @@ use sigil_stitch::spec::modifiers::TypeKind;
 use sigil_stitch::spec::parameter_spec::ParameterSpec;
 use sigil_stitch::spec::property_spec::PropertySpec;
 use sigil_stitch::spec::type_spec::TypeSpec;
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
-use sigil_stitch::spec::where_spec::{TypeParamKind, TypeParamSpec};
+use sigil_stitch::spec::where_spec::{
+    GenericParamDomain, GenericParamSpec, KindExpr, TypeArgument,
+};
 use sigil_stitch::type_name::TypeName;
 
 use super::golden;
@@ -83,15 +81,11 @@ fn trailing_underscores_in_parameters_and_accessors() -> Result<(), SigilStitchE
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_trait_with_type_param() {
-    let tp = TypeParamSpec::new("T");
+    let tp = GenericParamSpec::single("T").unwrap();
 
     let ts = TypeSpec::builder("Repository", TypeKind::Trait)
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .doc("Generic data repository.")
         .add_method(
             FunSpec::builder("findById")
@@ -186,18 +180,23 @@ fn test_enum() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_hkt_type_param() {
-    let tp_f = TypeParamSpec::new("F").with_kind(TypeParamKind::Constructor1);
-    let tp_a = TypeParamSpec::new("A");
+    let tp_f = GenericParamSpec::new(
+        "F",
+        GenericParamDomain::Single {
+            kind: Some(KindExpr::Constructor {
+                parameters: vec![KindExpr::Type],
+                result: Box::new(KindExpr::Type),
+            }),
+        },
+    )
+    .unwrap();
+    let tp_a = GenericParamSpec::single("A").unwrap();
 
     let body = CodeBlock::of("???", ()).unwrap();
     let fun = FunSpec::builder("traverse")
-        .add_type_param(tp_f)
-        .add_type_param(tp_a)
+        .add_generic_param(tp_f)
+        .add_generic_param(tp_a)
         .returns(vec![TypeName::primitive("F[List[A]]")])
         .add_param(ParameterSpec::new("list", TypeName::primitive("List[A]")).unwrap())
         .add_param(ParameterSpec::new("f", TypeName::primitive("A => F[A]")).unwrap())
@@ -215,16 +214,15 @@ fn test_hkt_type_param() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_bounded_type_param() {
-    let tp = TypeParamSpec::new("T").with_bound(TypeName::primitive("Comparable[T]"));
+    let tp = GenericParamSpec::single("T")
+        .unwrap()
+        .with_bound(TypeName::primitive("Comparable[T]"))
+        .unwrap();
 
     let body = CodeBlock::of("if (a.compareTo(b) >= 0) a else b", ()).unwrap();
     let fun = FunSpec::builder("max")
-        .add_type_param(tp)
+        .add_generic_param(tp)
         .returns(vec![TypeName::primitive("T")])
         .add_param(ParameterSpec::new("a", TypeName::primitive("T")).unwrap())
         .add_param(ParameterSpec::new("b", TypeName::primitive("T")).unwrap())
@@ -275,19 +273,23 @@ fn test_abstract_class() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_context_bound() {
     let body = CodeBlock::of("implicitly[Ordering[T]].compare(a, b)", ()).unwrap();
     let fun = FunSpec::builder("sortedPair")
-        .add_type_param(TypeParamSpec::new("T").with_context_bound(TypeName::primitive("Ordering")))
+        .add_generic_param(
+            GenericParamSpec::single("T")
+                .unwrap()
+                .with_context_bound(TypeName::primitive("Ordering"))
+                .unwrap(),
+        )
         .add_param(ParameterSpec::new("a", TypeName::primitive("T")).unwrap())
         .add_param(ParameterSpec::new("b", TypeName::primitive("T")).unwrap())
-        .returns(vec![TypeName::generic(
+        .returns(vec![TypeName::application(
             TypeName::primitive("Tuple2"),
-            vec![TypeName::primitive("T"), TypeName::primitive("T")],
+            vec![
+                TypeArgument::Single(TypeName::parameter("T")),
+                TypeArgument::Single(TypeName::parameter("T")),
+            ],
         )])
         .body(body)
         .build()
@@ -319,17 +321,15 @@ fn test_newtype() {
 }
 
 #[test]
-#[allow(
-    deprecated,
-    reason = "exercise released generic and callable compatibility inputs"
-)]
 fn test_multiple_context_bounds() {
     let body = CodeBlock::of("implicitly[Ordering[T]].compare(a, b)", ()).unwrap();
     let fun = FunSpec::builder("compare")
-        .add_type_param(
-            TypeParamSpec::new("T")
+        .add_generic_param(
+            GenericParamSpec::builder("T", GenericParamDomain::Single { kind: None })
                 .with_context_bound(TypeName::primitive("Ordering"))
-                .with_context_bound(TypeName::primitive("Numeric")),
+                .with_context_bound(TypeName::primitive("Numeric"))
+                .build()
+                .unwrap(),
         )
         .add_param(ParameterSpec::new("a", TypeName::primitive("T")).unwrap())
         .add_param(ParameterSpec::new("b", TypeName::primitive("T")).unwrap())

@@ -9,21 +9,9 @@ use crate::lang::capability::{
     LanguageCapabilities, TypeCapability, TypeDeclarationCapability, TypeKindCapabilityProfile,
     VariantCapability, VariantCapabilityProfile,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    QuoteStyle, TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, CommentLayout, FunctionIntent, RendererLang};
 use crate::spec::annotation_spec::AnnotationNameRef;
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(
-    deprecated,
-    reason = "re-export or import released compatibility inputs"
-)]
-use crate::spec::where_spec::TypeParamSpec;
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::type_name::{AssociatedTypeStyle, FunctionPresentation, TypeName, TypePresentation};
 
 use unicode_width::UnicodeWidthStr;
 
@@ -42,15 +30,18 @@ use unicode_width::UnicodeWidthStr;
 ///
 /// # Type hints
 ///
-/// Python uses `[]` for generic type hints. Use [`crate::type_name::TypeName::generic`] for
+/// Python uses `[]` for generic type hints. Use [`crate::type_name::TypeName::application`] for
 /// parameterized types:
-/// ```text
-/// TypeName::generic("list", vec![TypeName::primitive("int")])   // list[int]
-/// TypeName::generic("dict", vec![                               // dict[str, int]
-///     TypeName::primitive("str"),
-///     TypeName::primitive("int"),
-/// ])
-/// TypeName::generic("Optional", vec![TypeName::primitive("str")]) // Optional[str]
+/// ```
+/// use sigil_stitch::prelude::{TypeArgument, TypeName};
+///
+/// let hinted = TypeName::application(
+///     TypeName::primitive("dict"),
+///     vec![
+///         TypeArgument::Single(TypeName::primitive("str")),
+///         TypeArgument::Single(TypeName::primitive("int")),
+///     ],
+/// );
 /// ```
 ///
 /// # Decorators
@@ -64,14 +55,7 @@ use unicode_width::UnicodeWidthStr;
 pub struct Python {
     /// Indent with this string (default: "    " — 4 spaces per PEP 8).
     pub indent: String,
-    /// Quote style for string literals. Python accepts both; `Double` is the
-    /// Ruff-compatible default preference and chooses the quote requiring fewer
-    /// escapes, while `Single` remains available explicitly.
-    #[deprecated(
-        note = "legacy 0.6.8 field; use Python::with_single_quotes() or Python::with_double_quotes()"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility field")]
-    pub quote_style: QuoteStyle,
+    prefer_single_quotes: bool,
     /// File extension (default: "py"). Set to "pyi" for stub files.
     pub extension: String,
 }
@@ -86,11 +70,10 @@ pub fn keyword_argument(label: CodeBlock, value: CodeBlock) -> CodeBlock {
 }
 
 impl Default for Python {
-    #[expect(deprecated, reason = "0.6.8 quote-style compatibility bridge")]
     fn default() -> Self {
         Self {
             indent: "    ".to_string(),
-            quote_style: QuoteStyle::Double,
+            prefer_single_quotes: false,
             extension: "py".to_string(),
         }
     }
@@ -102,27 +85,15 @@ impl Python {
         Self::default()
     }
 
-    /// Set the quote style used for string literals.
-    #[deprecated(
-        note = "legacy 0.6.8 setter; use Python::with_single_quotes() or Python::with_double_quotes()"
-    )]
-    #[expect(deprecated, reason = "0.6.8 compatibility setter")]
-    pub fn with_quote_style(mut self, qs: QuoteStyle) -> Self {
-        self.quote_style = qs;
-        self
-    }
-
     /// Use single quotes for string literals.
-    #[expect(deprecated, reason = "updates the 0.6.8 compatibility field")]
     pub fn with_single_quotes(mut self) -> Self {
-        self.quote_style = QuoteStyle::Single;
+        self.prefer_single_quotes = true;
         self
     }
 
-    /// Use double quotes for string literals.
-    #[expect(deprecated, reason = "updates the 0.6.8 compatibility field")]
+    /// Prefer double quotes unless single quotes require fewer escapes (the default).
     pub fn with_double_quotes(mut self) -> Self {
-        self.quote_style = QuoteStyle::Double;
+        self.prefer_single_quotes = false;
         self
     }
 
@@ -138,19 +109,16 @@ impl Python {
         self
     }
 
-    #[expect(deprecated, reason = "0.6.8 quote compatibility bridge")]
     fn quote_char_for(&self, value: &str) -> char {
-        match self.quote_style {
-            QuoteStyle::Single => '\'',
-            QuoteStyle::Double => {
-                let single_quotes = value.chars().filter(|&character| character == '\'').count();
-                let double_quotes = value.chars().filter(|&character| character == '"').count();
-                if double_quotes > single_quotes {
-                    '\''
-                } else {
-                    '"'
-                }
-            }
+        if self.prefer_single_quotes {
+            return '\'';
+        }
+        let single_quotes = value.chars().filter(|&character| character == '\'').count();
+        let double_quotes = value.chars().filter(|&character| character == '"').count();
+        if double_quotes > single_quotes {
+            '\''
+        } else {
+            '"'
         }
     }
 }
@@ -363,64 +331,6 @@ impl RendererLang for Python {
         }
     }
 
-    fn block_open_for(&self, condition: &str) -> Option<&str> {
-        python_block_open_from_condition_text(condition)
-    }
-
-    fn block_open_for_intent(&self, _intent: BlockIntent, condition: &str) -> Option<&str> {
-        if condition.trim_end().ends_with(':') {
-            Some("")
-        } else {
-            Some(":")
-        }
-    }
-
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
-    // --- Config struct accessors ---
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            array: TypePresentation::GenericWrap { name: "list" },
-            readonly_array: Some(TypePresentation::GenericWrap { name: "list" }),
-            optional_absent_literal: "None",
-            map: TypePresentation::Delimited {
-                open: "dict[",
-                sep: ", ",
-                close: "]",
-            },
-            tuple: TypePresentation::GenericWrap { name: "tuple" },
-            function: FunctionPresentation {
-                keyword: "",
-                params_open: "Callable[[",
-                params_sep: ", ",
-                params_close: "]",
-                arrow: ", ",
-                return_first: false,
-                curried: false,
-                wrapper_open: "",
-                wrapper_close: "]",
-            },
-            associated_type: AssociatedTypeStyle::DotAccess,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig {
-            open: "[",
-            close: "]",
-            constraint_keyword: "",
-            constraint_separator: "",
-            context_bound_keyword: "",
-            ..Default::default()
-        }
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -451,19 +361,6 @@ impl RendererLang for Python {
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
         Ok(String::new())
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            block_open: ":",
-            block_close: "",
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: "",
-            bases_close: ")",
-            ..Default::default()
-        }
     }
 }
 
@@ -578,11 +475,9 @@ const PY_FUNCTIONS: &[FunctionCapabilityProfile] = &[
     ),
 ];
 
-/// Recognize the exact decorator spellings used by the documented 0.6.8
-/// `is_static().annotation(...)` pattern. This is intentionally private and
-/// Python-local: raw annotation blocks remain opaque to generic specs and
-/// lowerers, and no shared syntax hook grows from this compatibility case.
-fn has_legacy_static_decorator(function: FunctionIntent<'_>) -> bool {
+/// Python recognizes explicit static and class method decorators. Raw
+/// annotations remain opaque to the shared declaration model.
+fn has_static_decorator(function: FunctionIntent<'_>) -> bool {
     function.annotation_specs().iter().any(|annotation| {
         let name = match annotation.name() {
             AnnotationNameRef::Simple(name) => Some(name),
@@ -621,6 +516,7 @@ fn python_plain_decorator_name(block: &CodeBlock) -> Option<String> {
         .map(|name| name.trim().to_string())
 }
 
+#[deny(deprecated)]
 impl CodeLang for Python {
     fn validate_resolved_imports(
         &self,
@@ -777,15 +673,15 @@ impl CodeLang for Python {
                 .into());
             }
         }
-        let legacy_static_decorator = matches!(
+        let explicit_static_decorator = matches!(
             function.function_context(),
             FunctionContext::Member | FunctionContext::InterfaceMember
         ) && function.form() != FunctionForm::Constructor
             && function.modifiers().is_static
-            && has_legacy_static_decorator(function);
+            && has_static_decorator(function);
         if function.modifiers().is_static
             && function.form() != FunctionForm::Constructor
-            && !legacy_static_decorator
+            && !explicit_static_decorator
         {
             return Err(FunctionLoweringError::UnsupportedFunctionCapabilities {
                 language: self.file_extension().to_string(),
@@ -898,85 +794,6 @@ impl CodeLang for Python {
         // Python uses naming conventions (_private, __mangled), not keywords.
         ""
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "def"
-    }
-
-    fn type_keyword(&self, kind: TypeKind) -> &str {
-        match kind {
-            TypeKind::TypeAlias => "type",
-            TypeKind::Newtype => "class",
-            _ => "class",
-        }
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        true
-    }
-
-    fn render_newtype_line(&self, _visibility: &str, name: &str, inner: &str) -> String {
-        format!("{name} = NewType(\"{name}\", {inner})")
-    }
-
-    #[expect(
-        deprecated,
-        reason = "retain released compatibility metadata and hooks"
-    )]
-    fn emit_newtype_decl(
-        &self,
-        _visibility: &str,
-        name: &str,
-        _type_params: &[TypeParamSpec],
-        inner: &TypeName,
-    ) -> Result<CodeBlock, SigilStitchError> {
-        CodeBlock::of(&format!("{name} = NewType(\"{name}\", %T)"), inner.clone())
-    }
-
-    fn doc_comment_inside_body(&self) -> bool {
-        true
-    }
-
-    fn fun_block_open(&self) -> &str {
-        ":"
-    }
-
-    fn type_header_block_open(&self, _kind: crate::spec::modifiers::TypeKind) -> &str {
-        ":"
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn optional_field_style(&self) -> crate::lang::config::OptionalFieldStyle {
-        crate::lang::config::OptionalFieldStyle::UnionWithNone(" | ")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: " -> ",
-            constructor_keyword: "def",
-            empty_body: "...",
-            static_keyword: "",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            super_type_keyword: "(",
-            implements_keyword: ", ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig {
-            variant_separator: "",
-            ..Default::default()
-        }
-    }
 }
 
 /// Tool directives on Python source lines do not influence expression fit.
@@ -1031,9 +848,9 @@ fn render_from_import(
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
+    use crate::type_name::TypeName;
 
     #[test]
     fn test_file_extension() {
@@ -1286,30 +1103,16 @@ mod tests {
     }
 
     #[test]
-    fn quote_selection_apis_are_equivalent() {
+    fn quote_selection_can_restore_the_default() {
         let input = "'\"\\\n";
-        let legacy_setter = Python::new().with_quote_style(QuoteStyle::Double);
-        let mut legacy_field = Python::new();
-        legacy_field.quote_style = QuoteStyle::Double;
-        let convenience = Python::new().with_double_quotes();
-
+        let default = Python::new().render_string_literal(input);
+        let other = Python::new().with_single_quotes();
+        assert_ne!(other.render_string_literal(input), default);
+        let restored = other.with_double_quotes();
+        assert_eq!(restored.render_string_literal(input), default);
         assert_eq!(
-            legacy_setter.render_string_literal(input),
-            legacy_field.render_string_literal(input)
-        );
-        assert_eq!(
-            legacy_setter.render_string_literal(input),
-            convenience.render_string_literal(input)
-        );
-        assert_eq!(
-            Python::new().render_string_literal(input),
-            convenience.render_string_literal(input)
-        );
-        assert_ne!(
-            Python::new()
-                .with_single_quotes()
-                .render_string_literal(input),
-            Python::new().render_string_literal(input)
+            restored.render_string_literal("say \"hello\""),
+            "'say \"hello\"'"
         );
     }
 
@@ -1404,15 +1207,16 @@ mod tests {
     #[test]
     fn test_block_delimiters() {
         let py = Python::new();
-        assert_eq!(py.block_syntax().block_open, ":");
-        assert_eq!(py.block_syntax().block_close, "");
-    }
-
-    #[test]
-    fn test_generic_delimiters() {
-        let py = Python::new();
-        assert_eq!(py.generic_syntax().open, "[");
-        assert_eq!(py.generic_syntax().close, "]");
+        assert_eq!(
+            py.render_block_open(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            ":"
+        );
+        assert_eq!(
+            py.render_block_close(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            ""
+        );
     }
 
     #[test]
@@ -1427,48 +1231,31 @@ mod tests {
     }
 
     #[test]
-    fn test_doc_inside_body() {
-        let py = Python::new();
-        assert!(py.doc_comment_inside_body());
-    }
-
-    #[test]
-    fn test_empty_body() {
-        let py = Python::new();
-        assert_eq!(py.function_syntax().empty_body, "...");
-    }
-
-    #[test]
     fn test_python_builder_fluent() {
         let py = Python::new()
-            .with_quote_style(QuoteStyle::Double)
+            .with_double_quotes()
             .with_extension("pyi")
             .with_indent("  ");
         assert_eq!(py.file_extension(), "pyi");
-        assert_eq!(py.block_syntax().indent_unit, "  ");
+        assert_eq!(py.indent_unit(), "  ");
         assert_eq!(py.render_string_literal("hi"), "\"hi\"");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let py = Python::new();
-        assert_eq!(py.module_separator(), Some("."));
     }
 
     #[test]
     fn test_block_open_intent_completes_colon_only() {
         let py = Python::new();
         assert_eq!(
-            py.block_open_for_intent(BlockIntent::If, "if x > 0"),
-            Some(":")
+            py.render_block_open(BlockIntent::If, "if x > 0").unwrap(),
+            ":"
         );
         assert_eq!(
-            py.block_open_for_intent(BlockIntent::If, "if x > 0:"),
-            Some("")
+            py.render_block_open(BlockIntent::If, "if x > 0:").unwrap(),
+            ""
         );
         assert_eq!(
-            py.block_open_for_intent(BlockIntent::Generic, "with open(path)"),
-            Some(":")
+            py.render_block_open(BlockIntent::Generic, "with open(path)")
+                .unwrap(),
+            ":"
         );
     }
 

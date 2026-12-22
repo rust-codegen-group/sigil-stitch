@@ -26,7 +26,7 @@ pub(crate) fn lower(
             block.add(" ", ());
             block.add_code(annotation.emit_with_syntax("[[", "]]")?);
         }
-        if let Some(discriminant) = variant.discriminant().or_else(|| variant.legacy_value()) {
+        if let Some(discriminant) = variant.discriminant() {
             block.add(" = %L", discriminant.clone());
         }
         if index + 1 != count {

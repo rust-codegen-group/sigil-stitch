@@ -10,17 +10,8 @@ use crate::lang::capability::{
     TypeDeclarationCapability, TypeKindCapabilityProfile, VariantCapability,
     VariantCapabilityProfile,
 };
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::lang::config::{
-    BlockSyntaxConfig, EnumAndAnnotationConfig, FunctionSyntaxConfig, GenericSyntaxConfig,
-    TypeDeclSyntaxConfig, TypePresentationConfig,
-};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-#[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-use crate::type_name::{
-    AssociatedTypeStyle, FunctionPresentation, GenericApplicationStyle, TypePresentation,
-};
 
 fn ocaml_block_open_for_intent(intent: BlockIntent) -> Option<&'static str> {
     match intent {
@@ -108,7 +99,8 @@ fn ocaml_block_close_from_condition_text(condition: &str) -> Option<&'static str
 /// - Single param: `int option`, `string list`
 /// - Multi param: `(int, string) result`
 ///
-/// This is handled automatically via `generic_application_style() -> PostfixJuxtaposition`.
+/// Pass the constructor as the base of [`crate::type_name::TypeName::application`];
+/// the OCaml adapter places it after the arguments.
 ///
 /// # Known limitations
 ///
@@ -220,51 +212,6 @@ impl RendererLang for OCaml {
         " *)"
     }
 
-    fn module_separator(&self) -> Option<&str> {
-        Some(".")
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_presentation(&self) -> TypePresentationConfig<'_> {
-        TypePresentationConfig {
-            array: TypePresentation::Postfix { suffix: " list" },
-            readonly_array: Some(TypePresentation::Postfix { suffix: " list" }),
-            optional: TypePresentation::Postfix { suffix: " option" },
-            map: TypePresentation::Delimited {
-                open: "(",
-                sep: ", ",
-                close: ") Hashtbl.t",
-            },
-            tuple: TypePresentation::Infix { sep: " * " },
-            function: FunctionPresentation {
-                keyword: "",
-                params_open: "",
-                params_sep: " -> ",
-                params_close: "",
-                arrow: " -> ",
-                return_first: false,
-                curried: true,
-                wrapper_open: "",
-                wrapper_close: "",
-            },
-            associated_type: AssociatedTypeStyle::DotAccess,
-            union: TypePresentation::Infix { sep: " | " },
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn generic_syntax(&self) -> GenericSyntaxConfig<'_> {
-        GenericSyntaxConfig {
-            open: "(",
-            close: ")",
-            application_style: GenericApplicationStyle::PostfixJuxtaposition,
-            constraint_keyword: "",
-            constraint_separator: "",
-            ..Default::default()
-        }
-    }
-
     fn indent_unit(&self) -> &str {
         &self.indent
     }
@@ -310,34 +257,6 @@ impl RendererLang for OCaml {
         } else {
             Ok(format!("{close} "))
         }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn block_syntax(&self) -> BlockSyntaxConfig<'_> {
-        BlockSyntaxConfig {
-            block_open: " =",
-            block_close: "",
-            indent_unit: &self.indent,
-            uses_semicolons: false,
-            field_terminator: ";",
-            ..Default::default()
-        }
-    }
-
-    fn block_open_for(&self, condition: &str) -> Option<&str> {
-        ocaml_block_open_from_condition_text(condition)
-    }
-
-    fn block_close_for(&self, condition: &str) -> Option<&str> {
-        ocaml_block_close_from_condition_text(condition)
-    }
-
-    fn block_open_for_intent(&self, intent: BlockIntent, _condition: &str) -> Option<&str> {
-        ocaml_block_open_for_intent(intent)
-    }
-
-    fn block_close_for_intent(&self, intent: BlockIntent, _condition: &str) -> Option<&str> {
-        ocaml_block_close_for_intent(intent)
     }
 }
 
@@ -408,6 +327,7 @@ const OCAML_FUNCTIONS: &[FunctionCapabilityProfile] = &[FunctionCapabilityProfil
 )
 .with_body_policy(FunctionBodyPolicy::Required)];
 
+#[deny(deprecated)]
 impl CodeLang for OCaml {
     fn validate_function(
         &self,
@@ -493,21 +413,6 @@ impl CodeLang for OCaml {
         crate::lang::field_lowering::ocaml::lower(self, fields)
     }
 
-    fn validate_variants(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-    ) -> Result<(), crate::error::SigilStitchError> {
-        crate::lang::variant_lowering::ocaml::validate(self, variants)
-    }
-
-    fn collect_variant_validation_errors(
-        &self,
-        variants: crate::lang::VariantIntent<'_>,
-        errors: &mut Vec<SigilStitchError>,
-    ) {
-        crate::lang::variant_lowering::ocaml::collect_validation_errors(self, variants, errors);
-    }
-
     fn lower_variants(
         &self,
         variants: crate::lang::ValidatedVariants<'_>,
@@ -561,70 +466,9 @@ impl CodeLang for OCaml {
     fn render_visibility(&self, _vis: Visibility, _ctx: DeclarationContext) -> &str {
         ""
     }
-
-    fn function_keyword(&self, _ctx: DeclarationContext) -> &str {
-        "let"
-    }
-
-    fn type_keyword(&self, _kind: TypeKind) -> &str {
-        "type"
-    }
-
-    fn methods_inside_type_body(&self, _kind: TypeKind) -> bool {
-        false
-    }
-
-    fn fun_block_open(&self) -> &str {
-        " ="
-    }
-
-    fn type_header_block_open(&self, _kind: TypeKind) -> &str {
-        " ="
-    }
-
-    fn type_body_prefix(&self, _name: &str, kind: crate::spec::modifiers::TypeKind) -> String {
-        match kind {
-            crate::spec::modifiers::TypeKind::Struct | crate::spec::modifiers::TypeKind::Class => {
-                "{".to_string()
-            }
-            _ => String::new(),
-        }
-    }
-
-    fn type_body_suffix(&self, _name: &str, kind: crate::spec::modifiers::TypeKind) -> String {
-        match kind {
-            crate::spec::modifiers::TypeKind::Struct | crate::spec::modifiers::TypeKind::Class => {
-                "}".to_string()
-            }
-            _ => String::new(),
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn function_syntax(&self) -> FunctionSyntaxConfig<'_> {
-        FunctionSyntaxConfig {
-            return_type_separator: " : ",
-            param_list_style: crate::spec::fun_spec::ParamListStyle::Curried,
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn type_decl_syntax(&self) -> TypeDeclSyntaxConfig<'_> {
-        TypeDeclSyntaxConfig {
-            type_annotation_separator: " : ",
-            ..Default::default()
-        }
-    }
-
-    #[expect(deprecated, reason = "0.6.8 compatibility implementation")]
-    fn enum_and_annotation(&self) -> EnumAndAnnotationConfig<'_> {
-        EnumAndAnnotationConfig::default()
-    }
 }
 
 #[cfg(test)]
-#[expect(deprecated, reason = "0.6.8 compatibility assertions")]
 mod tests {
     use super::*;
     use crate::import::ImportEntry;
@@ -723,14 +567,6 @@ mod tests {
     }
 
     #[test]
-    fn test_type_keyword() {
-        let ml = OCaml::new();
-        assert_eq!(ml.type_keyword(TypeKind::Class), "type");
-        assert_eq!(ml.type_keyword(TypeKind::Struct), "type");
-        assert_eq!(ml.type_keyword(TypeKind::Enum), "type");
-    }
-
-    #[test]
     fn test_visibility_always_empty() {
         let ml = OCaml::new();
         assert_eq!(
@@ -746,61 +582,51 @@ mod tests {
     #[test]
     fn test_no_semicolons() {
         let ml = OCaml::new();
-        assert!(!ml.block_syntax().uses_semicolons);
-    }
-
-    #[test]
-    fn test_generic_application_style() {
-        let ml = OCaml::new();
-        assert!(matches!(
-            ml.generic_syntax().application_style,
-            crate::type_name::GenericApplicationStyle::PostfixJuxtaposition
-        ));
+        assert_eq!(ml.render_statement_end().unwrap(), "");
     }
 
     #[test]
     fn test_ocaml_builder_fluent() {
         let ml = OCaml::new().with_indent("\t").with_extension("mli");
         assert_eq!(ml.file_extension(), "mli");
-        assert_eq!(ml.block_syntax().indent_unit, "\t");
-    }
-
-    #[test]
-    fn test_module_separator() {
-        let ml = OCaml::new();
-        assert_eq!(ml.module_separator(), Some("."));
+        assert_eq!(ml.indent_unit(), "\t");
     }
 
     #[test]
     fn test_block_intent_delimiters() {
         let ml = OCaml::new();
         assert_eq!(
-            ml.block_open_for_intent(BlockIntent::ModuleType, "module type S"),
-            Some(" = sig")
+            ml.render_block_open(BlockIntent::ModuleType, "module type S")
+                .unwrap(),
+            " = sig"
         );
         assert_eq!(
-            ml.block_close_for_intent(BlockIntent::ModuleType, "module type S"),
-            Some("end")
+            ml.render_block_close(BlockIntent::ModuleType, "module type S")
+                .unwrap(),
+            "end"
         );
         assert_eq!(
-            ml.block_open_for_intent(BlockIntent::Module, "module Foo"),
-            Some(" = struct")
+            ml.render_block_open(BlockIntent::Module, "module Foo")
+                .unwrap(),
+            " = struct"
         );
         assert_eq!(
-            ml.block_open_for_intent(BlockIntent::Match, "let x = match v with"),
-            Some("")
+            ml.render_block_open(BlockIntent::Match, "let x = match v with")
+                .unwrap(),
+            ""
         );
         assert_eq!(
-            ml.block_open_for_intent(BlockIntent::Try, "try f x"),
-            Some("")
+            ml.render_block_open(BlockIntent::Try, "try f x").unwrap(),
+            ""
         );
         assert_eq!(
-            ml.block_open_for_intent(BlockIntent::If, "if x > 0"),
-            Some(" then")
+            ml.render_block_open(BlockIntent::If, "if x > 0").unwrap(),
+            " then"
         );
         assert_eq!(
-            ml.block_close_for_intent(BlockIntent::For, "for i = 0 to 9"),
-            Some("done")
+            ml.render_block_close(BlockIntent::For, "for i = 0 to 9")
+                .unwrap(),
+            "done"
         );
     }
 
@@ -808,12 +634,14 @@ mod tests {
     fn block_intent_near_matches_do_not_select_module_policy() {
         let ml = OCaml::new();
         assert_eq!(
-            ml.block_open_for_intent(BlockIntent::Generic, "modular x y"),
-            None
+            ml.render_block_open(BlockIntent::Generic, "modular x y")
+                .unwrap(),
+            " ="
         );
         assert_eq!(
-            ml.block_open_for_intent(BlockIntent::Generic, "matching x"),
-            None
+            ml.render_block_open(BlockIntent::Generic, "matching x")
+                .unwrap(),
+            " ="
         );
     }
 

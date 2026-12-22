@@ -147,9 +147,8 @@ The renderer and import collector only see `CodeBlock` trees. They don't know or
 
 ## Configuring a Language
 
-Each language type (`TypeScript`, `JavaScript`, `Python`, `Java`, and so on)
-is a struct with public fields. The ones you usually want to tweak are exposed
-as fluent `with_*` builders:
+Create the language adapter with `new()` and use its `with_*` methods to
+set options:
 
 ```rust
 # extern crate sigil_stitch;
@@ -182,11 +181,8 @@ let ts = TypeScript::new()
 | `Bash`       | yes | n/a | yes (e.g. `sh`) |
 | `Zsh`        | yes | n/a | yes |
 
-The shared pre-0.6.8 `QuoteStyle` enum and `with_quote_style(...)` setters are
-compatibility APIs, not the model for new language configuration. The accepted
-0.7 target gives TypeScript, JavaScript, and Python separate language-local
-`with_single_quotes()` and `with_double_quotes()` conveniences while preserving
-the old field for source compatibility. See the [legacy appendix](legacy_compatibility_and_migration.md#quote-style-compatibility).
+Use `with_single_quotes()` or `with_double_quotes()` to choose a quote style
+for TypeScript, JavaScript or Python.
 
 Language configuration is per-instance, not global: pass the configured language
 into the `FileSpec` / `ProjectSpec` you want rendered with those settings.
