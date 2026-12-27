@@ -23,14 +23,23 @@ impl StrSlice {
     }
 }
 
+/// Validated slice into [`LayoutProgram::ops`].
+///
+/// Fields stay private so every `OpRange` is constructed through
+/// [`LayoutProgram::push_ops`] or [`OpRange::split_at`] and cannot reference
+/// out-of-bounds operations or overflow `start + len`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::code_renderer) struct OpRange {
-    pub(in crate::code_renderer) start: usize,
-    pub(in crate::code_renderer) len: usize,
+    start: usize,
+    len: usize,
 }
 
 impl OpRange {
     pub(in crate::code_renderer) const EMPTY: Self = Self { start: 0, len: 0 };
+
+    pub(super) fn start(self) -> usize {
+        self.start
+    }
 
     pub(super) fn is_empty(self) -> bool {
         self.len == 0
@@ -38,6 +47,21 @@ impl OpRange {
 
     pub(super) fn end(self) -> usize {
         self.start + self.len
+    }
+
+    pub(super) fn split_at(self, offset: usize) -> (Self, Self) {
+        debug_assert!(offset <= self.len, "OpRange::split_at offset out of bounds");
+        let split = offset.min(self.len);
+        (
+            Self {
+                start: self.start,
+                len: split,
+            },
+            Self {
+                start: self.start + split,
+                len: self.len - split,
+            },
+        )
     }
 }
 
@@ -194,6 +218,27 @@ impl LayoutProgram {
         OpRange { start, len }
     }
 
+    #[cfg(test)]
+    pub(in crate::code_renderer) fn push_cyclic_call_pair_for_test(
+        &mut self,
+    ) -> (OpRange, OpRange) {
+        let start = self.ops.len();
+        let range_a = OpRange { start, len: 1 };
+        let range_b = OpRange {
+            start: start + 1,
+            len: 1,
+        };
+        self.ops.push(Op::Call {
+            range: range_b,
+            scope: CallScope::Plain,
+        });
+        self.ops.push(Op::Call {
+            range: range_a,
+            scope: CallScope::Plain,
+        });
+        (range_a, range_b)
+    }
+
     pub(in crate::code_renderer) fn push_candidates(
         &mut self,
         candidates: &[Candidate],
@@ -238,12 +283,120 @@ impl LayoutProgram {
         };
     }
 
-    /// Validate that every `AllLines` candidate in this program is acyclic and
-    /// contains no dynamic non-forced `Group` or `Choice` instructions.
-    pub(super) fn validate_all_lines_candidates(&self) -> Result<(), SigilStitchError> {
+    /// Finalize a forced group known by construction to emit an unconditional
+    /// `Op::HardLine` (such as a forced wrapped preferred-inner layout).
+    pub(super) fn finalize_forced_multiline_group(&mut self, id: GroupId) {
+        self.groups[id.0] = GroupMeta {
+            flat_summary: FlatSummary::Impossible,
+            expanded_inline_summary: FlatSummary::Impossible,
+        };
+    }
+
+    /// Validate all structural invariants that must hold before evaluation:
+    /// every `AllLines` candidate is deterministic and acyclic, and whenever
+    /// the program contains `Op::Call`, the entire reachable call graph is
+    /// acyclic.
+    pub(super) fn validate_program(&self) -> Result<(), SigilStitchError> {
+        debug_assert!(self.root.end() <= self.ops.len());
+        self.validate_all_lines_candidates()?;
+        if self.ops.iter().any(|op| matches!(op, Op::Call { .. })) {
+            self.validate_call_graph_acyclic()?;
+        }
+        Ok(())
+    }
+
+    fn validate_all_lines_candidates(&self) -> Result<(), SigilStitchError> {
         for (candidate_index, candidate) in self.candidates.iter().enumerate() {
             if matches!(candidate.fit, CandidateFit::AllLines) {
                 self.validate_all_lines_candidate(candidate_index, candidate.range)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_call_graph_acyclic(&self) -> Result<(), SigilStitchError> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum VisitState {
+            Visiting,
+            Validated,
+        }
+
+        enum Frame {
+            Enter { range: OpRange, trigger_op: usize },
+            Exit(OpRange),
+        }
+
+        let mut states: HashMap<(usize, usize), VisitState> = HashMap::new();
+        let mut stack = vec![Frame::Enter {
+            range: self.root,
+            trigger_op: self.root.start,
+        }];
+
+        while let Some(frame) = stack.pop() {
+            match frame {
+                Frame::Exit(range) => {
+                    states.insert((range.start, range.len), VisitState::Validated);
+                }
+                Frame::Enter { range, trigger_op } => {
+                    let key = (range.start, range.len);
+                    match states.get(&key) {
+                        Some(VisitState::Validated) => continue,
+                        Some(VisitState::Visiting) => {
+                            return Err(RenderError::InternalLayoutInvariant {
+                                violation: LayoutInvariantViolation::CyclicCallGraph {
+                                    op_index: trigger_op,
+                                },
+                            }
+                            .into());
+                        }
+                        None => {}
+                    }
+                    states.insert(key, VisitState::Visiting);
+                    stack.push(Frame::Exit(range));
+
+                    debug_assert!(range.end() <= self.ops.len());
+                    for (offset, op) in self.ops[range.start..range.end()].iter().enumerate() {
+                        let op_index = range.start + offset;
+                        match *op {
+                            Op::Group { body, .. } => {
+                                stack.push(Frame::Enter {
+                                    range: body,
+                                    trigger_op: op_index,
+                                });
+                            }
+                            Op::Call { range: target, .. } => {
+                                stack.push(Frame::Enter {
+                                    range: target,
+                                    trigger_op: op_index,
+                                });
+                            }
+                            Op::IfBreak { broken, flat, .. } => {
+                                stack.push(Frame::Enter {
+                                    range: flat,
+                                    trigger_op: op_index,
+                                });
+                                stack.push(Frame::Enter {
+                                    range: broken,
+                                    trigger_op: op_index,
+                                });
+                            }
+                            Op::Choice { start, len } => {
+                                debug_assert!(start + len <= self.candidates.len());
+                                for candidate in &self.candidates[start..start + len] {
+                                    stack.push(Frame::Enter {
+                                        range: candidate.range,
+                                        trigger_op: op_index,
+                                    });
+                                }
+                            }
+                            Op::Text { .. }
+                            | Op::EnsureIndent
+                            | Op::HardLine
+                            | Op::SoftLine { .. }
+                            | Op::IndentDelta { .. } => {}
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -296,8 +449,8 @@ impl LayoutProgram {
                     states.insert(key, VisitState::Visiting);
                     stack.push(Frame::Exit(range));
 
-                    let end = range.end().min(self.ops.len());
-                    for (offset, op) in self.ops[range.start..end].iter().enumerate() {
+                    debug_assert!(range.end() <= self.ops.len());
+                    for (offset, op) in self.ops[range.start..range.end()].iter().enumerate() {
                         let op_index = range.start + offset;
                         match *op {
                             Op::Group {
@@ -365,8 +518,9 @@ fn compute_group_summary(
     own_group: GroupId,
     expanded_self: bool,
 ) -> FlatSummary {
+    debug_assert!(body.end() <= program.ops.len());
     let mut total: usize = 0;
-    let mut stack = vec![(body.start, body.end().min(program.ops.len()))];
+    let mut stack = vec![(body.start, body.end())];
     let step_limit = program.ops.len().saturating_add(1);
     let mut steps: usize = 0;
 
@@ -421,7 +575,8 @@ fn compute_group_summary(
                         }
                         let selected = if expanded_self { broken } else { flat };
                         if !selected.is_empty() {
-                            stack.push((selected.start, selected.end().min(program.ops.len())));
+                            debug_assert!(selected.end() <= program.ops.len());
+                            stack.push((selected.start, selected.end()));
                         }
                         break;
                     }

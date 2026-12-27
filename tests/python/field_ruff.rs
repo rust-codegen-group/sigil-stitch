@@ -40,6 +40,43 @@ fn annotated_initializer_ignores_pragma_width_but_wraps_when_code_does_not_fit()
         render_field(annotation, initializer, 40),
         "value: VeryLongAnnotatedTypeName = (\n    make_value()\n)  # type: ignore[assignment, attr-defined]\n"
     );
+
+    // Inside a class body the code portion is 51 columns:
+    // `    other: VeryLongAnnotatedTypeName = make_value()`
+    // The two spaces before the pragma must share the WidthOpaque zero-width
+    // policy so widths 51 and 52 stay single-line (matching Ruff 0.17.5).
+    let class_with_pragma = |width: usize| {
+        let pragma_init = sigil_quote!(Python {
+            make_value() $comment("type: ignore[assignment, attr-defined]")
+        })
+        .unwrap();
+        let field = FieldSpec::builder("other", TypeName::primitive("VeryLongAnnotatedTypeName"))
+            .initializer(pragma_init)
+            .build()
+            .unwrap();
+        let class = TypeSpec::builder("Model", TypeKind::Class)
+            .add_field(field)
+            .build()
+            .unwrap();
+        FileSpec::builder_with("model.py", Python::new())
+            .add_type(class)
+            .build()
+            .unwrap()
+            .render(width)
+            .unwrap()
+    };
+
+    assert_eq!(
+        class_with_pragma(50),
+        "class Model:\n    other: VeryLongAnnotatedTypeName = (\n        make_value()\n    )  # type: ignore[assignment, attr-defined]\n"
+    );
+    for width in [51, 52, 53] {
+        assert_eq!(
+            class_with_pragma(width),
+            "class Model:\n    other: VeryLongAnnotatedTypeName = make_value()  # type: ignore[assignment, attr-defined]\n",
+            "width {width} should keep single-line pragma field"
+        );
+    }
 }
 
 #[test]

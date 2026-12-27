@@ -43,9 +43,8 @@ impl<'a> CodeRenderer<'a> {
     }
 
     pub(crate) fn render_prepared(&self, block: &CodeBlock) -> Result<String, SigilStitchError> {
-        validate_indent_unit(self.lang)?;
+        let indent_unit = validate_indent_unit(self.lang)?;
         let nodes = &block.nodes;
-        let indent_unit = self.lang.indent_unit();
         if requires_pretty_adapter(nodes) {
             let mut adapter = PrettyAdapter::new(indent_unit, self.width);
             adapter.begin_group(LayoutGroup::IndependentBreaks)?;
@@ -108,7 +107,23 @@ impl<'a> CodeRenderer<'a> {
     ) -> Result<(), SigilStitchError> {
         for (index, node) in nodes.iter().enumerate() {
             match node {
-                CodeNode::Literal(text) => adapter.structured_text(text)?,
+                CodeNode::Literal(text) | CodeNode::InlineLiteral(text) => {
+                    if matches!(
+                        nodes.get(index + 1),
+                        Some(CodeNode::Comment(comment))
+                            if self.lang.comment_layout(comment) == CommentLayout::WidthOpaque
+                    ) {
+                        let code_len = text.trim_end_matches([' ', '\t']).len();
+                        if code_len > 0 {
+                            adapter.structured_text(&text[..code_len])?;
+                        }
+                        if code_len < text.len() {
+                            adapter.comment_text(&text[code_len..], CommentLayout::WidthOpaque)?;
+                        }
+                    } else {
+                        adapter.structured_text(text)?;
+                    }
+                }
                 CodeNode::TypeRef(type_name) => {
                     adapter.structured_text(&self.resolve_terminal_type(type_name, A::PATH)?)?;
                 }
@@ -129,7 +144,6 @@ impl<'a> CodeRenderer<'a> {
                 CodeNode::VerbatimStr(value) => {
                     adapter.opaque_text(&self.lang.render_verbatim_string(value))?;
                 }
-                CodeNode::InlineLiteral(text) => adapter.structured_text(text)?,
                 CodeNode::Nested(block) => {
                     adapter.begin_group(LayoutGroup::IndependentBreaks)?;
                     self.walk_nodes(&block.nodes, None, adapter)?;
@@ -262,14 +276,15 @@ trait RenderAdapter {
     }
 }
 
-pub(crate) fn validate_indent_unit(lang: &dyn RendererLang) -> Result<(), SigilStitchError> {
-    if lang.indent_unit().contains('\n') {
+pub(crate) fn validate_indent_unit(lang: &dyn RendererLang) -> Result<&str, SigilStitchError> {
+    let indent_unit = lang.indent_unit();
+    if indent_unit.contains('\n') {
         return Err(RenderError::InvalidIndentUnit {
             language: lang.file_extension().to_owned(),
         }
         .into());
     }
-    Ok(())
+    Ok(indent_unit)
 }
 
 pub(super) fn text_display_width(text: &str) -> usize {

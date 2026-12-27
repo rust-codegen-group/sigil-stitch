@@ -290,7 +290,7 @@ fn class_field_initializers_are_ruff_fixed_points() {
         .add_type(model)
         .build()
         .unwrap();
-    assert_ruff_file(&file, &WIDTHS);
+    assert_ruff_file(&file, &[40, 50, 51, 52, 53, 80, 88, 100]);
 }
 
 #[test]

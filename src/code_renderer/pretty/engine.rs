@@ -26,6 +26,7 @@ impl Default for EngineOptions {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::code_renderer) struct LayoutStats {
     pub(in crate::code_renderer) compiled_ops: usize,
@@ -192,6 +193,7 @@ enum Cmd {
         promoted: usize,
     },
     EndAdaptiveCandidate {
+        #[cfg(test)]
         candidate_index: usize,
     },
 }
@@ -220,6 +222,7 @@ struct Checkpoint {
     choice_start: usize,
     choice_end: usize,
     next_candidate: usize,
+    #[cfg(test)]
     candidate_index: usize,
 }
 
@@ -240,6 +243,7 @@ struct Engine<'a> {
     probe_overlay: Vec<(u64, Mode)>,
     probe_epoch: u64,
     in_probe: bool,
+    #[cfg(test)]
     stats: LayoutStats,
     #[cfg(test)]
     trace: Vec<TraceEvent>,
@@ -271,6 +275,7 @@ impl<'a> Engine<'a> {
             probe_overlay: vec![(0, Mode::Flat); group_count],
             probe_epoch: 1,
             in_probe: false,
+            #[cfg(test)]
             stats: LayoutStats {
                 compiled_ops: program.ops.len(),
                 ..LayoutStats::default()
@@ -287,11 +292,11 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn run(mut self) -> Result<(String, LayoutStats, Vec<TracePlaceholder>), SigilStitchError> {
-        self.program.validate_all_lines_candidates()?;
+    fn execute(&mut self) -> Result<(), SigilStitchError> {
+        self.program.validate_program()?;
         if !self.program.root.is_empty() {
             self.cmd_stack.push(Cmd::Range {
-                start: self.program.root.start,
+                start: self.program.root.start(),
                 end: self.program.root.end(),
                 mode: Mode::Expanded,
                 single_line: false,
@@ -307,7 +312,10 @@ impl<'a> Engine<'a> {
                 } => {
                     self.state.exit_indented_scope(added_base, promoted)?;
                 }
-                Cmd::EndAdaptiveCandidate { candidate_index } => {
+                Cmd::EndAdaptiveCandidate {
+                    #[cfg(test)]
+                    candidate_index,
+                } => {
                     if self.state.column > self.width
                         || self.probe(None, false, None)? == FitOutcome::Overflow
                     {
@@ -319,8 +327,6 @@ impl<'a> Engine<'a> {
                         }
                         #[cfg(test)]
                         self.push_trace(TraceEvent::AdaptiveCommit { candidate_index });
-                        #[cfg(not(test))]
-                        let _ = candidate_index;
                     }
                 }
                 Cmd::Range {
@@ -333,7 +339,10 @@ impl<'a> Engine<'a> {
                         let op_index = start;
                         let op = self.program.ops[op_index];
                         start += 1;
-                        self.stats.executed_ops += 1;
+                        #[cfg(test)]
+                        {
+                            self.stats.executed_ops = self.stats.executed_ops.saturating_add(1);
+                        }
 
                         match op {
                             Op::Text {
@@ -413,7 +422,7 @@ impl<'a> Engine<'a> {
                                 self.record_group_mode(id, child_mode);
                                 if !body.is_empty() {
                                     self.cmd_stack.push(Cmd::Range {
-                                        start: body.start,
+                                        start: body.start(),
                                         end: body.end(),
                                         mode: child_mode,
                                         single_line: child_single_line,
@@ -442,7 +451,7 @@ impl<'a> Engine<'a> {
                                         });
                                     }
                                     self.cmd_stack.push(Cmd::Range {
-                                        start: selected.start,
+                                        start: selected.start(),
                                         end: selected.end(),
                                         mode,
                                         single_line,
@@ -470,7 +479,7 @@ impl<'a> Engine<'a> {
                                     let first = self.program.candidates[c_start];
                                     if !first.range.is_empty() {
                                         self.cmd_stack.push(Cmd::Range {
-                                            start: first.range.start,
+                                            start: first.range.start(),
                                             end: first.range.end(),
                                             mode: Mode::Flat,
                                             single_line: true,
@@ -507,7 +516,7 @@ impl<'a> Engine<'a> {
                                 }
                                 if !range.is_empty() {
                                     self.cmd_stack.push(Cmd::Range {
-                                        start: range.start,
+                                        start: range.start(),
                                         end: range.end(),
                                         mode,
                                         single_line,
@@ -522,15 +531,14 @@ impl<'a> Engine<'a> {
             }
         }
 
-        #[cfg(test)]
-        let trace = self.trace;
-        #[cfg(not(test))]
-        let trace = Vec::new();
-        Ok((self.output, self.stats, trace))
+        Ok(())
     }
 
     fn record_command_depth(&mut self) {
-        self.stats.max_command_depth = self.stats.max_command_depth.max(self.cmd_stack.len());
+        #[cfg(test)]
+        {
+            self.stats.max_command_depth = self.stats.max_command_depth.max(self.cmd_stack.len());
+        }
     }
 
     fn reserve_output(&mut self, additional: usize) -> Result<(), SigilStitchError> {
@@ -610,7 +618,10 @@ impl<'a> Engine<'a> {
         force_break: bool,
         single_line: bool,
     ) -> Result<(Mode, bool), SigilStitchError> {
-        self.stats.group_decisions += 1;
+        #[cfg(test)]
+        {
+            self.stats.group_decisions = self.stats.group_decisions.saturating_add(1);
+        }
         if force_break {
             return Ok((Mode::Expanded, single_line));
         }
@@ -686,7 +697,7 @@ impl<'a> Engine<'a> {
             if is_last || matches!(candidate.fit, CandidateFit::Fallback) {
                 if !candidate.range.is_empty() {
                     self.cmd_stack.push(Cmd::Range {
-                        start: candidate.range.start,
+                        start: candidate.range.start(),
                         end: candidate.range.end(),
                         mode: Mode::Expanded,
                         single_line: false,
@@ -703,7 +714,7 @@ impl<'a> Engine<'a> {
                     {
                         if !candidate.range.is_empty() {
                             self.cmd_stack.push(Cmd::Range {
-                                start: candidate.range.start,
+                                start: candidate.range.start(),
                                 end: candidate.range.end(),
                                 mode: Mode::Flat,
                                 single_line: true,
@@ -719,7 +730,7 @@ impl<'a> Engine<'a> {
                     {
                         if !candidate.range.is_empty() {
                             self.cmd_stack.push(Cmd::Range {
-                                start: candidate.range.start,
+                                start: candidate.range.start(),
                                 end: candidate.range.end(),
                                 mode: Mode::Expanded,
                                 single_line: false,
@@ -730,18 +741,25 @@ impl<'a> Engine<'a> {
                     }
                 }
                 CandidateFit::Adaptive { initial_mode } => {
-                    self.stats.adaptive_attempts += 1;
+                    #[cfg(test)]
+                    {
+                        self.stats.adaptive_attempts =
+                            self.stats.adaptive_attempts.saturating_add(1);
+                    }
                     // Reservation-based admission guarantees completed + active <= budget.
                     if self
                         .completed_rollbacks
                         .saturating_add(self.checkpoints.len())
                         >= self.options.rollback_budget
                     {
-                        self.stats.budget_exhaustions += 1;
                         #[cfg(test)]
-                        self.push_trace(TraceEvent::BudgetExhausted {
-                            candidate_index: idx,
-                        });
+                        {
+                            self.stats.budget_exhaustions =
+                                self.stats.budget_exhaustions.saturating_add(1);
+                            self.push_trace(TraceEvent::BudgetExhausted {
+                                candidate_index: idx,
+                            });
+                        }
                         continue;
                     }
                     self.checkpoints.push(Checkpoint {
@@ -752,20 +770,24 @@ impl<'a> Engine<'a> {
                         choice_start,
                         choice_end,
                         next_candidate: idx + 1,
+                        #[cfg(test)]
                         candidate_index: idx,
                     });
-                    self.stats.max_checkpoint_depth =
-                        self.stats.max_checkpoint_depth.max(self.checkpoints.len());
                     #[cfg(test)]
-                    self.push_trace(TraceEvent::AdaptiveStart {
-                        candidate_index: idx,
-                    });
+                    {
+                        self.stats.max_checkpoint_depth =
+                            self.stats.max_checkpoint_depth.max(self.checkpoints.len());
+                        self.push_trace(TraceEvent::AdaptiveStart {
+                            candidate_index: idx,
+                        });
+                    }
                     self.cmd_stack.push(Cmd::EndAdaptiveCandidate {
+                        #[cfg(test)]
                         candidate_index: idx,
                     });
                     if !candidate.range.is_empty() {
                         self.cmd_stack.push(Cmd::Range {
-                            start: candidate.range.start,
+                            start: candidate.range.start(),
                             end: candidate.range.end(),
                             mode: initial_mode,
                             single_line: false,
@@ -786,13 +808,13 @@ impl<'a> Engine<'a> {
             .pop()
             .expect("rollback requires an active adaptive checkpoint");
         self.completed_rollbacks += 1;
-        self.stats.rollbacks += 1;
         #[cfg(test)]
-        self.push_trace(TraceEvent::AdaptiveRollback {
-            candidate_index: cp.candidate_index,
-        });
-        #[cfg(not(test))]
-        let _ = cp.candidate_index;
+        {
+            self.stats.rollbacks = self.stats.rollbacks.saturating_add(1);
+            self.push_trace(TraceEvent::AdaptiveRollback {
+                candidate_index: cp.candidate_index,
+            });
+        }
         self.output.truncate(cp.output_len);
         self.state = cp.state;
         self.cmd_stack.truncate(cp.cmd_stack_len);
@@ -831,7 +853,10 @@ impl<'a> Engine<'a> {
         check_all_lines: bool,
         seed_group: Option<(GroupId, Mode)>,
     ) -> Result<FitOutcome, SigilStitchError> {
-        self.stats.fits_probes += 1;
+        #[cfg(test)]
+        {
+            self.stats.fits_probes = self.stats.fits_probes.saturating_add(1);
+        }
         self.advance_probe_epoch();
         self.probe_stack.clear();
 
@@ -868,7 +893,7 @@ impl<'a> Engine<'a> {
             && !range.is_empty()
         {
             self.probe_stack.push(ProbeCmd::Range {
-                start: range.start,
+                start: range.start(),
                 end: range.end(),
                 mode,
                 single_line,
@@ -897,7 +922,10 @@ impl<'a> Engine<'a> {
                         let op_index = start;
                         let op = self.program.ops[op_index];
                         start += 1;
-                        self.stats.probe_ops += 1;
+                        #[cfg(test)]
+                        {
+                            self.stats.probe_ops = self.stats.probe_ops.saturating_add(1);
+                        }
 
                         match op {
                             Op::Text {
@@ -987,7 +1015,7 @@ impl<'a> Engine<'a> {
                                         });
                                     }
                                     self.probe_stack.push(ProbeCmd::Range {
-                                        start: body.start,
+                                        start: body.start(),
                                         end: body.end(),
                                         mode: child_mode,
                                         single_line: child_single_line,
@@ -1017,7 +1045,7 @@ impl<'a> Engine<'a> {
                                         });
                                     }
                                     self.probe_stack.push(ProbeCmd::Range {
-                                        start: selected.start,
+                                        start: selected.start(),
                                         end: selected.end(),
                                         mode,
                                         single_line,
@@ -1051,7 +1079,7 @@ impl<'a> Engine<'a> {
                                         });
                                     }
                                     self.probe_stack.push(ProbeCmd::Range {
-                                        start: chosen.range.start,
+                                        start: chosen.range.start(),
                                         end: chosen.range.end(),
                                         mode: chosen_mode,
                                         single_line: chosen_single_line,
@@ -1086,7 +1114,7 @@ impl<'a> Engine<'a> {
                                 }
                                 if !range.is_empty() {
                                     self.probe_stack.push(ProbeCmd::Range {
-                                        start: range.start,
+                                        start: range.start(),
                                         end: range.end(),
                                         mode,
                                         single_line,
@@ -1202,11 +1230,6 @@ impl<'a> Engine<'a> {
     }
 }
 
-#[cfg(test)]
-type TracePlaceholder = TraceEvent;
-#[cfg(not(test))]
-type TracePlaceholder = ();
-
 fn apply_signed_delta(
     value: usize,
     delta: isize,
@@ -1230,15 +1253,15 @@ pub(in crate::code_renderer) fn render(
     indent_unit_width: usize,
     width: usize,
 ) -> Result<String, SigilStitchError> {
-    let (output, _, _) = Engine::new(
+    let mut engine = Engine::new(
         program,
         indent_unit,
         indent_unit_width,
         width,
         EngineOptions::default(),
-    )
-    .run()?;
-    Ok(output)
+    );
+    engine.execute()?;
+    Ok(engine.output)
 }
 
 #[cfg(test)]
@@ -1249,7 +1272,9 @@ pub(in crate::code_renderer) fn render_with_options(
     width: usize,
     options: EngineOptions,
 ) -> Result<(String, LayoutStats, Vec<TraceEvent>), SigilStitchError> {
-    Engine::new(program, indent_unit, indent_unit_width, width, options).run()
+    let mut engine = Engine::new(program, indent_unit, indent_unit_width, width, options);
+    engine.execute()?;
+    Ok((engine.output, engine.stats, engine.trace))
 }
 
 #[cfg(test)]
@@ -1259,6 +1284,7 @@ pub(in crate::code_renderer) fn render_with_initial_epoch_for_test(
     indent_unit_width: usize,
     width: usize,
     initial_epoch: u64,
+    preseeded_overlay: &[(GroupId, u64, Mode)],
 ) -> Result<(String, LayoutStats), SigilStitchError> {
     let mut engine = Engine::new(
         program,
@@ -1268,6 +1294,9 @@ pub(in crate::code_renderer) fn render_with_initial_epoch_for_test(
         EngineOptions::default(),
     );
     engine.probe_epoch = initial_epoch;
-    let (output, stats, _) = engine.run()?;
-    Ok((output, stats))
+    for &(id, epoch, mode) in preseeded_overlay {
+        engine.probe_overlay[id.0] = (epoch, mode);
+    }
+    engine.execute()?;
+    Ok((engine.output, engine.stats))
 }

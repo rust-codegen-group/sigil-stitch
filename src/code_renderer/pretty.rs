@@ -111,7 +111,8 @@ impl PrettyAdapter {
             if frame.preferred.is_none() {
                 self.non_preferred_conditional_indent = self
                     .non_preferred_conditional_indent
-                    .saturating_sub(frame.body_conditional_indent as u128)
+                    .checked_sub(frame.body_conditional_indent as u128)
+                    .expect("non-preferred conditional indent matches open layout frames")
                     + depth as u128;
             }
             frame.body_conditional_indent = depth;
@@ -166,56 +167,27 @@ impl PrettyAdapter {
         if text.is_empty() {
             return;
         }
-        let mut emitted_non_empty_or_break = false;
-        let Some(frame_index) = self.frames.len().checked_sub(1) else {
+        let Some(frame) = self.frames.last_mut() else {
             return;
         };
-        for (line_index, line) in text.split('\n').enumerate() {
-            if line_index > 0 {
-                self.frames[frame_index].ops.push(Op::HardLine);
-                emitted_non_empty_or_break = true;
-            }
-            if !line.is_empty() {
-                let slice = self.program.intern_str(line);
-                let width = match width_policy {
-                    WidthPolicy::Display => text_display_width(line),
-                    WidthPolicy::Ignored => 0,
-                };
-                let indent_at_line_start = match indentation {
-                    IndentationPolicy::Structured => true,
-                    IndentationPolicy::OpaqueContinuation => line_index == 0,
-                };
-                self.frames[frame_index].ops.push(Op::Text {
-                    text: slice,
-                    width,
-                    indent_at_line_start,
-                });
-                emitted_non_empty_or_break = true;
-            }
-        }
-        if emitted_non_empty_or_break {
-            self.frames[frame_index].last_trailing_break_index = None;
-        }
+        push_split_text_into(
+            &mut self.program,
+            &mut frame.ops,
+            text,
+            indentation,
+            width_policy,
+        );
+        frame.last_trailing_break_index = None;
     }
 
     fn push_structured_ops_into(&mut self, target: &mut Vec<Op>, text: &str) {
-        if text.is_empty() {
-            return;
-        }
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                target.push(Op::HardLine);
-            }
-            if !line.is_empty() {
-                let slice = self.program.intern_str(line);
-                let width = text_display_width(line);
-                target.push(Op::Text {
-                    text: slice,
-                    width,
-                    indent_at_line_start: true,
-                });
-            }
-        }
+        push_split_text_into(
+            &mut self.program,
+            target,
+            text,
+            IndentationPolicy::Structured,
+            WidthPolicy::Display,
+        );
     }
 
     fn continuation_depth(&self) -> Result<usize, SigilStitchError> {
@@ -312,7 +284,7 @@ impl PrettyAdapter {
         }
         let mut sep_ops = Vec::new();
         self.push_structured_ops_into(&mut sep_ops, separator);
-        if force_break || policy == TrailingCommaPolicy::Always {
+        if force_break {
             if sep_ops.len() == 1 {
                 return sep_ops.pop();
             }
@@ -383,15 +355,37 @@ impl PrettyAdapter {
         let mut wrapped_ops = Vec::new();
         self.push_structured_ops_into(&mut wrapped_ops, layout.broken_prefix());
         wrapped_ops.push(Op::HardLine);
-        if layout.trailing_comma() != TrailingCommaPolicy::Never {
+        if layout.trailing_comma() != TrailingCommaPolicy::Never
+            && !layout.trailing_separator().is_empty()
+        {
             let mut wrapped_body = Vec::new();
-            if !body_range.is_empty() {
-                wrapped_body.push(Op::Call {
-                    range: body_range,
-                    scope: CallScope::Plain,
-                });
+            if let Some(insert_at) = frame
+                .last_trailing_break_index
+                .filter(|&idx| idx >= body_start && idx <= body_end)
+            {
+                let (prefix_body, suffix_body) = body_range.split_at(insert_at - body_start);
+                if !prefix_body.is_empty() {
+                    wrapped_body.push(Op::Call {
+                        range: prefix_body,
+                        scope: CallScope::Plain,
+                    });
+                }
+                self.push_structured_ops_into(&mut wrapped_body, layout.trailing_separator());
+                if !suffix_body.is_empty() {
+                    wrapped_body.push(Op::Call {
+                        range: suffix_body,
+                        scope: CallScope::Plain,
+                    });
+                }
+            } else {
+                if !body_range.is_empty() {
+                    wrapped_body.push(Op::Call {
+                        range: body_range,
+                        scope: CallScope::Plain,
+                    });
+                }
+                self.push_structured_ops_into(&mut wrapped_body, layout.trailing_separator());
             }
-            self.push_structured_ops_into(&mut wrapped_body, layout.trailing_separator());
             let wrapped_body_range = self.program.push_ops(wrapped_body);
             wrapped_ops.push(Op::Call {
                 range: wrapped_body_range,
@@ -423,9 +417,10 @@ impl PrettyAdapter {
 
         if layout.force_break() {
             // Wrap forced preferred layout in a `force_break` group so it always
-            // runs in `Mode::Expanded` even when nested inside `(Mode::Flat, false)`.
+            // runs in `Mode::Expanded` even when nested inside `(Mode::Flat, false)`
+            // and reports `FlatSummary::Impossible` to enclosing groups in O(1).
             let id = self.program.reserve_group();
-            self.program.finalize_group(id, wrapped_outer, true);
+            self.program.finalize_forced_multiline_group(id);
             self.emit_op(
                 Op::Group {
                     id,
@@ -463,6 +458,39 @@ impl PrettyAdapter {
         let (start, len) = self.program.push_candidates(&candidates)?;
         self.emit_op(Op::Choice { start, len }, true);
         Ok(())
+    }
+}
+
+fn push_split_text_into(
+    program: &mut LayoutProgram,
+    target: &mut Vec<Op>,
+    text: &str,
+    indentation: IndentationPolicy,
+    width_policy: WidthPolicy,
+) {
+    if text.is_empty() {
+        return;
+    }
+    for (line_index, line) in text.split('\n').enumerate() {
+        if line_index > 0 {
+            target.push(Op::HardLine);
+        }
+        if !line.is_empty() {
+            let slice = program.intern_str(line);
+            let width = match width_policy {
+                WidthPolicy::Display => text_display_width(line),
+                WidthPolicy::Ignored => 0,
+            };
+            let indent_at_line_start = match indentation {
+                IndentationPolicy::Structured => true,
+                IndentationPolicy::OpaqueContinuation => line_index == 0,
+            };
+            target.push(Op::Text {
+                text: slice,
+                width,
+                indent_at_line_start,
+            });
+        }
     }
 }
 
@@ -592,8 +620,10 @@ impl RenderAdapter for PrettyAdapter {
                 if let Some(edges) = frame.preferred.as_mut() {
                     edges.body_end = Some(frame.ops.len());
                 } else {
-                    self.non_preferred_conditional_indent =
-                        self.non_preferred_conditional_indent.saturating_sub(1);
+                    self.non_preferred_conditional_indent = self
+                        .non_preferred_conditional_indent
+                        .checked_sub(1)
+                        .expect("non-preferred conditional indent matches open layout frames");
                     frame.ops.push(Op::IndentDelta {
                         delta: -1,
                         conditional: true,
@@ -671,8 +701,10 @@ impl RenderAdapter for PrettyAdapter {
                 .checked_sub(1)
                 .ok_or(RenderError::LayoutDedentUnderflow { path: Self::PATH })?;
             if !is_preferred {
-                self.non_preferred_conditional_indent =
-                    self.non_preferred_conditional_indent.saturating_sub(1);
+                self.non_preferred_conditional_indent = self
+                    .non_preferred_conditional_indent
+                    .checked_sub(1)
+                    .expect("non-preferred conditional indent matches open layout frames");
             }
             frame.ops.push(Op::IndentDelta {
                 delta: -1,

@@ -3,6 +3,7 @@ use crate::code_node::{LayoutBlock, LayoutBreakMode, LayoutEdge};
 use crate::error::{
     LayoutInvariantViolation, RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError,
 };
+use crate::lang::CommentLayout;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DirectEdgePhase {
@@ -60,6 +61,11 @@ impl<'a> DirectAdapter<'a> {
     #[cfg(test)]
     pub(super) fn set_column_for_test(&mut self, column: usize) {
         self.current_column = column;
+    }
+
+    #[cfg(test)]
+    pub(super) fn current_column_for_test(&self) -> usize {
+        self.current_column
     }
 
     #[cfg(test)]
@@ -167,7 +173,28 @@ impl RenderAdapter for DirectAdapter<'_> {
         ) {
             Ok(())
         } else {
+            self.ensure_indent()?;
             self.raw_text(" ")
+        }
+    }
+
+    fn comment_text(&mut self, text: &str, layout: CommentLayout) -> Result<(), SigilStitchError> {
+        match layout {
+            CommentLayout::WidthAware => self.structured_text(text),
+            CommentLayout::WidthOpaque => {
+                for (index, line) in text.split('\n').enumerate() {
+                    if index > 0 {
+                        self.hard_break()?;
+                    }
+                    if !line.is_empty() {
+                        self.ensure_indent()?;
+                        self.reserve_output(line.len())?;
+                        self.output.push_str(line);
+                        self.at_line_start = false;
+                    }
+                }
+                Ok(())
+            }
         }
     }
 
