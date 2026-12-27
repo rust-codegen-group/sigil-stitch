@@ -1,6 +1,7 @@
+use std::fmt;
+
 use snafu::Snafu;
 
-use super::{IoError, SigilStitchError};
 use crate::float_value::FloatValue;
 
 /// The final source rendering path selected for the entire prepared tree.
@@ -11,35 +12,6 @@ pub enum RenderPath {
     Direct,
     /// Width-aware document layout.
     Pretty,
-}
-
-/// Document whose bytes were being rendered or decoded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum RenderTarget {
-    /// Width-aware source output.
-    PrettyOutput,
-}
-
-impl RenderTarget {
-    pub(crate) fn write_error(self, error: std::io::Error) -> RenderError {
-        RenderError::OutputWrite {
-            target: self,
-            source: error.into(),
-        }
-    }
-
-    pub(crate) fn decode(self, bytes: Vec<u8>) -> Result<String, SigilStitchError> {
-        String::from_utf8(bytes).map_err(|error| {
-            let invalid = error.utf8_error();
-            RenderError::InvalidUtf8 {
-                target: self,
-                valid_up_to: invalid.valid_up_to(),
-                error_len: invalid.error_len(),
-            }
-            .into()
-        })
-    }
 }
 
 /// Fallible final-render event handled by a language adapter.
@@ -54,6 +26,125 @@ pub enum RenderEvent {
     BlockClose,
     /// Transition between branches of a control-flow block.
     BranchTransition,
+}
+
+/// Capacity or arithmetic limit exceeded while rendering output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RenderCapacityOverflow {
+    /// Tracking the current line's display column overflowed `usize`.
+    ColumnWidth,
+    /// Computing the byte length of materialized indentation overflowed `usize`.
+    IndentBytes,
+    /// Reserving space in the output string buffer failed due to capacity overflow or allocation failure.
+    OutputBuffer,
+}
+
+impl fmt::Display for RenderCapacityOverflow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ColumnWidth => f.write_str("column display width overflow"),
+            Self::IndentBytes => f.write_str("indentation byte length overflow"),
+            Self::OutputBuffer => f.write_str("output buffer reservation failed"),
+        }
+    }
+}
+
+/// Side of a preferred-inner layout where unexpected source nodes appeared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PreferredEdgeSide {
+    /// Operations appeared before the opening continuation edge.
+    BeforeOpen,
+    /// Operations appeared after the closing continuation edge.
+    AfterClose,
+}
+
+impl fmt::Display for PreferredEdgeSide {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BeforeOpen => f.write_str("before opening edge"),
+            Self::AfterClose => f.write_str("after closing edge"),
+        }
+    }
+}
+
+/// Structured internal layout invariant violation detected during rendering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LayoutInvariantViolation {
+    /// A conditional branch referenced a group identifier outside the program table.
+    InvalidGroupId {
+        /// Out-of-bounds group identifier.
+        group_id: usize,
+        /// Number of groups in the layout program.
+        group_count: usize,
+    },
+    /// A conditional branch read a group whose layout mode had not been decided yet.
+    UndecidedGroup {
+        /// Group identifier whose mode was missing.
+        group_id: usize,
+        /// Operation index that attempted to read the group mode.
+        op_index: usize,
+    },
+    /// Operations appeared outside the opening and closing edges of a preferred-inner layout.
+    SourceOutsidePreferredEdges {
+        /// Operation index outside the preferred body slice.
+        op_index: usize,
+        /// Which side of the preferred layout edges contained unexpected operations.
+        side: PreferredEdgeSide,
+    },
+    /// A coupled continuation layout had missing, mismatched, or out-of-order edge events.
+    MalformedCoupledEdges {
+        /// Rendering path that detected the malformed coupled edges.
+        path: RenderPath,
+    },
+    /// A deterministic multi-line candidate contained a dynamic group or choice.
+    DynamicAllLinesCandidate {
+        /// Candidate index within the layout program.
+        candidate_index: usize,
+        /// Operation index of the disallowed dynamic instruction.
+        op_index: usize,
+    },
+    /// Layout call references formed a cycle.
+    CyclicCallGraph {
+        /// Operation index where the cycle was detected.
+        op_index: usize,
+    },
+}
+
+impl fmt::Display for LayoutInvariantViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidGroupId {
+                group_id,
+                group_count,
+            } => write!(
+                f,
+                "group id {group_id} out of bounds for {group_count} groups"
+            ),
+            Self::UndecidedGroup { group_id, op_index } => {
+                write!(f, "group {group_id} was not decided before op {op_index}")
+            }
+            Self::SourceOutsidePreferredEdges { op_index, side } => write!(
+                f,
+                "unexpected layout operation at index {op_index} {side} of preferred-inner layout"
+            ),
+            Self::MalformedCoupledEdges { path } => {
+                write!(f, "{path:?} rendering: malformed coupled layout edges")
+            }
+            Self::DynamicAllLinesCandidate {
+                candidate_index,
+                op_index,
+            } => write!(
+                f,
+                "all-lines candidate {candidate_index} contains dynamic layout op at index {op_index}"
+            ),
+            Self::CyclicCallGraph { op_index } => {
+                write!(f, "cyclic layout call graph detected at op {op_index}")
+            }
+        }
+    }
 }
 
 /// Failures during final source rendering.
@@ -138,47 +229,35 @@ pub enum RenderError {
     /// The combined block and continuation indentation would overflow.
     #[snafu(display("pretty rendering: continuation indent depth overflow"))]
     ContinuationIndentOverflow,
-    /// The pretty renderer had no active document to receive output.
-    #[snafu(display("pretty rendering: missing document group"))]
-    MissingDocumentGroup,
-    /// The pretty renderer could not retrieve its final document.
-    #[snafu(display("pretty rendering: missing root document"))]
-    MissingRootDocument,
-    /// The pretty renderer could not retrieve the just-closed layout.
-    #[snafu(display("pretty rendering: missing completed layout group"))]
-    MissingCompletedLayout,
-    /// The pretty renderer could not retrieve the just-closed group.
-    #[snafu(display("pretty rendering: missing completed document group"))]
-    MissingCompletedGroup,
-    /// An edge was received outside a layout that prefers inner breaks.
-    #[snafu(display("pretty rendering: missing preferred layout edges"))]
-    MissingPreferredEdges,
     /// A layout that prefers inner breaks closed without a complete edge pair.
     #[snafu(display("pretty rendering: incomplete preferred layout edges"))]
     IncompletePreferredEdges,
-    /// Rendering a document to its byte buffer failed.
-    #[snafu(display("failed to write {target:?}: {source}"))]
-    OutputWrite {
-        /// Document being written.
-        target: RenderTarget,
-        /// Value captured from the writer failure.
-        source: IoError,
+    /// A language adapter supplied a multiline indentation unit.
+    #[snafu(display("language {language:?} supplied an indent unit containing a line break"))]
+    InvalidIndentUnit {
+        /// Language file extension.
+        language: String,
     },
-    /// The completed document contained invalid UTF-8.
-    #[snafu(display("invalid UTF-8 in {target:?} at byte {valid_up_to} (length: {error_len:?})"))]
-    InvalidUtf8 {
-        /// Document being decoded.
-        target: RenderTarget,
-        /// Byte length of the valid prefix.
-        valid_up_to: usize,
-        /// Invalid sequence length, or `None` for incomplete input.
-        error_len: Option<usize>,
+    /// Rendering exceeded an arithmetic or output buffer capacity limit.
+    #[snafu(display("{path:?} rendering: {kind}"))]
+    OutputCapacityOverflow {
+        /// Rendering path that detected the overflow.
+        path: RenderPath,
+        /// Specific capacity limit that was exceeded.
+        kind: RenderCapacityOverflow,
+    },
+    /// An internal layout invariant failed during compilation or evaluation.
+    #[snafu(display("layout invariant violated: {violation}"))]
+    InternalLayoutInvariant {
+        /// Structured invariant diagnostic.
+        violation: LayoutInvariantViolation,
     },
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::SigilStitchError;
 
     fn assert_distinct<T: Clone + std::fmt::Debug + Eq>(a: T, b: T) {
         assert_eq!(a.clone(), a);
@@ -189,6 +268,15 @@ mod tests {
     fn render_failures_distinguish_origins() {
         assert_distinct(RenderPath::Direct, RenderPath::Pretty);
         assert_distinct(RenderEvent::BlockOpen, RenderEvent::BlockClose);
+        assert_distinct(
+            RenderCapacityOverflow::ColumnWidth,
+            RenderCapacityOverflow::IndentBytes,
+        );
+        assert_distinct(
+            RenderCapacityOverflow::IndentBytes,
+            RenderCapacityOverflow::OutputBuffer,
+        );
+        assert_distinct(PreferredEdgeSide::BeforeOpen, PreferredEdgeSide::AfterClose);
         let direct = RenderError::IndentOverflow {
             path: RenderPath::Direct,
         };
@@ -199,31 +287,59 @@ mod tests {
         assert_eq!(error.render(), Some(&direct));
         assert_eq!(error.to_string(), direct.to_string());
         assert_distinct(direct, pretty);
-    }
 
-    #[test]
-    fn output_failures_preserve_target_and_foreign_error_details() {
-        let target = RenderTarget::PrettyOutput;
-        let io = std::io::Error::from_raw_os_error(5);
-        let kind = io.kind();
-        let message = io.to_string();
-        let write = target.write_error(io);
-        assert!(
-            matches!(&write, RenderError::OutputWrite { target: actual, source }
-                if *actual == target && source.kind == kind && source.os_code == Some(5)
-                    && source.message == message)
-        );
-        for (bytes, error_len) in [(vec![b'a', 0xff], Some(1)), (vec![b'a', 0xc2], None)] {
-            let error = target.decode(bytes).unwrap_err();
-            assert_eq!(
-                error.render(),
-                Some(&RenderError::InvalidUtf8 {
-                    target,
-                    valid_up_to: 1,
-                    error_len,
-                })
-            );
-            assert_ne!(error, write.clone().into());
+        let capacity_direct = RenderError::OutputCapacityOverflow {
+            path: RenderPath::Direct,
+            kind: RenderCapacityOverflow::ColumnWidth,
+        };
+        let capacity_pretty = RenderError::OutputCapacityOverflow {
+            path: RenderPath::Pretty,
+            kind: RenderCapacityOverflow::OutputBuffer,
+        };
+        assert_distinct(capacity_direct.clone(), capacity_pretty.clone());
+        assert!(capacity_direct.to_string().contains("column display width"));
+        assert!(capacity_pretty.to_string().contains("output buffer"));
+
+        let invalid_indent = RenderError::InvalidIndentUnit {
+            language: "py".into(),
+        };
+        assert!(invalid_indent.to_string().contains("indent unit"));
+
+        let violations = [
+            LayoutInvariantViolation::InvalidGroupId {
+                group_id: 2,
+                group_count: 1,
+            },
+            LayoutInvariantViolation::UndecidedGroup {
+                group_id: 0,
+                op_index: 3,
+            },
+            LayoutInvariantViolation::SourceOutsidePreferredEdges {
+                op_index: 0,
+                side: PreferredEdgeSide::BeforeOpen,
+            },
+            LayoutInvariantViolation::SourceOutsidePreferredEdges {
+                op_index: 4,
+                side: PreferredEdgeSide::AfterClose,
+            },
+            LayoutInvariantViolation::MalformedCoupledEdges {
+                path: RenderPath::Pretty,
+            },
+            LayoutInvariantViolation::DynamicAllLinesCandidate {
+                candidate_index: 0,
+                op_index: 1,
+            },
+            LayoutInvariantViolation::CyclicCallGraph { op_index: 5 },
+        ];
+        for (i, left) in violations.iter().enumerate() {
+            assert!(!left.to_string().is_empty());
+            for (j, right) in violations.iter().enumerate() {
+                if i == j {
+                    assert_eq!(left, right);
+                } else {
+                    assert_ne!(left, right);
+                }
+            }
         }
     }
 }

@@ -1,0 +1,1273 @@
+use super::ir::{
+    CallScope, CandidateFit, FlatSummary, GroupId, LayoutProgram, Mode, Op, OpRange, StrSlice,
+};
+use crate::error::{
+    LayoutInvariantViolation, RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError,
+};
+
+pub(in crate::code_renderer) const DEFAULT_ROLLBACK_BUDGET: usize = 10_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) struct EngineOptions {
+    pub(in crate::code_renderer) rollback_budget: usize,
+    pub(in crate::code_renderer) enable_pruning: bool,
+    #[cfg(test)]
+    pub(in crate::code_renderer) trace_limit: usize,
+}
+
+impl Default for EngineOptions {
+    fn default() -> Self {
+        Self {
+            rollback_budget: DEFAULT_ROLLBACK_BUDGET,
+            enable_pruning: true,
+            #[cfg(test)]
+            trace_limit: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::code_renderer) struct LayoutStats {
+    pub(in crate::code_renderer) compiled_ops: usize,
+    pub(in crate::code_renderer) executed_ops: usize,
+    pub(in crate::code_renderer) probe_ops: usize,
+    pub(in crate::code_renderer) fits_probes: usize,
+    pub(in crate::code_renderer) group_decisions: usize,
+    pub(in crate::code_renderer) adaptive_attempts: usize,
+    pub(in crate::code_renderer) rollbacks: usize,
+    pub(in crate::code_renderer) budget_exhaustions: usize,
+    pub(in crate::code_renderer) max_command_depth: usize,
+    pub(in crate::code_renderer) max_checkpoint_depth: usize,
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) enum TraceEvent {
+    GroupDecision { id: usize, mode: Mode },
+    AdaptiveStart { candidate_index: usize },
+    AdaptiveCommit { candidate_index: usize },
+    AdaptiveRollback { candidate_index: usize },
+    BudgetExhausted { candidate_index: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FitOutcome {
+    Fits,
+    Overflow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinePosition {
+    MidLine,
+    HardBreak,
+    SoftBreak { indent_depth: usize },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LayoutState {
+    column: usize,
+    line_start: LinePosition,
+    base_indent: usize,
+    continuation_indent: usize,
+}
+
+impl LayoutState {
+    fn new() -> Self {
+        Self {
+            column: 0,
+            line_start: LinePosition::HardBreak,
+            base_indent: 0,
+            continuation_indent: 0,
+        }
+    }
+
+    fn pending_indent_depth(&self) -> Option<usize> {
+        match self.line_start {
+            LinePosition::MidLine => None,
+            LinePosition::HardBreak => Some(self.base_indent),
+            LinePosition::SoftBreak { indent_depth } => Some(indent_depth),
+        }
+    }
+
+    fn on_hard_line(&mut self) {
+        self.column = 0;
+        self.line_start = LinePosition::HardBreak;
+    }
+
+    fn on_expanded_soft_line(&mut self) -> Result<(), SigilStitchError> {
+        let indent_depth = self
+            .base_indent
+            .checked_add(self.continuation_indent)
+            .ok_or(RenderError::ContinuationIndentOverflow)?;
+        self.column = 0;
+        self.line_start = LinePosition::SoftBreak { indent_depth };
+        Ok(())
+    }
+
+    fn apply_indent_delta(
+        &mut self,
+        delta: isize,
+        conditional: bool,
+        mode: Mode,
+    ) -> Result<(), SigilStitchError> {
+        if conditional {
+            if mode == Mode::Flat {
+                return Ok(());
+            }
+            self.continuation_indent = apply_signed_delta(
+                self.continuation_indent,
+                delta,
+                RenderError::LayoutIndentOverflow {
+                    path: RenderPath::Pretty,
+                },
+                RenderError::LayoutDedentUnderflow {
+                    path: RenderPath::Pretty,
+                },
+            )?;
+        } else {
+            self.base_indent = apply_signed_delta(
+                self.base_indent,
+                delta,
+                RenderError::IndentOverflow {
+                    path: RenderPath::Pretty,
+                },
+                RenderError::DedentUnderflow {
+                    path: RenderPath::Pretty,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn enter_indented_scope(
+        &mut self,
+        extra_base_indent: usize,
+        promote_continuation: bool,
+    ) -> Result<(usize, usize), SigilStitchError> {
+        let promoted = if promote_continuation {
+            self.continuation_indent
+        } else {
+            0
+        };
+        let added_base = promoted
+            .checked_add(extra_base_indent)
+            .ok_or(RenderError::ContinuationIndentOverflow)?;
+        self.base_indent = self
+            .base_indent
+            .checked_add(added_base)
+            .ok_or(RenderError::ContinuationIndentOverflow)?;
+        self.continuation_indent -= promoted;
+        Ok((added_base, promoted))
+    }
+
+    fn exit_indented_scope(
+        &mut self,
+        added_base: usize,
+        promoted: usize,
+    ) -> Result<(), SigilStitchError> {
+        self.base_indent =
+            self.base_indent
+                .checked_sub(added_base)
+                .ok_or(RenderError::DedentUnderflow {
+                    path: RenderPath::Pretty,
+                })?;
+        self.continuation_indent = self
+            .continuation_indent
+            .checked_add(promoted)
+            .ok_or(RenderError::ContinuationIndentOverflow)?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Cmd {
+    Range {
+        start: usize,
+        end: usize,
+        mode: Mode,
+        single_line: bool,
+    },
+    ExitIndentedScope {
+        added_base: usize,
+        promoted: usize,
+    },
+    EndAdaptiveCandidate {
+        candidate_index: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ProbeCmd {
+    Range {
+        start: usize,
+        end: usize,
+        mode: Mode,
+        single_line: bool,
+        in_candidate: bool,
+    },
+    ExitIndentedScope {
+        added_base: usize,
+        promoted: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Checkpoint {
+    output_len: usize,
+    state: LayoutState,
+    cmd_stack_len: usize,
+    group_mode_log_len: usize,
+    choice_start: usize,
+    choice_end: usize,
+    next_candidate: usize,
+    candidate_index: usize,
+}
+
+struct Engine<'a> {
+    program: &'a LayoutProgram,
+    indent_unit: &'a str,
+    indent_unit_width: usize,
+    width: usize,
+    options: EngineOptions,
+    output: String,
+    state: LayoutState,
+    cmd_stack: Vec<Cmd>,
+    group_modes: Vec<Option<Mode>>,
+    group_mode_log: Vec<(GroupId, Option<Mode>)>,
+    checkpoints: Vec<Checkpoint>,
+    completed_rollbacks: usize,
+    probe_stack: Vec<ProbeCmd>,
+    probe_overlay: Vec<(u64, Mode)>,
+    probe_epoch: u64,
+    in_probe: bool,
+    stats: LayoutStats,
+    #[cfg(test)]
+    trace: Vec<TraceEvent>,
+}
+
+impl<'a> Engine<'a> {
+    fn new(
+        program: &'a LayoutProgram,
+        indent_unit: &'a str,
+        indent_unit_width: usize,
+        width: usize,
+        options: EngineOptions,
+    ) -> Self {
+        let group_count = program.groups.len();
+        Self {
+            program,
+            indent_unit,
+            indent_unit_width,
+            width,
+            options,
+            output: String::new(),
+            state: LayoutState::new(),
+            cmd_stack: Vec::new(),
+            group_modes: vec![None; group_count],
+            group_mode_log: Vec::new(),
+            checkpoints: Vec::new(),
+            completed_rollbacks: 0,
+            probe_stack: Vec::new(),
+            probe_overlay: vec![(0, Mode::Flat); group_count],
+            probe_epoch: 1,
+            in_probe: false,
+            stats: LayoutStats {
+                compiled_ops: program.ops.len(),
+                ..LayoutStats::default()
+            },
+            #[cfg(test)]
+            trace: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    fn push_trace(&mut self, event: TraceEvent) {
+        if self.trace.len() < self.options.trace_limit {
+            self.trace.push(event);
+        }
+    }
+
+    fn run(mut self) -> Result<(String, LayoutStats, Vec<TracePlaceholder>), SigilStitchError> {
+        self.program.validate_all_lines_candidates()?;
+        if !self.program.root.is_empty() {
+            self.cmd_stack.push(Cmd::Range {
+                start: self.program.root.start,
+                end: self.program.root.end(),
+                mode: Mode::Expanded,
+                single_line: false,
+            });
+            self.record_command_depth();
+        }
+
+        while let Some(cmd) = self.cmd_stack.pop() {
+            match cmd {
+                Cmd::ExitIndentedScope {
+                    added_base,
+                    promoted,
+                } => {
+                    self.state.exit_indented_scope(added_base, promoted)?;
+                }
+                Cmd::EndAdaptiveCandidate { candidate_index } => {
+                    if self.state.column > self.width
+                        || self.probe(None, false, None)? == FitOutcome::Overflow
+                    {
+                        self.rollback_adaptive()?;
+                    } else {
+                        self.checkpoints.pop();
+                        if self.checkpoints.is_empty() {
+                            self.group_mode_log.clear();
+                        }
+                        #[cfg(test)]
+                        self.push_trace(TraceEvent::AdaptiveCommit { candidate_index });
+                        #[cfg(not(test))]
+                        let _ = candidate_index;
+                    }
+                }
+                Cmd::Range {
+                    mut start,
+                    end,
+                    mode,
+                    single_line,
+                } => {
+                    while start < end {
+                        let op_index = start;
+                        let op = self.program.ops[op_index];
+                        start += 1;
+                        self.stats.executed_ops += 1;
+
+                        match op {
+                            Op::Text {
+                                text,
+                                width,
+                                indent_at_line_start,
+                            } => {
+                                let overflowed =
+                                    self.emit_text_render(text, width, indent_at_line_start)?;
+                                if overflowed && !self.checkpoints.is_empty() {
+                                    self.rollback_adaptive()?;
+                                    break;
+                                }
+                            }
+                            Op::EnsureIndent => {
+                                if self.state.pending_indent_depth().is_some() {
+                                    self.materialize_pending_indent_render()?;
+                                    if self.state.column > self.width
+                                        && !self.checkpoints.is_empty()
+                                    {
+                                        self.rollback_adaptive()?;
+                                        break;
+                                    }
+                                }
+                            }
+                            Op::HardLine => {
+                                self.reserve_output(1)?;
+                                self.output.push('\n');
+                                self.state.on_hard_line();
+                            }
+                            Op::SoftLine {
+                                flat_text,
+                                flat_width,
+                            } => match mode {
+                                Mode::Flat => {
+                                    let overflowed =
+                                        self.emit_text_render(flat_text, flat_width, true)?;
+                                    if overflowed && !self.checkpoints.is_empty() {
+                                        self.rollback_adaptive()?;
+                                        break;
+                                    }
+                                }
+                                Mode::Expanded => {
+                                    self.state.on_expanded_soft_line()?;
+                                    self.reserve_output(1)?;
+                                    self.output.push('\n');
+                                }
+                            },
+                            Op::IndentDelta { delta, conditional } => {
+                                self.state.apply_indent_delta(delta, conditional, mode)?;
+                            }
+                            Op::Group {
+                                id,
+                                body,
+                                force_break,
+                            } => {
+                                let group_count = self.group_modes.len();
+                                if id.0 >= group_count {
+                                    return Err(RenderError::InternalLayoutInvariant {
+                                        violation: LayoutInvariantViolation::InvalidGroupId {
+                                            group_id: id.0,
+                                            group_count,
+                                        },
+                                    }
+                                    .into());
+                                }
+                                if start < end {
+                                    self.cmd_stack.push(Cmd::Range {
+                                        start,
+                                        end,
+                                        mode,
+                                        single_line,
+                                    });
+                                }
+                                let (child_mode, child_single_line) =
+                                    self.decide_group(id, body, force_break, single_line)?;
+                                self.record_group_mode(id, child_mode);
+                                if !body.is_empty() {
+                                    self.cmd_stack.push(Cmd::Range {
+                                        start: body.start,
+                                        end: body.end(),
+                                        mode: child_mode,
+                                        single_line: child_single_line,
+                                    });
+                                }
+                                self.record_command_depth();
+                                break;
+                            }
+                            Op::IfBreak {
+                                group,
+                                broken,
+                                flat,
+                            } => {
+                                let group_mode = self.resolve_group_mode_render(group, op_index)?;
+                                let selected = match group_mode {
+                                    Mode::Expanded => broken,
+                                    Mode::Flat => flat,
+                                };
+                                if !selected.is_empty() {
+                                    if start < end {
+                                        self.cmd_stack.push(Cmd::Range {
+                                            start,
+                                            end,
+                                            mode,
+                                            single_line,
+                                        });
+                                    }
+                                    self.cmd_stack.push(Cmd::Range {
+                                        start: selected.start,
+                                        end: selected.end(),
+                                        mode,
+                                        single_line,
+                                    });
+                                    self.record_command_depth();
+                                    break;
+                                }
+                            }
+                            Op::Choice {
+                                start: c_start,
+                                len: c_len,
+                            } => {
+                                if c_len == 0 {
+                                    continue;
+                                }
+                                if start < end {
+                                    self.cmd_stack.push(Cmd::Range {
+                                        start,
+                                        end,
+                                        mode,
+                                        single_line,
+                                    });
+                                }
+                                if single_line {
+                                    let first = self.program.candidates[c_start];
+                                    if !first.range.is_empty() {
+                                        self.cmd_stack.push(Cmd::Range {
+                                            start: first.range.start,
+                                            end: first.range.end(),
+                                            mode: Mode::Flat,
+                                            single_line: true,
+                                        });
+                                    }
+                                    self.record_command_depth();
+                                } else {
+                                    self.dispatch_choice(c_start, c_start + c_len, c_start)?;
+                                }
+                                break;
+                            }
+                            Op::Call { range, scope } => {
+                                if start < end {
+                                    self.cmd_stack.push(Cmd::Range {
+                                        start,
+                                        end,
+                                        mode,
+                                        single_line,
+                                    });
+                                }
+                                if let CallScope::Indented {
+                                    extra_base_indent,
+                                    promote_continuation,
+                                } = scope
+                                {
+                                    let (added_base, promoted) = self.state.enter_indented_scope(
+                                        extra_base_indent,
+                                        promote_continuation,
+                                    )?;
+                                    self.cmd_stack.push(Cmd::ExitIndentedScope {
+                                        added_base,
+                                        promoted,
+                                    });
+                                }
+                                if !range.is_empty() {
+                                    self.cmd_stack.push(Cmd::Range {
+                                        start: range.start,
+                                        end: range.end(),
+                                        mode,
+                                        single_line,
+                                    });
+                                }
+                                self.record_command_depth();
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        #[cfg(test)]
+        let trace = self.trace;
+        #[cfg(not(test))]
+        let trace = Vec::new();
+        Ok((self.output, self.stats, trace))
+    }
+
+    fn record_command_depth(&mut self) {
+        self.stats.max_command_depth = self.stats.max_command_depth.max(self.cmd_stack.len());
+    }
+
+    fn reserve_output(&mut self, additional: usize) -> Result<(), SigilStitchError> {
+        self.output
+            .try_reserve(additional)
+            .map_err(|_| RenderError::OutputCapacityOverflow {
+                path: RenderPath::Pretty,
+                kind: RenderCapacityOverflow::OutputBuffer,
+            })?;
+        Ok(())
+    }
+
+    fn materialize_pending_indent_render(&mut self) -> Result<(), SigilStitchError> {
+        let Some(depth) = self.state.pending_indent_depth() else {
+            return Ok(());
+        };
+        let indent_width = depth.checked_mul(self.indent_unit_width).ok_or(
+            RenderError::OutputCapacityOverflow {
+                path: RenderPath::Pretty,
+                kind: RenderCapacityOverflow::ColumnWidth,
+            },
+        )?;
+        let next_col = self.state.column.checked_add(indent_width).ok_or(
+            RenderError::OutputCapacityOverflow {
+                path: RenderPath::Pretty,
+                kind: RenderCapacityOverflow::ColumnWidth,
+            },
+        )?;
+        let total_bytes = depth.checked_mul(self.indent_unit.len()).ok_or(
+            RenderError::OutputCapacityOverflow {
+                path: RenderPath::Pretty,
+                kind: RenderCapacityOverflow::IndentBytes,
+            },
+        )?;
+        self.reserve_output(total_bytes)?;
+        for _ in 0..depth {
+            self.output.push_str(self.indent_unit);
+        }
+        self.state.column = next_col;
+        self.state.line_start = LinePosition::MidLine;
+        Ok(())
+    }
+
+    fn emit_text_render(
+        &mut self,
+        slice: StrSlice,
+        width: usize,
+        indent_at_line_start: bool,
+    ) -> Result<bool, SigilStitchError> {
+        if slice.is_empty() {
+            return Ok(false);
+        }
+        if indent_at_line_start {
+            self.materialize_pending_indent_render()?;
+        } else {
+            self.state.line_start = LinePosition::MidLine;
+        }
+        let next_col =
+            self.state
+                .column
+                .checked_add(width)
+                .ok_or(RenderError::OutputCapacityOverflow {
+                    path: RenderPath::Pretty,
+                    kind: RenderCapacityOverflow::ColumnWidth,
+                })?;
+        let text = self.program.str(slice);
+        self.reserve_output(text.len())?;
+        self.output.push_str(text);
+        self.state.column = next_col;
+        Ok(self.state.column > self.width)
+    }
+
+    fn decide_group(
+        &mut self,
+        id: GroupId,
+        body: OpRange,
+        force_break: bool,
+        single_line: bool,
+    ) -> Result<(Mode, bool), SigilStitchError> {
+        self.stats.group_decisions += 1;
+        if force_break {
+            return Ok((Mode::Expanded, single_line));
+        }
+        if single_line {
+            return Ok((Mode::Flat, true));
+        }
+        if self.options.enable_pruning {
+            match self.program.groups[id.0].flat_summary {
+                FlatSummary::Impossible => return Ok((Mode::Expanded, false)),
+                FlatSummary::LowerBound(lb)
+                    if lb > 0 && lb > self.width.saturating_sub(self.state.column) =>
+                {
+                    return Ok((Mode::Expanded, false));
+                }
+                FlatSummary::LowerBound(_) | FlatSummary::Unknown => {}
+            }
+        }
+        match self.probe(
+            Some((body, Mode::Flat, true)),
+            false,
+            Some((id, Mode::Flat)),
+        )? {
+            FitOutcome::Fits => Ok((Mode::Flat, true)),
+            FitOutcome::Overflow => Ok((Mode::Expanded, false)),
+        }
+    }
+
+    fn record_group_mode(&mut self, id: GroupId, mode: Mode) {
+        let previous = self.group_modes[id.0];
+        if !self.checkpoints.is_empty() {
+            self.group_mode_log.push((id, previous));
+        }
+        self.group_modes[id.0] = Some(mode);
+        #[cfg(test)]
+        self.push_trace(TraceEvent::GroupDecision { id: id.0, mode });
+    }
+
+    fn resolve_group_mode_render(
+        &self,
+        group: GroupId,
+        op_index: usize,
+    ) -> Result<Mode, SigilStitchError> {
+        let group_count = self.group_modes.len();
+        let Some(&entry) = self.group_modes.get(group.0) else {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::InvalidGroupId {
+                    group_id: group.0,
+                    group_count,
+                },
+            }
+            .into());
+        };
+        entry.ok_or_else(|| {
+            RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::UndecidedGroup {
+                    group_id: group.0,
+                    op_index,
+                },
+            }
+            .into()
+        })
+    }
+
+    fn dispatch_choice(
+        &mut self,
+        choice_start: usize,
+        choice_end: usize,
+        start_index: usize,
+    ) -> Result<(), SigilStitchError> {
+        for idx in start_index..choice_end {
+            let candidate = self.program.candidates[idx];
+            let is_last = idx + 1 == choice_end;
+            if is_last || matches!(candidate.fit, CandidateFit::Fallback) {
+                if !candidate.range.is_empty() {
+                    self.cmd_stack.push(Cmd::Range {
+                        start: candidate.range.start,
+                        end: candidate.range.end(),
+                        mode: Mode::Expanded,
+                        single_line: false,
+                    });
+                    self.record_command_depth();
+                }
+                return Ok(());
+            }
+
+            match candidate.fit {
+                CandidateFit::Flat => {
+                    if self.probe(Some((candidate.range, Mode::Flat, true)), false, None)?
+                        == FitOutcome::Fits
+                    {
+                        if !candidate.range.is_empty() {
+                            self.cmd_stack.push(Cmd::Range {
+                                start: candidate.range.start,
+                                end: candidate.range.end(),
+                                mode: Mode::Flat,
+                                single_line: true,
+                            });
+                            self.record_command_depth();
+                        }
+                        return Ok(());
+                    }
+                }
+                CandidateFit::AllLines => {
+                    if self.probe(Some((candidate.range, Mode::Expanded, false)), true, None)?
+                        == FitOutcome::Fits
+                    {
+                        if !candidate.range.is_empty() {
+                            self.cmd_stack.push(Cmd::Range {
+                                start: candidate.range.start,
+                                end: candidate.range.end(),
+                                mode: Mode::Expanded,
+                                single_line: false,
+                            });
+                            self.record_command_depth();
+                        }
+                        return Ok(());
+                    }
+                }
+                CandidateFit::Adaptive { initial_mode } => {
+                    self.stats.adaptive_attempts += 1;
+                    // Reservation-based admission guarantees completed + active <= budget.
+                    if self
+                        .completed_rollbacks
+                        .saturating_add(self.checkpoints.len())
+                        >= self.options.rollback_budget
+                    {
+                        self.stats.budget_exhaustions += 1;
+                        #[cfg(test)]
+                        self.push_trace(TraceEvent::BudgetExhausted {
+                            candidate_index: idx,
+                        });
+                        continue;
+                    }
+                    self.checkpoints.push(Checkpoint {
+                        output_len: self.output.len(),
+                        state: self.state,
+                        cmd_stack_len: self.cmd_stack.len(),
+                        group_mode_log_len: self.group_mode_log.len(),
+                        choice_start,
+                        choice_end,
+                        next_candidate: idx + 1,
+                        candidate_index: idx,
+                    });
+                    self.stats.max_checkpoint_depth =
+                        self.stats.max_checkpoint_depth.max(self.checkpoints.len());
+                    #[cfg(test)]
+                    self.push_trace(TraceEvent::AdaptiveStart {
+                        candidate_index: idx,
+                    });
+                    self.cmd_stack.push(Cmd::EndAdaptiveCandidate {
+                        candidate_index: idx,
+                    });
+                    if !candidate.range.is_empty() {
+                        self.cmd_stack.push(Cmd::Range {
+                            start: candidate.range.start,
+                            end: candidate.range.end(),
+                            mode: initial_mode,
+                            single_line: false,
+                        });
+                    }
+                    self.record_command_depth();
+                    return Ok(());
+                }
+                CandidateFit::Fallback => unreachable!("fallback handled above"),
+            }
+        }
+        Ok(())
+    }
+
+    fn rollback_adaptive(&mut self) -> Result<(), SigilStitchError> {
+        let cp = self
+            .checkpoints
+            .pop()
+            .expect("rollback requires an active adaptive checkpoint");
+        self.completed_rollbacks += 1;
+        self.stats.rollbacks += 1;
+        #[cfg(test)]
+        self.push_trace(TraceEvent::AdaptiveRollback {
+            candidate_index: cp.candidate_index,
+        });
+        #[cfg(not(test))]
+        let _ = cp.candidate_index;
+        self.output.truncate(cp.output_len);
+        self.state = cp.state;
+        self.cmd_stack.truncate(cp.cmd_stack_len);
+        while self.group_mode_log.len() > cp.group_mode_log_len {
+            let (id, previous) = self.group_mode_log.pop().expect("log entry checked");
+            self.group_modes[id.0] = previous;
+        }
+        self.dispatch_choice(cp.choice_start, cp.choice_end, cp.next_candidate)
+    }
+
+    fn advance_probe_epoch(&mut self) {
+        if let Some(next_epoch) = self.probe_epoch.checked_add(1) {
+            self.probe_epoch = next_epoch;
+        } else {
+            self.probe_overlay.fill((0, Mode::Flat));
+            self.probe_epoch = 1;
+        }
+    }
+
+    fn probe(
+        &mut self,
+        candidate: Option<(OpRange, Mode, bool)>,
+        check_all_lines: bool,
+        seed_group: Option<(GroupId, Mode)>,
+    ) -> Result<FitOutcome, SigilStitchError> {
+        debug_assert!(!self.in_probe, "probe must not be re-entered");
+        self.in_probe = true;
+        let result = self.probe_inner(candidate, check_all_lines, seed_group);
+        self.in_probe = false;
+        result
+    }
+
+    fn probe_inner(
+        &mut self,
+        candidate: Option<(OpRange, Mode, bool)>,
+        check_all_lines: bool,
+        seed_group: Option<(GroupId, Mode)>,
+    ) -> Result<FitOutcome, SigilStitchError> {
+        self.stats.fits_probes += 1;
+        self.advance_probe_epoch();
+        self.probe_stack.clear();
+
+        if let Some((id, mode)) = seed_group {
+            self.set_probe_overlay(id, mode)?;
+        }
+
+        for &cmd in &self.cmd_stack {
+            match cmd {
+                Cmd::Range {
+                    start,
+                    end,
+                    mode,
+                    single_line,
+                } => self.probe_stack.push(ProbeCmd::Range {
+                    start,
+                    end,
+                    mode,
+                    single_line,
+                    in_candidate: false,
+                }),
+                Cmd::ExitIndentedScope {
+                    added_base,
+                    promoted,
+                } => self.probe_stack.push(ProbeCmd::ExitIndentedScope {
+                    added_base,
+                    promoted,
+                }),
+                Cmd::EndAdaptiveCandidate { .. } => {}
+            }
+        }
+
+        if let Some((range, mode, single_line)) = candidate
+            && !range.is_empty()
+        {
+            self.probe_stack.push(ProbeCmd::Range {
+                start: range.start,
+                end: range.end(),
+                mode,
+                single_line,
+                in_candidate: true,
+            });
+        }
+
+        let mut state = self.state;
+
+        while let Some(cmd) = self.probe_stack.pop() {
+            match cmd {
+                ProbeCmd::ExitIndentedScope {
+                    added_base,
+                    promoted,
+                } => {
+                    state.exit_indented_scope(added_base, promoted)?;
+                }
+                ProbeCmd::Range {
+                    mut start,
+                    end,
+                    mode,
+                    single_line,
+                    in_candidate,
+                } => {
+                    while start < end {
+                        let op_index = start;
+                        let op = self.program.ops[op_index];
+                        start += 1;
+                        self.stats.probe_ops += 1;
+
+                        match op {
+                            Op::Text {
+                                text,
+                                width,
+                                indent_at_line_start,
+                            } => {
+                                if self.probe_text(&mut state, text, width, indent_at_line_start)
+                                    == FitOutcome::Overflow
+                                {
+                                    return Ok(FitOutcome::Overflow);
+                                }
+                            }
+                            Op::EnsureIndent => {
+                                if state.pending_indent_depth().is_some()
+                                    && self.materialize_pending_indent_probe(&mut state)
+                                        == FitOutcome::Overflow
+                                {
+                                    return Ok(FitOutcome::Overflow);
+                                }
+                            }
+                            Op::HardLine => {
+                                if !in_candidate {
+                                    return Ok(FitOutcome::Fits);
+                                }
+                                if check_all_lines {
+                                    state.on_hard_line();
+                                } else {
+                                    return Ok(FitOutcome::Overflow);
+                                }
+                            }
+                            Op::SoftLine {
+                                flat_text,
+                                flat_width,
+                            } => match mode {
+                                Mode::Flat => {
+                                    if self.probe_text(&mut state, flat_text, flat_width, true)
+                                        == FitOutcome::Overflow
+                                    {
+                                        return Ok(FitOutcome::Overflow);
+                                    }
+                                }
+                                Mode::Expanded => {
+                                    if !in_candidate {
+                                        return Ok(FitOutcome::Fits);
+                                    }
+                                    if check_all_lines {
+                                        state.on_expanded_soft_line()?;
+                                    } else {
+                                        return Ok(FitOutcome::Overflow);
+                                    }
+                                }
+                            },
+                            Op::IndentDelta { delta, conditional } => {
+                                state.apply_indent_delta(delta, conditional, mode)?;
+                            }
+                            Op::Group {
+                                id,
+                                body,
+                                force_break,
+                            } => {
+                                let (child_mode, child_single_line) = if in_candidate {
+                                    if check_all_lines {
+                                        (Mode::Expanded, false)
+                                    } else if force_break {
+                                        (Mode::Expanded, single_line)
+                                    } else {
+                                        (Mode::Flat, single_line)
+                                    }
+                                } else {
+                                    let child_mode = if force_break || !single_line {
+                                        Mode::Expanded
+                                    } else {
+                                        Mode::Flat
+                                    };
+                                    (child_mode, single_line)
+                                };
+                                self.set_probe_overlay(id, child_mode)?;
+                                if !body.is_empty() {
+                                    if start < end {
+                                        self.probe_stack.push(ProbeCmd::Range {
+                                            start,
+                                            end,
+                                            mode,
+                                            single_line,
+                                            in_candidate,
+                                        });
+                                    }
+                                    self.probe_stack.push(ProbeCmd::Range {
+                                        start: body.start,
+                                        end: body.end(),
+                                        mode: child_mode,
+                                        single_line: child_single_line,
+                                        in_candidate,
+                                    });
+                                    break;
+                                }
+                            }
+                            Op::IfBreak {
+                                group,
+                                broken,
+                                flat,
+                            } => {
+                                let group_mode = self.resolve_group_mode_probe(group, op_index)?;
+                                let selected = match group_mode {
+                                    Mode::Expanded => broken,
+                                    Mode::Flat => flat,
+                                };
+                                if !selected.is_empty() {
+                                    if start < end {
+                                        self.probe_stack.push(ProbeCmd::Range {
+                                            start,
+                                            end,
+                                            mode,
+                                            single_line,
+                                            in_candidate,
+                                        });
+                                    }
+                                    self.probe_stack.push(ProbeCmd::Range {
+                                        start: selected.start,
+                                        end: selected.end(),
+                                        mode,
+                                        single_line,
+                                        in_candidate,
+                                    });
+                                    break;
+                                }
+                            }
+                            Op::Choice {
+                                start: c_start,
+                                len: c_len,
+                            } => {
+                                if c_len == 0 {
+                                    continue;
+                                }
+                                let (chosen_index, chosen_mode, chosen_single_line) = if single_line
+                                {
+                                    (c_start, Mode::Flat, true)
+                                } else {
+                                    (c_start + c_len - 1, Mode::Expanded, false)
+                                };
+                                let chosen = self.program.candidates[chosen_index];
+                                if !chosen.range.is_empty() {
+                                    if start < end {
+                                        self.probe_stack.push(ProbeCmd::Range {
+                                            start,
+                                            end,
+                                            mode,
+                                            single_line,
+                                            in_candidate,
+                                        });
+                                    }
+                                    self.probe_stack.push(ProbeCmd::Range {
+                                        start: chosen.range.start,
+                                        end: chosen.range.end(),
+                                        mode: chosen_mode,
+                                        single_line: chosen_single_line,
+                                        in_candidate,
+                                    });
+                                    break;
+                                }
+                            }
+                            Op::Call { range, scope } => {
+                                if start < end {
+                                    self.probe_stack.push(ProbeCmd::Range {
+                                        start,
+                                        end,
+                                        mode,
+                                        single_line,
+                                        in_candidate,
+                                    });
+                                }
+                                if let CallScope::Indented {
+                                    extra_base_indent,
+                                    promote_continuation,
+                                } = scope
+                                {
+                                    let (added_base, promoted) = state.enter_indented_scope(
+                                        extra_base_indent,
+                                        promote_continuation,
+                                    )?;
+                                    self.probe_stack.push(ProbeCmd::ExitIndentedScope {
+                                        added_base,
+                                        promoted,
+                                    });
+                                }
+                                if !range.is_empty() {
+                                    self.probe_stack.push(ProbeCmd::Range {
+                                        start: range.start,
+                                        end: range.end(),
+                                        mode,
+                                        single_line,
+                                        in_candidate,
+                                    });
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(FitOutcome::Fits)
+    }
+
+    fn set_probe_overlay(&mut self, id: GroupId, mode: Mode) -> Result<(), SigilStitchError> {
+        let group_count = self.probe_overlay.len();
+        let Some(slot) = self.probe_overlay.get_mut(id.0) else {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::InvalidGroupId {
+                    group_id: id.0,
+                    group_count,
+                },
+            }
+            .into());
+        };
+        *slot = (self.probe_epoch, mode);
+        Ok(())
+    }
+
+    fn resolve_group_mode_probe(
+        &self,
+        group: GroupId,
+        op_index: usize,
+    ) -> Result<Mode, SigilStitchError> {
+        let group_count = self.probe_overlay.len();
+        let Some(&(entry_epoch, entry_mode)) = self.probe_overlay.get(group.0) else {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::InvalidGroupId {
+                    group_id: group.0,
+                    group_count,
+                },
+            }
+            .into());
+        };
+        if entry_epoch == self.probe_epoch {
+            return Ok(entry_mode);
+        }
+        self.group_modes[group.0].ok_or_else(|| {
+            RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::UndecidedGroup {
+                    group_id: group.0,
+                    op_index,
+                },
+            }
+            .into()
+        })
+    }
+
+    /// Overflow-free remaining-width check for line-start indentation during probing.
+    fn materialize_pending_indent_probe(&self, state: &mut LayoutState) -> FitOutcome {
+        let Some(depth) = state.pending_indent_depth() else {
+            return FitOutcome::Fits;
+        };
+        if let Some(max_depth) = self
+            .width
+            .saturating_sub(state.column)
+            .checked_div(self.indent_unit_width)
+        {
+            if depth > max_depth {
+                return FitOutcome::Overflow;
+            }
+            state.column += depth * self.indent_unit_width;
+        }
+        state.line_start = LinePosition::MidLine;
+        if state.column > self.width {
+            FitOutcome::Overflow
+        } else {
+            FitOutcome::Fits
+        }
+    }
+
+    /// Overflow-free remaining-width check for text/flat-soft-line during probing.
+    fn probe_text(
+        &self,
+        state: &mut LayoutState,
+        slice: StrSlice,
+        width: usize,
+        indent_at_line_start: bool,
+    ) -> FitOutcome {
+        if slice.is_empty() {
+            return FitOutcome::Fits;
+        }
+        if indent_at_line_start {
+            if self.materialize_pending_indent_probe(state) == FitOutcome::Overflow {
+                return FitOutcome::Overflow;
+            }
+        } else {
+            state.line_start = LinePosition::MidLine;
+        }
+        let rem = self.width.saturating_sub(state.column);
+        if width > rem {
+            return FitOutcome::Overflow;
+        }
+        state.column += width;
+        if state.column > self.width {
+            FitOutcome::Overflow
+        } else {
+            FitOutcome::Fits
+        }
+    }
+}
+
+#[cfg(test)]
+type TracePlaceholder = TraceEvent;
+#[cfg(not(test))]
+type TracePlaceholder = ();
+
+fn apply_signed_delta(
+    value: usize,
+    delta: isize,
+    overflow: RenderError,
+    underflow: RenderError,
+) -> Result<usize, SigilStitchError> {
+    if delta >= 0 {
+        value
+            .checked_add(delta.cast_unsigned())
+            .ok_or_else(|| overflow.into())
+    } else {
+        value
+            .checked_sub(delta.unsigned_abs())
+            .ok_or_else(|| underflow.into())
+    }
+}
+
+pub(in crate::code_renderer) fn render(
+    program: &LayoutProgram,
+    indent_unit: &str,
+    indent_unit_width: usize,
+    width: usize,
+) -> Result<String, SigilStitchError> {
+    let (output, _, _) = Engine::new(
+        program,
+        indent_unit,
+        indent_unit_width,
+        width,
+        EngineOptions::default(),
+    )
+    .run()?;
+    Ok(output)
+}
+
+#[cfg(test)]
+pub(in crate::code_renderer) fn render_with_options(
+    program: &LayoutProgram,
+    indent_unit: &str,
+    indent_unit_width: usize,
+    width: usize,
+    options: EngineOptions,
+) -> Result<(String, LayoutStats, Vec<TraceEvent>), SigilStitchError> {
+    Engine::new(program, indent_unit, indent_unit_width, width, options).run()
+}
+
+#[cfg(test)]
+pub(in crate::code_renderer) fn render_with_initial_epoch_for_test(
+    program: &LayoutProgram,
+    indent_unit: &str,
+    indent_unit_width: usize,
+    width: usize,
+    initial_epoch: u64,
+) -> Result<(String, LayoutStats), SigilStitchError> {
+    let mut engine = Engine::new(
+        program,
+        indent_unit,
+        indent_unit_width,
+        width,
+        EngineOptions::default(),
+    );
+    engine.probe_epoch = initial_epoch;
+    let (output, stats, _) = engine.run()?;
+    Ok((output, stats))
+}

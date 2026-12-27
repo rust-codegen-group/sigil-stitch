@@ -59,6 +59,14 @@ pub(crate) fn lower(
         }
         .into());
     }
+    if contains_malformed_layout_edges(&block.nodes) {
+        return Err(SourcePreparationError::InvalidFloatValueStructure {
+            language: language.file_extension().to_owned(),
+            value: *value,
+            violation: crate::error::StructureViolation::MalformedLayoutEdges,
+        }
+        .into());
+    }
     if contains_float_value(&block.nodes) {
         return Err(invalid("output must not contain unresolved floating values").into());
     }
@@ -81,6 +89,17 @@ fn contains_source_content(nodes: &[CodeNode]) -> bool {
         | CodeNode::StatementEnd
         | CodeNode::Newline => false,
         _ => true,
+    })
+}
+
+fn contains_malformed_layout_edges(nodes: &[CodeNode]) -> bool {
+    nodes.iter().any(|node| match node {
+        CodeNode::Nested(block) => contains_malformed_layout_edges(&block.nodes),
+        CodeNode::Layout(layout) => {
+            !layout.has_valid_edge_structure() || contains_malformed_layout_edges(layout.nodes())
+        }
+        CodeNode::Sequence(children) => contains_malformed_layout_edges(children),
+        _ => false,
     })
 }
 

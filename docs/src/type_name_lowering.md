@@ -133,7 +133,7 @@ external adapters instead of allowing recursive or silently empty output.
 `CodeBlock` remains the only shared structured source container. It carries
 target-associated type-expression structure rather than defining a portable
 cross-language program. There is no separate type document tree and no public
-`BoxDoc`-producing language hook.
+layout-document-producing language hook.
 
 ## Python Declaration and Callable Layout
 

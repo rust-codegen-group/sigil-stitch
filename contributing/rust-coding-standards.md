@@ -65,9 +65,10 @@ default `rustfmt` and `clippy` settings; CI enforces `RUSTFLAGS=-Dwarnings` and
   unmistakable predicates (`is_*`, `has_*`, `supports_*`) and explicit toggles;
   model policies with enums (such as `CommentLayout`, `TrailingCommaPolicy`,
   `LayoutBreakMode`, `Visibility`, `TypeKind`, `DeclarationContext`).
-- **Keep `BoxDoc` out of language hooks.** Complete declaration lowerers and
-  `lower_type_name` return structured `CodeBlock` values; only the final
-  renderer (`src/code_renderer/pretty.rs`) lowers prepared blocks into `BoxDoc`.
+- **Keep private layout IR out of language hooks.** Complete declaration
+  lowerers and `lower_type_name` return structured `CodeBlock` values; only the
+  final renderer (`src/code_renderer/pretty.rs`) lowers prepared blocks into
+  the private layout program.
 
 ## Public API, enums, matching, and compatibility
 
@@ -113,12 +114,12 @@ default `rustfmt` and `clippy` settings; CI enforces `RUSTFLAGS=-Dwarnings` and
   `PartialEq` to keep the taxonomy honest: if two semantically distinct failures
   compare equal, refine the structured taxonomy.
 - **Extract foreign errors at crate boundaries.** Convert dependency and
-  standard-library errors (`std::io::Error`, `pretty::BoxDoc::render`,
-  `FromUtf8Error`, `ParseIntError`) into crate-owned value-typed payloads where
-  they enter `sigil-stitch` so third-party error types stay out of public error
-  signatures and callers never rely on `downcast_ref`. Use explicit structured
-  variants for pre-write path/symlink/collision validation instead of
-  synthesizing `std::io::Error::new(...)`.
+  standard-library errors (`std::io::Error`, `TryReserveError`,
+  `ParseIntError`) into crate-owned value-typed payloads where they enter
+  `sigil-stitch` so third-party error types stay out of public error signatures
+  and callers never rely on `downcast_ref`. Use explicit structured variants
+  for pre-write path/symlink/collision validation instead of synthesizing
+  `std::io::Error::new(...)`.
 - **Keep public subsystem sub-enums rare, self-contained, and payload-only.**
   Introduce `pub enum <Subsystem>Error` only when a subsystem (1) owns a
   self-contained language-lowering or rendering domain, (2) requires 5 or more

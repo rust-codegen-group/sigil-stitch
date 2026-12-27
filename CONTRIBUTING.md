@@ -56,7 +56,7 @@ sigil-stitch/
     └── book_tests.rs       # chapters included as Rust doc modules
 ```
 
-**Key dependencies:** `pretty` (Wadler-Lindig formatting), `serde` + `derive` (serialization), `snafu` (errors).
+**Key dependencies:** `serde` + `derive` (serialization), `snafu` (errors), `unicode-width` / `unicode-ident` / `unicode-normalization` (Unicode width and identifiers), `ryu-js` (JS/TS numeric property keys). Width-aware layout is implemented directly inside `src/code_renderer/`.
 
 For a deeper dive, see the [Architecture](docs/src/architecture.md) chapter.
 
@@ -99,8 +99,8 @@ recipes listed above; the test and coverage jobs use `cargo-nextest`.
 ## Code Style and Error Handling
 
 Follow the [Rust coding standards](contributing/rust-coding-standards.md) for
-module layout, ownership, builder receivers, `BoxDoc` exclusion from language
-hooks, `#![deny(deprecated)]` compatibility firewalls, value-typed
+module layout, ownership, builder receivers, keeping private layout IR out of
+language hooks, `#![deny(deprecated)]` compatibility firewalls, value-typed
 [error handling](contributing/rust-coding-standards.md#error-handling), and
 verification gates.
 
@@ -136,7 +136,7 @@ sigil-stitch generates source code. Malformed or malicious input to the code gen
 - **`%L` and `Raw` are escape hatches.** They emit content verbatim with no sanitization. Only use them for trusted, developer-controlled values.
 - **Project file paths are validated before building and writing.** `ProjectSpecBuilder::build()` normalizes relative paths and rejects empty or directory-only paths, absolute paths, drive prefixes, `..` traversal, control characters, duplicate targets, and file-versus-directory collisions. `ProjectSpec::write_to()` and `write_to_with_import_alias_resolver()` re-check those invariants and reject pre-existing symlinks or conflicting directory/file entries under `base_dir` before writing to disk. Standalone `FileSpec` filenames check only non-emptiness and extension detection in memory until added to a `ProjectSpec`.
 - **No network access.** The library is purely in-memory. `ProjectSpec::write_to()` writes to local disk but never makes network calls.
-- **Dependencies are minimal.** `pretty`, `serde`, `snafu` — all well-audited, widely-used crates. No `unsafe` in sigil-stitch itself.
+- **Dependencies are minimal.** `serde`, `snafu`, Unicode crates, and `ryu-js` — all well-audited, widely-used crates. No `unsafe` in sigil-stitch itself.
 
 ## Development Guide
 

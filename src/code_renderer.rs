@@ -5,7 +5,7 @@ mod tests;
 
 use crate::code_block::CodeBlock;
 use crate::code_node::{CodeNode, LayoutBlock, LayoutEdge, TrailingCommaPolicy};
-use crate::error::{RenderError, RenderPath, SigilStitchError};
+use crate::error::{LayoutInvariantViolation, RenderError, RenderPath, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::{CommentLayout, RendererLang};
 use crate::source_preparation::SourcePreparer;
@@ -43,6 +43,7 @@ impl<'a> CodeRenderer<'a> {
     }
 
     pub(crate) fn render_prepared(&self, block: &CodeBlock) -> Result<String, SigilStitchError> {
+        validate_indent_unit(self.lang)?;
         let nodes = &block.nodes;
         let indent_unit = self.lang.indent_unit();
         if requires_pretty_adapter(nodes) {
@@ -135,6 +136,17 @@ impl<'a> CodeRenderer<'a> {
                     adapter.end_group()?;
                 }
                 CodeNode::Layout(layout) => {
+                    if layout.has_synthetic_edges() && !layout.has_valid_edge_shell() {
+                        if layout.prefers_inner_breaks() {
+                            return Err(RenderError::IncompletePreferredEdges.into());
+                        }
+                        return Err(RenderError::InternalLayoutInvariant {
+                            violation: LayoutInvariantViolation::MalformedCoupledEdges {
+                                path: A::PATH,
+                            },
+                        }
+                        .into());
+                    }
                     adapter.begin_layout(layout)?;
                     self.walk_nodes(layout.nodes(), Some(layout), adapter)?;
                     adapter.end_layout(layout)?;
@@ -150,8 +162,14 @@ impl<'a> CodeRenderer<'a> {
                     Some(edge) => adapter.layout_edge(edge)?,
                     None => adapter.soft_break()?,
                 },
-                CodeNode::Indent => adapter.indent()?,
-                CodeNode::Dedent => adapter.dedent()?,
+                CodeNode::Indent => match layout.and_then(|layout| layout.edge_at(index)) {
+                    Some(edge) => adapter.layout_edge(edge)?,
+                    None => adapter.indent()?,
+                },
+                CodeNode::Dedent => match layout.and_then(|layout| layout.edge_at(index)) {
+                    Some(edge) => adapter.layout_edge(edge)?,
+                    None => adapter.dedent()?,
+                },
                 CodeNode::StatementBegin => adapter.ensure_indent()?,
                 CodeNode::StatementEnd => {
                     let suffix = self.lang.render_statement_end()?;
@@ -202,9 +220,7 @@ trait RenderAdapter {
     fn ensure_indent(&mut self) -> Result<(), SigilStitchError>;
     fn hard_break(&mut self) -> Result<(), SigilStitchError>;
     fn soft_break(&mut self) -> Result<(), SigilStitchError>;
-    fn layout_edge(&mut self, _edge: LayoutEdge) -> Result<(), SigilStitchError> {
-        Ok(())
-    }
+    fn layout_edge(&mut self, edge: LayoutEdge) -> Result<(), SigilStitchError>;
     fn begin_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError>;
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError>;
     fn indent(&mut self) -> Result<(), SigilStitchError>;
@@ -246,13 +262,50 @@ trait RenderAdapter {
     }
 }
 
-fn requires_pretty_adapter(nodes: &[CodeNode]) -> bool {
+pub(crate) fn validate_indent_unit(lang: &dyn RendererLang) -> Result<(), SigilStitchError> {
+    if lang.indent_unit().contains('\n') {
+        return Err(RenderError::InvalidIndentUnit {
+            language: lang.file_extension().to_owned(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
+pub(super) fn text_display_width(text: &str) -> usize {
+    if !text.contains('\t') {
+        unicode_width::UnicodeWidthStr::width(text)
+    } else {
+        text.split('\t')
+            .map(unicode_width::UnicodeWidthStr::width)
+            .sum::<usize>()
+            + text.bytes().filter(|&b| b == b'\t').count()
+    }
+}
+
+pub(super) fn requires_pretty_adapter(nodes: &[CodeNode]) -> bool {
     nodes.iter().any(|node| match node {
         CodeNode::SoftBreak => true,
         CodeNode::Nested(block) => requires_pretty_adapter(&block.nodes),
         CodeNode::Layout(layout) => layout_requires_pretty_adapter(layout),
         CodeNode::Sequence(children) => requires_pretty_adapter(children),
-        _ => false,
+        CodeNode::Literal(_)
+        | CodeNode::TypeRef(_)
+        | CodeNode::FloatValue(_)
+        | CodeNode::NameRef(_)
+        | CodeNode::StringLit(_)
+        | CodeNode::VerbatimStr(_)
+        | CodeNode::InlineLiteral(_)
+        | CodeNode::Comment(_)
+        | CodeNode::Attribute(_)
+        | CodeNode::Indent
+        | CodeNode::Dedent
+        | CodeNode::StatementBegin
+        | CodeNode::StatementEnd
+        | CodeNode::Newline
+        | CodeNode::BlockOpenIntent { .. }
+        | CodeNode::BlockCloseIntent { .. }
+        | CodeNode::BranchCloseIntent { .. } => false,
     })
 }
 

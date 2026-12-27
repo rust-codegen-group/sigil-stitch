@@ -11,66 +11,6 @@ use crate::type_name::TypeName;
 
 mod file_render_plan;
 
-#[cfg(test)]
-mod storage_tests {
-    use super::*;
-    use crate::spec::closed_sum_case_spec::ClosedSumCaseSpec;
-    use crate::spec::modifiers::TypeKind;
-
-    fn sum() -> ClosedSumSpec {
-        ClosedSumSpec::builder("Outcome")
-            .add_case(ClosedSumCaseSpec::new("Ready").unwrap())
-            .build()
-            .unwrap()
-    }
-
-    #[test]
-    fn first_class_and_extension_closed_sums_have_distinct_storage() {
-        let file = FileSpec::builder("outcome.rs")
-            .add_closed_sum(sum())
-            .add_spec(sum())
-            .build()
-            .unwrap();
-        assert!(
-            matches!(&file.members[0], StoredFileMember::ClosedSum(s) if s.name() == "Outcome")
-        );
-        assert!(matches!(&file.members[1], StoredFileMember::Spec(_)));
-    }
-
-    #[test]
-    fn public_members_preserve_their_storage_routes() {
-        let block = || CodeBlock::of("code", ()).unwrap();
-        let members = [
-            FileMember::Code(block()),
-            FileMember::RawContent("raw".into()),
-            FileMember::RawContentWithImports {
-                content: "Payload".into(),
-                types: vec![TypeName::importable("model", "Payload")],
-            },
-            FileMember::Type(
-                TypeSpec::builder("Record", TypeKind::Struct)
-                    .build()
-                    .unwrap(),
-            ),
-            FileMember::Fun(FunSpec::builder("run").build().unwrap()),
-            FileMember::Spec(Box::new(sum())),
-        ];
-        let mut builder = FileSpec::builder("outcome.rs");
-        for member in members {
-            builder = builder.add_member(member);
-        }
-        let file = builder.build().unwrap();
-        assert!(matches!(&file.members[0], StoredFileMember::Code(b) if !b.is_empty()));
-        assert!(matches!(&file.members[1], StoredFileMember::RawContent(s) if s == "raw"));
-        assert!(
-            matches!(&file.members[2], StoredFileMember::RawContentWithImports { content, types } if content == "Payload" && types.len() == 1)
-        );
-        assert!(matches!(&file.members[3], StoredFileMember::Type(_)));
-        assert!(matches!(&file.members[4], StoredFileMember::Fun(_)));
-        assert!(matches!(&file.members[5], StoredFileMember::Spec(_)));
-    }
-}
-
 /// A member of a file.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub enum FileMember {
@@ -515,5 +455,65 @@ impl FileSpecBuilder {
             explicit_imports: self.explicit_imports,
             lang: Some(lang),
         })
+    }
+}
+
+#[cfg(test)]
+mod storage_tests {
+    use super::*;
+    use crate::spec::closed_sum_case_spec::ClosedSumCaseSpec;
+    use crate::spec::modifiers::TypeKind;
+
+    fn sum() -> ClosedSumSpec {
+        ClosedSumSpec::builder("Outcome")
+            .add_case(ClosedSumCaseSpec::new("Ready").unwrap())
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn first_class_and_extension_closed_sums_have_distinct_storage() {
+        let file = FileSpec::builder("outcome.rs")
+            .add_closed_sum(sum())
+            .add_spec(sum())
+            .build()
+            .unwrap();
+        assert!(
+            matches!(&file.members[0], StoredFileMember::ClosedSum(s) if s.name() == "Outcome")
+        );
+        assert!(matches!(&file.members[1], StoredFileMember::Spec(_)));
+    }
+
+    #[test]
+    fn public_members_preserve_their_storage_routes() {
+        let block = || CodeBlock::of("code", ()).unwrap();
+        let members = [
+            FileMember::Code(block()),
+            FileMember::RawContent("raw".into()),
+            FileMember::RawContentWithImports {
+                content: "Payload".into(),
+                types: vec![TypeName::importable("model", "Payload")],
+            },
+            FileMember::Type(
+                TypeSpec::builder("Record", TypeKind::Struct)
+                    .build()
+                    .unwrap(),
+            ),
+            FileMember::Fun(FunSpec::builder("run").build().unwrap()),
+            FileMember::Spec(Box::new(sum())),
+        ];
+        let mut builder = FileSpec::builder("outcome.rs");
+        for member in members {
+            builder = builder.add_member(member);
+        }
+        let file = builder.build().unwrap();
+        assert!(matches!(&file.members[0], StoredFileMember::Code(b) if !b.is_empty()));
+        assert!(matches!(&file.members[1], StoredFileMember::RawContent(s) if s == "raw"));
+        assert!(
+            matches!(&file.members[2], StoredFileMember::RawContentWithImports { content, types } if content == "Payload" && types.len() == 1)
+        );
+        assert!(matches!(&file.members[3], StoredFileMember::Type(_)));
+        assert!(matches!(&file.members[4], StoredFileMember::Fun(_)));
+        assert!(matches!(&file.members[5], StoredFileMember::Spec(_)));
     }
 }

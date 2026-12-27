@@ -647,19 +647,29 @@ not rewrite the tree or lower another type root:
 | `Sequence(children)` | Recursively render a sub-sequence of nodes |
 
 **Width-aware rendering**: One semantic walker interprets every prepared
-`CodeNode`. CodeBlocks without `SoftBreak` use a direct string adapter. When a
-`SoftBreak` exists anywhere in the tree, the same walker uses a `pretty::BoxDoc`
-adapter for the whole tree so the Wadler-Lindig algorithm can choose between a
-space and an indented line break. `Nested`, `Sequence`, and `Layout` nodes form layout
-groups without resetting renderer state. A `Layout` group uses explicit continuation
-scopes only on its broken path; its flat first line remains at the caller's
-column. Both adapters preserve the language's
-`indent_unit()` string exactly.
+`CodeNode`. Both `FileSpec::render()` and `CodeRenderer` validate that the
+selected language's `indent_unit()` contains no line break (`\n`), failing
+closed with `RenderError::InvalidIndentUnit` otherwise. CodeBlocks without
+`SoftBreak` or non-trivial `Layout` capsules use a direct string adapter
+(`src/code_renderer/direct.rs`). When a `SoftBreak` or non-trivial `Layout`
+exists anywhere in the tree, the same walker lowers the whole tree through
+`src/code_renderer/pretty.rs` into a flat arena layout program evaluated
+iteratively with lazy line-start indentation and ordered candidate selection.
+Ordinary groups probe flat width and trailing same-line content with
+overflow-free remaining-width checks; preferred-inner layouts speculatively
+render directly into the output buffer with fail-fast overflow rollback and a
+deterministic reservation-based rollback budget. `Nested`, `Sequence`, and
+`Layout` nodes form layout groups without resetting renderer state. Both
+adapters sum display width per text or indent-unit event (`unicode-width` with
+tabs counted as one column), preserve `indent_unit()` bytes verbatim, and fail
+closed with `RenderError::OutputCapacityOverflow` on arithmetic or buffer
+capacity limits.
 
 A broken `Layout` alternative uses explicit `Indent`/`Dedent` nodes around its
-continuation items. The pretty adapter applies those scopes only while the Layout
-group is active, so flat output remains unindented and nested groups do not inherit
-an unconditional continuation depth. Ordinary language block and source
+continuation items. The layout engine applies those continuation scopes only
+while the Layout group is expanded, so flat output remains unindented, empty
+lines receive no dangling indentation, and nested groups do not inherit an
+unconditional continuation depth. Ordinary language block and source
 continuations use the same explicit nodes.
 
 A concrete example of the conflict resolution:

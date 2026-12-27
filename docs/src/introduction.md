@@ -40,9 +40,10 @@ one render. You never write ordinary import statements by hand.
 
 **Width-aware.** Place `%W` in a format string to mark a soft line break. When the
 output fits within the target width, `%W` produces a space. When it doesn't fit, `%W`
-produces a newline with proper indentation. This is the Wadler-Lindig algorithm at
-work, via the `pretty` crate. You pass the target width to `FileSpec::render(width)`,
-and the same code blocks produce different layouts for different widths.
+produces a newline with proper indentation. sigil-stitch includes a built-in
+width-aware layout engine that chooses between flat and broken layouts from the
+target width passed to `FileSpec::render(width)`, so the same code blocks adapt
+across widths.
 
 **Multi-language.** `RendererLang` owns final-rendering policy, while each
 `CodeLang` adapter validates declaration intent and owns its target grammar.
@@ -60,10 +61,10 @@ rather than type-bearing strings. The renderer and import collector therefore
 remain independent of declaration kinds while retaining structured type
 references.
 
-**Dependencies.** sigil-stitch uses `pretty` for width-aware layout, `snafu`
-for structured errors and `serde` for serialization. Unicode libraries handle
-identifier checks, normalization and display width. JavaScript and TypeScript
-use `ryu-js` to compare numeric property keys as JavaScript would.
+**Dependencies.** sigil-stitch uses `snafu` for structured errors and `serde` for
+serialization. Unicode libraries handle identifier checks, normalization and
+display width. JavaScript and TypeScript use `ryu-js` to compare numeric
+property keys as JavaScript would.
 
 Serializable specs and source values support same-version round-trips in a
 Serde format you choose, such as JSON or YAML. `FileSpec::add_spec()` extension

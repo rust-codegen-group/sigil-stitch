@@ -33,7 +33,10 @@ pub use function_lowering::FunctionLoweringError;
 pub use import::{ImportError, ImportTextRole, ModulePathViolation};
 pub use io::{IoError, IoOperation, ProjectPathViolation, WriteTargetViolation};
 pub use property_lowering::PropertyLoweringError;
-pub use render::{RenderError, RenderEvent, RenderPath, RenderTarget};
+pub use render::{
+    LayoutInvariantViolation, PreferredEdgeSide, RenderCapacityOverflow, RenderError, RenderEvent,
+    RenderPath,
+};
 pub use source_preparation::{SourcePreparationError, StructureViolation};
 pub use type_declaration::TypeDeclarationError;
 pub use variant_lowering::VariantLoweringError;

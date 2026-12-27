@@ -1,7 +1,6 @@
-//! Structured source-tree nodes used by [`CodeBlock`](crate::code_block::CodeBlock).
+//! Structured source-tree nodes used by [`CodeBlock`].
 //!
-//! `CodeNode` is the structured node model used by
-//! [`CodeBlock`](crate::code_block::CodeBlock).
+//! `CodeNode` is the structured node model used by [`CodeBlock`].
 //! Each node is self-contained — type references, names, and nested blocks are
 //! stored inline rather than in a separate argument vector. This enables natural
 //! tree traversal for import collection, structural transformation, and rendering.
@@ -250,9 +249,11 @@ enum LayoutEdges {
     PreferInner,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LayoutEdge {
+    OpenIndent,
     Open,
+    CloseDedent,
     Close,
 }
 
@@ -371,8 +372,12 @@ impl LayoutBlock {
         self
     }
 
-    pub(crate) fn has_valid_edge_structure(&self) -> bool {
-        self.recipe.edges == LayoutEdges::Ordinary
+    pub(crate) fn has_synthetic_edges(&self) -> bool {
+        self.recipe.edges != LayoutEdges::Ordinary
+    }
+
+    pub(crate) fn has_valid_edge_shell(&self) -> bool {
+        !self.has_synthetic_edges()
             || matches!(
                 self.nodes.as_slice(),
                 [
@@ -385,12 +390,47 @@ impl LayoutBlock {
             )
     }
 
+    pub(crate) fn has_valid_edge_structure(&self) -> bool {
+        if !self.has_synthetic_edges() {
+            return true;
+        }
+        if !self.has_valid_edge_shell() {
+            return false;
+        }
+        let body = &self.nodes[2..self.nodes.len() - 2];
+        let mut depth: usize = 0;
+        for node in body {
+            match node {
+                CodeNode::Indent => {
+                    let Some(next) = depth.checked_add(1) else {
+                        return false;
+                    };
+                    depth = next;
+                }
+                CodeNode::Dedent => {
+                    let Some(next) = depth.checked_sub(1) else {
+                        return false;
+                    };
+                    depth = next;
+                }
+                _ => {}
+            }
+        }
+        depth == 0
+    }
+
     pub(crate) fn edge_at(&self, index: usize) -> Option<LayoutEdge> {
-        if self.recipe.edges == LayoutEdges::Ordinary {
-            None
+        if !self.has_synthetic_edges() || self.nodes.len() < 4 {
+            return None;
+        }
+        let len = self.nodes.len();
+        if index == 0 {
+            Some(LayoutEdge::OpenIndent)
         } else if index == 1 {
             Some(LayoutEdge::Open)
-        } else if index + 1 == self.nodes.len() {
+        } else if index + 2 == len {
+            Some(LayoutEdge::CloseDedent)
+        } else if index + 1 == len {
             Some(LayoutEdge::Close)
         } else {
             None

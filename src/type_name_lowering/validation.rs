@@ -377,6 +377,14 @@ pub(crate) fn validate_lowered_block(
                     if layout.nodes().is_empty() {
                         return Err(invalid(language, &node_path, "layout must not be empty"));
                     }
+                    if !layout.has_valid_edge_structure() {
+                        return Err(SourcePreparationError::InvalidTypeNameStructure {
+                            language: language.to_owned(),
+                            context: node_path.to_string(),
+                            violation: crate::error::StructureViolation::MalformedLayoutEdges,
+                        }
+                        .into());
+                    }
                     for text in [
                         layout.flat_prefix(),
                         layout.flat_suffix(),

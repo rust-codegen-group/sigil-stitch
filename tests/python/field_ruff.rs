@@ -123,3 +123,171 @@ fn preferred_initializer_preserves_tab_indentation_for_outer_and_inner_breaks() 
         "value: VeryLongAnnotatedTypeName = (\n\tmake_value(\n\t\tfirst_arg, second_arg, third_arg\n\t)\n)\n"
     );
 }
+
+#[test]
+fn class_field_initializer_transitions_across_all_four_layout_states() {
+    let render_at = |width: usize| {
+        let field = FieldSpec::builder("value", TypeName::primitive("VeryLongAnnotatedTypeName"))
+            .initializer(
+                sigil_quote!(Python {
+                    make_value(first_arg, second_arg, third_arg)
+                })
+                .unwrap(),
+            )
+            .build()
+            .unwrap();
+        let class = TypeSpec::builder("Model", TypeKind::Class)
+            .add_field(field)
+            .build()
+            .unwrap();
+        FileSpec::builder_with("model.py", Python::new())
+            .add_type(class)
+            .build()
+            .unwrap()
+            .render(width)
+            .unwrap()
+    };
+
+    assert_eq!(
+        render_at(40),
+        "class Model:\n    value: VeryLongAnnotatedTypeName = (\n        make_value(\n            first_arg,\n            second_arg,\n            third_arg,\n        )\n    )\n"
+    );
+    assert_eq!(
+        render_at(44),
+        "class Model:\n    value: VeryLongAnnotatedTypeName = (\n        make_value(\n            first_arg, second_arg, third_arg\n        )\n    )\n"
+    );
+    assert_eq!(
+        render_at(50),
+        "class Model:\n    value: VeryLongAnnotatedTypeName = make_value(\n        first_arg, second_arg, third_arg\n    )\n"
+    );
+    assert_eq!(
+        render_at(83),
+        "class Model:\n    value: VeryLongAnnotatedTypeName = make_value(first_arg, second_arg, third_arg)\n"
+    );
+}
+
+#[test]
+fn flat_nested_optional_in_multiline_dict_does_not_leak_conditional_indent() {
+    let ty = TypeName::map(
+        TypeName::primitive("VeryLongDictionaryKeyTypeName"),
+        TypeName::optional(TypeName::primitive("int")),
+    );
+    let field = FieldSpec::builder("mapping", ty).build().unwrap();
+    let class = TypeSpec::builder("Model", TypeKind::Class)
+        .add_field(field)
+        .build()
+        .unwrap();
+    let rendered = FileSpec::builder_with("model.py", Python::new())
+        .add_type(class)
+        .build()
+        .unwrap()
+        .render(40)
+        .unwrap();
+    assert_eq!(
+        rendered,
+        "class Model:\n    mapping: dict[\n        VeryLongDictionaryKeyTypeName,\n        int | None,\n    ]\n"
+    );
+}
+
+#[test]
+fn sibling_calls_in_preferred_initializer_keep_short_prefix_call_flat() {
+    let initializer = sigil_quote!(Python {
+        f(a) + g(first_arg, second_arg, third_arg)
+    })
+    .unwrap();
+    let field = FieldSpec::builder("value", TypeName::primitive("int"))
+        .initializer(initializer)
+        .build()
+        .unwrap();
+    let class = TypeSpec::builder("Model", TypeKind::Class)
+        .add_field(field)
+        .build()
+        .unwrap();
+    let rendered = FileSpec::builder_with("model.py", Python::new())
+        .add_type(class)
+        .build()
+        .unwrap()
+        .render(40)
+        .unwrap();
+    assert_eq!(
+        rendered,
+        "class Model:\n    value: int = f(a) + g(\n        first_arg, second_arg, third_arg\n    )\n"
+    );
+}
+
+#[test]
+fn bare_soft_break_in_preferred_initializer_wraps_instead_of_breaking_outside_parens() {
+    let initializer = CodeBlock::of("a%W+ b", ()).unwrap();
+    assert_eq!(
+        render_field(TypeName::primitive("int"), initializer, 14),
+        "value: int = (\n    a\n    + b\n)\n"
+    );
+}
+
+#[test]
+fn relative_dedent_initializer_cannot_borrow_preferred_wrapper_indent() {
+    let relative = CodeBlock::of("%<x%>", ()).unwrap();
+    let field = FieldSpec::builder("value", TypeName::primitive("int"))
+        .initializer(relative)
+        .build()
+        .unwrap();
+    let class = TypeSpec::builder("Model", TypeKind::Class)
+        .add_field(field)
+        .build()
+        .unwrap();
+    let err = FileSpec::builder_with("model.py", Python::new())
+        .add_type(class)
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap_err();
+    assert!(matches!(
+        err.source_preparation(),
+        Some(
+            sigil_stitch::error::SourcePreparationError::InvalidRewrittenSource {
+                violation: sigil_stitch::error::StructureViolation::MalformedLayoutEdges,
+                ..
+            }
+        )
+    ));
+}
+
+#[test]
+fn multiline_indent_unit_is_rejected_across_import_raw_and_standalone_paths() {
+    use sigil_stitch::error::RenderError;
+
+    let bad_lang = Python::new().with_indent("\n");
+    let expected = RenderError::InvalidIndentUnit {
+        language: "py".to_owned(),
+    };
+
+    let import_only = FileSpec::builder_with("imports.py", bad_lang.clone())
+        .add_import(ImportSpec::named("json", "dumps"))
+        .build()
+        .unwrap()
+        .render(8)
+        .unwrap_err();
+    assert_eq!(import_only.render(), Some(&expected));
+
+    let raw_only = FileSpec::builder_with("raw.py", bad_lang.clone())
+        .add_raw("x = 1\n")
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap_err();
+    assert_eq!(raw_only.render(), Some(&expected));
+
+    let raw_with_imports = FileSpec::builder_with("raw_imports.py", bad_lang.clone())
+        .add_raw_with_imports("x: Path\n", vec![TypeName::importable("pathlib", "Path")])
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap_err();
+    assert_eq!(raw_with_imports.render(), Some(&expected));
+
+    let standalone = CodeBlock::of("x = 1", ())
+        .unwrap()
+        .render_standalone(&bad_lang, 80)
+        .unwrap_err();
+    assert_eq!(standalone.render(), Some(&expected));
+}

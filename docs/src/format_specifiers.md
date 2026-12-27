@@ -368,7 +368,7 @@ zero. If you need indentation to span multiple builder calls, use
 
 ## `%W` -- Soft Line Break
 
-No argument consumed. Marks a point where the Wadler-Lindig pretty printer (via the `pretty` crate) MAY insert a line break if the line exceeds the target width passed to `FileSpec::render(width)`. If the line fits within the width, `%W` renders as a space.
+No argument consumed. Marks a point where the width-aware layout engine MAY insert a line break if the line exceeds the target width passed to `FileSpec::render(width)`. If the line fits within the width, `%W` renders as a space.
 
 ```rust
 # extern crate sigil_stitch;
@@ -390,13 +390,15 @@ let block = cb.build().unwrap();
 # }
 ```
 
-Without any `%W` in a CodeBlock tree, the renderer's semantic walker writes
-through a direct string adapter. When `%W` is present anywhere in the tree, the
-same walker writes the full tree through a `pretty::BoxDoc` adapter. A broken
-`%W` emits the exact indentation configured by the language; tabs and other
-indent strings are not converted to spaces. Width calculations use terminal
-display width, with ASCII control characters such as tabs counting as one
-column.
+Without any `%W` or non-trivial layout capsule in a CodeBlock tree, the
+renderer's semantic walker writes through a direct string adapter. When a `%W`
+or non-trivial layout capsule is present anywhere in the tree, the same walker
+lowers the full tree into a flat layout program evaluated iteratively without
+recursive tree drops. A broken `%W` emits the exact indentation configured by
+the language; tabs and other indent strings are not converted to spaces, and
+`indent_unit()` must be a single line (containing no `\n`). Width calculations
+sum `unicode-width` terminal display width per text or indent-unit event, with
+tabs explicitly counted as one column.
 
 ## `%>` and `%<` -- Indent / Dedent
 
