@@ -1,0 +1,436 @@
+use std::collections::HashMap;
+
+use crate::error::{LayoutInvariantViolation, RenderError, SigilStitchError};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) enum Mode {
+    Flat,
+    Expanded,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) struct StrSlice {
+    start: usize,
+    len: usize,
+}
+
+impl StrSlice {
+    pub(in crate::code_renderer) const EMPTY: Self = Self { start: 0, len: 0 };
+    pub(in crate::code_renderer) const SPACE: Self = Self { start: 0, len: 1 };
+
+    pub(super) fn is_empty(self) -> bool {
+        self.len == 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::code_renderer) struct OpRange {
+    pub(in crate::code_renderer) start: usize,
+    pub(in crate::code_renderer) len: usize,
+}
+
+impl OpRange {
+    pub(in crate::code_renderer) const EMPTY: Self = Self { start: 0, len: 0 };
+
+    pub(super) fn is_empty(self) -> bool {
+        self.len == 0
+    }
+
+    pub(super) fn end(self) -> usize {
+        self.start + self.len
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) struct GroupId(pub(in crate::code_renderer) usize);
+
+/// Sound static summary used only for conservative lower-bound pruning on
+/// ordinary groups. `Impossible` strictly means every allowed path deterministically
+/// emits at least one line break without crossing an `Unknown` branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FlatSummary {
+    Impossible,
+    LowerBound(usize),
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct GroupMeta {
+    /// Summary of this group under `(Mode::Flat, single_line: true)`.
+    pub(super) flat_summary: FlatSummary,
+    /// Summary of this group under `(Mode::Expanded, single_line: true)` for
+    /// O(1) parent lookup when this group has `force_break == true`.
+    pub(super) expanded_inline_summary: FlatSummary,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) enum CallScope {
+    /// Pure shared-slice call with no indentation scope change.
+    Plain,
+    /// Wrapper indentation scope whose local adjustments are undone by delta
+    /// on exit so legal cross-container `base_indent` changes inside the body
+    /// survive.
+    Indented {
+        extra_base_indent: usize,
+        promote_continuation: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) enum CandidateFit {
+    /// Non-emitting probe in `(Mode::Flat, single_line: true)` including
+    /// same-line suffix.
+    #[cfg_attr(not(test), expect(dead_code))]
+    Flat,
+    /// Non-emitting probe in deterministic multi-line mode checking every line
+    /// plus same-line suffix on the final line.
+    #[cfg_attr(not(test), expect(dead_code))]
+    AllLines,
+    /// Speculative in-place rendering with fail-fast overflow rollback.
+    Adaptive { initial_mode: Mode },
+    /// Guaranteed-legal final candidate emitted in `(Mode::Expanded, false)`
+    /// without overflow failure.
+    Fallback,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) struct Candidate {
+    pub(in crate::code_renderer) range: OpRange,
+    pub(in crate::code_renderer) fit: CandidateFit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::code_renderer) enum Op {
+    Text {
+        text: StrSlice,
+        width: usize,
+        indent_at_line_start: bool,
+    },
+    EnsureIndent,
+    HardLine,
+    SoftLine {
+        flat_text: StrSlice,
+        flat_width: usize,
+    },
+    IndentDelta {
+        delta: isize,
+        conditional: bool,
+    },
+    Group {
+        id: GroupId,
+        body: OpRange,
+        force_break: bool,
+    },
+    IfBreak {
+        group: GroupId,
+        broken: OpRange,
+        flat: OpRange,
+    },
+    Choice {
+        start: usize,
+        len: usize,
+    },
+    Call {
+        range: OpRange,
+        scope: CallScope,
+    },
+}
+
+#[derive(Debug)]
+pub(in crate::code_renderer) struct LayoutProgram {
+    strings: String,
+    pub(super) ops: Vec<Op>,
+    pub(super) candidates: Vec<Candidate>,
+    pub(super) groups: Vec<GroupMeta>,
+    pub(in crate::code_renderer) root: OpRange,
+}
+
+impl Default for LayoutProgram {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LayoutProgram {
+    pub(in crate::code_renderer) fn new() -> Self {
+        Self {
+            // Reserve index 0 as `" "` for `StrSlice::SPACE`.
+            strings: String::from(" "),
+            ops: Vec::new(),
+            candidates: Vec::new(),
+            groups: Vec::new(),
+            root: OpRange::EMPTY,
+        }
+    }
+
+    pub(in crate::code_renderer) fn intern_str(&mut self, text: &str) -> StrSlice {
+        debug_assert!(
+            !text.contains('\n'),
+            "layout IR text slices must be single-line"
+        );
+        if text.is_empty() {
+            return StrSlice::EMPTY;
+        }
+        if text == " " {
+            return StrSlice::SPACE;
+        }
+        let start = self.strings.len();
+        let len = text.len();
+        self.strings.push_str(text);
+        StrSlice { start, len }
+    }
+
+    pub(super) fn str(&self, slice: StrSlice) -> &str {
+        &self.strings[slice.start..slice.start + slice.len]
+    }
+
+    pub(in crate::code_renderer) fn push_ops(
+        &mut self,
+        ops: impl IntoIterator<Item = Op>,
+    ) -> OpRange {
+        let start = self.ops.len();
+        self.ops.extend(ops);
+        let len = self.ops.len() - start;
+        OpRange { start, len }
+    }
+
+    pub(in crate::code_renderer) fn push_candidates(
+        &mut self,
+        candidates: &[Candidate],
+    ) -> Result<(usize, usize), SigilStitchError> {
+        let start = self.candidates.len();
+        self.candidates.extend_from_slice(candidates);
+        let len = candidates.len();
+        for offset in 0..len {
+            let candidate_index = start + offset;
+            let candidate = self.candidates[candidate_index];
+            if matches!(candidate.fit, CandidateFit::AllLines) {
+                self.validate_all_lines_candidate(candidate_index, candidate.range)?;
+            }
+        }
+        Ok((start, len))
+    }
+
+    pub(in crate::code_renderer) fn reserve_group(&mut self) -> GroupId {
+        let id = self.groups.len();
+        self.groups.push(GroupMeta {
+            flat_summary: FlatSummary::Unknown,
+            expanded_inline_summary: FlatSummary::Unknown,
+        });
+        GroupId(id)
+    }
+
+    pub(in crate::code_renderer) fn finalize_group(
+        &mut self,
+        id: GroupId,
+        body: OpRange,
+        force_break: bool,
+    ) {
+        let flat_summary = if force_break {
+            FlatSummary::Impossible
+        } else {
+            compute_group_summary(self, body, id, false)
+        };
+        let expanded_inline_summary = compute_group_summary(self, body, id, true);
+        self.groups[id.0] = GroupMeta {
+            flat_summary,
+            expanded_inline_summary,
+        };
+    }
+
+    /// Validate that every `AllLines` candidate in this program is acyclic and
+    /// contains no dynamic non-forced `Group` or `Choice` instructions.
+    pub(super) fn validate_all_lines_candidates(&self) -> Result<(), SigilStitchError> {
+        for (candidate_index, candidate) in self.candidates.iter().enumerate() {
+            if matches!(candidate.fit, CandidateFit::AllLines) {
+                self.validate_all_lines_candidate(candidate_index, candidate.range)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate a single `AllLines` candidate with an iterative 3-color DFS so
+    /// shared DAGs run in linear time while cycles and nested dynamic choices
+    /// (including inside `force_break: true` groups) are rejected.
+    pub(in crate::code_renderer) fn validate_all_lines_candidate(
+        &self,
+        candidate_index: usize,
+        root_range: OpRange,
+    ) -> Result<(), SigilStitchError> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum VisitState {
+            Visiting,
+            Validated,
+        }
+
+        enum Frame {
+            Enter { range: OpRange, trigger_op: usize },
+            Exit(OpRange),
+        }
+
+        let mut states: HashMap<(usize, usize), VisitState> = HashMap::new();
+        let mut stack = vec![Frame::Enter {
+            range: root_range,
+            trigger_op: root_range.start,
+        }];
+
+        while let Some(frame) = stack.pop() {
+            match frame {
+                Frame::Exit(range) => {
+                    states.insert((range.start, range.len), VisitState::Validated);
+                }
+                Frame::Enter { range, trigger_op } => {
+                    let key = (range.start, range.len);
+                    match states.get(&key) {
+                        Some(VisitState::Validated) => continue,
+                        Some(VisitState::Visiting) => {
+                            return Err(RenderError::InternalLayoutInvariant {
+                                violation: LayoutInvariantViolation::CyclicCallGraph {
+                                    op_index: trigger_op,
+                                },
+                            }
+                            .into());
+                        }
+                        None => {}
+                    }
+                    states.insert(key, VisitState::Visiting);
+                    stack.push(Frame::Exit(range));
+
+                    let end = range.end().min(self.ops.len());
+                    for (offset, op) in self.ops[range.start..end].iter().enumerate() {
+                        let op_index = range.start + offset;
+                        match *op {
+                            Op::Group {
+                                force_break: false, ..
+                            }
+                            | Op::Choice { .. } => {
+                                return Err(RenderError::InternalLayoutInvariant {
+                                    violation: LayoutInvariantViolation::DynamicAllLinesCandidate {
+                                        candidate_index,
+                                        op_index,
+                                    },
+                                }
+                                .into());
+                            }
+                            Op::Group {
+                                force_break: true,
+                                body,
+                                ..
+                            } => {
+                                stack.push(Frame::Enter {
+                                    range: body,
+                                    trigger_op: op_index,
+                                });
+                            }
+                            Op::Call { range: target, .. } => {
+                                stack.push(Frame::Enter {
+                                    range: target,
+                                    trigger_op: op_index,
+                                });
+                            }
+                            Op::IfBreak { broken, flat, .. } => {
+                                stack.push(Frame::Enter {
+                                    range: flat,
+                                    trigger_op: op_index,
+                                });
+                                stack.push(Frame::Enter {
+                                    range: broken,
+                                    trigger_op: op_index,
+                                });
+                            }
+                            Op::Text { .. }
+                            | Op::EnsureIndent
+                            | Op::HardLine
+                            | Op::SoftLine { .. }
+                            | Op::IndentDelta { .. } => {}
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Non-recursive O(ops) summary for one finalized group body.
+///
+/// Child `Op::Group` nodes are resolved in O(1) from their finalized `GroupMeta`.
+/// Only `Op::IfBreak` referencing `own_group` is scanned inline; non-self
+/// `IfBreak`, `Op::Call`, and `Op::Choice` immediately stop summary computation
+/// with `FlatSummary::Unknown` so neither outputs nor errors can diverge from
+/// exact probing.
+fn compute_group_summary(
+    program: &LayoutProgram,
+    body: OpRange,
+    own_group: GroupId,
+    expanded_self: bool,
+) -> FlatSummary {
+    let mut total: usize = 0;
+    let mut stack = vec![(body.start, body.end().min(program.ops.len()))];
+    let step_limit = program.ops.len().saturating_add(1);
+    let mut steps: usize = 0;
+
+    while let Some((mut start, end)) = stack.pop() {
+        while start < end {
+            steps += 1;
+            if steps > step_limit {
+                return FlatSummary::Unknown;
+            }
+            let op = program.ops[start];
+            start += 1;
+
+            match op {
+                Op::Text { width, .. } => {
+                    total = total.saturating_add(width);
+                }
+                Op::EnsureIndent | Op::IndentDelta { .. } => {}
+                Op::HardLine => return FlatSummary::Impossible,
+                Op::SoftLine { flat_width, .. } => {
+                    if expanded_self {
+                        return FlatSummary::Impossible;
+                    }
+                    total = total.saturating_add(flat_width);
+                }
+                Op::Group {
+                    id, force_break, ..
+                } => {
+                    let Some(meta) = program.groups.get(id.0) else {
+                        return FlatSummary::Unknown;
+                    };
+                    let child = if force_break {
+                        meta.expanded_inline_summary
+                    } else {
+                        meta.flat_summary
+                    };
+                    match child {
+                        FlatSummary::Impossible => return FlatSummary::Impossible,
+                        FlatSummary::Unknown => return FlatSummary::Unknown,
+                        FlatSummary::LowerBound(width) => {
+                            total = total.saturating_add(width);
+                        }
+                    }
+                }
+                Op::IfBreak {
+                    group,
+                    broken,
+                    flat,
+                } => {
+                    if group == own_group {
+                        if start < end {
+                            stack.push((start, end));
+                        }
+                        let selected = if expanded_self { broken } else { flat };
+                        if !selected.is_empty() {
+                            stack.push((selected.start, selected.end().min(program.ops.len())));
+                        }
+                        break;
+                    }
+                    return FlatSummary::Unknown;
+                }
+                Op::Call { .. } | Op::Choice { .. } => return FlatSummary::Unknown,
+            }
+        }
+    }
+
+    FlatSummary::LowerBound(total)
+}

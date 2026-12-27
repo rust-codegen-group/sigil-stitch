@@ -1,380 +1,103 @@
-use std::rc::Rc;
+#[cfg(not(test))]
+mod engine;
+#[cfg(test)]
+pub(super) mod engine;
+#[cfg(not(test))]
+mod ir;
+#[cfg(test)]
+pub(super) mod ir;
 
-use ::pretty::{BoxDoc, Doc};
-
-use super::{LayoutGroup, RenderAdapter};
+use super::{LayoutGroup, RenderAdapter, text_display_width};
 use crate::code_node::{
     LayoutBlock, LayoutBreakMode, LayoutEdge, LayoutGroupMode, TrailingCommaPolicy,
 };
-use crate::error::{RenderError, RenderPath, RenderTarget, SigilStitchError};
+use crate::error::{
+    LayoutInvariantViolation, PreferredEdgeSide, RenderError, RenderPath, SigilStitchError,
+};
 use crate::lang::CommentLayout;
+use ir::{CallScope, Candidate, CandidateFit, GroupId, LayoutProgram, Mode, Op, OpRange, StrSlice};
 
-struct DocumentGroup {
-    doc: BoxDoc<'static, ()>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndentationPolicy {
+    Structured,
+    OpaqueContinuation,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WidthPolicy {
+    Display,
+    Ignored,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum EdgePhase {
+    BeforeOpenIndent,
+    AfterOpenIndent,
+    InBody,
+    AfterCloseDedent,
+    Closed,
+}
+
+struct Frame {
+    ops: Vec<Op>,
     layout: LayoutGroup,
     break_mode: LayoutBreakMode,
     is_layout: bool,
-    conditional_indent: usize,
     force_break: bool,
-    saw_content: bool,
-    saw_hard_break: bool,
-    starts_with_newline: bool,
-    preferred: Option<PreferredEdges>,
+    wrapper_indent: usize,
+    body_conditional_indent: usize,
+    edge_phase: Option<EdgePhase>,
+    preferred: Option<PreferredFrame>,
+    last_trailing_break_index: Option<usize>,
 }
 
 #[derive(Default)]
-struct PreferredEdges {
-    leading_indent: Option<usize>,
-    open: Option<(BoxDoc<'static, ()>, usize)>,
-    close: Option<BoxDoc<'static, ()>>,
-}
-
-struct PendingBreak {
-    depth: usize,
-    layout: LayoutGroup,
-    mode: LayoutBreakMode,
-    force_break: bool,
-    line_start_indent: Option<usize>,
+struct PreferredFrame {
+    open_scopes: Option<usize>,
+    body_start: Option<usize>,
+    body_end: Option<usize>,
 }
 
 pub(super) struct PrettyAdapter {
-    indent_unit: Rc<str>,
+    indent_unit: String,
+    indent_unit_width: usize,
     width: usize,
-    docs: Vec<DocumentGroup>,
     indent_depth: usize,
-    at_line_start: bool,
-    pending_soft_break: Option<PendingBreak>,
+    non_preferred_conditional_indent: u128,
+    enable_group_inlining: bool,
+    program: LayoutProgram,
+    frames: Vec<Frame>,
 }
 
 impl PrettyAdapter {
     pub(super) fn new(indent_unit: &str, width: usize) -> Self {
         Self {
-            indent_unit: Rc::from(indent_unit),
+            indent_unit: indent_unit.to_owned(),
+            indent_unit_width: text_display_width(indent_unit),
             width,
-            docs: vec![DocumentGroup {
-                doc: BoxDoc::nil(),
+            indent_depth: 0,
+            non_preferred_conditional_indent: 0,
+            enable_group_inlining: true,
+            program: LayoutProgram::new(),
+            frames: vec![Frame {
+                ops: Vec::new(),
                 layout: LayoutGroup::IndependentBreaks,
                 break_mode: LayoutBreakMode::Space,
                 is_layout: false,
-                conditional_indent: 0,
                 force_break: false,
-                saw_content: false,
-                saw_hard_break: false,
-                starts_with_newline: false,
+                wrapper_indent: 0,
+                body_conditional_indent: 0,
+                edge_phase: None,
                 preferred: None,
+                last_trailing_break_index: None,
             }],
-            indent_depth: 0,
-            at_line_start: true,
-            pending_soft_break: None,
         }
     }
 
-    fn append_doc(&mut self, doc: BoxDoc<'static, ()>) -> Result<(), SigilStitchError> {
-        let current = self
-            .docs
-            .last_mut()
-            .ok_or(RenderError::MissingDocumentGroup)?;
-        current.doc = std::mem::replace(&mut current.doc, BoxDoc::nil()).append(doc);
-        Ok(())
-    }
-
-    fn flush_soft_break(&mut self, indent_if_broken: bool) -> Result<(), SigilStitchError> {
-        self.flush_soft_break_with(indent_if_broken, indent_if_broken)
-    }
-
-    fn flush_soft_break_with(
-        &mut self,
-        indent_if_broken: bool,
-        indent_if_flat: bool,
-    ) -> Result<(), SigilStitchError> {
-        let Some(pending) = self.pending_soft_break.take() else {
-            return Ok(());
-        };
-        let broken = self.line_break(
-            indent_if_broken.then_some(pending.depth),
-            self.in_preferred_scope(),
-        );
-        let flat = match pending.mode {
-            LayoutBreakMode::Space => BoxDoc::space(),
-            LayoutBreakMode::Empty => BoxDoc::nil(),
-        };
-        let flat = match (indent_if_flat, pending.line_start_indent) {
-            (true, Some(indent)) => self.indentation(indent).append(flat),
-            _ => flat,
-        };
-        let soft_break = if pending.force_break {
-            self.propagate_group_flags(false, true, true);
-            broken
-        } else {
-            broken.flat_alt(flat)
-        };
-        match pending.layout {
-            LayoutGroup::IndependentBreaks => self.append_doc(soft_break.group()),
-            LayoutGroup::ConsistentBreaks => self.append_doc(soft_break),
-        }
-    }
-
-    fn in_preferred_scope(&self) -> bool {
-        self.docs.iter().any(|group| group.preferred.is_some())
-    }
-
-    fn line_break(&self, depth: Option<usize>, projected: bool) -> BoxDoc<'static, ()> {
-        if projected {
-            let unit = Rc::clone(&self.indent_unit);
-            BoxDoc::nesting(move |extra| {
-                // The nesting parameter carries the number of active alternative
-                // scopes, not a column count. A hardline otherwise borrows the
-                // *next* command's nesting as space padding. Keep its next
-                // command inside the reset, even when the line has no indent.
-                let indent = match depth {
-                    Some(depth) if !unit.is_empty() => BoxDoc::text(unit.repeat(depth + extra)),
-                    _ => BoxDoc::new(Doc::BorrowedText("")),
-                };
-                BoxDoc::new(Doc::Append(BoxDoc::hardline(), indent)).nest(-(extra as isize))
-            })
-        } else {
-            let line = BoxDoc::hardline();
-            match depth {
-                Some(depth) => line.append(BoxDoc::text(self.indent_unit.repeat(depth))),
-                None => line,
-            }
-        }
-    }
-
-    fn indentation(&self, depth: usize) -> BoxDoc<'static, ()> {
-        if self.in_preferred_scope() {
-            let unit = Rc::clone(&self.indent_unit);
-            BoxDoc::nesting(move |extra| BoxDoc::text(unit.repeat(depth + extra)))
-        } else {
-            BoxDoc::text(self.indent_unit.repeat(depth))
-        }
-    }
-
-    fn continuation_depth(&self) -> Result<usize, SigilStitchError> {
-        self.docs
-            .iter()
-            .filter(|group| group.preferred.is_none())
-            .try_fold(self.indent_depth, |depth, group| {
-                depth.checked_add(group.conditional_indent)
-            })
-            .ok_or_else(|| RenderError::ContinuationIndentOverflow.into())
-    }
-
-    fn queue_break(&mut self, mode: Option<LayoutBreakMode>) -> Result<(), SigilStitchError> {
-        let was_at_line_start = self.at_line_start
-            || self
-                .pending_soft_break
-                .as_ref()
-                .is_some_and(|pending| pending.line_start_indent.is_some());
-        self.flush_soft_break(false)?;
-        let group = self.docs.last().ok_or(RenderError::MissingDocumentGroup)?;
-        let mode = mode.unwrap_or(group.break_mode);
-        let line_start_indent =
-            (was_at_line_start && mode == LayoutBreakMode::Empty).then_some(self.indent_depth);
-        self.pending_soft_break = Some(PendingBreak {
-            depth: self.continuation_depth()?,
-            layout: group.layout,
-            mode,
-            force_break: group.force_break,
-            line_start_indent,
-        });
-        self.at_line_start = false;
-        Ok(())
-    }
-
-    fn capture_preferred_edge(&mut self, edge: LayoutEdge) -> Result<(), SigilStitchError> {
-        self.flush_soft_break(false)?;
-        let (group, parents) = self
-            .docs
-            .split_last()
-            .ok_or(RenderError::MissingDocumentGroup)?;
-        let scopes = group.conditional_indent;
-        let projected = parents.iter().any(|group| group.preferred.is_some());
-        let depth = self
-            .continuation_depth()?
-            .checked_add(scopes)
-            .ok_or(RenderError::ContinuationIndentOverflow)?;
-        let doc = self.line_break(Some(depth), projected);
-        let edges = self
-            .docs
-            .last_mut()
-            .and_then(|group| group.preferred.as_mut())
-            .ok_or(RenderError::MissingPreferredEdges)?;
-        match edge {
-            LayoutEdge::Open => edges.open = Some((doc, scopes)),
-            LayoutEdge::Close => edges.close = Some(doc),
-        }
-        Ok(())
-    }
-
-    fn structured_doc(&self, text: &str, depth: usize, projected: bool) -> BoxDoc<'static, ()> {
-        if !text.contains('\n') {
-            return BoxDoc::text(text.to_owned());
-        }
-        let mut doc = BoxDoc::nil();
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                doc = doc.append(self.line_break((!line.is_empty()).then_some(depth), projected));
-            }
-            if !line.is_empty() {
-                doc = doc.append(BoxDoc::text(line.to_owned()));
-            }
-        }
-        doc
-    }
-
-    fn propagate_group_flags(
-        &mut self,
-        saw_content: bool,
-        saw_hard_break: bool,
-        starts_with_newline: bool,
-    ) {
-        if let Some(group) = self.docs.last_mut() {
-            if !group.saw_content && !group.saw_hard_break && starts_with_newline {
-                group.starts_with_newline = true;
-            }
-            group.saw_content |= saw_content;
-            group.saw_hard_break |= saw_hard_break;
-        }
-    }
-
-    fn branch_delimiter_doc(
-        &self,
-        text: &str,
-        leading_indent: Option<usize>,
-        trailing_indent: Option<usize>,
-        depth: usize,
-        projected: bool,
-    ) -> BoxDoc<'static, ()> {
-        let mut doc = if text.is_empty() {
-            BoxDoc::nil()
-        } else {
-            let structured = self.structured_doc(text, depth, projected);
-            match leading_indent {
-                Some(indent) if !text.starts_with('\n') => {
-                    self.indentation(indent).append(structured)
-                }
-                _ => structured,
-            }
-        };
-        if let Some(indent) = trailing_indent {
-            doc = doc.append(self.indentation(indent));
-        }
-        doc
-    }
-
-    fn append_preferred_layout(
-        &mut self,
-        layout: &LayoutBlock,
-        group: DocumentGroup,
-        edges: PreferredEdges,
-    ) -> Result<(), SigilStitchError> {
-        let (Some((open, scopes)), Some(close)) = (edges.open, edges.close) else {
-            return Err(RenderError::IncompletePreferredEdges.into());
-        };
-        let depth = self.indent_depth;
-        let broken_depth = self.continuation_depth()?;
-        let projected = self.in_preferred_scope();
-        let flat_prefix_text = layout.flat_prefix();
-        let flat_suffix_text = layout.flat_suffix();
-        let broken_prefix_text = layout.broken_prefix();
-        let broken_suffix_text = layout.broken_suffix();
-        let body = group.doc;
-
-        let wrapped_prefix = self.branch_delimiter_doc(
-            broken_prefix_text,
-            edges.leading_indent,
-            None,
-            broken_depth,
-            projected,
-        );
-        let open = if group.starts_with_newline {
-            self.line_break(None, projected)
-        } else {
-            open
-        };
-        let mut wrapped = wrapped_prefix
-            .append(open)
-            .append(body.clone().nest(scopes as isize));
-        if layout.trailing_comma() != TrailingCommaPolicy::Never {
-            if self.at_line_start {
-                let comma_depth = broken_depth
-                    .checked_add(scopes)
-                    .ok_or(RenderError::ContinuationIndentOverflow)?;
-                wrapped = wrapped.append(self.indentation(comma_depth));
-            }
-            wrapped = wrapped.append(BoxDoc::text(layout.trailing_separator().to_owned()));
-        }
-        let wrapped = wrapped.append(close).append(self.structured_doc(
-            broken_suffix_text,
-            broken_depth,
-            projected,
-        ));
-
-        let flat_has_content =
-            group.saw_content || !flat_prefix_text.is_empty() || !flat_suffix_text.is_empty();
-        let flat_at_line_start = self.at_line_start
-            || (!group.saw_content && !group.saw_hard_break && flat_prefix_text.ends_with('\n'));
-        let doc = if layout.force_break() {
-            wrapped
-        } else {
-            let flat_leading = edges.leading_indent.filter(|_| {
-                !flat_prefix_text.is_empty()
-                    || (!group.starts_with_newline
-                        && (group.saw_content
-                            || (!flat_suffix_text.is_empty()
-                                && !flat_suffix_text.starts_with('\n'))))
-            });
-            let flat_prefix = if flat_prefix_text.is_empty() {
-                match flat_leading {
-                    Some(indent) => self.indentation(indent),
-                    None => BoxDoc::nil(),
-                }
-            } else {
-                let trailing_indent = (flat_prefix_text.ends_with('\n')
-                    && group.saw_content
-                    && !group.starts_with_newline)
-                    .then_some(depth);
-                self.branch_delimiter_doc(
-                    flat_prefix_text,
-                    flat_leading,
-                    trailing_indent,
-                    depth,
-                    projected,
-                )
-            };
-            let flat_suffix = self.branch_delimiter_doc(
-                flat_suffix_text,
-                flat_at_line_start.then_some(depth),
-                None,
-                depth,
-                projected,
-            );
-            let preferred = flat_prefix.append(body).append(flat_suffix);
-            preferred.union(wrapped)
-        };
-        if layout.force_break() {
-            self.at_line_start = broken_suffix_text.ends_with('\n');
-        } else if flat_suffix_text.is_empty() {
-            self.at_line_start = flat_at_line_start
-                || (!flat_has_content && !group.saw_hard_break && edges.leading_indent.is_some());
-        } else {
-            self.at_line_start =
-                flat_suffix_text.ends_with('\n') && broken_suffix_text.ends_with('\n');
-        }
-        let starts_with_newline = if layout.force_break() {
-            broken_prefix_text.starts_with('\n')
-                || (broken_prefix_text.is_empty() && group.starts_with_newline)
-        } else {
-            flat_prefix_text.starts_with('\n')
-                || (flat_prefix_text.is_empty() && group.starts_with_newline)
-        };
-        self.propagate_group_flags(
-            flat_has_content || !broken_prefix_text.is_empty() || !broken_suffix_text.is_empty(),
-            group.saw_hard_break || layout.force_break(),
-            starts_with_newline,
-        );
-        self.append_doc(doc)
+    #[cfg(test)]
+    pub(super) fn with_group_inlining(mut self, enabled: bool) -> Self {
+        self.enable_group_inlining = enabled;
+        self
     }
 
     #[cfg(test)]
@@ -384,24 +107,376 @@ impl PrettyAdapter {
 
     #[cfg(test)]
     pub(super) fn set_layout_indent_for_test(&mut self, depth: usize) {
-        if let Some(group) = self.docs.last_mut() {
-            group.conditional_indent = depth;
+        if let Some(frame) = self.frames.last_mut() {
+            if frame.preferred.is_none() {
+                self.non_preferred_conditional_indent = self
+                    .non_preferred_conditional_indent
+                    .saturating_sub(frame.body_conditional_indent as u128)
+                    + depth as u128;
+            }
+            frame.body_conditional_indent = depth;
         }
     }
 
-    pub(super) fn finish(mut self) -> Result<String, SigilStitchError> {
-        self.flush_soft_break(false)?;
-        if self.docs.len() != 1 {
+    #[cfg(test)]
+    pub(super) fn compile_program(mut self) -> Result<LayoutProgram, SigilStitchError> {
+        if self.frames.len() != 1 {
             return Err(RenderError::UnclosedGroup { path: Self::PATH }.into());
         }
-        let group = self.docs.pop().ok_or(RenderError::MissingRootDocument)?;
-        let mut buf = Vec::new();
-        group
-            .doc
-            .render(self.width, &mut buf)
-            .map_err(|error| RenderTarget::PrettyOutput.write_error(error))?;
-        RenderTarget::PrettyOutput.decode(buf)
+        let root_frame = self.frames.pop().expect("root frame checked");
+        self.program.root = self.program.push_ops(root_frame.ops);
+        Ok(self.program)
     }
+
+    pub(super) fn finish(self) -> Result<String, SigilStitchError> {
+        if self.frames.len() != 1 {
+            return Err(RenderError::UnclosedGroup { path: Self::PATH }.into());
+        }
+        let indent_unit = self.indent_unit;
+        let indent_unit_width = self.indent_unit_width;
+        let width = self.width;
+        let mut program = self.program;
+        let mut frames = self.frames;
+        let root_frame = frames.pop().expect("root frame checked");
+        program.root = program.push_ops(root_frame.ops);
+        engine::render(&program, &indent_unit, indent_unit_width, width)
+    }
+
+    fn emit_op(&mut self, op: Op, clears_trailing_break: bool) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.ops.push(op);
+            if clears_trailing_break {
+                frame.last_trailing_break_index = None;
+            }
+        }
+    }
+
+    fn clear_trailing_break(&mut self) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.last_trailing_break_index = None;
+        }
+    }
+
+    fn push_split_text(
+        &mut self,
+        text: &str,
+        indentation: IndentationPolicy,
+        width_policy: WidthPolicy,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let mut emitted_non_empty_or_break = false;
+        let Some(frame_index) = self.frames.len().checked_sub(1) else {
+            return;
+        };
+        for (line_index, line) in text.split('\n').enumerate() {
+            if line_index > 0 {
+                self.frames[frame_index].ops.push(Op::HardLine);
+                emitted_non_empty_or_break = true;
+            }
+            if !line.is_empty() {
+                let slice = self.program.intern_str(line);
+                let width = match width_policy {
+                    WidthPolicy::Display => text_display_width(line),
+                    WidthPolicy::Ignored => 0,
+                };
+                let indent_at_line_start = match indentation {
+                    IndentationPolicy::Structured => true,
+                    IndentationPolicy::OpaqueContinuation => line_index == 0,
+                };
+                self.frames[frame_index].ops.push(Op::Text {
+                    text: slice,
+                    width,
+                    indent_at_line_start,
+                });
+                emitted_non_empty_or_break = true;
+            }
+        }
+        if emitted_non_empty_or_break {
+            self.frames[frame_index].last_trailing_break_index = None;
+        }
+    }
+
+    fn push_structured_ops_into(&mut self, target: &mut Vec<Op>, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                target.push(Op::HardLine);
+            }
+            if !line.is_empty() {
+                let slice = self.program.intern_str(line);
+                let width = text_display_width(line);
+                target.push(Op::Text {
+                    text: slice,
+                    width,
+                    indent_at_line_start: true,
+                });
+            }
+        }
+    }
+
+    fn continuation_depth(&self) -> Result<usize, SigilStitchError> {
+        usize::try_from(self.non_preferred_conditional_indent)
+            .ok()
+            .and_then(|conditional| self.indent_depth.checked_add(conditional))
+            .ok_or_else(|| RenderError::ContinuationIndentOverflow.into())
+    }
+
+    fn emit_soft_break(
+        &mut self,
+        mode: Option<LayoutBreakMode>,
+        record_trailing_break: bool,
+    ) -> Result<(), SigilStitchError> {
+        let _ = self.continuation_depth()?;
+        let Some(frame) = self.frames.last() else {
+            return Ok(());
+        };
+        let resolved_mode = mode.unwrap_or(frame.break_mode);
+        let (flat_text, flat_width) = match resolved_mode {
+            LayoutBreakMode::Space => (StrSlice::SPACE, 1),
+            LayoutBreakMode::Empty => (StrSlice::EMPTY, 0),
+        };
+        let soft = Op::SoftLine {
+            flat_text,
+            flat_width,
+        };
+        let op = match frame.layout {
+            LayoutGroup::IndependentBreaks => {
+                let force_break = frame.force_break;
+                let id = self.program.reserve_group();
+                let body = self.program.push_ops([soft]);
+                self.program.finalize_group(id, body, force_break);
+                Op::Group {
+                    id,
+                    body,
+                    force_break,
+                }
+            }
+            LayoutGroup::ConsistentBreaks => soft,
+        };
+        if let Some(frame) = self.frames.last_mut() {
+            let index = frame.ops.len();
+            frame.ops.push(op);
+            if record_trailing_break {
+                frame.last_trailing_break_index = Some(index);
+            }
+        }
+        Ok(())
+    }
+
+    fn build_branch_ops(
+        &mut self,
+        group_id: Option<GroupId>,
+        force_break: bool,
+        flat_text: &str,
+        broken_text: &str,
+    ) -> Vec<Op> {
+        if force_break {
+            let mut ops = Vec::new();
+            self.push_structured_ops_into(&mut ops, broken_text);
+            return ops;
+        }
+        if flat_text == broken_text {
+            let mut ops = Vec::new();
+            self.push_structured_ops_into(&mut ops, flat_text);
+            return ops;
+        }
+        let group = group_id.expect("asymmetric delimiters require a group id");
+        let mut flat_ops = Vec::new();
+        self.push_structured_ops_into(&mut flat_ops, flat_text);
+        let flat_range = self.program.push_ops(flat_ops);
+
+        let mut broken_ops = Vec::new();
+        self.push_structured_ops_into(&mut broken_ops, broken_text);
+        let broken_range = self.program.push_ops(broken_ops);
+
+        vec![Op::IfBreak {
+            group,
+            broken: broken_range,
+            flat: flat_range,
+        }]
+    }
+
+    fn trailing_separator_op(
+        &mut self,
+        group_id: Option<GroupId>,
+        force_break: bool,
+        policy: TrailingCommaPolicy,
+        separator: &str,
+    ) -> Option<Op> {
+        if policy == TrailingCommaPolicy::Never || separator.is_empty() {
+            return None;
+        }
+        let mut sep_ops = Vec::new();
+        self.push_structured_ops_into(&mut sep_ops, separator);
+        if force_break || policy == TrailingCommaPolicy::Always {
+            if sep_ops.len() == 1 {
+                return sep_ops.pop();
+            }
+            let range = self.program.push_ops(sep_ops);
+            return Some(Op::Call {
+                range,
+                scope: CallScope::Plain,
+            });
+        }
+        let group = group_id.expect("conditional trailing separator requires a group id");
+        let broken_range = self.program.push_ops(sep_ops);
+        Some(Op::IfBreak {
+            group,
+            broken: broken_range,
+            flat: OpRange::EMPTY,
+        })
+    }
+
+    fn malformed_edges(is_preferred: bool) -> SigilStitchError {
+        if is_preferred {
+            RenderError::IncompletePreferredEdges.into()
+        } else {
+            RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::MalformedCoupledEdges { path: Self::PATH },
+            }
+            .into()
+        }
+    }
+
+    fn finish_preferred_layout(
+        &mut self,
+        layout: &LayoutBlock,
+        frame: Frame,
+        edges: PreferredFrame,
+    ) -> Result<(), SigilStitchError> {
+        let (Some(scopes), Some(body_start), Some(body_end)) =
+            (edges.open_scopes, edges.body_start, edges.body_end)
+        else {
+            return Err(RenderError::IncompletePreferredEdges.into());
+        };
+        if body_start > 0 {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
+                    op_index: 0,
+                    side: PreferredEdgeSide::BeforeOpen,
+                },
+            }
+            .into());
+        }
+        if frame.ops.len() > body_end {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
+                    op_index: body_end,
+                    side: PreferredEdgeSide::AfterClose,
+                },
+            }
+            .into());
+        }
+
+        let _ = self
+            .indent_depth
+            .checked_add(scopes)
+            .ok_or(RenderError::ContinuationIndentOverflow)?;
+
+        let body_ops = &frame.ops[body_start..body_end];
+        let body_range = self.program.push_ops(body_ops.iter().copied());
+
+        let mut wrapped_ops = Vec::new();
+        self.push_structured_ops_into(&mut wrapped_ops, layout.broken_prefix());
+        wrapped_ops.push(Op::HardLine);
+        if layout.trailing_comma() != TrailingCommaPolicy::Never {
+            let mut wrapped_body = Vec::new();
+            if !body_range.is_empty() {
+                wrapped_body.push(Op::Call {
+                    range: body_range,
+                    scope: CallScope::Plain,
+                });
+            }
+            self.push_structured_ops_into(&mut wrapped_body, layout.trailing_separator());
+            let wrapped_body_range = self.program.push_ops(wrapped_body);
+            wrapped_ops.push(Op::Call {
+                range: wrapped_body_range,
+                scope: CallScope::Indented {
+                    extra_base_indent: scopes,
+                    promote_continuation: false,
+                },
+            });
+        } else if !body_range.is_empty() {
+            wrapped_ops.push(Op::Call {
+                range: body_range,
+                scope: CallScope::Indented {
+                    extra_base_indent: scopes,
+                    promote_continuation: false,
+                },
+            });
+        }
+        wrapped_ops.push(Op::HardLine);
+        self.push_structured_ops_into(&mut wrapped_ops, layout.broken_suffix());
+
+        let wrapped_inner = self.program.push_ops(wrapped_ops);
+        let wrapped_outer = self.program.push_ops([Op::Call {
+            range: wrapped_inner,
+            scope: CallScope::Indented {
+                extra_base_indent: 0,
+                promote_continuation: true,
+            },
+        }]);
+
+        if layout.force_break() {
+            // Wrap forced preferred layout in a `force_break` group so it always
+            // runs in `Mode::Expanded` even when nested inside `(Mode::Flat, false)`.
+            let id = self.program.reserve_group();
+            self.program.finalize_group(id, wrapped_outer, true);
+            self.emit_op(
+                Op::Group {
+                    id,
+                    body: wrapped_outer,
+                    force_break: true,
+                },
+                true,
+            );
+            return Ok(());
+        }
+
+        let mut preferred_ops = Vec::new();
+        self.push_structured_ops_into(&mut preferred_ops, layout.flat_prefix());
+        if !body_range.is_empty() {
+            preferred_ops.push(Op::Call {
+                range: body_range,
+                scope: CallScope::Plain,
+            });
+        }
+        self.push_structured_ops_into(&mut preferred_ops, layout.flat_suffix());
+        let preferred_range = self.program.push_ops(preferred_ops);
+
+        let candidates = [
+            Candidate {
+                range: preferred_range,
+                fit: CandidateFit::Adaptive {
+                    initial_mode: Mode::Flat,
+                },
+            },
+            Candidate {
+                range: wrapped_outer,
+                fit: CandidateFit::Fallback,
+            },
+        ];
+        let (start, len) = self.program.push_candidates(&candidates)?;
+        self.emit_op(Op::Choice { start, len }, true);
+        Ok(())
+    }
+}
+
+fn is_inlineable_op(op: Op) -> bool {
+    matches!(
+        op,
+        Op::Text { .. }
+            | Op::EnsureIndent
+            | Op::HardLine
+            | Op::IndentDelta {
+                conditional: false,
+                ..
+            }
+    )
 }
 
 impl RenderAdapter for PrettyAdapter {
@@ -410,533 +485,370 @@ impl RenderAdapter for PrettyAdapter {
     fn raw_text(&mut self, text: &str) -> Result<(), SigilStitchError> {
         debug_assert!(!text.contains('\n'));
         if !text.is_empty() {
-            self.flush_soft_break(true)?;
-            self.append_doc(BoxDoc::text(text.to_string()))?;
-            self.propagate_group_flags(true, false, false);
-            self.at_line_start = false;
+            let slice = self.program.intern_str(text);
+            let width = text_display_width(text);
+            self.emit_op(
+                Op::Text {
+                    text: slice,
+                    width,
+                    indent_at_line_start: true,
+                },
+                true,
+            );
         }
+        Ok(())
+    }
+
+    fn structured_text(&mut self, text: &str) -> Result<(), SigilStitchError> {
+        self.push_split_text(text, IndentationPolicy::Structured, WidthPolicy::Display);
+        Ok(())
+    }
+
+    fn opaque_text(&mut self, text: &str) -> Result<(), SigilStitchError> {
+        self.push_split_text(
+            text,
+            IndentationPolicy::OpaqueContinuation,
+            WidthPolicy::Display,
+        );
         Ok(())
     }
 
     fn comment_text(&mut self, text: &str, layout: CommentLayout) -> Result<(), SigilStitchError> {
-        if !matches!(layout, CommentLayout::WidthOpaque) {
-            return self.structured_text(text);
-        }
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                self.hard_break()?;
-            }
-            if !line.is_empty() {
-                self.ensure_indent()?;
-                // RenderLen must wrap a bare text node, including for Unicode.
-                self.append_doc(BoxDoc::new(Doc::RenderLen(
-                    0,
-                    BoxDoc::new(Doc::OwnedText(line.into())),
-                )))?;
-                self.propagate_group_flags(true, false, false);
-                self.at_line_start = false;
-            }
-        }
+        let width_policy = match layout {
+            CommentLayout::WidthOpaque => WidthPolicy::Ignored,
+            CommentLayout::WidthAware => WidthPolicy::Display,
+        };
+        self.push_split_text(text, IndentationPolicy::Structured, width_policy);
         Ok(())
     }
 
     fn ensure_indent(&mut self) -> Result<(), SigilStitchError> {
-        self.flush_soft_break(true)?;
-        if self.at_line_start {
-            self.append_doc(self.indentation(self.indent_depth))?;
-            self.at_line_start = false;
-        }
+        self.emit_op(Op::EnsureIndent, true);
         Ok(())
     }
 
     fn hard_break(&mut self) -> Result<(), SigilStitchError> {
-        self.flush_soft_break(false)?;
-        self.append_doc(self.line_break(None, self.in_preferred_scope()))?;
-        self.propagate_group_flags(false, true, true);
-        self.at_line_start = true;
+        self.emit_op(Op::HardLine, true);
         Ok(())
     }
 
     fn soft_break(&mut self) -> Result<(), SigilStitchError> {
-        self.queue_break(None)
+        self.emit_soft_break(None, true)
     }
 
     fn layout_edge(&mut self, edge: LayoutEdge) -> Result<(), SigilStitchError> {
-        if self
-            .docs
-            .last()
-            .is_some_and(|group| group.preferred.is_some())
-        {
-            self.capture_preferred_edge(edge)
-        } else {
-            self.queue_break(Some(LayoutBreakMode::Empty))
+        let Some(frame) = self.frames.last_mut().filter(|frame| frame.is_layout) else {
+            return Err(Self::malformed_edges(false));
+        };
+        let is_preferred = frame.preferred.is_some();
+        let Some(phase) = frame.edge_phase.as_mut() else {
+            return Err(Self::malformed_edges(is_preferred));
+        };
+
+        match (edge, *phase) {
+            (LayoutEdge::OpenIndent, EdgePhase::BeforeOpenIndent) => {
+                frame.wrapper_indent = frame
+                    .wrapper_indent
+                    .checked_add(1)
+                    .ok_or(RenderError::LayoutIndentOverflow { path: Self::PATH })?;
+                *phase = EdgePhase::AfterOpenIndent;
+                if !is_preferred {
+                    self.non_preferred_conditional_indent += 1;
+                    frame.ops.push(Op::IndentDelta {
+                        delta: 1,
+                        conditional: true,
+                    });
+                }
+                Ok(())
+            }
+            (LayoutEdge::Open, EdgePhase::AfterOpenIndent) => {
+                *phase = EdgePhase::InBody;
+                if let Some(edges) = frame.preferred.as_mut() {
+                    if !frame.ops.is_empty() {
+                        return Err(RenderError::InternalLayoutInvariant {
+                            violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
+                                op_index: 0,
+                                side: PreferredEdgeSide::BeforeOpen,
+                            },
+                        }
+                        .into());
+                    }
+                    edges.open_scopes = Some(frame.wrapper_indent);
+                    edges.body_start = Some(frame.ops.len());
+                    Ok(())
+                } else {
+                    self.emit_soft_break(Some(LayoutBreakMode::Empty), false)
+                }
+            }
+            (LayoutEdge::CloseDedent, EdgePhase::InBody) => {
+                if frame.body_conditional_indent != 0 {
+                    return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
+                }
+                frame.wrapper_indent = frame
+                    .wrapper_indent
+                    .checked_sub(1)
+                    .ok_or(RenderError::LayoutDedentUnderflow { path: Self::PATH })?;
+                *phase = EdgePhase::AfterCloseDedent;
+                if let Some(edges) = frame.preferred.as_mut() {
+                    edges.body_end = Some(frame.ops.len());
+                } else {
+                    self.non_preferred_conditional_indent =
+                        self.non_preferred_conditional_indent.saturating_sub(1);
+                    frame.ops.push(Op::IndentDelta {
+                        delta: -1,
+                        conditional: true,
+                    });
+                }
+                Ok(())
+            }
+            (LayoutEdge::Close, EdgePhase::AfterCloseDedent) => {
+                *phase = EdgePhase::Closed;
+                if let Some(edges) = frame.preferred.as_ref() {
+                    let body_end = edges.body_end.unwrap_or(0);
+                    if frame.ops.len() > body_end {
+                        return Err(RenderError::InternalLayoutInvariant {
+                            violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
+                                op_index: body_end,
+                                side: PreferredEdgeSide::AfterClose,
+                            },
+                        }
+                        .into());
+                    }
+                    Ok(())
+                } else {
+                    self.emit_soft_break(Some(LayoutBreakMode::Empty), true)
+                }
+            }
+            _ => Err(Self::malformed_edges(is_preferred)),
         }
     }
 
     fn indent(&mut self) -> Result<(), SigilStitchError> {
-        if let Some(group) = self.docs.last_mut().filter(|group| group.is_layout) {
-            group.conditional_indent = group
-                .conditional_indent
+        if let Some(frame) = self.frames.last_mut().filter(|frame| frame.is_layout) {
+            let is_preferred = frame.preferred.is_some();
+            if let Some(phase) = frame.edge_phase
+                && phase != EdgePhase::InBody
+            {
+                return Err(Self::malformed_edges(is_preferred));
+            }
+            frame.body_conditional_indent = frame
+                .body_conditional_indent
                 .checked_add(1)
                 .ok_or(RenderError::LayoutIndentOverflow { path: Self::PATH })?;
+            if !is_preferred {
+                self.non_preferred_conditional_indent += 1;
+            }
+            frame.ops.push(Op::IndentDelta {
+                delta: 1,
+                conditional: true,
+            });
         } else {
             self.indent_depth = self
                 .indent_depth
                 .checked_add(1)
                 .ok_or(RenderError::IndentOverflow { path: Self::PATH })?;
+            self.emit_op(
+                Op::IndentDelta {
+                    delta: 1,
+                    conditional: false,
+                },
+                false,
+            );
         }
         Ok(())
     }
 
     fn dedent(&mut self) -> Result<(), SigilStitchError> {
-        if let Some(group) = self.docs.last_mut().filter(|group| group.is_layout) {
-            group.conditional_indent = group
-                .conditional_indent
+        if let Some(frame) = self.frames.last_mut().filter(|frame| frame.is_layout) {
+            let is_preferred = frame.preferred.is_some();
+            if let Some(phase) = frame.edge_phase
+                && phase != EdgePhase::InBody
+            {
+                return Err(Self::malformed_edges(is_preferred));
+            }
+            frame.body_conditional_indent = frame
+                .body_conditional_indent
                 .checked_sub(1)
                 .ok_or(RenderError::LayoutDedentUnderflow { path: Self::PATH })?;
+            if !is_preferred {
+                self.non_preferred_conditional_indent =
+                    self.non_preferred_conditional_indent.saturating_sub(1);
+            }
+            frame.ops.push(Op::IndentDelta {
+                delta: -1,
+                conditional: true,
+            });
         } else {
             self.indent_depth = self
                 .indent_depth
                 .checked_sub(1)
                 .ok_or(RenderError::DedentUnderflow { path: Self::PATH })?;
+            self.emit_op(
+                Op::IndentDelta {
+                    delta: -1,
+                    conditional: false,
+                },
+                false,
+            );
         }
         Ok(())
     }
 
     fn begin_group(&mut self, layout: LayoutGroup) -> Result<(), SigilStitchError> {
-        self.flush_soft_break(true)?;
-        self.docs.push(DocumentGroup {
-            doc: BoxDoc::nil(),
+        self.clear_trailing_break();
+        self.frames.push(Frame {
+            ops: Vec::new(),
             layout,
             break_mode: LayoutBreakMode::Space,
             is_layout: false,
-            conditional_indent: 0,
             force_break: false,
-            saw_content: false,
-            saw_hard_break: false,
-            starts_with_newline: false,
+            wrapper_indent: 0,
+            body_conditional_indent: 0,
+            edge_phase: None,
             preferred: None,
+            last_trailing_break_index: None,
         });
         Ok(())
     }
 
     fn begin_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
-        self.flush_soft_break(true)?;
+        self.clear_trailing_break();
         let group_layout = match layout.group_mode() {
             LayoutGroupMode::Independent => LayoutGroup::IndependentBreaks,
             LayoutGroupMode::Consistent => LayoutGroup::ConsistentBreaks,
         };
-        let force_break = layout.force_break();
-        if layout.prefers_inner_breaks() {
-            let leading_indent = self.at_line_start.then_some(self.indent_depth);
-            if leading_indent.is_some() {
-                self.at_line_start = false;
-            }
-            self.docs.push(DocumentGroup {
-                doc: BoxDoc::nil(),
-                layout: group_layout,
-                break_mode: layout.break_mode(),
-                is_layout: true,
-                conditional_indent: 0,
-                force_break,
-                saw_content: false,
-                saw_hard_break: false,
-                starts_with_newline: false,
-                preferred: Some(PreferredEdges {
-                    leading_indent,
-                    open: None,
-                    close: None,
-                }),
-            });
-            return Ok(());
-        }
-
-        let flat_prefix = layout.flat_prefix();
-        let broken_prefix = layout.broken_prefix();
-        let leading_indent = self.at_line_start.then_some(self.indent_depth);
-        let depth = self.indent_depth;
-        let projected = self.in_preferred_scope();
-        let flat_body_leading = leading_content(
-            layout.nodes(),
-            false,
-            layout.group_mode(),
-            layout.break_mode(),
-        );
-        let broken_body_leading = leading_content(
-            layout.nodes(),
-            true,
-            layout.group_mode(),
-            layout.break_mode(),
-        );
-        let flat_has_inline_start = match flat_body_leading {
-            LeadingContent::Inline => true,
-            LeadingContent::Newline => false,
-            LeadingContent::Empty => {
-                !layout.flat_suffix().is_empty() && !layout.flat_suffix().starts_with('\n')
-            }
-        };
-        let broken_has_inline_start = match broken_body_leading {
-            LeadingContent::Inline => true,
-            LeadingContent::Newline => false,
-            LeadingContent::Empty => {
-                layout.trailing_comma() != TrailingCommaPolicy::Never
-                    || (!layout.broken_suffix().is_empty()
-                        && !layout.broken_suffix().starts_with('\n'))
-            }
-        };
-
-        self.docs.push(DocumentGroup {
-            doc: BoxDoc::nil(),
+        let preferred = layout.prefers_inner_breaks().then(PreferredFrame::default);
+        let edge_phase = layout
+            .has_synthetic_edges()
+            .then_some(EdgePhase::BeforeOpenIndent);
+        self.frames.push(Frame {
+            ops: Vec::new(),
             layout: group_layout,
             break_mode: layout.break_mode(),
             is_layout: true,
-            conditional_indent: 0,
-            force_break,
-            saw_content: false,
-            saw_hard_break: false,
-            starts_with_newline: false,
-            preferred: None,
+            force_break: layout.force_break(),
+            wrapper_indent: 0,
+            body_conditional_indent: 0,
+            edge_phase,
+            preferred,
+            last_trailing_break_index: None,
         });
-
-        let has_prefix = if force_break {
-            !broken_prefix.is_empty()
-        } else {
-            !flat_prefix.is_empty() || !broken_prefix.is_empty()
-        };
-        if has_prefix {
-            let doc = if force_break {
-                self.branch_delimiter_doc(broken_prefix, leading_indent, None, depth, projected)
-            } else {
-                let broken_trailing = (broken_prefix.ends_with('\n')
-                    && !flat_prefix.ends_with('\n')
-                    && broken_has_inline_start)
-                    .then_some(depth);
-                let broken_doc = if broken_prefix.is_empty() && broken_has_inline_start {
-                    match leading_indent {
-                        Some(indent) => self.indentation(indent),
-                        None => BoxDoc::nil(),
-                    }
-                } else {
-                    self.branch_delimiter_doc(
-                        broken_prefix,
-                        leading_indent,
-                        broken_trailing,
-                        depth,
-                        projected,
-                    )
-                };
-                let flat_doc = if flat_prefix.is_empty() && flat_has_inline_start {
-                    match leading_indent {
-                        Some(indent) => self.indentation(indent),
-                        None => BoxDoc::nil(),
-                    }
-                } else {
-                    self.branch_delimiter_doc(flat_prefix, leading_indent, None, depth, projected)
-                };
-                broken_doc.flat_alt(flat_doc)
-            };
-            self.append_doc(doc)?;
-            if force_break {
-                self.at_line_start = broken_prefix.ends_with('\n');
-                self.propagate_group_flags(
-                    true,
-                    broken_prefix.contains('\n'),
-                    broken_prefix.starts_with('\n'),
-                );
-            } else {
-                let flat_emitted =
-                    !flat_prefix.is_empty() || (leading_indent.is_some() && flat_has_inline_start);
-                self.at_line_start = if !flat_emitted {
-                    leading_indent.is_some()
-                } else {
-                    flat_prefix.ends_with('\n') && broken_prefix.ends_with('\n')
-                };
-                self.propagate_group_flags(
-                    !flat_prefix.is_empty(),
-                    flat_prefix.contains('\n') && broken_prefix.contains('\n'),
-                    flat_prefix.starts_with('\n') && broken_prefix.starts_with('\n'),
-                );
-            }
-        }
         Ok(())
     }
 
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
-        if self.docs.len() <= 1 || !self.docs.last().is_some_and(|group| group.is_layout) {
+        if self.frames.len() <= 1 || !self.frames.last().is_some_and(|frame| frame.is_layout) {
             return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
         }
-        if self
-            .docs
-            .last()
-            .is_some_and(|group| group.conditional_indent != 0)
+        let top = self.frames.last().expect("layout frame checked");
+        let is_preferred = top.preferred.is_some();
+        if let Some(phase) = top.edge_phase
+            && phase != EdgePhase::Closed
         {
+            return Err(Self::malformed_edges(is_preferred));
+        }
+        if top.wrapper_indent != 0 || top.body_conditional_indent != 0 {
             return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
         }
+
+        let mut frame = self.frames.pop().expect("layout frame checked");
+        if let Some(edges) = frame.preferred.take() {
+            return self.finish_preferred_layout(layout, frame, edges);
+        }
+
         let force_break = layout.force_break();
-        let flat_suffix = layout.flat_suffix();
-        let broken_suffix = layout.broken_suffix();
-        let depth = self.indent_depth;
-        let projected = self.in_preferred_scope();
+        let needs_if_break = !force_break
+            && (layout.flat_prefix() != layout.broken_prefix()
+                || layout.flat_suffix() != layout.broken_suffix()
+                || (layout.trailing_comma() == TrailingCommaPolicy::IfBroken
+                    && !layout.trailing_separator().is_empty()));
+        let reserved_group_id = needs_if_break.then(|| self.program.reserve_group());
 
-        if !layout.prefers_inner_breaks() {
-            let has_pending_break = self.pending_soft_break.is_some();
-            if has_pending_break {
-                match layout.trailing_comma() {
-                    TrailingCommaPolicy::Never => {}
-                    TrailingCommaPolicy::IfBroken if !force_break => {
-                        self.append_doc(
-                            BoxDoc::text(layout.trailing_separator().to_owned())
-                                .flat_alt(BoxDoc::nil()),
-                        )?;
-                    }
-                    TrailingCommaPolicy::IfBroken | TrailingCommaPolicy::Always => {
-                        self.append_doc(BoxDoc::text(layout.trailing_separator().to_owned()))?;
-                    }
-                }
-                let indent_if_broken = !broken_suffix.starts_with('\n');
-                let indent_if_flat = !flat_suffix.is_empty() && !flat_suffix.starts_with('\n');
-                self.flush_soft_break_with(indent_if_broken, indent_if_flat)?;
-                let has_suffix = if force_break {
-                    !broken_suffix.is_empty()
-                } else {
-                    !flat_suffix.is_empty() || !broken_suffix.is_empty()
-                };
-                if has_suffix {
-                    let broken_doc =
-                        self.branch_delimiter_doc(broken_suffix, None, None, depth, projected);
-                    let doc = if force_break {
-                        broken_doc
-                    } else {
-                        let flat_doc =
-                            self.branch_delimiter_doc(flat_suffix, None, None, depth, projected);
-                        broken_doc.flat_alt(flat_doc)
-                    };
-                    self.append_doc(doc)?;
-                    self.at_line_start = if force_break {
-                        broken_suffix.ends_with('\n')
-                    } else {
-                        flat_suffix.ends_with('\n') && broken_suffix.ends_with('\n')
-                    };
-                    let saw_hard_break = if force_break {
-                        broken_suffix.contains('\n')
-                    } else {
-                        flat_suffix.contains('\n') && broken_suffix.contains('\n')
-                    };
-                    let starts_with_nl = if force_break {
-                        broken_suffix.starts_with('\n')
-                    } else {
-                        flat_suffix.starts_with('\n') && broken_suffix.starts_with('\n')
-                    };
-                    self.propagate_group_flags(
-                        force_break || !flat_suffix.is_empty(),
-                        saw_hard_break,
-                        starts_with_nl,
-                    );
-                }
+        if let Some(sep_op) = self.trailing_separator_op(
+            reserved_group_id,
+            force_break,
+            layout.trailing_comma(),
+            layout.trailing_separator(),
+        ) {
+            if let Some(insert_at) = frame.last_trailing_break_index {
+                frame.ops.insert(insert_at, sep_op);
             } else {
-                let broken_has_comma = layout.trailing_comma() != TrailingCommaPolicy::Never;
-                let has_broken_tail = broken_has_comma || !broken_suffix.is_empty();
-                let has_flat_tail = !force_break && !flat_suffix.is_empty();
-                if has_broken_tail || has_flat_tail {
-                    let leading_indent = self.at_line_start.then_some(depth);
-                    let broken_tail_text;
-                    let broken_text = if broken_has_comma {
-                        broken_tail_text =
-                            format!("{}{broken_suffix}", layout.trailing_separator());
-                        broken_tail_text.as_str()
-                    } else {
-                        broken_suffix
-                    };
-                    let broken_doc = self.branch_delimiter_doc(
-                        broken_text,
-                        leading_indent,
-                        None,
-                        depth,
-                        projected,
-                    );
-                    let doc = if force_break {
-                        broken_doc
-                    } else {
-                        let flat_doc = self.branch_delimiter_doc(
-                            flat_suffix,
-                            leading_indent,
-                            None,
-                            depth,
-                            projected,
-                        );
-                        broken_doc.flat_alt(flat_doc)
-                    };
-                    self.append_doc(doc)?;
-                    let definitely_broken =
-                        force_break || self.docs.last().is_some_and(|group| group.saw_hard_break);
-                    if definitely_broken {
-                        self.at_line_start = broken_text.ends_with('\n');
-                    } else if flat_suffix.is_empty() {
-                        self.at_line_start = leading_indent.is_some();
-                    } else {
-                        self.at_line_start =
-                            flat_suffix.ends_with('\n') && broken_text.ends_with('\n');
-                    }
-                    let saw_hard_break = if force_break {
-                        broken_text.contains('\n')
-                    } else {
-                        flat_suffix.contains('\n') && broken_text.contains('\n')
-                    };
-                    let starts_with_nl = if force_break {
-                        broken_text.starts_with('\n')
-                    } else {
-                        flat_suffix.starts_with('\n') && broken_text.starts_with('\n')
-                    };
-                    self.propagate_group_flags(
-                        has_flat_tail || definitely_broken,
-                        saw_hard_break,
-                        starts_with_nl,
-                    );
-                }
+                frame.ops.push(sep_op);
             }
-        } else {
-            self.flush_soft_break(true)?;
         }
 
-        let mut group = self.docs.pop().ok_or(RenderError::MissingCompletedLayout)?;
-        if let Some(edges) = group.preferred.take() {
-            return self.append_preferred_layout(layout, group, edges);
-        }
-        self.propagate_group_flags(
-            group.saw_content,
-            group.saw_hard_break,
-            group.starts_with_newline,
+        let prefix_ops = self.build_branch_ops(
+            reserved_group_id,
+            force_break,
+            layout.flat_prefix(),
+            layout.broken_prefix(),
         );
-        let doc = if force_break {
-            group.doc
+        let suffix_ops = self.build_branch_ops(
+            reserved_group_id,
+            force_break,
+            layout.flat_suffix(),
+            layout.broken_suffix(),
+        );
+
+        let combined = if prefix_ops.is_empty() && suffix_ops.is_empty() {
+            frame.ops
         } else {
-            group.doc.group()
+            let mut combined =
+                Vec::with_capacity(prefix_ops.len() + frame.ops.len() + suffix_ops.len());
+            combined.extend(prefix_ops);
+            combined.extend(frame.ops);
+            combined.extend(suffix_ops);
+            combined
         };
-        self.append_doc(doc)
+
+        if reserved_group_id.is_none()
+            && self.enable_group_inlining
+            && combined.iter().copied().all(is_inlineable_op)
+        {
+            if let Some(parent) = self.frames.last_mut() {
+                parent.ops.extend(combined);
+                parent.last_trailing_break_index = None;
+            }
+            return Ok(());
+        }
+
+        let group_id = reserved_group_id.unwrap_or_else(|| self.program.reserve_group());
+        let body = self.program.push_ops(combined);
+        self.program.finalize_group(group_id, body, force_break);
+        self.emit_op(
+            Op::Group {
+                id: group_id,
+                body,
+                force_break,
+            },
+            true,
+        );
+        Ok(())
     }
 
     fn end_group(&mut self) -> Result<(), SigilStitchError> {
-        if self.docs.len() <= 1 || self.docs.last().is_some_and(|group| group.is_layout) {
+        if self.frames.len() <= 1 || self.frames.last().is_some_and(|frame| frame.is_layout) {
             return Err(RenderError::UnmatchedGroupEnd { path: Self::PATH }.into());
         }
-        let keep_independent_break =
-            self.docs
-                .last()
-                .is_some_and(|group| matches!(group.layout, LayoutGroup::IndependentBreaks))
-                && self.pending_soft_break.as_ref().is_some_and(|pending| {
-                    matches!(pending.layout, LayoutGroup::IndependentBreaks)
-                });
-        if !keep_independent_break {
-            self.flush_soft_break(false)?;
+        let frame = self.frames.pop().expect("group frame checked");
+        if self.enable_group_inlining && frame.ops.iter().copied().all(is_inlineable_op) {
+            if let Some(parent) = self.frames.last_mut() {
+                parent.ops.extend(frame.ops);
+                parent.last_trailing_break_index = None;
+            }
+            return Ok(());
         }
-        let group = self.docs.pop().ok_or(RenderError::MissingCompletedGroup)?;
-        self.propagate_group_flags(
-            group.saw_content,
-            group.saw_hard_break,
-            group.starts_with_newline,
+        let id = self.program.reserve_group();
+        let body = self.program.push_ops(frame.ops);
+        self.program.finalize_group(id, body, false);
+        self.emit_op(
+            Op::Group {
+                id,
+                body,
+                force_break: false,
+            },
+            true,
         );
-        self.append_doc(group.doc.group())
+        Ok(())
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum LeadingContent {
-    Inline,
-    Newline,
-    Empty,
-}
-
-fn leading_text(text: &str) -> Option<LeadingContent> {
-    if text.is_empty() {
-        None
-    } else if text.starts_with('\n') {
-        Some(LeadingContent::Newline)
-    } else {
-        Some(LeadingContent::Inline)
-    }
-}
-
-fn leading_content(
-    nodes: &[crate::code_node::CodeNode],
-    broken: bool,
-    group_mode: LayoutGroupMode,
-    break_mode: LayoutBreakMode,
-) -> LeadingContent {
-    use crate::code_node::CodeNode;
-
-    for node in nodes {
-        match node {
-            CodeNode::Indent | CodeNode::Dedent | CodeNode::StatementEnd => {}
-            CodeNode::Newline => return LeadingContent::Newline,
-            CodeNode::SoftBreak => {
-                if broken && group_mode == LayoutGroupMode::Consistent {
-                    return LeadingContent::Newline;
-                }
-                if !broken && break_mode == LayoutBreakMode::Space {
-                    return LeadingContent::Inline;
-                }
-            }
-            CodeNode::Literal(text) | CodeNode::InlineLiteral(text) => {
-                if let Some(leading) = leading_text(text) {
-                    return leading;
-                }
-            }
-            CodeNode::Nested(block) => match leading_content(
-                &block.nodes,
-                false,
-                LayoutGroupMode::Independent,
-                LayoutBreakMode::Space,
-            ) {
-                LeadingContent::Empty => {}
-                other => return other,
-            },
-            CodeNode::Sequence(children) => match leading_content(
-                children,
-                false,
-                LayoutGroupMode::Consistent,
-                LayoutBreakMode::Space,
-            ) {
-                LeadingContent::Empty => {}
-                other => return other,
-            },
-            CodeNode::Layout(layout) => {
-                let layout_broken = layout.force_break();
-                let prefix = if layout_broken {
-                    layout.broken_prefix()
-                } else {
-                    layout.flat_prefix()
-                };
-                if let Some(leading) = leading_text(prefix) {
-                    return leading;
-                }
-                if layout_broken && layout.prefers_inner_breaks() {
-                    return LeadingContent::Newline;
-                }
-                let child_group_mode = if layout_broken {
-                    LayoutGroupMode::Consistent
-                } else {
-                    layout.group_mode()
-                };
-                match leading_content(
-                    layout.nodes(),
-                    layout_broken,
-                    child_group_mode,
-                    layout.break_mode(),
-                ) {
-                    LeadingContent::Empty => {}
-                    other => return other,
-                }
-                let suffix = if layout_broken {
-                    layout.broken_suffix()
-                } else {
-                    layout.flat_suffix()
-                };
-                if let Some(leading) = leading_text(suffix) {
-                    return leading;
-                }
-            }
-            _ => return LeadingContent::Inline,
-        }
-    }
-    LeadingContent::Empty
 }

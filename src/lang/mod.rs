@@ -185,7 +185,11 @@ pub trait RendererLang: std::fmt::Debug + 'static {
         }
     }
 
-    /// Exact indentation bytes used by the final renderer. Defaults to two spaces.
+    /// Exact single-line indentation bytes used by the final renderer.
+    ///
+    /// Defaults to two spaces. Values containing `\n` are rejected with
+    /// [`crate::error::RenderError::InvalidIndentUnit`] at file and block
+    /// rendering entry points.
     fn indent_unit(&self) -> &str {
         "  "
     }

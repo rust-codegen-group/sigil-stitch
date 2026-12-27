@@ -30,7 +30,7 @@ shows how callers migrate from the flat enum.
 | --- | --- |
 | File build and project write | Distinguish language inference from `MissingLang`. Normalize and check all paths before writing. Use `InvalidProjectPath`, `ProjectPathConflict`, `DuplicateFileName` or `InvalidWriteTarget` for policy violations, not manufactured I/O errors. |
 | Filesystem call | Capture the actual operation and `PathBuf` in `Io`; convert `std::io::Error` once to `IoError` with kind, optional OS code and message. Do not infer policy from localized diagnostic text. |
-| Document output | Use `RenderError` with the output target and either an `IoError` or UTF-8 failure position and length. Keep rendering invariants distinct from invalid input and rejected hooks. |
+| Document output | Use `RenderError` with `RenderPath` and structured value enums (`RenderCapacityOverflow`, `LayoutInvariantViolation`, `PreferredEdgeSide`). Keep rendering invariants distinct from invalid input, capacity overflow, and rejected hooks. |
 | Rewriting and lowering | Propagate hook failures. Keep `StructureViolation` or `ModulePathViolation` when adding source location or language. Preserve the original `FloatValue` bits. Map parser failures at target-specific conversions to domain errors. |
 | Import resolution | Keep `ImportAliasConflictResolver::resolve` returning `ImportAliasRejection` on rejection. Preserve it in `ImportError::ImportAliasResolverRejected`; malformed requests and invalid assignments are distinct failures. |
 | Macro parsing | Keep `syn::Error` and recovery position together until `into_compile_error()`. Generated runtime code uses the library root error. |

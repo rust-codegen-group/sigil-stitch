@@ -2,8 +2,9 @@ use std::error::Error;
 
 use sigil_stitch::error::{
     ClosedSumError, CustomSpecOperation, FieldLoweringError, FormatError, FunctionLoweringError,
-    ImportError, IoError, IoOperation, PropertyLoweringError, RenderError, RenderPath,
-    SigilStitchError, SourcePreparationError, TypeDeclarationError, VariantLoweringError,
+    ImportError, IoError, IoOperation, LayoutInvariantViolation, PreferredEdgeSide,
+    PropertyLoweringError, RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError,
+    SourcePreparationError, TypeDeclarationError, VariantLoweringError,
 };
 use sigil_stitch::prelude::{FieldContext, FloatValue, TypeKind};
 
@@ -106,6 +107,111 @@ fn source_errors_round_trip_through_the_public_root() {
         },
         SigilStitchError::render,
     );
+    check_domain(
+        |name| RenderError::InvalidIndentUnit {
+            language: name.into(),
+        },
+        SigilStitchError::render,
+    );
+}
+
+#[test]
+fn render_capacity_and_invariant_value_enums_round_trip_and_distinguish_fields() {
+    let col_direct = RenderError::OutputCapacityOverflow {
+        path: RenderPath::Direct,
+        kind: RenderCapacityOverflow::ColumnWidth,
+    };
+    let col_pretty = RenderError::OutputCapacityOverflow {
+        path: RenderPath::Pretty,
+        kind: RenderCapacityOverflow::ColumnWidth,
+    };
+    let bytes_pretty = RenderError::OutputCapacityOverflow {
+        path: RenderPath::Pretty,
+        kind: RenderCapacityOverflow::IndentBytes,
+    };
+    let buffer_pretty = RenderError::OutputCapacityOverflow {
+        path: RenderPath::Pretty,
+        kind: RenderCapacityOverflow::OutputBuffer,
+    };
+    assert_ne!(col_direct, col_pretty);
+    assert_ne!(col_pretty, bytes_pretty);
+    assert_ne!(bytes_pretty, buffer_pretty);
+    let root = SigilStitchError::from(col_pretty.clone());
+    assert_eq!(root.render(), Some(&col_pretty));
+    assert_eq!(root.to_string(), col_pretty.to_string());
+
+    let incomplete = RenderError::IncompletePreferredEdges;
+    assert_eq!(
+        SigilStitchError::from(incomplete.clone()).render(),
+        Some(&incomplete)
+    );
+
+    let before = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
+            op_index: 0,
+            side: PreferredEdgeSide::BeforeOpen,
+        },
+    };
+    let after = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
+            op_index: 0,
+            side: PreferredEdgeSide::AfterClose,
+        },
+    };
+    let invalid_group = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::InvalidGroupId {
+            group_id: 3,
+            group_count: 2,
+        },
+    };
+    let undecided = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::UndecidedGroup {
+            group_id: 0,
+            op_index: 1,
+        },
+    };
+    let coupled_direct = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::MalformedCoupledEdges {
+            path: RenderPath::Direct,
+        },
+    };
+    let coupled_pretty = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::MalformedCoupledEdges {
+            path: RenderPath::Pretty,
+        },
+    };
+    let dynamic_all = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::DynamicAllLinesCandidate {
+            candidate_index: 0,
+            op_index: 2,
+        },
+    };
+    let cyclic = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::CyclicCallGraph { op_index: 4 },
+    };
+
+    let all = [
+        before,
+        after,
+        invalid_group,
+        undecided,
+        coupled_direct,
+        coupled_pretty,
+        dynamic_all,
+        cyclic,
+    ];
+    for (i, left) in all.iter().enumerate() {
+        let wrapped = SigilStitchError::from(left.clone());
+        assert_eq!(wrapped.render(), Some(left));
+        assert_eq!(wrapped.to_string(), left.to_string());
+        for (j, right) in all.iter().enumerate() {
+            if i == j {
+                assert_eq!(left, right);
+            } else {
+                assert_ne!(left, right);
+            }
+        }
+    }
 }
 
 #[test]

@@ -519,3 +519,71 @@ fn future_imports_precede_other_imports_and_stay_ruff_fixed_point() {
         assert_ruff_fixed_point(&source, file.filename(), width);
     }
 }
+
+#[test]
+#[ignore = "requires the pinned Ruff 0.17.5 oracle; run scripts/check-ruff-python.sh"]
+fn owned_layout_engine_python_edge_cases_are_ruff_fixed_points() {
+    let map_field = FieldSpec::builder(
+        "mapping",
+        TypeName::map(
+            TypeName::primitive("VeryLongDictionaryKeyTypeName"),
+            TypeName::optional(TypeName::primitive("int")),
+        ),
+    )
+    .build()
+    .unwrap();
+    let map_class = TypeSpec::builder("MapModel", TypeKind::Class)
+        .add_field(map_field)
+        .build()
+        .unwrap();
+    let map_file = FileSpec::builder_with("map_model.py", Python::new())
+        .add_type(map_class)
+        .build()
+        .unwrap();
+    assert_ruff_file(&map_file, &[40, 88]);
+
+    let sibling_calls = FieldSpec::builder("value", TypeName::primitive("int"))
+        .initializer(
+            sigil_quote!(Python {
+                f(a) + g(first_arg, second_arg, third_arg)
+            })
+            .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let sibling_class = TypeSpec::builder("CallModel", TypeKind::Class)
+        .add_field(sibling_calls)
+        .build()
+        .unwrap();
+    let sibling_file = FileSpec::builder_with("call_model.py", Python::new())
+        .add_type(sibling_class)
+        .build()
+        .unwrap();
+    assert_ruff_file(&sibling_file, &[40, 88]);
+
+    let two_fields = TypeSpec::builder("BudgetModel", TypeKind::Class)
+        .add_field(
+            FieldSpec::builder("other", TypeName::primitive("VeryLongAnnotatedTypeName"))
+                .initializer(sigil_quote!(Python { make_value() }).unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_field(
+            FieldSpec::builder("value", TypeName::primitive("VeryLongAnnotatedTypeName"))
+                .initializer(
+                    sigil_quote!(Python {
+                        make_value(first_arg, second_arg, third_arg)
+                    })
+                    .unwrap(),
+                )
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let two_fields_file = FileSpec::builder_with("budget_model.py", Python::new())
+        .add_type(two_fields)
+        .build()
+        .unwrap();
+    assert_ruff_file(&two_fields_file, &[40, 50, 88]);
+}

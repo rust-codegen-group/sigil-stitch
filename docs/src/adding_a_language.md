@@ -45,7 +45,7 @@ Only two methods have no default:
 | `reserved_words()` | Empty | Words that need escaping |
 | `render_string_literal()` | C-style double quotes | Language-specific string quoting |
 | `render_verbatim_string()` | Delegates to `render_string_literal()` | Minimal escaping for interpolated strings |
-| `indent_unit()` | Two spaces | Exact indentation bytes |
+| `indent_unit()` | Two spaces | Exact single-line indentation bytes (must not contain `\n`) |
 | `render_statement_end()` | `";"` | Complete statement-end suffix |
 | `render_block_open()` | `" {"` | Complete opener suffix for one `BlockIntent` |
 | `render_block_close()` | `"}"` | Complete final closer |
