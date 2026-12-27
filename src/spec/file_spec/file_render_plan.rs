@@ -84,7 +84,7 @@ impl FileRenderPlan {
         imports: &ImportGroup,
         width: usize,
     ) -> Result<String, SigilStitchError> {
-        crate::code_renderer::validate_indent_unit(lang)?;
+        let _ = crate::code_renderer::validate_indent_unit(lang)?;
         let mut output = String::new();
         let renderer = CodeRenderer::new(lang, imports, width);
 

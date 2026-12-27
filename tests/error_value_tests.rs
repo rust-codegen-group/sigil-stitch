@@ -212,6 +212,82 @@ fn render_capacity_and_invariant_value_enums_round_trip_and_distinguish_fields()
             }
         }
     }
+
+    // Same-variant field-level distinctions for every payload field.
+    assert_ne!(
+        LayoutInvariantViolation::InvalidGroupId {
+            group_id: 1,
+            group_count: 2,
+        },
+        LayoutInvariantViolation::InvalidGroupId {
+            group_id: 3,
+            group_count: 2,
+        }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::InvalidGroupId {
+            group_id: 1,
+            group_count: 2,
+        },
+        LayoutInvariantViolation::InvalidGroupId {
+            group_id: 1,
+            group_count: 4,
+        }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::UndecidedGroup {
+            group_id: 0,
+            op_index: 1,
+        },
+        LayoutInvariantViolation::UndecidedGroup {
+            group_id: 1,
+            op_index: 1,
+        }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::UndecidedGroup {
+            group_id: 0,
+            op_index: 1,
+        },
+        LayoutInvariantViolation::UndecidedGroup {
+            group_id: 0,
+            op_index: 2,
+        }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::SourceOutsidePreferredEdges {
+            op_index: 0,
+            side: PreferredEdgeSide::BeforeOpen,
+        },
+        LayoutInvariantViolation::SourceOutsidePreferredEdges {
+            op_index: 1,
+            side: PreferredEdgeSide::BeforeOpen,
+        }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::DynamicAllLinesCandidate {
+            candidate_index: 0,
+            op_index: 1,
+        },
+        LayoutInvariantViolation::DynamicAllLinesCandidate {
+            candidate_index: 1,
+            op_index: 1,
+        }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::DynamicAllLinesCandidate {
+            candidate_index: 0,
+            op_index: 1,
+        },
+        LayoutInvariantViolation::DynamicAllLinesCandidate {
+            candidate_index: 0,
+            op_index: 2,
+        }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::CyclicCallGraph { op_index: 1 },
+        LayoutInvariantViolation::CyclicCallGraph { op_index: 2 }
+    );
 }
 
 #[test]

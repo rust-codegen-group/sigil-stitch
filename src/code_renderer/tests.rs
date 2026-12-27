@@ -3600,8 +3600,12 @@ fn inner_adaptive_commit_preserves_outer_rollback_log_and_budget_only_skips_adap
         .unwrap();
 
     // Outer Choice:
-    // 0: Adaptive(inner Choice + long_tail) -> inner commits, then long_tail overflows outer!
-    //    Outer rollback MUST restore group_modes[inner_group] = None even though inner committed.
+    // 0: Adaptive(inner Choice + HardLine + long_tail)
+    //    Because HardLine terminates inner's suffix probe on line 1, inner
+    //    genuinely commits `inner_group = Flat` (`AdaptiveCommit(0)`), and ONLY
+    //    afterward does `long_tail` overflow line 2 and roll back outer
+    //    (`AdaptiveRollback(2)`), proving `group_mode_log` was NOT prematurely
+    //    cleared on inner commit!
     // 1: Flat("flat_alt") -> even when rollback_budget == 0 skips Adaptive, Flat candidate STILL runs!
     // 2: Fallback("fb")
     let outer_cand0 = prog.push_ops([
@@ -3609,6 +3613,7 @@ fn inner_adaptive_commit_preserves_outer_rollback_log_and_budget_only_skips_adap
             start: ics,
             len: icl,
         },
+        Op::HardLine,
         Op::Text {
             text: long_tail,
             width: 15,
@@ -3689,12 +3694,50 @@ fn inner_adaptive_commit_preserves_outer_rollback_log_and_budget_only_skips_adap
         })
     ));
 
-    // Without the trailing undecided check: budget = 0 skips Adaptive and
-    // still selects candidate 1 (`Flat("flat_alt")`) rather than jumping to Fallback.
+    // Verify trace explicitly observes inner AdaptiveCommit(0) followed by
+    // outer AdaptiveRollback(2), and budget = 0 skips Adaptive while still
+    // selecting candidate 1 (`Flat("flat_alt")`) rather than jumping to Fallback.
     prog.root = prog.push_ops([Op::Choice {
         start: ocs,
         len: ocl,
     }]);
+    let (out_b2, stats_b2, trace_b2) = render_with_options(
+        &prog,
+        "  ",
+        2,
+        10,
+        EngineOptions {
+            rollback_budget: 2,
+            enable_pruning: true,
+            trace_limit: 32,
+        },
+    )
+    .unwrap();
+    assert_eq!(out_b2, "flat_alt");
+    assert_eq!(stats_b2.rollbacks, 1);
+    let inner_commit_pos = trace_b2
+        .iter()
+        .position(|e| {
+            matches!(
+                e,
+                super::pretty::engine::TraceEvent::AdaptiveCommit { candidate_index: 0 }
+            )
+        })
+        .expect("inner adaptive must genuinely commit before outer rolls back");
+    let outer_rollback_pos = trace_b2
+        .iter()
+        .position(|e| {
+            matches!(
+                e,
+                super::pretty::engine::TraceEvent::AdaptiveRollback { candidate_index: 2 }
+            )
+        })
+        .expect("outer adaptive must roll back on second line");
+    assert!(
+        inner_commit_pos < outer_rollback_pos,
+        "expected inner commit before outer rollback, trace={trace_b2:?}"
+    );
+
     let (out, stats, trace) = render_with_options(
         &prog,
         "  ",
@@ -3857,20 +3900,9 @@ fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
         })
     ));
 
-    // 3. Cyclic Op::Call graph (A -> B -> A) is rejected with CyclicCallGraph.
+    // 3. Cyclic Op::Call graph (A -> B -> A) is rejected in AllLines, root, and Fallback.
     let mut cyclic = LayoutProgram::new();
-    let range_a = super::pretty::ir::OpRange { start: 0, len: 1 };
-    let range_b = super::pretty::ir::OpRange { start: 1, len: 1 };
-    cyclic.push_ops([
-        Op::Call {
-            range: range_b,
-            scope: CallScope::Plain,
-        },
-        Op::Call {
-            range: range_a,
-            scope: CallScope::Plain,
-        },
-    ]);
+    let (range_a, _) = cyclic.push_cyclic_call_pair_for_test();
     let err = cyclic
         .push_candidates(&[
             Candidate {
@@ -3889,15 +3921,45 @@ fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
             violation: LayoutInvariantViolation::CyclicCallGraph { .. }
         })
     ));
+
+    // Root-level cyclic Op::Call without AllLines is also rejected before execution.
+    let mut cyclic_root = LayoutProgram::new();
+    let (root_a, _) = cyclic_root.push_cyclic_call_pair_for_test();
+    cyclic_root.root = root_a;
+    let err = super::pretty::engine::render(&cyclic_root, "  ", 2, 80).unwrap_err();
+    assert!(matches!(
+        err.render(),
+        Some(RenderError::InternalLayoutInvariant {
+            violation: LayoutInvariantViolation::CyclicCallGraph { .. }
+        })
+    ));
+
+    // Cyclic Op::Call inside a Fallback candidate is also rejected before execution.
+    let mut cyclic_fallback = LayoutProgram::new();
+    let (fb_a, _) = cyclic_fallback.push_cyclic_call_pair_for_test();
+    let (cs, cl) = cyclic_fallback
+        .push_candidates(&[Candidate {
+            range: fb_a,
+            fit: CandidateFit::Fallback,
+        }])
+        .unwrap();
+    cyclic_fallback.root = cyclic_fallback.push_ops([Op::Choice { start: cs, len: cl }]);
+    let err = super::pretty::engine::render(&cyclic_fallback, "  ", 2, 80).unwrap_err();
+    assert!(matches!(
+        err.render(),
+        Some(RenderError::InternalLayoutInvariant {
+            violation: LayoutInvariantViolation::CyclicCallGraph { .. }
+        })
+    ));
 }
 
 #[test]
 fn probe_overlay_handles_ancestor_if_break_invalid_group_and_epoch_wraparound() {
     use super::pretty::engine::{render, render_with_initial_epoch_for_test};
-    use super::pretty::ir::{GroupId, LayoutProgram, Op, OpRange, StrSlice};
+    use super::pretty::ir::{GroupId, LayoutProgram, Mode, Op, OpRange, StrSlice};
 
     // Ancestor group being probed as Flat while child reads IfBreak(ancestor)
-    // and breaks/stays flat correctly; also test probe_epoch wraparound from u64::MAX.
+    // and breaks/stays flat correctly.
     let mut prog = LayoutProgram::new();
     let outer = prog.reserve_group();
     let inner = prog.reserve_group();
@@ -3942,10 +4004,76 @@ fn probe_overlay_handles_ancestor_if_break_invalid_group_and_epoch_wraparound() 
         force_break: false,
     }]);
 
-    let (wrapped_out, _) = render_with_initial_epoch_for_test(&prog, "  ", 2, 4, u64::MAX).unwrap();
-    assert_eq!(wrapped_out, "F F");
-    let (narrow_out, _) = render_with_initial_epoch_for_test(&prog, "  ", 2, 2, u64::MAX).unwrap();
-    assert_eq!(narrow_out, "BBBBBBBB\nF");
+    assert_eq!(render(&prog, "  ", 2, 4).unwrap(), "F F");
+    assert_eq!(render(&prog, "  ", 2, 2).unwrap(), "BBBBBBBB\nF");
+
+    // Epoch wraparound from u64::MAX -> 1 MUST clear pre-seeded conflicting epoch-1
+    // entries; otherwise g1's probe would read stale `Expanded` for g0 instead of
+    // g0's decided `Flat` mode and wrongly expand g1.
+    let mut wrap_prog = LayoutProgram::new();
+    let g0 = wrap_prog.reserve_group();
+    let g1 = wrap_prog.reserve_group();
+    let ok = wrap_prog.intern_str("ok");
+    let flat_mark = wrap_prog.intern_str("F");
+    let broken_mark = wrap_prog.intern_str("BBBBBBBB");
+    let g0_body = wrap_prog.push_ops([Op::Text {
+        text: ok,
+        width: 2,
+        indent_at_line_start: true,
+    }]);
+    wrap_prog.finalize_group(g0, g0_body, false);
+    let g1_flat = wrap_prog.push_ops([Op::Text {
+        text: flat_mark,
+        width: 1,
+        indent_at_line_start: true,
+    }]);
+    let g1_broken = wrap_prog.push_ops([Op::Text {
+        text: broken_mark,
+        width: 8,
+        indent_at_line_start: true,
+    }]);
+    let g1_body = wrap_prog.push_ops([
+        Op::IfBreak {
+            group: g0,
+            broken: g1_broken,
+            flat: g1_flat,
+        },
+        Op::SoftLine {
+            flat_text: StrSlice::SPACE,
+            flat_width: 1,
+        },
+        Op::Text {
+            text: flat_mark,
+            width: 1,
+            indent_at_line_start: true,
+        },
+    ]);
+    wrap_prog.finalize_group(g1, g1_body, false);
+    wrap_prog.root = wrap_prog.push_ops([
+        Op::Group {
+            id: g0,
+            body: g0_body,
+            force_break: false,
+        },
+        Op::HardLine,
+        Op::Group {
+            id: g1,
+            body: g1_body,
+            force_break: false,
+        },
+    ]);
+    // Pre-seed g0 with epoch 1 -> Expanded; g0 first runs at epoch u64::MAX - 1 -> u64::MAX
+    // (deciding Flat), then g1 wraps u64::MAX -> 1 and must clear the stale (g0, 1, Expanded).
+    let (wrapped_out, _) = render_with_initial_epoch_for_test(
+        &wrap_prog,
+        "  ",
+        2,
+        3,
+        u64::MAX - 1,
+        &[(g0, 1, Mode::Expanded)],
+    )
+    .unwrap();
+    assert_eq!(wrapped_out, "ok\nF F");
 
     // Out-of-bounds GroupId in IfBreak fails closed with InvalidGroupId.
     let mut bad_group = LayoutProgram::new();
@@ -3993,22 +4121,51 @@ fn bypassed_preparation_layout_edges_fail_closed_on_both_direct_and_pretty() {
     let imports = ImportGroup::new();
     let renderer = CodeRenderer::new(&ts, &imports, 80);
 
-    // Malformed Coupled layout with len 0/1/2/3 and wrong shell types routed directly to Direct/Pretty.
-    for bad_nodes in [
-        vec![],
-        vec![CodeNode::Indent],
-        vec![CodeNode::Indent, CodeNode::Dedent],
-        vec![
-            CodeNode::Indent,
-            CodeNode::Literal("x".to_owned()),
-            CodeNode::Dedent,
-        ],
-        vec![
-            CodeNode::Literal("a".to_owned()),
-            CodeNode::Literal("b".to_owned()),
-            CodeNode::Literal("c".to_owned()),
-            CodeNode::Literal("d".to_owned()),
-        ],
+    // Malformed Coupled layout routed to BOTH DirectAdapter (no SoftBreak) and
+    // PrettyAdapter (with SoftBreak), asserting exact RenderPath on each.
+    for (bad_nodes, expected_path) in [
+        (vec![], RenderPath::Direct),
+        (vec![CodeNode::Indent], RenderPath::Direct),
+        (vec![CodeNode::Indent, CodeNode::Dedent], RenderPath::Direct),
+        (
+            vec![
+                CodeNode::Indent,
+                CodeNode::Literal("x".to_owned()),
+                CodeNode::Dedent,
+            ],
+            RenderPath::Direct,
+        ),
+        (
+            vec![
+                CodeNode::Literal("a".to_owned()),
+                CodeNode::Literal("b".to_owned()),
+                CodeNode::Literal("c".to_owned()),
+                CodeNode::Literal("d".to_owned()),
+            ],
+            RenderPath::Direct,
+        ),
+        (vec![CodeNode::SoftBreak], RenderPath::Pretty),
+        (
+            vec![CodeNode::Indent, CodeNode::SoftBreak],
+            RenderPath::Pretty,
+        ),
+        (
+            vec![
+                CodeNode::Indent,
+                CodeNode::SoftBreak,
+                CodeNode::Literal("x".to_owned()),
+            ],
+            RenderPath::Pretty,
+        ),
+        (
+            vec![
+                CodeNode::Literal("a".to_owned()),
+                CodeNode::SoftBreak,
+                CodeNode::Literal("c".to_owned()),
+                CodeNode::Literal("d".to_owned()),
+            ],
+            RenderPath::Pretty,
+        ),
     ] {
         let mut coupled =
             LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new())
@@ -4017,15 +4174,18 @@ fn bypassed_preparation_layout_edges_fail_closed_on_both_direct_and_pretty() {
         let block = CodeBlock {
             nodes: vec![CodeNode::Layout(coupled)],
         };
+        assert_eq!(
+            requires_pretty_adapter(&block.nodes),
+            expected_path == RenderPath::Pretty
+        );
         let err = renderer.render_prepared(&block).unwrap_err();
-        assert!(
-            matches!(
-                err.render(),
-                Some(RenderError::InternalLayoutInvariant {
-                    violation: LayoutInvariantViolation::MalformedCoupledEdges { .. }
-                })
-            ),
-            "expected MalformedCoupledEdges, got {err:?}"
+        assert_eq!(
+            err.render(),
+            Some(&RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::MalformedCoupledEdges {
+                    path: expected_path,
+                }
+            })
         );
 
         let mut preferred =
@@ -4174,23 +4334,176 @@ fn direct_and_pretty_enforce_capacity_overflow_and_per_unit_indent_width() {
         .into())
     );
 
-    // Per-unit indent width matches across Direct and Pretty even for Lam-Alef strings.
+    // Per-unit indent width matches across Direct and Pretty even for 2-level
+    // Lam-Alef strings where concatenating two units would otherwise merge
+    // `\u{0644}\u{0627}` (width 3 for repeated string vs 2 * 2 = 4 per-unit).
     let lam_alef_unit = "\u{0627}\u{0644}";
     let unit_w = text_display_width(lam_alef_unit);
+    assert_eq!(unit_w, 2);
+    assert_eq!(
+        unicode_width::UnicodeWidthStr::width("\u{0627}\u{0644}\u{0627}\u{0644}"),
+        3
+    );
+    let mut direct_lam = DirectAdapter::new(lam_alef_unit, 80);
+    direct_lam.indent().unwrap();
+    direct_lam.indent().unwrap();
+    direct_lam.ensure_indent().unwrap();
+    assert_eq!(direct_lam.current_column_for_test(), 2 * unit_w);
+
     let lang = test_lang(lam_alef_unit);
     let imports = ImportGroup::new();
-    let block = CodeBlock::of("%>a%Wb%<", ()).unwrap();
-    // 2 units of indent + "a b" (width 3) -> exact fit at 2*unit_w + 3? Let's test 1 unit:
-    let renderer_fit = CodeRenderer::new(&lang, &imports, unit_w + 3);
+    let block = CodeBlock::of("%>%>a%Wb%<%<", ()).unwrap();
+    // 2 units * 2 = 4 columns + "a b" (3) = 7 columns (would be 6 if repeated-measured).
+    let renderer_fit = CodeRenderer::new(&lang, &imports, 2 * unit_w + 3);
     assert_eq!(
         renderer_fit.render(&block).unwrap(),
-        format!("{lam_alef_unit}a b")
+        format!("{lam_alef_unit}{lam_alef_unit}a b")
     );
-    let renderer_wrap = CodeRenderer::new(&lang, &imports, unit_w + 2);
+    let renderer_wrap = CodeRenderer::new(&lang, &imports, 2 * unit_w + 2);
     assert_eq!(
         renderer_wrap.render(&block).unwrap(),
-        format!("{lam_alef_unit}a\n{lam_alef_unit}b")
+        format!("{lam_alef_unit}{lam_alef_unit}a\n{lam_alef_unit}{lam_alef_unit}b")
     );
+
+    // DirectAdapter honors WidthOpaque comments (zero column width) and
+    // materializes line-start indent before a flat space soft break.
+    let mut direct_parity = DirectAdapter::new("  ", 80);
+    direct_parity.indent().unwrap();
+    direct_parity.soft_break().unwrap();
+    direct_parity
+        .comment_text("# type: ignore", CommentLayout::WidthOpaque)
+        .unwrap();
+    assert_eq!(direct_parity.current_column_for_test(), 3);
+    assert_eq!(direct_parity.finish().unwrap(), "   # type: ignore");
+}
+
+#[test]
+fn indent_unit_is_read_once_and_trailing_separator_placement_covers_all_break_shapes() {
+    use std::cell::Cell;
+
+    // Stateful RendererLang returning valid indent on call 1 and "\n" on call 2:
+    // render_prepared must read and validate indent_unit() once without TOCTOU.
+    #[derive(Debug)]
+    struct FlippingIndentLang {
+        calls: Cell<usize>,
+    }
+
+    impl RendererLang for FlippingIndentLang {
+        fn file_extension(&self) -> &str {
+            "flip"
+        }
+
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+
+        fn indent_unit(&self) -> &str {
+            let n = self.calls.get();
+            self.calls.set(n + 1);
+            if n == 0 { "  " } else { "\n" }
+        }
+    }
+
+    let flip_lang = FlippingIndentLang {
+        calls: Cell::new(0),
+    };
+    let imports = ImportGroup::new();
+    let block = CodeBlock::of("%>ok%<", ()).unwrap();
+    let rendered = CodeRenderer::new(&flip_lang, &imports, 80)
+        .render(&block)
+        .unwrap();
+    assert_eq!(rendered, "  ok");
+    assert_eq!(flip_lang.calls.get(), 1);
+
+    // 1. Direct SoftBreak -> Dedent places trailing separator BEFORE the SoftBreak
+    // (and SoftBreak captures continuation depth 1 before Dedent runs).
+    let soft_then_dedent = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Empty,
+                "(",
+                ")",
+                "(",
+                ")",
+                vec![
+                    CodeNode::Indent,
+                    CodeNode::SoftBreak,
+                    CodeNode::Literal("item".to_owned()),
+                    CodeNode::SoftBreak,
+                    CodeNode::Dedent,
+                ],
+            )
+            .with_trailing_comma(TrailingCommaPolicy::Always),
+        )],
+    };
+    assert_eq!(render_block(&soft_then_dedent, 80), "(\n  item,\n  )");
+
+    // 2. Direct Dedent -> SoftBreak places trailing separator BEFORE the SoftBreak.
+    let dedent_then_soft = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Empty,
+                "(",
+                ")",
+                "(",
+                ")",
+                vec![
+                    CodeNode::Indent,
+                    CodeNode::SoftBreak,
+                    CodeNode::Literal("item".to_owned()),
+                    CodeNode::Dedent,
+                    CodeNode::SoftBreak,
+                ],
+            )
+            .with_trailing_comma(TrailingCommaPolicy::Always),
+        )],
+    };
+    assert_eq!(render_block(&dedent_then_soft, 80), "(\n  item,\n)");
+
+    // 3. Empty Coupled layout with Always trailing separator places separator cleanly.
+    let empty_coupled = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(LayoutBreakMode::Space, "{ ", " }", "{", "}", Vec::new())
+                .with_coupled_edges()
+                .with_trailing_separator(TrailingCommaPolicy::Always, ";"),
+        )],
+    };
+    assert_eq!(render_block(&empty_coupled, 80), "{\n  ;\n}");
+
+    // 4. Multiline trailing separator splits lines cleanly across broken layout.
+    let multiline_sep = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(",
+                ")",
+                vec![CodeNode::Literal("item".to_owned())],
+            )
+            .with_trailing_separator(TrailingCommaPolicy::Always, ",\n// end"),
+        )],
+    };
+    assert_eq!(render_block(&multiline_sep, 80), "(item,\n// end)");
+
+    // 5. PreferInner wrapped fallback splits body at last_trailing_break_index
+    // so the separator precedes the trailing soft break rather than landing after it.
+    let preferred_trailing = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "(",
+                ")",
+                vec![CodeNode::Literal("x".to_owned()), CodeNode::SoftBreak],
+            )
+            .with_preferred_inner_breaks()
+            .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+            .with_force_break(true),
+        )],
+    };
+    assert_eq!(render_block(&preferred_trailing, 80), "(\n  x,\n\n)");
 }
 
 #[test]
@@ -4215,7 +4528,7 @@ fn preparation_validates_malformed_layout_edges_across_typename_and_float_lowere
             if !self.bad_type {
                 return Ok(CodeBlock::of("int", ()).unwrap());
             }
-            let mut layout = LayoutBlock::consistent(
+            let layout = LayoutBlock::consistent(
                 LayoutBreakMode::Space,
                 "",
                 "",
@@ -4237,7 +4550,6 @@ fn preparation_validates_malformed_layout_edges_across_typename_and_float_lowere
                     ],
                 });
             }
-            let _ = &mut layout;
             Ok(CodeBlock {
                 nodes: vec![CodeNode::Layout(layout)],
             })
