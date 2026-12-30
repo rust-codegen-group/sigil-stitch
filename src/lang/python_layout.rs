@@ -5,7 +5,7 @@
 //! capsule; it does not infer Python grammar from text.
 
 use crate::code_block::CodeBlock;
-use crate::code_node::{CodeNode, LayoutBlock, LayoutBreakMode, TrailingCommaPolicy};
+use crate::code_node::{CodeNode, LayoutBreakMode, LayoutGroupMode, TrailingCommaPolicy};
 
 /// Build a Python delimiter group with Ruff-compatible edge and item breaks.
 ///
@@ -118,28 +118,20 @@ fn edge_group_with_prefixes(
     trailing_comma: TrailingCommaPolicy,
     inner_nodes: Vec<CodeNode>,
 ) -> CodeBlock {
-    let child_layout = CodeNode::Layout(
-        LayoutBlock::consistent(inner_break, "", "", "", "", inner_nodes)
-            .with_trailing_comma(trailing_comma),
-    );
-    let edge_nodes = vec![
-        CodeNode::Indent,
-        CodeNode::SoftBreak,
-        child_layout,
-        CodeNode::Dedent,
-        CodeNode::SoftBreak,
-    ];
-    let layout = LayoutBlock::consistent(
-        LayoutBreakMode::Empty,
-        flat_prefix,
-        flat_suffix,
-        broken_prefix,
-        broken_suffix,
-        edge_nodes,
-    );
-    CodeBlock {
-        nodes: vec![CodeNode::Layout(layout)],
-    }
+    crate::lang::layout::delimited_separate_edges(
+        crate::lang::layout::LayoutDelimiters::asymmetric(
+            flat_prefix,
+            flat_suffix,
+            broken_prefix,
+            broken_suffix,
+        ),
+        LayoutGroupMode::Consistent,
+        inner_break,
+        trailing_comma,
+        ",",
+        crate::code_node::LayoutForceBreak::Automatic,
+        inner_nodes,
+    )
 }
 
 /// Normalize structural blank lines in a function suite. Python's closing

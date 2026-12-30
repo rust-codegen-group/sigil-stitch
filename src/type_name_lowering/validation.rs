@@ -374,6 +374,17 @@ pub(crate) fn validate_lowered_block(
                     walk(&block.nodes, language, &path.nested(index))?;
                 }
                 CodeNode::Layout(layout) => {
+                    if matches!(
+                        layout.recipe(),
+                        crate::code_node::LayoutRecipe::LineSuffix(_)
+                            | crate::code_node::LayoutRecipe::LineSuffixBoundary
+                    ) {
+                        return Err(invalid(
+                            language,
+                            &node_path,
+                            "line suffix layout is not valid inside one type expression",
+                        ));
+                    }
                     if layout.nodes().is_empty() {
                         return Err(invalid(language, &node_path, "layout must not be empty"));
                     }
@@ -385,20 +396,18 @@ pub(crate) fn validate_lowered_block(
                         }
                         .into());
                     }
-                    for text in [
-                        layout.flat_prefix(),
-                        layout.flat_suffix(),
-                        layout.broken_prefix(),
-                        layout.broken_suffix(),
-                        layout.trailing_separator(),
-                    ] {
+                    let mut invalid_text = false;
+                    layout.for_each_text_field(|text, _| {
                         if text.contains(['\r', '\n', '\0']) {
-                            return Err(invalid(
-                                language,
-                                &node_path,
-                                "layout text contains a line break",
-                            ));
+                            invalid_text = true;
                         }
+                    });
+                    if invalid_text {
+                        return Err(invalid(
+                            language,
+                            &node_path,
+                            "layout text contains a line break",
+                        ));
                     }
                     walk(layout.nodes(), language, &path.nested(index))?;
                 }

@@ -50,25 +50,6 @@ impl fmt::Display for RenderCapacityOverflow {
     }
 }
 
-/// Side of a preferred-inner layout where unexpected source nodes appeared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum PreferredEdgeSide {
-    /// Operations appeared before the opening continuation edge.
-    BeforeOpen,
-    /// Operations appeared after the closing continuation edge.
-    AfterClose,
-}
-
-impl fmt::Display for PreferredEdgeSide {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::BeforeOpen => f.write_str("before opening edge"),
-            Self::AfterClose => f.write_str("after closing edge"),
-        }
-    }
-}
-
 /// Structured internal layout invariant violation detected during rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -87,18 +68,6 @@ pub enum LayoutInvariantViolation {
         /// Operation index that attempted to read the group mode.
         op_index: usize,
     },
-    /// Operations appeared outside the opening and closing edges of a preferred-inner layout.
-    SourceOutsidePreferredEdges {
-        /// Operation index outside the preferred body slice.
-        op_index: usize,
-        /// Which side of the preferred layout edges contained unexpected operations.
-        side: PreferredEdgeSide,
-    },
-    /// A coupled continuation layout had missing, mismatched, or out-of-order edge events.
-    MalformedCoupledEdges {
-        /// Rendering path that detected the malformed coupled edges.
-        path: RenderPath,
-    },
     /// A deterministic multi-line candidate contained a dynamic group or choice.
     DynamicAllLinesCandidate {
         /// Candidate index within the layout program.
@@ -111,6 +80,20 @@ pub enum LayoutInvariantViolation {
         /// Operation index where the cycle was detected.
         op_index: usize,
     },
+    /// A line suffix body contained a nested line suffix, boundary, or unsupported control op.
+    DisallowedLineSuffixOp {
+        /// Operation index of the disallowed instruction inside a line suffix body.
+        op_index: usize,
+    },
+    /// A choice instruction had an empty, out-of-bounds, or improperly terminated candidate list.
+    MalformedChoice {
+        /// Starting candidate index of the malformed choice.
+        start: usize,
+        /// Number of candidates referenced by the malformed choice.
+        len: usize,
+    },
+    /// A flat soft-break replacement text contained a line break.
+    MultilineFlatBreak,
 }
 
 impl fmt::Display for LayoutInvariantViolation {
@@ -126,13 +109,6 @@ impl fmt::Display for LayoutInvariantViolation {
             Self::UndecidedGroup { group_id, op_index } => {
                 write!(f, "group {group_id} was not decided before op {op_index}")
             }
-            Self::SourceOutsidePreferredEdges { op_index, side } => write!(
-                f,
-                "unexpected layout operation at index {op_index} {side} of preferred-inner layout"
-            ),
-            Self::MalformedCoupledEdges { path } => {
-                write!(f, "{path:?} rendering: malformed coupled layout edges")
-            }
             Self::DynamicAllLinesCandidate {
                 candidate_index,
                 op_index,
@@ -142,6 +118,21 @@ impl fmt::Display for LayoutInvariantViolation {
             ),
             Self::CyclicCallGraph { op_index } => {
                 write!(f, "cyclic layout call graph detected at op {op_index}")
+            }
+            Self::DisallowedLineSuffixOp { op_index } => {
+                write!(
+                    f,
+                    "disallowed nested or structured layout op inside line suffix at op {op_index}"
+                )
+            }
+            Self::MalformedChoice { start, len } => {
+                write!(
+                    f,
+                    "malformed layout choice candidate slice start={start} len={len}"
+                )
+            }
+            Self::MultilineFlatBreak => {
+                f.write_str("flat soft-break replacement must not contain a line break")
             }
         }
     }
@@ -229,9 +220,6 @@ pub enum RenderError {
     /// The combined block and continuation indentation would overflow.
     #[snafu(display("pretty rendering: continuation indent depth overflow"))]
     ContinuationIndentOverflow,
-    /// A layout that prefers inner breaks closed without a complete edge pair.
-    #[snafu(display("pretty rendering: incomplete preferred layout edges"))]
-    IncompletePreferredEdges,
     /// A language adapter supplied a multiline indentation unit.
     #[snafu(display("language {language:?} supplied an indent unit containing a line break"))]
     InvalidIndentUnit {
@@ -276,7 +264,6 @@ mod tests {
             RenderCapacityOverflow::IndentBytes,
             RenderCapacityOverflow::OutputBuffer,
         );
-        assert_distinct(PreferredEdgeSide::BeforeOpen, PreferredEdgeSide::AfterClose);
         let direct = RenderError::IndentOverflow {
             path: RenderPath::Direct,
         };
@@ -314,22 +301,14 @@ mod tests {
                 group_id: 0,
                 op_index: 3,
             },
-            LayoutInvariantViolation::SourceOutsidePreferredEdges {
-                op_index: 0,
-                side: PreferredEdgeSide::BeforeOpen,
-            },
-            LayoutInvariantViolation::SourceOutsidePreferredEdges {
-                op_index: 4,
-                side: PreferredEdgeSide::AfterClose,
-            },
-            LayoutInvariantViolation::MalformedCoupledEdges {
-                path: RenderPath::Pretty,
-            },
             LayoutInvariantViolation::DynamicAllLinesCandidate {
                 candidate_index: 0,
                 op_index: 1,
             },
             LayoutInvariantViolation::CyclicCallGraph { op_index: 5 },
+            LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 6 },
+            LayoutInvariantViolation::MalformedChoice { start: 0, len: 0 },
+            LayoutInvariantViolation::MultilineFlatBreak,
         ];
         for (i, left) in violations.iter().enumerate() {
             assert!(!left.to_string().is_empty());

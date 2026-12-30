@@ -259,13 +259,7 @@ impl CodeBlock {
                 | CodeNode::InlineLiteral(value) => value.is_empty(),
                 CodeNode::TypeRef(type_name) => type_name.is_empty(),
                 CodeNode::Nested(block) => block.is_empty(),
-                CodeNode::Layout(layout) => {
-                    layout.flat_prefix().is_empty()
-                        && layout.flat_suffix().is_empty()
-                        && layout.broken_prefix().is_empty()
-                        && layout.broken_suffix().is_empty()
-                        && layout.nodes().iter().all(node_is_empty)
-                }
+                CodeNode::Layout(layout) => layout.is_empty_with(node_is_empty),
                 CodeNode::Sequence(nodes) => nodes.iter().all(node_is_empty),
                 CodeNode::StringLit(_)
                 | CodeNode::VerbatimStr(_)
@@ -318,7 +312,9 @@ impl CodeBlock {
                 Some(CodeNode::Newline | CodeNode::BlockCloseIntent { .. }) => true,
                 Some(CodeNode::Sequence(children)) => check_last(children),
                 Some(CodeNode::Nested(inner)) => check_last(&inner.nodes),
-                Some(CodeNode::Layout(layout)) => check_last(layout.nodes()),
+                Some(CodeNode::Layout(layout)) if layout.is_tail_transparent() => {
+                    check_last(layout.nodes())
+                }
                 _ => false,
             }
         }
@@ -332,7 +328,9 @@ impl CodeBlock {
                 Some(CodeNode::Newline) => true,
                 Some(CodeNode::Sequence(children)) => check_last(children),
                 Some(CodeNode::Nested(inner)) => check_last(&inner.nodes),
-                Some(CodeNode::Layout(layout)) => check_last(layout.nodes()),
+                Some(CodeNode::Layout(layout)) if layout.is_tail_transparent() => {
+                    check_last(layout.nodes())
+                }
                 _ => false,
             }
         }
@@ -349,7 +347,9 @@ impl CodeBlock {
                 }
                 Some(CodeNode::Sequence(children)) => trim(children),
                 Some(CodeNode::Nested(inner)) => trim(&mut inner.nodes),
-                Some(CodeNode::Layout(layout)) => trim(layout.nodes_mut()),
+                Some(CodeNode::Layout(layout)) if layout.is_tail_transparent() => {
+                    trim(layout.nodes_mut())
+                }
                 _ => false,
             }
         }
@@ -562,31 +562,21 @@ impl CodeBlock {
             };
         }
 
-        let child_layout = CodeNode::Layout(
-            crate::code_node::LayoutBlock::new(group_mode, break_mode, "", "", "", "", child_nodes)
-                .with_trailing_comma(trailing_comma)
-                .with_force_break(force_break),
-        );
-        let force_break = force_break || trailing_comma == TrailingCommaPolicy::Always;
-        let edge_nodes = vec![
-            CodeNode::Indent,
-            CodeNode::SoftBreak,
-            child_layout,
-            CodeNode::Dedent,
-            CodeNode::SoftBreak,
-        ];
+        let inner_force_break = force_break || trailing_comma == TrailingCommaPolicy::Always;
         Self {
             nodes: vec![CodeNode::Layout(
                 crate::code_node::LayoutBlock::new(
-                    crate::code_node::LayoutGroupMode::Consistent,
-                    crate::code_node::LayoutBreakMode::Empty,
+                    group_mode,
+                    break_mode,
                     flat_prefix,
                     flat_suffix,
                     broken_prefix,
                     broken_suffix,
-                    edge_nodes,
+                    child_nodes,
                 )
-                .with_force_break(force_break),
+                .with_trailing_comma(trailing_comma)
+                .with_force_break(inner_force_break)
+                .with_separate_inner_edges(),
             )],
         }
     }
@@ -957,7 +947,21 @@ fn indent_depth(nodes: &[CodeNode], mut depth: i32, scope: IndentScope) -> i32 {
             CodeNode::Indent => depth += 1,
             CodeNode::Dedent => depth -= 1,
             CodeNode::Nested(block) => depth = indent_depth(&block.nodes, depth, scope),
-            CodeNode::Layout(layout) => depth = indent_depth(layout.nodes(), depth, scope),
+            CodeNode::Layout(layout) => {
+                if matches!(scope, IndentScope::Root)
+                    && layout.requires_balanced_body_indent()
+                    && !layout.has_valid_edge_structure()
+                {
+                    // Preserve `MalformedLayoutEdges` precedence for net-balanced
+                    // negative-indent bodies (e.g. `CodeBlock::of("%<x%>", ())`)
+                    // inside edge-scoped or choice layouts, while still rejecting
+                    // genuinely unbalanced net indentation here.
+                    let net_delta = indent_depth(layout.nodes(), 0, IndentScope::Relative);
+                    depth += net_delta;
+                } else {
+                    depth = indent_depth(layout.nodes(), depth, scope);
+                }
+            }
             CodeNode::Sequence(children) => depth = indent_depth(children, depth, scope),
             _ => continue,
         }
@@ -993,12 +997,15 @@ fn unresolved_indent_marker(nodes: &[CodeNode]) -> Option<(&'static str, &'stati
         CodeNode::Literal(text) => check_text(text, "format literal"),
         CodeNode::InlineLiteral(text) => check_text(text, "%L literal"),
         CodeNode::Nested(block) => unresolved_indent_marker(&block.nodes),
-        CodeNode::Layout(layout) => check_text(layout.flat_prefix(), "layout flat prefix")
-            .or_else(|| check_text(layout.flat_suffix(), "layout flat suffix"))
-            .or_else(|| check_text(layout.broken_prefix(), "layout broken prefix"))
-            .or_else(|| check_text(layout.broken_suffix(), "layout broken suffix"))
-            .or_else(|| check_text(layout.trailing_separator(), "layout trailing separator"))
-            .or_else(|| unresolved_indent_marker(layout.nodes())),
+        CodeNode::Layout(layout) => {
+            let mut found = None;
+            layout.for_each_text_field(|text, context| {
+                if found.is_none() {
+                    found = check_text(text, context);
+                }
+            });
+            found.or_else(|| unresolved_indent_marker(layout.nodes()))
+        }
         CodeNode::Sequence(children) => unresolved_indent_marker(children),
         _ => None,
     })

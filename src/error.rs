@@ -34,8 +34,7 @@ pub use import::{ImportError, ImportTextRole, ModulePathViolation};
 pub use io::{IoError, IoOperation, ProjectPathViolation, WriteTargetViolation};
 pub use property_lowering::PropertyLoweringError;
 pub use render::{
-    LayoutInvariantViolation, PreferredEdgeSide, RenderCapacityOverflow, RenderError, RenderEvent,
-    RenderPath,
+    LayoutInvariantViolation, RenderCapacityOverflow, RenderError, RenderEvent, RenderPath,
 };
 pub use source_preparation::{SourcePreparationError, StructureViolation};
 pub use type_declaration::TypeDeclarationError;

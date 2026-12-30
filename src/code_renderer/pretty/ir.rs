@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use super::super::ResolvedSuffixWidth;
 use crate::error::{LayoutInvariantViolation, RenderError, SigilStitchError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,11 +105,9 @@ pub(in crate::code_renderer) enum CallScope {
 pub(in crate::code_renderer) enum CandidateFit {
     /// Non-emitting probe in `(Mode::Flat, single_line: true)` including
     /// same-line suffix.
-    #[cfg_attr(not(test), expect(dead_code))]
     Flat,
     /// Non-emitting probe in deterministic multi-line mode checking every line
     /// plus same-line suffix on the final line.
-    #[cfg_attr(not(test), expect(dead_code))]
     AllLines,
     /// Speculative in-place rendering with fail-fast overflow rollback.
     Adaptive { initial_mode: Mode },
@@ -158,6 +157,18 @@ pub(in crate::code_renderer) enum Op {
         range: OpRange,
         scope: CallScope,
     },
+    /// Buffer `range` to flush FIFO immediately before the next real line
+    /// break, `LineSuffixBoundary`, or end of program.
+    LineSuffix {
+        range: OpRange,
+        width_mode: ResolvedSuffixWidth,
+    },
+    /// Flush any pending `LineSuffix` entries right here and emit a hard line
+    /// break when the queue was non-empty.
+    LineSuffixBoundary,
+    /// Explicitly forbid flat single-line evaluation for enclosing groups and
+    /// flat adaptive candidates.
+    BreakParent,
 }
 
 #[derive(Debug)]
@@ -244,8 +255,22 @@ impl LayoutProgram {
         candidates: &[Candidate],
     ) -> Result<(usize, usize), SigilStitchError> {
         let start = self.candidates.len();
-        self.candidates.extend_from_slice(candidates);
         let len = candidates.len();
+        let valid_shape = !candidates.is_empty()
+            && matches!(
+                candidates.last().map(|c| c.fit),
+                Some(CandidateFit::Fallback)
+            )
+            && candidates[..len - 1]
+                .iter()
+                .all(|c| !matches!(c.fit, CandidateFit::Fallback));
+        if !valid_shape {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::MalformedChoice { start, len },
+            }
+            .into());
+        }
+        self.candidates.extend_from_slice(candidates);
         for offset in 0..len {
             let candidate_index = start + offset;
             let candidate = self.candidates[candidate_index];
@@ -284,7 +309,7 @@ impl LayoutProgram {
     }
 
     /// Finalize a forced group known by construction to emit an unconditional
-    /// `Op::HardLine` (such as a forced wrapped preferred-inner layout).
+    /// `Op::HardLine` (such as a forced wrapped fallback candidate).
     pub(super) fn finalize_forced_multiline_group(&mut self, id: GroupId) {
         self.groups[id.0] = GroupMeta {
             flat_summary: FlatSummary::Impossible,
@@ -293,14 +318,46 @@ impl LayoutProgram {
     }
 
     /// Validate all structural invariants that must hold before evaluation:
-    /// every `AllLines` candidate is deterministic and acyclic, and whenever
-    /// the program contains `Op::Call`, the entire reachable call graph is
-    /// acyclic.
+    /// - every `Op::Choice` references a non-empty, in-bounds candidate slice
+    ///   terminated by a single `Fallback` candidate;
+    /// - every `AllLines` candidate is deterministic and acyclic;
+    /// - every `Op::LineSuffix` body contains only whitelisted flat ops
+    ///   (`Text`, `HardLine`, `EnsureIndent`, `Call(Plain)`) and no nested
+    ///   suffixes or boundaries;
+    /// - whenever the program contains `Op::Call`, the entire reachable call
+    ///   graph is acyclic.
     pub(super) fn validate_program(&self) -> Result<(), SigilStitchError> {
         debug_assert!(self.root.end() <= self.ops.len());
+        self.validate_choices()?;
+        let has_calls = self.ops.iter().any(|op| matches!(op, Op::Call { .. }));
+        let has_suffixes = self
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::LineSuffix { .. }));
+        if has_calls || has_suffixes {
+            self.validate_graph_and_suffixes()?;
+        }
         self.validate_all_lines_candidates()?;
-        if self.ops.iter().any(|op| matches!(op, Op::Call { .. })) {
-            self.validate_call_graph_acyclic()?;
+        Ok(())
+    }
+
+    fn validate_choices(&self) -> Result<(), SigilStitchError> {
+        for op in &self.ops {
+            if let Op::Choice { start, len } = *op {
+                let end = start.checked_add(len);
+                let valid = len > 0
+                    && end.is_some_and(|e| e <= self.candidates.len())
+                    && matches!(self.candidates[start + len - 1].fit, CandidateFit::Fallback)
+                    && self.candidates[start..start + len - 1]
+                        .iter()
+                        .all(|c| !matches!(c.fit, CandidateFit::Fallback));
+                if !valid {
+                    return Err(RenderError::InternalLayoutInvariant {
+                        violation: LayoutInvariantViolation::MalformedChoice { start, len },
+                    }
+                    .into());
+                }
+            }
         }
         Ok(())
     }
@@ -314,7 +371,11 @@ impl LayoutProgram {
         Ok(())
     }
 
-    fn validate_call_graph_acyclic(&self) -> Result<(), SigilStitchError> {
+    /// Single iterative 3-color DFS validating both call-graph acyclicity and
+    /// `Op::LineSuffix` body restrictions. Visit keys include `in_suffix` so a
+    /// range shared via `Op::Call` both inside and outside a suffix is checked
+    /// in both contexts without false positives or missed rejections.
+    fn validate_graph_and_suffixes(&self) -> Result<(), SigilStitchError> {
         #[derive(Clone, Copy, PartialEq, Eq)]
         enum VisitState {
             Visiting,
@@ -322,23 +383,35 @@ impl LayoutProgram {
         }
 
         enum Frame {
-            Enter { range: OpRange, trigger_op: usize },
-            Exit(OpRange),
+            Enter {
+                range: OpRange,
+                trigger_op: usize,
+                in_suffix: bool,
+            },
+            Exit {
+                range: OpRange,
+                in_suffix: bool,
+            },
         }
 
-        let mut states: HashMap<(usize, usize), VisitState> = HashMap::new();
+        let mut states: HashMap<(usize, usize, bool), VisitState> = HashMap::new();
         let mut stack = vec![Frame::Enter {
             range: self.root,
             trigger_op: self.root.start,
+            in_suffix: false,
         }];
 
         while let Some(frame) = stack.pop() {
             match frame {
-                Frame::Exit(range) => {
-                    states.insert((range.start, range.len), VisitState::Validated);
+                Frame::Exit { range, in_suffix } => {
+                    states.insert((range.start, range.len, in_suffix), VisitState::Validated);
                 }
-                Frame::Enter { range, trigger_op } => {
-                    let key = (range.start, range.len);
+                Frame::Enter {
+                    range,
+                    trigger_op,
+                    in_suffix,
+                } => {
+                    let key = (range.start, range.len, in_suffix);
                     match states.get(&key) {
                         Some(VisitState::Validated) => continue,
                         Some(VisitState::Visiting) => {
@@ -352,32 +425,73 @@ impl LayoutProgram {
                         None => {}
                     }
                     states.insert(key, VisitState::Visiting);
-                    stack.push(Frame::Exit(range));
+                    stack.push(Frame::Exit { range, in_suffix });
 
                     debug_assert!(range.end() <= self.ops.len());
                     for (offset, op) in self.ops[range.start..range.end()].iter().enumerate() {
                         let op_index = range.start + offset;
+                        if in_suffix {
+                            match *op {
+                                Op::Text { .. } | Op::EnsureIndent | Op::HardLine => {}
+                                Op::Call {
+                                    range: target,
+                                    scope: CallScope::Plain,
+                                } => {
+                                    stack.push(Frame::Enter {
+                                        range: target,
+                                        trigger_op: op_index,
+                                        in_suffix: true,
+                                    });
+                                }
+                                Op::SoftLine { .. }
+                                | Op::IndentDelta { .. }
+                                | Op::Group { .. }
+                                | Op::IfBreak { .. }
+                                | Op::Choice { .. }
+                                | Op::Call {
+                                    scope: CallScope::Indented { .. },
+                                    ..
+                                }
+                                | Op::LineSuffix { .. }
+                                | Op::LineSuffixBoundary
+                                | Op::BreakParent => {
+                                    return Err(RenderError::InternalLayoutInvariant {
+                                        violation:
+                                            LayoutInvariantViolation::DisallowedLineSuffixOp {
+                                                op_index,
+                                            },
+                                    }
+                                    .into());
+                                }
+                            }
+                            continue;
+                        }
+
                         match *op {
                             Op::Group { body, .. } => {
                                 stack.push(Frame::Enter {
                                     range: body,
                                     trigger_op: op_index,
+                                    in_suffix: false,
                                 });
                             }
                             Op::Call { range: target, .. } => {
                                 stack.push(Frame::Enter {
                                     range: target,
                                     trigger_op: op_index,
+                                    in_suffix: false,
                                 });
                             }
                             Op::IfBreak { broken, flat, .. } => {
                                 stack.push(Frame::Enter {
                                     range: flat,
                                     trigger_op: op_index,
+                                    in_suffix: false,
                                 });
                                 stack.push(Frame::Enter {
                                     range: broken,
                                     trigger_op: op_index,
+                                    in_suffix: false,
                                 });
                             }
                             Op::Choice { start, len } => {
@@ -386,14 +500,24 @@ impl LayoutProgram {
                                     stack.push(Frame::Enter {
                                         range: candidate.range,
                                         trigger_op: op_index,
+                                        in_suffix: false,
                                     });
                                 }
+                            }
+                            Op::LineSuffix { range: target, .. } => {
+                                stack.push(Frame::Enter {
+                                    range: target,
+                                    trigger_op: op_index,
+                                    in_suffix: true,
+                                });
                             }
                             Op::Text { .. }
                             | Op::EnsureIndent
                             | Op::HardLine
                             | Op::SoftLine { .. }
-                            | Op::IndentDelta { .. } => {}
+                            | Op::IndentDelta { .. }
+                            | Op::LineSuffixBoundary
+                            | Op::BreakParent => {}
                         }
                     }
                 }
@@ -402,9 +526,60 @@ impl LayoutProgram {
         Ok(())
     }
 
+    /// Return `true` when `root_range` contains only mode-independent ops
+    /// (`Text`, `EnsureIndent`, `HardLine`, `IndentDelta { conditional: false }`,
+    /// `Call(Plain)`, and nested trivially-deterministic `Group`s), meaning an
+    /// `Op::Group { force_break: false }` wrapping it behaves identically under
+    /// `Flat` and `Expanded` regardless of optional group inlining.
+    fn is_trivially_deterministic_group_body(&self, root_range: OpRange) -> bool {
+        let mut visited: HashMap<(usize, usize), bool> = HashMap::new();
+        let mut stack = vec![root_range];
+        while let Some(range) = stack.pop() {
+            let key = (range.start, range.len);
+            if visited.contains_key(&key) {
+                continue;
+            }
+            visited.insert(key, true);
+            debug_assert!(range.end() <= self.ops.len());
+            for op in &self.ops[range.start..range.end()] {
+                match *op {
+                    Op::Text { .. }
+                    | Op::EnsureIndent
+                    | Op::HardLine
+                    | Op::LineSuffix { .. }
+                    | Op::IndentDelta {
+                        conditional: false, ..
+                    } => {}
+                    Op::Group { body, .. } => stack.push(body),
+                    Op::Call {
+                        range: target,
+                        scope: CallScope::Plain,
+                    } => stack.push(target),
+                    Op::SoftLine { .. }
+                    | Op::IndentDelta {
+                        conditional: true, ..
+                    }
+                    | Op::IfBreak { .. }
+                    | Op::Choice { .. }
+                    | Op::Call {
+                        scope: CallScope::Indented { .. },
+                        ..
+                    }
+                    | Op::LineSuffixBoundary
+                    | Op::BreakParent => return false,
+                }
+            }
+        }
+        true
+    }
+
     /// Validate a single `AllLines` candidate with an iterative 3-color DFS so
     /// shared DAGs run in linear time while cycles and nested dynamic choices
     /// (including inside `force_break: true` groups) are rejected.
+    ///
+    /// Trivially-deterministic groups (such as un-inlined `Nested` wrappers
+    /// around terminal lowered `TypeRef`s) are accepted so enabling or
+    /// disabling group inlining never changes `AllLines` validity.
     pub(in crate::code_renderer) fn validate_all_lines_candidate(
         &self,
         candidate_index: usize,
@@ -453,10 +628,7 @@ impl LayoutProgram {
                     for (offset, op) in self.ops[range.start..range.end()].iter().enumerate() {
                         let op_index = range.start + offset;
                         match *op {
-                            Op::Group {
-                                force_break: false, ..
-                            }
-                            | Op::Choice { .. } => {
+                            Op::Choice { .. } => {
                                 return Err(RenderError::InternalLayoutInvariant {
                                     violation: LayoutInvariantViolation::DynamicAllLinesCandidate {
                                         candidate_index,
@@ -464,6 +636,30 @@ impl LayoutProgram {
                                     },
                                 }
                                 .into());
+                            }
+                            Op::Group {
+                                id,
+                                force_break: false,
+                                body,
+                            } => {
+                                if !self.is_trivially_deterministic_group_body(body)
+                                    || self.ops.iter().any(|candidate_op| {
+                                        matches!(candidate_op, Op::IfBreak { group, .. } if *group == id)
+                                    })
+                                {
+                                    return Err(RenderError::InternalLayoutInvariant {
+                                        violation:
+                                            LayoutInvariantViolation::DynamicAllLinesCandidate {
+                                                candidate_index,
+                                                op_index,
+                                            },
+                                    }
+                                    .into());
+                                }
+                                stack.push(Frame::Enter {
+                                    range: body,
+                                    trigger_op: op_index,
+                                });
                             }
                             Op::Group {
                                 force_break: true,
@@ -491,11 +687,19 @@ impl LayoutProgram {
                                     trigger_op: op_index,
                                 });
                             }
+                            Op::LineSuffix { range: target, .. } => {
+                                stack.push(Frame::Enter {
+                                    range: target,
+                                    trigger_op: op_index,
+                                });
+                            }
                             Op::Text { .. }
                             | Op::EnsureIndent
                             | Op::HardLine
                             | Op::SoftLine { .. }
-                            | Op::IndentDelta { .. } => {}
+                            | Op::IndentDelta { .. }
+                            | Op::LineSuffixBoundary
+                            | Op::BreakParent => {}
                         }
                     }
                 }
@@ -509,9 +713,9 @@ impl LayoutProgram {
 ///
 /// Child `Op::Group` nodes are resolved in O(1) from their finalized `GroupMeta`.
 /// Only `Op::IfBreak` referencing `own_group` is scanned inline; non-self
-/// `IfBreak`, `Op::Call`, and `Op::Choice` immediately stop summary computation
-/// with `FlatSummary::Unknown` so neither outputs nor errors can diverge from
-/// exact probing.
+/// `IfBreak`, `Op::Call`, `Op::Choice`, and `Op::LineSuffix` immediately stop
+/// summary computation with `FlatSummary::Unknown` so neither outputs nor errors
+/// can diverge from exact probing.
 fn compute_group_summary(
     program: &LayoutProgram,
     body: OpRange,
@@ -537,8 +741,8 @@ fn compute_group_summary(
                 Op::Text { width, .. } => {
                     total = total.saturating_add(width);
                 }
-                Op::EnsureIndent | Op::IndentDelta { .. } => {}
-                Op::HardLine => return FlatSummary::Impossible,
+                Op::EnsureIndent | Op::IndentDelta { .. } | Op::LineSuffixBoundary => {}
+                Op::HardLine | Op::BreakParent => return FlatSummary::Impossible,
                 Op::SoftLine { flat_width, .. } => {
                     if expanded_self {
                         return FlatSummary::Impossible;
@@ -582,7 +786,9 @@ fn compute_group_summary(
                     }
                     return FlatSummary::Unknown;
                 }
-                Op::Call { .. } | Op::Choice { .. } => return FlatSummary::Unknown,
+                Op::Call { .. } | Op::Choice { .. } | Op::LineSuffix { .. } => {
+                    return FlatSummary::Unknown;
+                }
             }
         }
     }

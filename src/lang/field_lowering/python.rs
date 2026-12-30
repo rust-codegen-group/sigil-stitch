@@ -2,8 +2,8 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{CodeBlock, CodeBlockBuilder, CommentArg};
-use crate::code_node::{CodeNode, LayoutBlock, LayoutBreakMode};
+use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::{CodeNode, LayoutBreakMode, LayoutRecipe, SuffixWidthMode};
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::python::Python;
@@ -149,33 +149,78 @@ fn add_initializer(block: &mut CodeBlockBuilder, initializer: &CodeBlock) {
 
     let mut value = initializer.clone().for_inline_composition();
     let pragma = take_inline_pragma(&mut value);
-    let layout =
-        LayoutBlock::consistent(LayoutBreakMode::Space, " = ", "", " = (", ")", value.nodes)
-            .with_preferred_inner_breaks();
-    block.add_code(CodeBlock {
-        nodes: vec![CodeNode::Layout(layout)],
-    });
+    block.add_code(crate::lang::layout::prefer_inner_choice(
+        crate::lang::layout::LayoutDelimiters::asymmetric(" = ", "", " = (", ")"),
+        crate::lang::layout::ChoiceSuffixBreak::NewLine,
+        None,
+        LayoutBreakMode::Space,
+        value.nodes,
+    ));
     if let Some(comment) = pragma {
-        block.add("  %R", (CommentArg(comment),));
+        block.add_code(crate::lang::layout::line_suffix(
+            SuffixWidthMode::FromCommentLayout,
+            crate::code_node::SuffixBreakPolicy::KeepParent,
+            vec![
+                CodeNode::Literal("  ".to_owned()),
+                CodeNode::Comment(comment),
+            ],
+        ));
     }
 }
 
 fn take_inline_pragma(initializer: &mut CodeBlock) -> Option<String> {
-    let mut comment_index = initializer.nodes.len();
-    if matches!(initializer.nodes.last(), Some(CodeNode::Newline)) {
+    take_inline_pragma_nodes(&mut initializer.nodes)
+}
+
+fn take_inline_pragma_nodes(nodes: &mut Vec<CodeNode>) -> Option<String> {
+    let mut comment_index = nodes.len();
+    if matches!(nodes.last(), Some(CodeNode::Newline)) {
         comment_index -= 1;
     }
     let comment_index = comment_index.checked_sub(1)?;
-    let CodeNode::Comment(comment) = initializer.nodes.get(comment_index)? else {
-        return None;
-    };
-    if !crate::lang::python::is_pragma_comment(comment) {
-        return None;
+    match nodes.get_mut(comment_index)? {
+        CodeNode::Comment(comment) if crate::lang::python::is_pragma_comment(comment) => {
+            let comment = comment.clone();
+            nodes.truncate(comment_index);
+            trim_trailing_horizontal_ws(nodes);
+            Some(comment)
+        }
+        CodeNode::Layout(layout) if matches!(layout.recipe(), LayoutRecipe::LineSuffix(_)) => {
+            let comment = extract_pragma_from_suffix(layout.nodes())?;
+            nodes.truncate(comment_index);
+            trim_trailing_horizontal_ws(nodes);
+            Some(comment)
+        }
+        CodeNode::Nested(nested) => {
+            let comment = take_inline_pragma_nodes(&mut nested.nodes)?;
+            if nested.nodes.is_empty() {
+                nodes.truncate(comment_index);
+                trim_trailing_horizontal_ws(nodes);
+            }
+            Some(comment)
+        }
+        _ => None,
     }
-    let comment = comment.clone();
-    initializer.nodes.truncate(comment_index);
-    if let Some(CodeNode::Literal(text)) = initializer.nodes.last_mut() {
+}
+
+fn extract_pragma_from_suffix(nodes: &[CodeNode]) -> Option<String> {
+    let mut found = None;
+    for node in nodes {
+        match node {
+            CodeNode::Literal(text) if text.trim_matches([' ', '\t']).is_empty() => {}
+            CodeNode::Comment(comment)
+                if found.is_none() && crate::lang::python::is_pragma_comment(comment) =>
+            {
+                found = Some(comment.clone());
+            }
+            _ => return None,
+        }
+    }
+    found
+}
+
+fn trim_trailing_horizontal_ws(nodes: &mut [CodeNode]) {
+    if let Some(CodeNode::Literal(text)) = nodes.last_mut() {
         text.truncate(text.trim_end_matches([' ', '\t']).len());
     }
-    Some(comment)
 }

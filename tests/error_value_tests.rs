@@ -2,9 +2,9 @@ use std::error::Error;
 
 use sigil_stitch::error::{
     ClosedSumError, CustomSpecOperation, FieldLoweringError, FormatError, FunctionLoweringError,
-    ImportError, IoError, IoOperation, LayoutInvariantViolation, PreferredEdgeSide,
-    PropertyLoweringError, RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError,
-    SourcePreparationError, TypeDeclarationError, VariantLoweringError,
+    ImportError, IoError, IoOperation, LayoutInvariantViolation, PropertyLoweringError,
+    RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError, SourcePreparationError,
+    TypeDeclarationError, VariantLoweringError,
 };
 use sigil_stitch::prelude::{FieldContext, FloatValue, TypeKind};
 
@@ -140,24 +140,6 @@ fn render_capacity_and_invariant_value_enums_round_trip_and_distinguish_fields()
     assert_eq!(root.render(), Some(&col_pretty));
     assert_eq!(root.to_string(), col_pretty.to_string());
 
-    let incomplete = RenderError::IncompletePreferredEdges;
-    assert_eq!(
-        SigilStitchError::from(incomplete.clone()).render(),
-        Some(&incomplete)
-    );
-
-    let before = RenderError::InternalLayoutInvariant {
-        violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
-            op_index: 0,
-            side: PreferredEdgeSide::BeforeOpen,
-        },
-    };
-    let after = RenderError::InternalLayoutInvariant {
-        violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
-            op_index: 0,
-            side: PreferredEdgeSide::AfterClose,
-        },
-    };
     let invalid_group = RenderError::InternalLayoutInvariant {
         violation: LayoutInvariantViolation::InvalidGroupId {
             group_id: 3,
@@ -170,16 +152,6 @@ fn render_capacity_and_invariant_value_enums_round_trip_and_distinguish_fields()
             op_index: 1,
         },
     };
-    let coupled_direct = RenderError::InternalLayoutInvariant {
-        violation: LayoutInvariantViolation::MalformedCoupledEdges {
-            path: RenderPath::Direct,
-        },
-    };
-    let coupled_pretty = RenderError::InternalLayoutInvariant {
-        violation: LayoutInvariantViolation::MalformedCoupledEdges {
-            path: RenderPath::Pretty,
-        },
-    };
     let dynamic_all = RenderError::InternalLayoutInvariant {
         violation: LayoutInvariantViolation::DynamicAllLinesCandidate {
             candidate_index: 0,
@@ -189,16 +161,24 @@ fn render_capacity_and_invariant_value_enums_round_trip_and_distinguish_fields()
     let cyclic = RenderError::InternalLayoutInvariant {
         violation: LayoutInvariantViolation::CyclicCallGraph { op_index: 4 },
     };
+    let disallowed_suffix = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 5 },
+    };
+    let malformed_choice = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::MalformedChoice { start: 0, len: 0 },
+    };
+    let multiline_flat_break = RenderError::InternalLayoutInvariant {
+        violation: LayoutInvariantViolation::MultilineFlatBreak,
+    };
 
     let all = [
-        before,
-        after,
         invalid_group,
         undecided,
-        coupled_direct,
-        coupled_pretty,
         dynamic_all,
         cyclic,
+        disallowed_suffix,
+        malformed_choice,
+        multiline_flat_break,
     ];
     for (i, left) in all.iter().enumerate() {
         let wrapped = SigilStitchError::from(left.clone());
@@ -255,14 +235,16 @@ fn render_capacity_and_invariant_value_enums_round_trip_and_distinguish_fields()
         }
     );
     assert_ne!(
-        LayoutInvariantViolation::SourceOutsidePreferredEdges {
-            op_index: 0,
-            side: PreferredEdgeSide::BeforeOpen,
-        },
-        LayoutInvariantViolation::SourceOutsidePreferredEdges {
-            op_index: 1,
-            side: PreferredEdgeSide::BeforeOpen,
-        }
+        LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 1 },
+        LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 2 }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::MalformedChoice { start: 0, len: 1 },
+        LayoutInvariantViolation::MalformedChoice { start: 1, len: 1 }
+    );
+    assert_ne!(
+        LayoutInvariantViolation::MalformedChoice { start: 0, len: 1 },
+        LayoutInvariantViolation::MalformedChoice { start: 0, len: 2 }
     );
     assert_ne!(
         LayoutInvariantViolation::DynamicAllLinesCandidate {

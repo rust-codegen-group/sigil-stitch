@@ -1,26 +1,20 @@
-use super::{LayoutGroup, RenderAdapter, text_display_width};
-use crate::code_node::{LayoutBlock, LayoutBreakMode, LayoutEdge};
+use super::{LayoutGroup, RenderAdapter, ResolvedSuffixWidth, text_display_width};
+use crate::code_node::{LayoutBlock, LayoutBreakMode, LayoutRecipe, SuffixBreakPolicy};
 use crate::error::{
     LayoutInvariantViolation, RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError,
 };
 use crate::lang::CommentLayout;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DirectEdgePhase {
-    BeforeOpenIndent,
-    AfterOpenIndent,
-    InBody,
-    AfterCloseDedent,
-    Closed,
-}
-
 struct DirectGroup {
     break_mode: LayoutBreakMode,
+    custom_flat_break: Option<String>,
     is_layout: bool,
-    prefers_inner: bool,
-    wrapper_indent: usize,
     body_conditional_indent: usize,
-    edge_phase: Option<DirectEdgePhase>,
+}
+
+struct CapturedSuffix {
+    text: String,
+    width_mode: ResolvedSuffixWidth,
 }
 
 pub(super) struct DirectAdapter<'a> {
@@ -31,6 +25,8 @@ pub(super) struct DirectAdapter<'a> {
     current_column: usize,
     at_line_start: bool,
     groups: Vec<DirectGroup>,
+    pending_suffixes: Vec<CapturedSuffix>,
+    capturing_suffix: Option<CapturedSuffix>,
 }
 
 impl<'a> DirectAdapter<'a> {
@@ -44,12 +40,12 @@ impl<'a> DirectAdapter<'a> {
             at_line_start: true,
             groups: vec![DirectGroup {
                 break_mode: LayoutBreakMode::Space,
+                custom_flat_break: None,
                 is_layout: false,
-                prefers_inner: false,
-                wrapper_indent: 0,
                 body_conditional_indent: 0,
-                edge_phase: None,
             }],
+            pending_suffixes: Vec::new(),
+            capturing_suffix: None,
         }
     }
 
@@ -75,10 +71,11 @@ impl<'a> DirectAdapter<'a> {
         }
     }
 
-    pub(super) fn finish(self) -> Result<String, SigilStitchError> {
-        if self.groups.len() != 1 {
+    pub(super) fn finish(mut self) -> Result<String, SigilStitchError> {
+        if self.capturing_suffix.is_some() || self.groups.len() != 1 {
             return Err(RenderError::UnclosedGroup { path: Self::PATH }.into());
         }
+        self.flush_pending_suffixes()?;
         Ok(self.output)
     }
 
@@ -92,15 +89,64 @@ impl<'a> DirectAdapter<'a> {
         Ok(())
     }
 
-    fn malformed_edges(prefers_inner: bool) -> SigilStitchError {
-        if prefers_inner {
-            RenderError::IncompletePreferredEdges.into()
-        } else {
-            RenderError::InternalLayoutInvariant {
-                violation: LayoutInvariantViolation::MalformedCoupledEdges { path: Self::PATH },
-            }
-            .into()
+    fn flush_pending_suffixes(&mut self) -> Result<(), SigilStitchError> {
+        if self.pending_suffixes.is_empty() {
+            return Ok(());
         }
+        let suffixes = std::mem::take(&mut self.pending_suffixes);
+        for suffix in suffixes {
+            let layout = match suffix.width_mode {
+                ResolvedSuffixWidth::IgnoreWidth => CommentLayout::WidthOpaque,
+                ResolvedSuffixWidth::MeasureWidth => CommentLayout::WidthAware,
+            };
+            self.write_comment_direct(&suffix.text, layout)?;
+        }
+        Ok(())
+    }
+
+    fn write_comment_direct(
+        &mut self,
+        text: &str,
+        layout: CommentLayout,
+    ) -> Result<(), SigilStitchError> {
+        match layout {
+            CommentLayout::WidthAware => {
+                for (index, line) in text.split('\n').enumerate() {
+                    if index > 0 {
+                        self.flush_pending_suffixes()?;
+                        self.emit_hard_break_now()?;
+                    }
+                    if !line.is_empty() {
+                        self.ensure_indent()?;
+                        self.raw_text(line)?;
+                    }
+                }
+                Ok(())
+            }
+            CommentLayout::WidthOpaque => {
+                for (index, line) in text.split('\n').enumerate() {
+                    if index > 0 {
+                        self.flush_pending_suffixes()?;
+                        self.emit_hard_break_now()?;
+                    }
+                    if !line.is_empty() {
+                        self.ensure_indent()?;
+                        self.reserve_output(line.len())?;
+                        self.output.push_str(line);
+                        self.at_line_start = false;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn emit_hard_break_now(&mut self) -> Result<(), SigilStitchError> {
+        self.reserve_output(1)?;
+        self.output.push('\n');
+        self.current_column = 0;
+        self.at_line_start = true;
+        Ok(())
     }
 }
 
@@ -109,6 +155,10 @@ impl RenderAdapter for DirectAdapter<'_> {
 
     fn raw_text(&mut self, text: &str) -> Result<(), SigilStitchError> {
         debug_assert!(!text.contains('\n'));
+        if let Some(capture) = self.capturing_suffix.as_mut() {
+            capture.text.push_str(text);
+            return Ok(());
+        }
         let width = text_display_width(text);
         let next_column =
             self.current_column
@@ -127,6 +177,9 @@ impl RenderAdapter for DirectAdapter<'_> {
     }
 
     fn ensure_indent(&mut self) -> Result<(), SigilStitchError> {
+        if self.capturing_suffix.is_some() {
+            return Ok(());
+        }
         if self.at_line_start {
             let indent_width = self
                 .indent_depth
@@ -159,124 +212,172 @@ impl RenderAdapter for DirectAdapter<'_> {
     }
 
     fn hard_break(&mut self) -> Result<(), SigilStitchError> {
-        self.reserve_output(1)?;
-        self.output.push('\n');
-        self.current_column = 0;
-        self.at_line_start = true;
-        Ok(())
+        if let Some(capture) = self.capturing_suffix.as_mut() {
+            capture.text.push('\n');
+            return Ok(());
+        }
+        self.flush_pending_suffixes()?;
+        self.emit_hard_break_now()
     }
 
     fn soft_break(&mut self) -> Result<(), SigilStitchError> {
-        if matches!(
-            self.groups.last().map(|group| group.break_mode),
-            Some(LayoutBreakMode::Empty)
-        ) {
-            Ok(())
-        } else {
-            self.ensure_indent()?;
-            self.raw_text(" ")
+        if let Some(group) = self.groups.last() {
+            if let Some(custom) = group.custom_flat_break.clone() {
+                return self.structured_text(&custom);
+            }
+            if group.break_mode == LayoutBreakMode::Empty {
+                return Ok(());
+            }
         }
+        self.ensure_indent()?;
+        self.raw_text(" ")
     }
 
     fn comment_text(&mut self, text: &str, layout: CommentLayout) -> Result<(), SigilStitchError> {
-        match layout {
-            CommentLayout::WidthAware => self.structured_text(text),
-            CommentLayout::WidthOpaque => {
-                for (index, line) in text.split('\n').enumerate() {
-                    if index > 0 {
-                        self.hard_break()?;
-                    }
-                    if !line.is_empty() {
-                        self.ensure_indent()?;
-                        self.reserve_output(line.len())?;
-                        self.output.push_str(line);
-                        self.at_line_start = false;
-                    }
-                }
-                Ok(())
-            }
+        if let Some(capture) = self.capturing_suffix.as_mut() {
+            capture.text.push_str(text);
+            return Ok(());
         }
-    }
-
-    fn layout_edge(&mut self, edge: LayoutEdge) -> Result<(), SigilStitchError> {
-        let Some(group) = self.groups.last_mut().filter(|group| group.is_layout) else {
-            return Err(Self::malformed_edges(false));
-        };
-        let prefers_inner = group.prefers_inner;
-        let Some(phase) = group.edge_phase.as_mut() else {
-            return Err(Self::malformed_edges(prefers_inner));
-        };
-        match (edge, *phase) {
-            (LayoutEdge::OpenIndent, DirectEdgePhase::BeforeOpenIndent) => {
-                group.wrapper_indent = group
-                    .wrapper_indent
-                    .checked_add(1)
-                    .ok_or(RenderError::LayoutIndentOverflow { path: Self::PATH })?;
-                *phase = DirectEdgePhase::AfterOpenIndent;
-                Ok(())
-            }
-            (LayoutEdge::Open, DirectEdgePhase::AfterOpenIndent) => {
-                *phase = DirectEdgePhase::InBody;
-                Ok(())
-            }
-            (LayoutEdge::CloseDedent, DirectEdgePhase::InBody) => {
-                if group.body_conditional_indent != 0 {
-                    return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
-                }
-                group.wrapper_indent = group
-                    .wrapper_indent
-                    .checked_sub(1)
-                    .ok_or(RenderError::LayoutDedentUnderflow { path: Self::PATH })?;
-                *phase = DirectEdgePhase::AfterCloseDedent;
-                Ok(())
-            }
-            (LayoutEdge::Close, DirectEdgePhase::AfterCloseDedent) => {
-                *phase = DirectEdgePhase::Closed;
-                Ok(())
-            }
-            _ => Err(Self::malformed_edges(prefers_inner)),
-        }
+        self.write_comment_direct(text, layout)
     }
 
     fn begin_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
-        self.structured_text(layout.flat_prefix())?;
+        let (flat_prefix, break_mode, custom_flat_break) = match layout.recipe() {
+            LayoutRecipe::Group(group) => (
+                group.flat_prefix.as_str(),
+                group.break_mode,
+                group.custom_flat_break.clone(),
+            ),
+            LayoutRecipe::Choice(choice) => (
+                choice
+                    .leading
+                    .first()
+                    .map_or(choice.fallback.prefix.as_str(), |c| c.prefix.as_str()),
+                choice.body_break_mode,
+                None,
+            ),
+            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {
+                ("", LayoutBreakMode::Space, None)
+            }
+        };
+        self.structured_text(flat_prefix)?;
         self.groups.push(DirectGroup {
-            break_mode: layout.break_mode(),
+            break_mode,
+            custom_flat_break,
             is_layout: true,
-            prefers_inner: layout.prefers_inner_breaks(),
-            wrapper_indent: 0,
             body_conditional_indent: 0,
-            edge_phase: layout
-                .has_synthetic_edges()
-                .then_some(DirectEdgePhase::BeforeOpenIndent),
         });
         Ok(())
     }
 
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
-        if self.groups.len() <= 1 || !self.groups.last().is_some_and(|group| group.is_layout) {
+        if self.capturing_suffix.is_some()
+            || self.groups.len() <= 1
+            || !self.groups.last().is_some_and(|group| group.is_layout)
+        {
             return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
         }
         let group = self.groups.last().expect("layout group checked");
-        if let Some(phase) = group.edge_phase
-            && phase != DirectEdgePhase::Closed
-        {
-            return Err(Self::malformed_edges(group.prefers_inner));
-        }
-        if group.wrapper_indent != 0 || group.body_conditional_indent != 0 {
+        if group.body_conditional_indent != 0 {
             return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
         }
         self.groups.pop();
-        self.structured_text(layout.flat_suffix())
+        let flat_suffix = match layout.recipe() {
+            LayoutRecipe::Group(group) => group.flat_suffix.as_str(),
+            LayoutRecipe::Choice(choice) => choice
+                .leading
+                .first()
+                .map_or(choice.fallback.suffix.as_str(), |c| c.suffix.as_str()),
+            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => "",
+        };
+        self.structured_text(flat_suffix)
+    }
+
+    fn begin_adopted_group(
+        &mut self,
+        outer: &LayoutBlock,
+        inner: &LayoutBlock,
+    ) -> Result<(), SigilStitchError> {
+        let LayoutRecipe::Group(outer_group) = outer.recipe() else {
+            return self.begin_layout(outer);
+        };
+        let LayoutRecipe::Group(inner_group) = inner.recipe() else {
+            return self.begin_layout(outer);
+        };
+        self.structured_text(&outer_group.flat_prefix)?;
+        self.structured_text(&inner_group.flat_prefix)?;
+        self.groups.push(DirectGroup {
+            break_mode: inner_group.break_mode,
+            custom_flat_break: inner_group.custom_flat_break.clone(),
+            is_layout: true,
+            body_conditional_indent: 0,
+        });
+        Ok(())
+    }
+
+    fn end_adopted_group(
+        &mut self,
+        outer: &LayoutBlock,
+        inner: &LayoutBlock,
+    ) -> Result<(), SigilStitchError> {
+        if self.capturing_suffix.is_some()
+            || self.groups.len() <= 1
+            || !self.groups.last().is_some_and(|group| group.is_layout)
+        {
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
+        }
+        let group = self.groups.last().expect("layout group checked");
+        if group.body_conditional_indent != 0 {
+            return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
+        }
+        self.groups.pop();
+        if let LayoutRecipe::Group(inner_group) = inner.recipe() {
+            self.structured_text(&inner_group.flat_suffix)?;
+        }
+        if let LayoutRecipe::Group(outer_group) = outer.recipe() {
+            self.structured_text(&outer_group.flat_suffix)?;
+        }
+        Ok(())
+    }
+
+    fn begin_line_suffix(
+        &mut self,
+        width_mode: ResolvedSuffixWidth,
+        _break_policy: SuffixBreakPolicy,
+    ) -> Result<(), SigilStitchError> {
+        if self.capturing_suffix.is_some() {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
+            }
+            .into());
+        }
+        self.capturing_suffix = Some(CapturedSuffix {
+            text: String::new(),
+            width_mode,
+        });
+        Ok(())
+    }
+
+    fn end_line_suffix(&mut self) -> Result<(), SigilStitchError> {
+        let Some(captured) = self.capturing_suffix.take() else {
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
+        };
+        if !captured.text.is_empty() {
+            self.pending_suffixes.push(captured);
+        }
+        Ok(())
+    }
+
+    fn line_suffix_boundary(&mut self) -> Result<(), SigilStitchError> {
+        if !self.pending_suffixes.is_empty() {
+            self.flush_pending_suffixes()?;
+            self.emit_hard_break_now()?;
+        }
+        Ok(())
     }
 
     fn indent(&mut self) -> Result<(), SigilStitchError> {
         if let Some(group) = self.groups.last_mut().filter(|group| group.is_layout) {
-            if let Some(phase) = group.edge_phase
-                && phase != DirectEdgePhase::InBody
-            {
-                return Err(Self::malformed_edges(group.prefers_inner));
-            }
             group.body_conditional_indent = group
                 .body_conditional_indent
                 .checked_add(1)
@@ -292,11 +393,6 @@ impl RenderAdapter for DirectAdapter<'_> {
 
     fn dedent(&mut self) -> Result<(), SigilStitchError> {
         if let Some(group) = self.groups.last_mut().filter(|group| group.is_layout) {
-            if let Some(phase) = group.edge_phase
-                && phase != DirectEdgePhase::InBody
-            {
-                return Err(Self::malformed_edges(group.prefers_inner));
-            }
             group.body_conditional_indent = group
                 .body_conditional_indent
                 .checked_sub(1)
@@ -313,17 +409,18 @@ impl RenderAdapter for DirectAdapter<'_> {
     fn begin_group(&mut self, _group: LayoutGroup) -> Result<(), SigilStitchError> {
         self.groups.push(DirectGroup {
             break_mode: LayoutBreakMode::Space,
+            custom_flat_break: None,
             is_layout: false,
-            prefers_inner: false,
-            wrapper_indent: 0,
             body_conditional_indent: 0,
-            edge_phase: None,
         });
         Ok(())
     }
 
     fn end_group(&mut self) -> Result<(), SigilStitchError> {
-        if self.groups.len() <= 1 || self.groups.last().is_some_and(|group| group.is_layout) {
+        if self.capturing_suffix.is_some()
+            || self.groups.len() <= 1
+            || self.groups.last().is_some_and(|group| group.is_layout)
+        {
             return Err(RenderError::UnmatchedGroupEnd { path: Self::PATH }.into());
         }
         self.groups.pop();
