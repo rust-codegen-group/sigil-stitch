@@ -237,6 +237,12 @@ enum ProbeCmd {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AdaptiveScope {
+    AllLines,
+    FirstLine,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Checkpoint {
     output_len: usize,
@@ -248,6 +254,8 @@ struct Checkpoint {
     choice_start: usize,
     choice_end: usize,
     next_candidate: usize,
+    scope: AdaptiveScope,
+    first_line_complete: bool,
     #[cfg(test)]
     candidate_index: usize,
 }
@@ -406,20 +414,27 @@ impl<'a> Engine<'a> {
                         self.reserve_output(1)?;
                         self.output.push('\n');
                         self.state.on_hard_line();
+                        self.mark_adaptive_line_break();
                         self.maybe_compact_line_suffixes();
                     }
                     Cmd::EmitExpandedSoftLine => {
                         self.state.on_expanded_soft_line()?;
                         self.reserve_output(1)?;
                         self.output.push('\n');
+                        self.mark_adaptive_line_break();
                         self.maybe_compact_line_suffixes();
                     }
                     Cmd::EndAdaptiveCandidate {
                         #[cfg(test)]
                         candidate_index,
                     } => {
-                        if self.state.column > self.width
-                            || self.probe(None, false, None)? == FitOutcome::Overflow
+                        let already_committed = self
+                            .checkpoints
+                            .last()
+                            .is_some_and(|cp| cp.first_line_complete);
+                        if !already_committed
+                            && (self.state.column > self.width
+                                || self.probe(None, false, None)? == FitOutcome::Overflow)
                         {
                             self.rollback_adaptive()?;
                         } else {
@@ -466,7 +481,7 @@ impl<'a> Engine<'a> {
                                         indent_at_line_start,
                                         width_mode,
                                     )?;
-                                    if !ignore_width && overflowed && !self.checkpoints.is_empty() {
+                                    if !ignore_width && overflowed && self.can_rollback_adaptive() {
                                         self.rollback_adaptive()?;
                                         break;
                                     }
@@ -476,7 +491,7 @@ impl<'a> Engine<'a> {
                                         self.materialize_pending_indent_render(ignore_width)?;
                                         if !ignore_width
                                             && self.state.column > self.width
-                                            && !self.checkpoints.is_empty()
+                                            && self.can_rollback_adaptive()
                                         {
                                             self.rollback_adaptive()?;
                                             break;
@@ -502,6 +517,7 @@ impl<'a> Engine<'a> {
                                     self.reserve_output(1)?;
                                     self.output.push('\n');
                                     self.state.on_hard_line();
+                                    self.mark_adaptive_line_break();
                                 }
                                 Op::SoftLine {
                                     flat_text,
@@ -518,7 +534,7 @@ impl<'a> Engine<'a> {
                                         )?;
                                         if !ignore_width
                                             && overflowed
-                                            && !self.checkpoints.is_empty()
+                                            && self.can_rollback_adaptive()
                                         {
                                             self.rollback_adaptive()?;
                                             break;
@@ -543,6 +559,7 @@ impl<'a> Engine<'a> {
                                         self.state.on_expanded_soft_line()?;
                                         self.reserve_output(1)?;
                                         self.output.push('\n');
+                                        self.mark_adaptive_line_break();
                                     }
                                 },
                                 Op::IndentDelta { delta, conditional } => {
@@ -721,7 +738,7 @@ impl<'a> Engine<'a> {
                                     }
                                 }
                                 Op::BreakParent => {
-                                    if mode == Mode::Flat && !self.checkpoints.is_empty() {
+                                    if mode == Mode::Flat && self.can_rollback_adaptive() {
                                         self.rollback_adaptive()?;
                                         break;
                                     }
@@ -963,7 +980,13 @@ impl<'a> Engine<'a> {
                         return Ok(());
                     }
                 }
-                CandidateFit::Adaptive { initial_mode } => {
+                CandidateFit::Adaptive { initial_mode }
+                | CandidateFit::AdaptiveFirstLine { initial_mode } => {
+                    let scope = if matches!(candidate.fit, CandidateFit::AdaptiveFirstLine { .. }) {
+                        AdaptiveScope::FirstLine
+                    } else {
+                        AdaptiveScope::AllLines
+                    };
                     #[cfg(test)]
                     {
                         self.stats.adaptive_attempts =
@@ -995,6 +1018,8 @@ impl<'a> Engine<'a> {
                         choice_start,
                         choice_end,
                         next_candidate: idx + 1,
+                        scope,
+                        first_line_complete: false,
                         #[cfg(test)]
                         candidate_index: idx,
                     });
@@ -1029,7 +1054,26 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    fn mark_adaptive_line_break(&mut self) {
+        if let Some(cp) = self.checkpoints.last_mut()
+            && cp.scope == AdaptiveScope::FirstLine
+        {
+            cp.first_line_complete = true;
+        }
+    }
+
+    fn can_rollback_adaptive(&self) -> bool {
+        self.checkpoints.iter().any(|cp| !cp.first_line_complete)
+    }
+
     fn rollback_adaptive(&mut self) -> Result<(), SigilStitchError> {
+        while self
+            .checkpoints
+            .last()
+            .is_some_and(|cp| cp.first_line_complete)
+        {
+            self.checkpoints.pop();
+        }
         let cp = self
             .checkpoints
             .pop()

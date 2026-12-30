@@ -150,6 +150,12 @@ fn test_class_extends_implements() {
         .render(80)
         .unwrap();
 
+    assert!(
+        output.contains(
+            "export class AdminService\n  extends BaseService\n  implements Authenticatable, Serializable\n{\n"
+        ),
+        "{output}"
+    );
     golden::assert_golden("typescript/class_extends_implements.ts", &output);
 }
 
@@ -407,13 +413,10 @@ fn qualified_applications_preserve_argument_imports_aliases_and_wrapping() {
         "export type Envelope = globalThis.Record<'payload', [Payload, SecondaryPayload, ModelDetail, globalThis.Date]>;\n"
     ));
     assert!(
-        narrow.contains("globalThis.Record<'payload',\n"),
+        narrow.ends_with(
+            "export type Envelope =\n  globalThis.Record<\n    'payload',\n    [\n      Payload,\n      SecondaryPayload,\n      ModelDetail,\n      globalThis.Date,\n    ]\n  >;\n"
+        ),
         "{narrow}"
-    );
-    assert!(narrow.contains("[Payload,\n"), "{narrow}");
-    assert_eq!(
-        narrow.split_whitespace().collect::<Vec<_>>(),
-        wide.split_whitespace().collect::<Vec<_>>()
     );
 }
 

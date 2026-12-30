@@ -304,6 +304,23 @@ that sigil-stitch itself lowers remains inside the fixed-point contract.
 `CodeLang` also owns the file-level separator and trailing-blank-line policy so
 Python can match Ruff without changing other language defaults.
 
+TypeScript's private layout planner (`src/lang/typescript_layout.rs`) lowers
+structured type expressions, declaration headers, type parameter lists,
+parameter lists, structural objects, union and intersection alignment, and
+width-aware named imports into the same `LayoutBlock` carrier and `CodeLang`
+hooks. TypeScript respects `uses_semicolons`, quote style, and `indent` across
+declarations, structural objects, and wrapped imports, enforces TypeScript's
+trailing-comma constraints (forbidding trailing commas on type arguments and
+rest parameters), and overrides `import_only_file_suffix()` so import-only
+modules end with one final newline. TypeScript structured declarations, types,
+and imports are checked as a fixed point at the selected width by the pinned
+Oxfmt oracle (`just oxfmt-typescript`). Compound union members (such as
+multiline structural objects inside a union) align precisely with `| ` under
+the default 2-space indent via one conditional indent step; exact non-2-space
+(4-space or tab) column alignment for compound union members is not guaranteed
+without a dedicated column-align primitive. Opaque `$L`, raw bodies, and
+runtime source remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

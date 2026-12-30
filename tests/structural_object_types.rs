@@ -124,7 +124,7 @@ fn response_intersection_and_error_union_preserve_imports_and_aliases() {
     ));
 
     let narrow_detail = FileSpec::builder_with("api.ts", TypeScript::new().with_indent("  "))
-        .add_code(sigil_quote!(TypeScript { type Detail = $T(detail); }).unwrap())
+        .add_code(sigil_quote!(TypeScript { type Detail = $T(detail.clone()); }).unwrap())
         .build()
         .unwrap()
         .render(70)
@@ -133,7 +133,27 @@ fn response_intersection_and_error_union_preserve_imports_and_aliases() {
     assert!(narrow_detail.contains("import type { Problem } from './models';"));
     assert_eq!(
         narrow_detail,
-        "import type { Problem as LegacyProblem } from './legacy';\nimport type { Problem } from './models';\n\ntype Detail = {\n  kind: 'serviceUnavailable';\n  status: 503;\n  raw: Response;\n  value(): Promise<Problem>;\n}\n| {\n  kind: 'unexpected';\n  status: number;\n  raw: Response;\n  value(): Promise<LegacyProblem>;\n};\n"
+        "import type { Problem as LegacyProblem } from './legacy';\nimport type { Problem } from './models';\n\ntype Detail = {\n  kind: 'serviceUnavailable';\n  status: 503;\n  raw: Response;\n  value(): Promise<Problem>;\n}\n  | {\n      kind: 'unexpected';\n      status: number;\n      raw: Response;\n      value(): Promise<LegacyProblem>;\n    };\n"
+    );
+
+    let structured_detail = FileSpec::builder_with("api.ts", TypeScript::new().with_indent("  "))
+        .add_type(
+            sigil_stitch::prelude::TypeSpec::builder(
+                "Detail",
+                sigil_stitch::prelude::TypeKind::TypeAlias,
+            )
+            .visibility(sigil_stitch::prelude::Visibility::Public)
+            .extends(detail)
+            .build()
+            .unwrap(),
+        )
+        .build()
+        .unwrap()
+        .render(70)
+        .unwrap();
+    assert_eq!(
+        structured_detail,
+        "import type { Problem as LegacyProblem } from './legacy';\nimport type { Problem } from './models';\n\nexport type Detail =\n  | {\n      kind: 'serviceUnavailable';\n      status: 503;\n      raw: Response;\n      value(): Promise<Problem>;\n    }\n  | {\n      kind: 'unexpected';\n      status: number;\n      raw: Response;\n      value(): Promise<LegacyProblem>;\n    };\n"
     );
 }
 
@@ -658,7 +678,8 @@ fn single_long_member_and_wrapping_method_parameters_keep_valid_layout() {
         ),
     ]);
     let wrapped = render_ts(TypeScript::new(), long_method, 60);
-    assert!(wrapped.contains("{\n  status: 200;\n  transform("));
-    assert!(wrapped.contains("firstPayload: FirstRequestPayload,"));
-    assert!(wrapped.contains("secondPayload: SecondRequestPayload): TransformResult;\n};"));
+    assert_eq!(
+        wrapped,
+        "export type Subject = {\n  status: 200;\n  transform(\n    firstPayload: FirstRequestPayload,\n    secondPayload: SecondRequestPayload,\n  ): TransformResult;\n};\n"
+    );
 }

@@ -30,13 +30,11 @@ fn integer_singleton_interpolation_uses_the_existing_type_slot() {
     for width in [8, 120] {
         let output = render("status.ts", quoted.clone(), width);
         assert_eq!(output, render("status.ts", built.clone(), width));
-        assert!(
-            output
-                .split_whitespace()
-                .collect::<String>()
-                .contains("typeStatus=200|201;"),
-            "{output}"
-        );
+        if width == 120 {
+            assert_eq!(output, "type Status = 200 | 201;\n");
+        } else {
+            assert_eq!(output, "type Status = 200\n  | 201;\n");
+        }
     }
 }
 
@@ -63,20 +61,29 @@ fn type_interpolation_preserves_complete_callable_and_nested_imports() {
     for width in [8, 120] {
         let output = render("handler.ts", quoted.clone(), width);
         assert_eq!(output, render("handler.ts", built.clone(), width));
+        if width == 120 {
+            assert!(
+                output.contains("type Handler = (value?: Box<T>, ...rest: Item[]) => Result;"),
+                "{output}"
+            );
+            assert!(
+                output.contains("import type { Box, Item } from './models';"),
+                "{output}"
+            );
+        } else {
+            assert!(
+                output.contains(
+                    "type Handler = (\n  value?: Box<T>,\n  ...rest: Item[]\n) => Result;"
+                ),
+                "{output}"
+            );
+            assert!(
+                output.contains("import type {\n  Box,\n  Item,\n} from './models';"),
+                "{output}"
+            );
+        }
         assert!(
-            output
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .contains("(value?: Box<T>, ...rest: Item[]) => Result"),
-            "{output}"
-        );
-        assert!(
-            output.contains("import type { Box, Item } from './models'"),
-            "{output}"
-        );
-        assert!(
-            output.contains("import type { Result } from './results'"),
+            output.contains("import type { Result } from './results';"),
             "{output}"
         );
     }

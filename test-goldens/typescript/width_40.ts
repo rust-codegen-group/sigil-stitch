@@ -1,5 +1,8 @@
 import type { Configuration } from './config';
-import type { RequestInit, ResponseBody } from './http';
+import type {
+  RequestInit,
+  ResponseBody,
+} from './http';
 import type { Logger } from './logging';
 
 export async function handleRequest(

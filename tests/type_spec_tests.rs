@@ -508,14 +508,14 @@ fn test_ts_constructor_default_expression_composes_inline_at_width_boundary() {
 
     for output in [&short, &long] {
         assert!(
-            output.contains("msg = 'Response returned an error code') {"),
+            output.contains("    msg = 'Response returned an error code',\n  ) {"),
             "{output}"
         );
         assert!(!output.contains("error code'\n)"), "{output}");
     }
     assert!(
         long.contains(
-            "constructor(response: Response, detail: CheckNoSuccessBodyErrorDetail,\n    msg ="
+            "  constructor(\n    response: Response,\n    detail: CheckNoSuccessBodyErrorDetail,\n    msg = 'Response returned an error code',\n  ) {"
         ),
         "{long}"
     );

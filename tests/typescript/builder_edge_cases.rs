@@ -96,6 +96,14 @@ fn test_string_and_name() {
 fn test_column_width_40() {
     let file = build_width_test_file();
     let output = file.render(40).unwrap();
+    assert!(
+        output.contains("import type {\n  RequestInit,\n  ResponseBody,\n} from './http';\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("import type { Configuration } from './config';\n"),
+        "{output}"
+    );
     assert!(output.contains("\n  config: Configuration,"), "{output}");
     assert!(output.contains("\n  request: RequestInit"), "{output}");
     assert!(output.contains("\n  return undefined;"), "{output}");
@@ -192,6 +200,18 @@ fn test_multiline_type_semicolons() {
         .unwrap();
 
     let output = file.render(40).unwrap();
+    assert!(
+        output.contains(
+            "import type {\n  AdminAccount,\n  GuestAccount,\n  ServiceAccount,\n  UserAccount,\n} from './models';\n"
+        ),
+        "{output}"
+    );
+    assert!(
+        output.contains(
+            "type Account = UserAccount\n  | AdminAccount\n  | ServiceAccount\n  | GuestAccount;\n"
+        ),
+        "{output}"
+    );
     golden::assert_golden("typescript/multiline_type_semicolons.ts", &output);
 }
 

@@ -150,6 +150,33 @@ Python builder defaults distinguish grammar roles: an unannotated parameter rend
 owned by the Python function lowerer; ordinary assignments and field initializers
 retain assignment spacing.
 
+## TypeScript Declaration and Type Layout
+
+TypeScript declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/typescript_layout.rs` without rendering types to strings early:
+
+- nested `Union` and `Optional` nodes flatten into one union sequence so nested
+  unions never emit duplicate `|` operators; adopted `=` / `:` annotations,
+  delimited type slots (`Record<K, V>`, tuples, generic arguments), and
+  parenthesized operands (`(A | B)[]`, `(A | B) & C`) emit leading `| ` on
+  wrapped lines, while standalone `%T` unions keep the first member inline with
+  hanging continuation indent on subsequent `| ` lines. Compound union members
+  align with `| ` under the default 2-space indent via one conditional indent
+  step; exact non-2-space (4-space or tab) column alignment for compound union
+  members is left outside the fixed-point contract until a dedicated
+  column-align primitive exists;
+- multi-bound type parameter constraints combine into an intersection before
+  lowering so union bounds such as `(Alpha | Beta) & Gamma` keep required
+  parentheses;
+- trailing commas follow TypeScript grammar (`Never` in generic type arguments
+  and parameter lists ending with a rest parameter; `IfBroken` in type
+  parameters, tuples, and ordinary parameter lists); and
+- single-entry structural objects hug their enclosing delimiters (`Promise<{ ... }>`
+  and ordinary single-parameter signatures without default values or constructor
+  property modifiers), while type aliases, field initializers, and multi-clause
+  `interface`/`class` heritage headers wrap structurally to match the pinned
+  Oxfmt fixed-point oracle (`just oxfmt-typescript`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable
@@ -277,7 +304,7 @@ method parameter, and method return slot.
 
 | Built-in targets | Structural object representation |
 | ---------------- | -------------------------------- |
-| TypeScript | Inline `{ a: T; b(): R }` or multiline broken `{ ... }` with trailing `;` on broken lines; `{}` when empty |
+| TypeScript | Inline `{ a: T; b(): R }` or multiline broken `{ ... }` (with `;` per member when `uses_semicolons` is `true`, omitted when `false`); `{}` when empty |
 | Bash, C, C++, C#, Dart, Go, Haskell, Java, JavaScript, Kotlin, Lua, OCaml, PHP, Python, Ruby, Rust, Scala, Swift, Zsh | Unsupported in the current adapter profile |
 
 TypeScript lowering:
@@ -291,9 +318,11 @@ TypeScript lowering:
   does not parse it as a construct signature, and quotes/escapes all other names
   with the adapter's configured quote style via `CodeNode::StringLit`;
 - reuses callable parameter validation and lowering for method signatures;
-- renders single-line objects without a trailing semicolon (`{ status: 201; value(): Promise<Problem> }`)
-  and wraps over-width objects consistently with one indentation level and a
-  trailing semicolon on the final member; and
+- renders single-line objects with `"; "` member separators and no trailing
+  semicolon (`{ status: 201; value(): Promise<Problem> }`), and wraps over-width
+  objects consistently with one indentation level (emitting `;` per member when
+  `uses_semicolons` is `true`, and omitting member semicolons on multiline
+  objects when `uses_semicolons` is `false`); and
 - keeps primary precedence so embedding inside unions, intersections, arrays,
   readonly arrays, optionals, and applications does not add spurious parentheses.
 

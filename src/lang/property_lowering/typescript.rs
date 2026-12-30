@@ -3,10 +3,12 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::ecmascript::{Syntax, has_key, text_key};
 use crate::lang::typescript::TypeScript;
+use crate::lang::typescript_layout::{self, ParameterList, RestParameterTail, SingleObjectHug};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
@@ -109,7 +111,7 @@ pub(crate) fn lower(
         emit_prefix(&mut block, lang, property);
         block.add("get %L()", lang.escape_field_name(property.name()));
         if !property.property_type().is_empty() {
-            block.add(": %T", property.property_type().clone());
+            block.push_nodes(typescript_layout::type_annotation(property.property_type()).nodes);
         }
         emit_body(&mut block, body);
         blocks.push(block.build()?);
@@ -120,17 +122,24 @@ pub(crate) fn lower(
             emit_preamble(&mut block, lang, property)?;
         }
         emit_prefix(&mut block, lang, property);
-        block.add(
-            "set %L(%L",
-            (
-                lang.escape_field_name(property.name()),
-                lang.escape_reserved(setter.param_name()),
-            ),
-        );
+        block.add("set %L", lang.escape_field_name(property.name()));
+        let mut param_nodes = vec![CodeNode::Literal(lang.escape_reserved(setter.param_name()))];
         if !property.property_type().is_empty() {
-            block.add(": %T", property.property_type().clone());
+            param_nodes.extend(typescript_layout::type_annotation(property.property_type()).nodes);
         }
-        block.add(")", ());
+        let hug = if typescript_layout::is_non_empty_structural_object(property.property_type()) {
+            SingleObjectHug::Enabled
+        } else {
+            SingleObjectHug::Disabled
+        };
+        block.push_nodes(
+            typescript_layout::parameters(ParameterList {
+                items: vec![CodeBlock { nodes: param_nodes }],
+                rest: RestParameterTail::None,
+                hug,
+            })
+            .nodes,
+        );
         emit_body(&mut block, setter.body());
         blocks.push(block.build()?);
     }

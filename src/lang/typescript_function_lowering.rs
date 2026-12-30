@@ -6,14 +6,15 @@ use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::{FunctionLoweringError, SigilStitchError, SourcePreparationError};
 use crate::lang::capability::FunctionForm;
 use crate::lang::function_lowering::{
-    SignatureBuilder, inline_default_value, tupled_parameter_list,
-    type_params_with_inline_constraints,
+    SignatureBuilder, inline_default_value, type_params_with_inline_constraints,
 };
 use crate::lang::typescript::TypeScript;
+use crate::lang::typescript_layout::{self, ParameterList, RestParameterTail, SingleObjectHug};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::modifiers::DeclarationContext;
 use crate::spec::parameter_spec::ParameterSpec;
+use crate::type_name::TypeName;
 
 pub(crate) fn validate_generic_parameters(
     lang: &TypeScript,
@@ -97,28 +98,33 @@ pub(crate) fn lower(
     signature.push_literal(function.name());
     let type_params = type_params_with_inline_constraints(function, lang.file_extension())?;
     append_type_parameters(&mut signature, type_params.as_ref());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
-    append_suffixes(&mut signature, function);
-    if let Some(returns) = function.returns() {
+    let parameter_list = lower_parameter_items(lang, function.parameters())?;
+    let mut tail = SignatureBuilder::new();
+    append_suffixes(&mut tail, function);
+    let return_type_ref = if let Some(returns) = function.returns() {
         let native_empty = if function.modifiers().is_async {
-            crate::type_name::TypeName::application(
-                crate::type_name::TypeName::primitive("Promise"),
+            TypeName::application(
+                TypeName::primitive("Promise"),
                 vec![crate::spec::where_spec::TypeArgument::Single(
-                    crate::type_name::TypeName::primitive("void"),
+                    TypeName::primitive("void"),
                 )],
             )
         } else {
-            crate::type_name::TypeName::primitive("void")
+            TypeName::primitive("void")
         };
         let return_type = returns.first().unwrap_or(&native_empty);
-        signature.push_literal(": ");
-        signature.push_type(return_type);
-    }
+        tail.push_nodes(typescript_layout::type_annotation(return_type).nodes);
+        Some(return_type.clone())
+    } else {
+        None
+    };
+    let mut tail_block = CodeBlock::builder();
+    tail.append_to(&mut tail_block);
+    let coupling = typescript_layout::return_tail_coupling(return_type_ref.as_ref());
+    signature.push_nodes(
+        typescript_layout::parameters_with_return(parameter_list, tail_block.build()?, coupling)
+            .nodes,
+    );
 
     finish(&mut block, signature, lang, function)?;
     block.build()
@@ -131,23 +137,70 @@ fn append_type_parameters(
     if type_params.is_empty() {
         return;
     }
-    signature.push_literal("<");
-    for (index, parameter) in type_params.iter().enumerate() {
-        if index > 0 {
-            signature.push_literal(", ");
+    let items = type_params
+        .iter()
+        .map(|parameter| {
+            let bounds: Vec<&TypeName> = parameter.bounds().iter().collect();
+            typescript_layout::type_parameter(parameter.name(), &bounds)
+        })
+        .collect();
+    signature.push_nodes(typescript_layout::type_parameters(items).nodes);
+}
+
+fn lower_parameter_items(
+    lang: &TypeScript,
+    parameters: &[ParameterSpec],
+) -> Result<ParameterList, SigilStitchError> {
+    let rest = if parameters.last().is_some_and(ParameterSpec::is_variadic) {
+        RestParameterTail::TrailingRest
+    } else {
+        RestParameterTail::None
+    };
+    let hug = match parameters {
+        [single]
+            if !single.is_variadic()
+                && !single.is_property()
+                && !single.is_mutable_property()
+                && single.default_value().is_none()
+                && typescript_layout::is_non_empty_structural_object(single.param_type()) =>
+        {
+            SingleObjectHug::Enabled
         }
-        signature.push_literal(parameter.name());
-        if !parameter.bounds().is_empty() {
-            signature.push_literal(" extends ");
-            for (bound_index, bound) in parameter.bounds().iter().enumerate() {
-                if bound_index > 0 {
-                    signature.push_literal(" & ");
-                }
-                signature.push_type(bound);
-            }
-        }
+        _ => SingleObjectHug::Disabled,
+    };
+    let items = parameters
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ParameterList { items, rest, hug })
+}
+
+fn lower_parameter(
+    lang: &TypeScript,
+    parameter: &ParameterSpec,
+) -> Result<CodeBlock, SigilStitchError> {
+    let mut block = CodeBlock::builder();
+    if parameter.is_variadic() {
+        block.add("...", ());
     }
-    signature.push_literal(">");
+    let property = if parameter.is_property() {
+        "readonly "
+    } else if parameter.is_mutable_property() {
+        "public "
+    } else {
+        ""
+    };
+    block.add(
+        "%L",
+        format!("{property}{}", lang.escape_reserved(parameter.name())),
+    );
+    if !parameter.param_type().is_empty() {
+        block.push_nodes(typescript_layout::type_annotation(parameter.param_type()).nodes);
+    }
+    if let Some(default) = parameter.default_value() {
+        block.push_nodes(typescript_layout::field_initializer(inline_default_value(default)).nodes);
+    }
+    block.build()
 }
 
 fn emit_preamble(
@@ -169,29 +222,6 @@ fn emit_preamble(
         block.add_line();
     }
     Ok(())
-}
-
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &TypeScript, parameter: &ParameterSpec) {
-    if parameter.is_variadic() {
-        block.add("...", ());
-    }
-    let property = if parameter.is_property() {
-        "readonly "
-    } else if parameter.is_mutable_property() {
-        "public "
-    } else {
-        ""
-    };
-    block.add(
-        "%L",
-        format!("{property}{}", lang.escape_reserved(parameter.name())),
-    );
-    if !parameter.param_type().is_empty() {
-        block.add(": %T", parameter.param_type().clone());
-    }
-    if let Some(default) = parameter.default_value() {
-        block.add(" = %L", inline_default_value(default));
-    }
 }
 
 fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {

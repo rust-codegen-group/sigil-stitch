@@ -368,6 +368,14 @@ fn function_fragment(language: &str, count: usize) -> &'static str {
     }
 }
 
+fn narrow_function_fragment(language: &str, count: usize) -> &'static str {
+    match (language, count) {
+        ("typescript", 1) => "function work<\n  T,\n>",
+        ("typescript", 2) => "function work<\n  T,\n  U,\n>",
+        _ => function_fragment(language, count),
+    }
+}
+
 #[test]
 fn type_declaration_generic_matrix_covers_zero_one_and_many_parameters() {
     for language in languages_registry::BUILT_IN_LANGUAGES {
@@ -452,7 +460,7 @@ fn function_declaration_generic_matrix_covers_zero_one_and_many_parameters() {
                 );
                 let narrow = render_function(language.id, &function, 12).unwrap();
                 assert!(
-                    narrow.contains(function_fragment(language.id, count)),
+                    narrow.contains(narrow_function_fragment(language.id, count)),
                     "{} narrow: {narrow}",
                     language.id
                 );
