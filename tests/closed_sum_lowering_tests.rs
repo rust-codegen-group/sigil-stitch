@@ -558,7 +558,7 @@ fn payload_imports_survive_every_algebraic_lowerer_and_render_adapter() {
         name: &str,
         modules: [&str; 2],
         expected: [&str; 4],
-        pretty: bool,
+        layout: bool,
     ) {
         let sum = ClosedSumSpec::builder(name)
             .add_case(
@@ -580,14 +580,14 @@ fn payload_imports_survive_every_algebraic_lowerer_and_render_adapter() {
             )
             .build()
             .unwrap();
-        let lowered = if pretty {
+        let lowered = if layout {
             Some(sum.emit_members(&lang).unwrap())
         } else {
             None
         };
         let mut file = FileSpec::builder_with(filename, lang);
-        if pretty {
-            // A soft break in the containing group selects the pretty adapter
+        if layout {
+            // A soft break in the containing group selects the layout adapter
             // for the complete lowered declaration, including nested payloads.
             let mut block = CodeBlock::builder();
             for lowered in lowered.unwrap() {
@@ -602,11 +602,11 @@ fn payload_imports_survive_every_algebraic_lowerer_and_render_adapter() {
         for fragment in expected {
             assert!(
                 source.contains(fragment),
-                "{filename} pretty={pretty}: expected {fragment:?} in {source}"
+                "{filename} layout={layout}: expected {fragment:?} in {source}"
             );
         }
     }
-    for pretty in [false, true] {
+    for layout in [false, true] {
         check(
             sigil_stitch::lang::rust::Rust::new(),
             "outcome.rs",
@@ -618,7 +618,7 @@ fn payload_imports_survive_every_algebraic_lowerer_and_render_adapter() {
                 "Value(Payload)",
                 "code: FailureCode",
             ],
-            pretty,
+            layout,
         );
         check(
             sigil_stitch::lang::swift::Swift::new(),
@@ -631,7 +631,7 @@ fn payload_imports_survive_every_algebraic_lowerer_and_render_adapter() {
                 "Value(Payload)",
                 "code: FailureCode",
             ],
-            pretty,
+            layout,
         );
         check(
             sigil_stitch::lang::haskell::Haskell::new(),
@@ -644,7 +644,7 @@ fn payload_imports_survive_every_algebraic_lowerer_and_render_adapter() {
                 "Value Payload",
                 "code :: FailureCode",
             ],
-            pretty,
+            layout,
         );
         check(
             sigil_stitch::lang::ocaml::OCaml::new(),
@@ -657,7 +657,7 @@ fn payload_imports_survive_every_algebraic_lowerer_and_render_adapter() {
                 "Value of Payload",
                 "code : FailureCode",
             ],
-            pretty,
+            layout,
         );
         check(
             sigil_stitch::lang::scala::Scala::new(),
@@ -670,7 +670,7 @@ fn payload_imports_survive_every_algebraic_lowerer_and_render_adapter() {
                 "value0: Payload",
                 "code: FailureCode",
             ],
-            pretty,
+            layout,
         );
     }
 }

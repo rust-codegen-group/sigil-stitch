@@ -638,7 +638,7 @@ not rewrite the tree or lower another type root:
 | `Nested(block)` | Recursively render the inner CodeBlock |
 | `Layout(block)` | Interpret a declarative layout recipe (`Group`, `Choice`, `LineSuffix`, or `LineSuffixBoundary`) over its structured children |
 | `Comment(s)` | Emit with `lang.line_comment_prefix()` |
-| `SoftBreak` | Pretty-print decision point |
+| `SoftBreak` | Width-aware layout break point |
 | `Indent` / `Dedent` | Adjust indent level |
 | `StatementBegin` / `StatementEnd` | Statement boundaries; `render_statement_end()` supplies the complete suffix |
 | `Newline` | Emit newline + indent |
@@ -653,7 +653,7 @@ closed with `RenderError::InvalidIndentUnit` otherwise. CodeBlocks without
 `SoftBreak` or non-trivial `Layout` capsules use a direct string adapter
 (`src/code_renderer/direct.rs`). When a `SoftBreak` or non-trivial `Layout`
 exists anywhere in the tree, the same walker lowers the whole tree through
-`src/code_renderer/pretty.rs` into a flat arena layout program evaluated
+`src/code_renderer/layout.rs` into a flat arena layout program evaluated
 iteratively with lazy line-start indentation, ordered candidate selection
 (`Flat`, `AllLines`, `Adaptive`, and `Fallback`), group binding (including
 `AdoptDirectChild` for shared delimiter/body break decisions), and deferred

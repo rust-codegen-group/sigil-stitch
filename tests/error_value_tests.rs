@@ -121,24 +121,24 @@ fn render_capacity_and_invariant_value_enums_round_trip_and_distinguish_fields()
         path: RenderPath::Direct,
         kind: RenderCapacityOverflow::ColumnWidth,
     };
-    let col_pretty = RenderError::OutputCapacityOverflow {
-        path: RenderPath::Pretty,
+    let col_layout = RenderError::OutputCapacityOverflow {
+        path: RenderPath::Layout,
         kind: RenderCapacityOverflow::ColumnWidth,
     };
-    let bytes_pretty = RenderError::OutputCapacityOverflow {
-        path: RenderPath::Pretty,
+    let bytes_layout = RenderError::OutputCapacityOverflow {
+        path: RenderPath::Layout,
         kind: RenderCapacityOverflow::IndentBytes,
     };
-    let buffer_pretty = RenderError::OutputCapacityOverflow {
-        path: RenderPath::Pretty,
+    let buffer_layout = RenderError::OutputCapacityOverflow {
+        path: RenderPath::Layout,
         kind: RenderCapacityOverflow::OutputBuffer,
     };
-    assert_ne!(col_direct, col_pretty);
-    assert_ne!(col_pretty, bytes_pretty);
-    assert_ne!(bytes_pretty, buffer_pretty);
-    let root = SigilStitchError::from(col_pretty.clone());
-    assert_eq!(root.render(), Some(&col_pretty));
-    assert_eq!(root.to_string(), col_pretty.to_string());
+    assert_ne!(col_direct, col_layout);
+    assert_ne!(col_layout, bytes_layout);
+    assert_ne!(bytes_layout, buffer_layout);
+    let root = SigilStitchError::from(col_layout.clone());
+    assert_eq!(root.render(), Some(&col_layout));
+    assert_eq!(root.to_string(), col_layout.to_string());
 
     let invalid_group = RenderError::InternalLayoutInvariant {
         violation: LayoutInvariantViolation::InvalidGroupId {

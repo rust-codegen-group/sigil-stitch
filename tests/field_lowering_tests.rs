@@ -80,19 +80,19 @@ fn strict_built_ins_reject_ownerless_top_level_fields() {
 }
 
 #[test]
-fn field_lowering_preserves_direct_and_pretty_renderer_parity() {
+fn field_lowering_preserves_direct_and_layout_renderer_parity() {
     let lang = sigil_stitch::lang::typescript::TypeScript::new();
     let direct = FieldSpec::builder("value", TypeName::primitive("Result"))
         .initializer(CodeBlock::of("call(alpha, beta)", ()).unwrap())
         .build()
         .unwrap();
-    let pretty = FieldSpec::builder("value", TypeName::primitive("Result"))
+    let layout = FieldSpec::builder("value", TypeName::primitive("Result"))
         .initializer(CodeBlock::of("call(alpha,%Wbeta)", ()).unwrap())
         .build()
         .unwrap();
     assert_eq!(
         render_field(&lang, &direct).unwrap(),
-        render_field(&lang, &pretty).unwrap()
+        render_field(&lang, &layout).unwrap()
     );
 }
 

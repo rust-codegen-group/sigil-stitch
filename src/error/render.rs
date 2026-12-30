@@ -11,7 +11,7 @@ pub enum RenderPath {
     /// Direct output without width-dependent layout.
     Direct,
     /// Width-aware document layout.
-    Pretty,
+    Layout,
 }
 
 /// Fallible final-render event handled by a language adapter.
@@ -218,7 +218,7 @@ pub enum RenderError {
         path: RenderPath,
     },
     /// The combined block and continuation indentation would overflow.
-    #[snafu(display("pretty rendering: continuation indent depth overflow"))]
+    #[snafu(display("layout rendering: continuation indent depth overflow"))]
     ContinuationIndentOverflow,
     /// A language adapter supplied a multiline indentation unit.
     #[snafu(display("language {language:?} supplied an indent unit containing a line break"))]
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn render_failures_distinguish_origins() {
-        assert_distinct(RenderPath::Direct, RenderPath::Pretty);
+        assert_distinct(RenderPath::Direct, RenderPath::Layout);
         assert_distinct(RenderEvent::BlockOpen, RenderEvent::BlockClose);
         assert_distinct(
             RenderCapacityOverflow::ColumnWidth,
@@ -267,25 +267,25 @@ mod tests {
         let direct = RenderError::IndentOverflow {
             path: RenderPath::Direct,
         };
-        let pretty = RenderError::IndentOverflow {
-            path: RenderPath::Pretty,
+        let layout = RenderError::IndentOverflow {
+            path: RenderPath::Layout,
         };
         let error = SigilStitchError::from(direct.clone());
         assert_eq!(error.render(), Some(&direct));
         assert_eq!(error.to_string(), direct.to_string());
-        assert_distinct(direct, pretty);
+        assert_distinct(direct, layout);
 
         let capacity_direct = RenderError::OutputCapacityOverflow {
             path: RenderPath::Direct,
             kind: RenderCapacityOverflow::ColumnWidth,
         };
-        let capacity_pretty = RenderError::OutputCapacityOverflow {
-            path: RenderPath::Pretty,
+        let capacity_layout = RenderError::OutputCapacityOverflow {
+            path: RenderPath::Layout,
             kind: RenderCapacityOverflow::OutputBuffer,
         };
-        assert_distinct(capacity_direct.clone(), capacity_pretty.clone());
+        assert_distinct(capacity_direct.clone(), capacity_layout.clone());
         assert!(capacity_direct.to_string().contains("column display width"));
-        assert!(capacity_pretty.to_string().contains("output buffer"));
+        assert!(capacity_layout.to_string().contains("output buffer"));
 
         let invalid_indent = RenderError::InvalidIndentUnit {
             language: "py".into(),

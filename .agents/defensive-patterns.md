@@ -37,17 +37,17 @@ reviewing a PR. For general Rust rules, see the
   [rust_interpolation.rs](../macros/src/parse/rust_interpolation.rs) so
   multi-byte UTF-8 characters adjacent to quotes never panic.
 
-## Renderer parity (`DirectAdapter` vs `PrettyAdapter`)
+## Renderer parity (`DirectAdapter` vs `LayoutAdapter`)
 
-- **Route every non-trivial `LayoutBlock` to `PrettyAdapter` regardless of
-  `SoftBreak` presence.** `requires_pretty_adapter` in
+- **Route every non-trivial `LayoutBlock` to `LayoutAdapter` regardless of
+  `SoftBreak` presence.** `requires_layout_adapter` in
   [code_renderer.rs](../src/code_renderer.rs) must route any `Choice`,
   `LineSuffix`, `LineSuffixBoundary`, or `Group` with `force_break`,
   `edge_mode != None`, `group_binding == AdoptDirectChild`,
   `trailing_comma != Never`, `custom_flat_break.is_some()`, or asymmetric
-  `flat_* != broken_*` delimiters to `PrettyAdapter`, searching recursively
+  `flat_* != broken_*` delimiters to `LayoutAdapter`, searching recursively
   through `Nested` and `Sequence`.
-- **Keep direct and pretty adapter invariants symmetric.** Scope layout-local
+- **Keep direct and layout adapter invariants symmetric.** Scope layout-local
   `conditional_indent` separately from block indentation, verify matched
   group/layout nesting, propagate errors from `finish()`, and keep
   `structured_text` (re-indents newlines) distinct from `opaque_text`

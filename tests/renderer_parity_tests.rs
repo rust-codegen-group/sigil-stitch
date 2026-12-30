@@ -279,10 +279,10 @@ fn every_builtin_renders_the_exact_intent_matrix_on_both_adapters() {
                     .unwrap();
                 assert_eq!(direct, expected, "direct {context}");
 
-                let pretty = renderer_intent_block(*case, include_transition, true)
+                let layout = renderer_intent_block(*case, include_transition, true)
                     .render_standalone(language.as_ref(), 240)
                     .unwrap();
-                assert_eq!(pretty, expected, "pretty {context}");
+                assert_eq!(layout, expected, "layout {context}");
             }
         }
     }
@@ -314,14 +314,14 @@ fn every_builtin_renders_language_owned_non_default_indentation() {
                 .render_standalone(language.as_ref(), 240)
                 .unwrap(),
             expected,
-            "pretty {}",
+            "layout {}",
             descriptor.id,
         );
     }
 }
 
 #[test]
-fn every_builtin_preserves_unicode_comments_on_direct_and_pretty_paths() {
+fn every_builtin_preserves_unicode_comments_on_direct_and_layout_paths() {
     for descriptor in languages_registry::BUILT_IN_LANGUAGES {
         for (label, language) in [
             ("default", descriptor.adapter()),
@@ -339,7 +339,7 @@ fn every_builtin_preserves_unicode_comments_on_direct_and_pretty_paths() {
                 .unwrap();
             assert_eq!(direct, expected, "direct {label} {}", descriptor.id);
 
-            let pretty = CodeBlock::of(
+            let layout = CodeBlock::of(
                 "%>%R%Wtail%<",
                 (CommentArg("Unicode café 世界".to_string()),),
             )
@@ -347,13 +347,13 @@ fn every_builtin_preserves_unicode_comments_on_direct_and_pretty_paths() {
             .render_standalone(language.as_ref(), 240)
             .unwrap();
             assert!(
-                pretty.starts_with(&expected),
-                "pretty {label} {}: {pretty:?}",
+                layout.starts_with(&expected),
+                "layout {label} {}: {layout:?}",
                 descriptor.id
             );
             assert!(
-                pretty.contains("tail"),
-                "pretty {label} {} lost trailing content: {pretty:?}",
+                layout.contains("tail"),
+                "layout {label} {} lost trailing content: {layout:?}",
                 descriptor.id
             );
         }
@@ -480,10 +480,10 @@ fn complete_external_renderer_uses_only_language_owned_events() {
     let direct = complete_external_renderer_block(false)
         .render_standalone(&language, 120)
         .unwrap();
-    let pretty = complete_external_renderer_block(true)
+    let layout = complete_external_renderer_block(true)
         .render_standalone(&language, 120)
         .unwrap();
-    assert_eq!(pretty, direct);
+    assert_eq!(layout, direct);
     assert_eq!(
         direct,
         "first;\nif ready<\n--call( value);\n> else<\n--second;\n>\n"
@@ -606,16 +606,16 @@ fn public_nested_and_sequence_blocks_preserve_renderer_event_order() {
     assert_eq!(events.borrow().as_slice(), expected_events);
 
     events.borrow_mut().clear();
-    let pretty = nested_and_sequenced_event_block(true);
+    let layout = nested_and_sequenced_event_block(true);
     assert_eq!(
-        pretty.render_standalone(&language, 80).unwrap(),
+        layout.render_standalone(&language, 80).unwrap(),
         expected_wide,
     );
     assert_eq!(events.borrow().as_slice(), expected_events);
 
     events.borrow_mut().clear();
     assert_eq!(
-        pretty.render_standalone(&language, 10).unwrap(),
+        layout.render_standalone(&language, 10).unwrap(),
         "nested\ncondition {\n  first;\n} else {\n  second;\n}\nsequence condition {\n  first;\n} else {\n  second;\n}\n",
     );
     assert_eq!(events.borrow().as_slice(), expected_events);
@@ -1332,22 +1332,22 @@ fn every_builtin_decides_every_existing_type_name_variant_on_both_adapter_paths(
         for example in every_existing_type_name_variant() {
             let expected = expected_type_name(descriptor.id, example.kind);
             let direct = CodeBlock::of("%T", (example.value.clone(),)).unwrap();
-            let pretty = CodeBlock::of("type:%W%T", (example.value,)).unwrap();
+            let layout = CodeBlock::of("type:%W%T", (example.value,)).unwrap();
             let direct_result = direct.render_standalone(language.as_ref(), 240);
-            let wide_pretty_result = pretty.render_standalone(language.as_ref(), 240);
-            let narrow_pretty_result = pretty.render_standalone(language.as_ref(), 8);
+            let wide_layout_result = layout.render_standalone(language.as_ref(), 240);
+            let narrow_layout_result = layout.render_standalone(language.as_ref(), 8);
 
             match (
                 expected,
                 direct_result,
-                wide_pretty_result,
-                narrow_pretty_result,
+                wide_layout_result,
+                narrow_layout_result,
             ) {
                 (
                     ExpectedTypeName::Output(expected),
                     Ok(direct_output),
-                    Ok(wide_pretty_output),
-                    Ok(narrow_pretty_output),
+                    Ok(wide_layout_output),
+                    Ok(narrow_layout_output),
                 ) => {
                     assert_eq!(
                         direct_output, expected,
@@ -1355,15 +1355,15 @@ fn every_builtin_decides_every_existing_type_name_variant_on_both_adapter_paths(
                         descriptor.id, example.label
                     );
                     assert_eq!(
-                        wide_pretty_output,
+                        wide_layout_output,
                         format!("type: {expected}"),
-                        "{} changed {} on the wide pretty path",
+                        "{} changed {} on the wide layout path",
                         descriptor.id,
                         example.label
                     );
                     assert!(
-                        narrow_pretty_output.starts_with("type:"),
-                        "{} lost the {} pretty-layout prefix: {narrow_pretty_output:?}",
+                        narrow_layout_output.starts_with("type:"),
+                        "{} lost the {} layout-renderer prefix: {narrow_layout_output:?}",
                         descriptor.id,
                         example.label
                     );
@@ -1397,7 +1397,7 @@ fn every_builtin_decides_every_existing_type_name_variant_on_both_adapter_paths(
                     assert_eq!(narrow_reason, direct_reason);
                 }
                 (expected, direct, wide, narrow) => panic!(
-                    "{} disagreed with the exact {} expectation {expected:?}:\ndirect: {direct:?}\nwide pretty: {wide:?}\nnarrow pretty: {narrow:?}",
+                    "{} disagreed with the exact {} expectation {expected:?}:\ndirect: {direct:?}\nwide layout: {wide:?}\nnarrow layout: {narrow:?}",
                     descriptor.id, example.label
                 ),
             }
@@ -1518,21 +1518,21 @@ fn every_builtin_validates_resolved_aliases_against_its_import_form() {
 }
 
 #[test]
-fn direct_and_pretty_adapters_preserve_all_language_indentation() {
+fn direct_and_layout_adapters_preserve_all_language_indentation() {
     let direct = CodeBlock::of("call(alpha, beta)\n%>body%<", ()).unwrap();
-    let pretty = CodeBlock::of("call(%>alpha,%Wbeta%<)\n%>body%<", ()).unwrap();
+    let layout = CodeBlock::of("call(%>alpha,%Wbeta%<)\n%>body%<", ()).unwrap();
 
     for lang in languages() {
         let wide_direct = direct.render_standalone(lang.as_ref(), 120).unwrap();
-        let wide_pretty = pretty.render_standalone(lang.as_ref(), 120).unwrap();
+        let wide_layout = layout.render_standalone(lang.as_ref(), 120).unwrap();
         assert_eq!(
-            wide_pretty,
+            wide_layout,
             wide_direct,
             "wide adapter parity failed for .{}",
             lang.file_extension()
         );
 
-        let narrow = pretty.render_standalone(lang.as_ref(), 8).unwrap();
+        let narrow = layout.render_standalone(lang.as_ref(), 8).unwrap();
         let indent = lang.indent_unit();
         assert!(
             narrow.contains(&format!("\n{indent}beta)")),
@@ -1610,7 +1610,7 @@ fn primary_constructor_builder_indents_wrapped_continuations() {
 }
 
 #[test]
-fn language_rewrites_run_before_the_pretty_adapter() {
+fn language_rewrites_run_before_the_layout_adapter() {
     let mut cpp = CodeBlock::builder();
     cpp.begin_control_flow("auto fn = [&](int x)", ());
     cpp.add_statement("return x * 2", ());
@@ -1660,21 +1660,21 @@ fn if_else_intent_block(soft_break: bool) -> CodeBlock {
 }
 
 #[test]
-fn intent_block_transitions_match_across_direct_and_pretty_adapters() {
+fn intent_block_transitions_match_across_direct_and_layout_adapters() {
     let direct = if_else_intent_block(false);
-    let pretty = if_else_intent_block(true);
+    let layout = if_else_intent_block(true);
 
     for lang in languages() {
         let wide_direct = direct.render_standalone(lang.as_ref(), 240).unwrap();
-        let wide_pretty = pretty.render_standalone(lang.as_ref(), 240).unwrap();
+        let wide_layout = layout.render_standalone(lang.as_ref(), 240).unwrap();
         assert_eq!(
-            wide_pretty,
+            wide_layout,
             wide_direct,
             "wide adapter parity failed for .{}",
             lang.file_extension()
         );
 
-        let narrow = pretty.render_standalone(lang.as_ref(), 8).unwrap();
+        let narrow = layout.render_standalone(lang.as_ref(), 8).unwrap();
         let indent = lang.indent_unit();
         assert!(
             narrow.contains(&format!("\n{indent}beta)")),
@@ -1685,7 +1685,7 @@ fn intent_block_transitions_match_across_direct_and_pretty_adapters() {
 }
 
 #[test]
-fn block_intent_negative_near_matches_pass_on_the_pretty_adapter() {
+fn block_intent_negative_near_matches_pass_on_the_layout_adapter() {
     let mut cpp = CodeBlock::builder();
     cpp.begin_control_flow("if (matrix[0] > 0)", ());
     cpp.add_statement("return matrix[0]", ());
@@ -1712,14 +1712,14 @@ fn block_intent_negative_near_matches_pass_on_the_pretty_adapter() {
 }
 
 #[test]
-fn string_literal_escaping_matches_across_direct_and_pretty_adapters() {
+fn string_literal_escaping_matches_across_direct_and_layout_adapters() {
     let payload = "a\\b\"'c\nd\te\rf\\\x007\x00a\x00A$a${a}#{a}#$a";
     let direct = CodeBlock::of(
         "value = %S",
         (sigil_stitch::code_block::StringLitArg(payload.into()),),
     )
     .unwrap();
-    let pretty = CodeBlock::of(
+    let layout = CodeBlock::of(
         "value =%W%S",
         (sigil_stitch::code_block::StringLitArg(payload.into()),),
     )
@@ -1728,16 +1728,16 @@ fn string_literal_escaping_matches_across_direct_and_pretty_adapters() {
     for descriptor in languages_registry::BUILT_IN_LANGUAGES {
         let lang = descriptor.adapter();
         let direct_out = direct.render_standalone(lang.as_ref(), 200).unwrap();
-        let wide_pretty = pretty.render_standalone(lang.as_ref(), 200).unwrap();
+        let wide_layout = layout.render_standalone(lang.as_ref(), 200).unwrap();
         assert_eq!(
-            wide_pretty, direct_out,
+            wide_layout, direct_out,
             "wide string literal adapter parity failed for .{}",
             descriptor.extension
         );
-        let narrow_pretty = pretty.render_standalone(lang.as_ref(), 12).unwrap();
+        let narrow_layout = layout.render_standalone(lang.as_ref(), 12).unwrap();
         let expected_literal = lang.render_string_literal(payload);
         assert_eq!(
-            narrow_pretty,
+            narrow_layout,
             format!("value =\n{expected_literal}"),
             "wrapped string literal adapter parity failed for .{}",
             descriptor.extension
@@ -1753,7 +1753,7 @@ fn string_literal_escaping_matches_across_direct_and_pretty_adapters() {
 }
 
 #[test]
-fn every_builtin_preserves_layout_indentation_parity_across_direct_and_pretty() {
+fn every_builtin_preserves_layout_indentation_parity_across_direct_and_layout() {
     for descriptor in languages_registry::BUILT_IN_LANGUAGES {
         for (label, language) in [
             ("default", descriptor.adapter()),
@@ -1774,7 +1774,7 @@ fn every_builtin_preserves_layout_indentation_parity_across_direct_and_pretty() 
                 .unwrap()
                 .render_standalone(language.as_ref(), 120)
                 .unwrap();
-            let pretty = CodeBlock::of("%>%L%Wtail%<", (plain_layout,))
+            let layout = CodeBlock::of("%>%L%Wtail%<", (plain_layout,))
                 .unwrap()
                 .render_standalone(language.as_ref(), 120)
                 .unwrap();
@@ -1785,9 +1785,9 @@ fn every_builtin_preserves_layout_indentation_parity_across_direct_and_pretty() 
                 descriptor.id
             );
             assert_eq!(
-                pretty,
+                layout,
                 format!("{direct} tail"),
-                "pretty layout parity failed for {} ({label})",
+                "layout-adapter parity failed for {} ({label})",
                 descriptor.id
             );
 
@@ -1852,7 +1852,7 @@ fn every_builtin_preserves_layout_indentation_parity_across_direct_and_pretty() 
                     .render_standalone(language.as_ref(), 120)
                     .unwrap(),
                 format!("{indent}very_long_expression tail"),
-                "sibling-pretty alt-delimiter layout failed for {} ({label})",
+                "sibling-layout alt-delimiter layout failed for {} ({label})",
                 descriptor.id
             );
         }
@@ -1860,7 +1860,7 @@ fn every_builtin_preserves_layout_indentation_parity_across_direct_and_pretty() 
 }
 
 #[test]
-fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_renderer_reusable() {
+fn checked_rewrite_errors_match_across_direct_and_layout_paths_and_leave_renderer_reusable() {
     #[derive(Debug)]
     struct CheckedParityLang {
         try_rewrite_calls: Rc<std::cell::Cell<usize>>,
@@ -1944,8 +1944,8 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
         }
     }
 
-    let make_case = |position: &str, pretty: bool| -> CodeBlock {
-        let mut leaf = if pretty {
+    let make_case = |position: &str, layout: bool| -> CodeBlock {
+        let mut leaf = if layout {
             CodeBlock::of("FAIL%Wtail", ()).unwrap()
         } else {
             CodeBlock::of("FAIL tail", ()).unwrap()
@@ -2008,11 +2008,11 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
     let renderer = sigil_stitch::code_renderer::CodeRenderer::new(&lang, &imports, 8);
 
     for position in ["root", "nested", "sequence", "layout"] {
-        for pretty in [false, true] {
+        for layout in [false, true] {
             try_rewrite_calls.set(0);
             downstream_events.borrow_mut().clear();
 
-            let failing = make_case(position, pretty);
+            let failing = make_case(position, layout);
             let before_json = serde_json::to_value(&failing).unwrap();
 
             let err = renderer.render(&failing).unwrap_err();
@@ -2023,26 +2023,26 @@ fn checked_rewrite_errors_match_across_direct_and_pretty_paths_and_leave_rendere
                         if language == "parity"
                             && reason == "intentional checked rewrite error"
                 ),
-                "position={position}, pretty={pretty}: unexpected error {err:?}"
+                "position={position}, layout={layout}: unexpected error {err:?}"
             );
             assert_eq!(try_rewrite_calls.get(), 1);
             assert!(
                 downstream_events.borrow().is_empty(),
-                "position={position}, pretty={pretty}: unexpected downstream events {:?}",
+                "position={position}, layout={layout}: unexpected downstream events {:?}",
                 downstream_events.borrow()
             );
             assert_eq!(
                 serde_json::to_value(&failing).unwrap(),
                 before_json,
-                "position={position}, pretty={pretty}: original CodeBlock was mutated"
+                "position={position}, layout={layout}: original CodeBlock was mutated"
             );
 
-            // Same CodeRenderer instance stays clean and reusable for both direct and pretty blocks.
+            // Same CodeRenderer instance stays clean and reusable for both direct and layout blocks.
             let direct_ok = CodeBlock::of("ok direct", ()).unwrap();
             assert_eq!(renderer.render(&direct_ok).unwrap(), "ok direct");
-            let pretty_ok = CodeBlock::of("list(%>%Walpha,%Wbeta%<)", ()).unwrap();
+            let layout_ok = CodeBlock::of("list(%>%Walpha,%Wbeta%<)", ()).unwrap();
             assert_eq!(
-                renderer.render(&pretty_ok).unwrap(),
+                renderer.render(&layout_ok).unwrap(),
                 "list(\n  alpha,\n  beta)"
             );
         }

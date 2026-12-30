@@ -948,7 +948,7 @@ fn validated_function_exposes_complete_read_only_semantic_intent() {
 }
 
 #[test]
-fn boxed_adapter_preserves_type_refs_and_pretty_layout() {
+fn boxed_adapter_preserves_type_refs_and_width_aware_layout() {
     let lang = NovelLang::permissive();
     let boxed: Box<dyn CodeLang> = Box::new(lang.clone());
     let function = FunSpec::builder("merge")
@@ -974,7 +974,7 @@ fn boxed_adapter_preserves_type_refs_and_pretty_layout() {
         .unwrap()
         .render(80)
         .unwrap();
-    let pretty = FileSpec::builder_with("merge.novel", lang)
+    let layout = FileSpec::builder_with("merge.novel", lang)
         .add_function(function)
         .build()
         .unwrap()
@@ -985,9 +985,9 @@ fn boxed_adapter_preserves_type_refs_and_pretty_layout() {
         direct.contains("declare merge(User, LegacyUser)"),
         "{direct}"
     );
-    assert!(pretty.contains("User,"), "{pretty}");
-    assert!(pretty.contains("LegacyUser"), "{pretty}");
-    assert!(pretty.contains('\n'), "{pretty}");
+    assert!(layout.contains("User,"), "{layout}");
+    assert!(layout.contains("LegacyUser"), "{layout}");
+    assert!(layout.contains('\n'), "{layout}");
 }
 
 #[test]
@@ -1162,9 +1162,9 @@ fn java_declared_exceptions_are_structured_before_opaque_suffixes() {
         )
         .build()
         .unwrap();
-    let pretty = file.render(28).unwrap();
-    assert!(pretty.contains("import java.io.IOException;"), "{pretty}");
-    assert!(pretty.contains("throws IOException"), "{pretty}");
+    let layout = file.render(28).unwrap();
+    assert!(layout.contains("import java.io.IOException;"), "{layout}");
+    assert!(layout.contains("throws IOException"), "{layout}");
 }
 
 #[test]
@@ -1358,7 +1358,7 @@ fn java_exception_types_follow_the_ordinary_type_lowerer() {
 }
 
 #[test]
-fn tupled_builtin_lowerers_cover_direct_and_pretty_rendering() {
+fn tupled_builtin_lowerers_cover_direct_and_layout_rendering() {
     struct Case {
         lang: Box<dyn CodeLang>,
         context: DeclarationContext,
@@ -1462,7 +1462,7 @@ fn tupled_builtin_lowerers_cover_direct_and_pretty_rendering() {
         let direct = direct.build().unwrap();
         render_in_context(&direct, case.lang.as_ref(), case.context, 120);
 
-        let mut pretty = FunSpec::builder("work")
+        let mut layout = FunSpec::builder("work")
             .add_param(ParameterSpec::of(
                 "first_argument_name",
                 TypeName::primitive(parameter_type),
@@ -1473,10 +1473,10 @@ fn tupled_builtin_lowerers_cover_direct_and_pretty_rendering() {
             ))
             .body(CodeBlock::of("use(second_argument_name)", ()).unwrap());
         if case.typed {
-            pretty = pretty.returns(vec![TypeName::primitive("LongResult")]);
+            layout = layout.returns(vec![TypeName::primitive("LongResult")]);
         }
-        let pretty = pretty.build().unwrap();
-        let output = render_in_context(&pretty, case.lang.as_ref(), case.context, 18);
+        let layout = layout.build().unwrap();
+        let output = render_in_context(&layout, case.lang.as_ref(), case.context, 18);
         assert!(
             output
                 .lines()

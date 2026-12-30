@@ -1139,18 +1139,18 @@ fn property_type_refs_preserve_import_alias_resolution() {
 }
 
 #[test]
-fn property_lowering_preserves_direct_and_pretty_renderer_parity() {
+fn property_lowering_preserves_direct_and_layout_renderer_parity() {
     let lang = sigil_stitch::lang::typescript::TypeScript::new();
     let direct = PropertySpec::builder("value", TypeName::primitive("Result"))
         .getter(getter("return call(alpha, beta)"))
         .build()
         .unwrap();
-    let pretty = PropertySpec::builder("value", TypeName::primitive("Result"))
+    let layout = PropertySpec::builder("value", TypeName::primitive("Result"))
         .getter(CodeBlock::of("return call(alpha,%Wbeta)", ()).unwrap())
         .build()
         .unwrap();
     assert_eq!(
         render_property(&lang, &direct, DeclarationContext::Member, 120).unwrap(),
-        render_property(&lang, &pretty, DeclarationContext::Member, 120).unwrap()
+        render_property(&lang, &layout, DeclarationContext::Member, 120).unwrap()
     );
 }

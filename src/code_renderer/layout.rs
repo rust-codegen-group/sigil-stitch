@@ -64,7 +64,7 @@ impl Frame {
     }
 }
 
-pub(super) struct PrettyAdapter {
+pub(super) struct LayoutAdapter {
     indent_unit: String,
     indent_unit_width: usize,
     width: usize,
@@ -75,7 +75,7 @@ pub(super) struct PrettyAdapter {
     frames: Vec<Frame>,
 }
 
-impl PrettyAdapter {
+impl LayoutAdapter {
     pub(super) fn new(indent_unit: &str, width: usize) -> Self {
         Self {
             indent_unit: indent_unit.to_owned(),
@@ -856,8 +856,8 @@ fn is_inlineable_op(op: Op) -> bool {
     )
 }
 
-impl RenderAdapter for PrettyAdapter {
-    const PATH: RenderPath = RenderPath::Pretty;
+impl RenderAdapter for LayoutAdapter {
+    const PATH: RenderPath = RenderPath::Layout;
 
     fn raw_text(&mut self, text: &str) -> Result<(), SigilStitchError> {
         debug_assert!(!text.contains('\n'));
