@@ -61,6 +61,7 @@ mod import_validation;
 mod java_function_lowering;
 mod javascript_function_lowering;
 mod kotlin_function_lowering;
+pub(crate) mod layout;
 mod lua_function_lowering;
 mod ocaml_function_lowering;
 mod php_function_lowering;

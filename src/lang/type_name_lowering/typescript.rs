@@ -1,14 +1,13 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::code_node::{CodeNode, LayoutBlock, LayoutBreakMode, TrailingCommaPolicy};
+use crate::code_node::{CodeNode, LayoutBreakMode, TrailingCommaPolicy};
 use crate::error::SigilStitchError;
 use crate::lang::type_lowering::typescript::is_identifier;
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::{StructuralObjectMember, StructuralObjectMemberPresence, TypeName};
 use crate::type_name_lowering::structure::{
-    block, concat, delimited_soft, join_soft, literal, name, qualified, string_literal, surround,
-    terminal,
+    concat, delimited_soft, join_soft, literal, name, qualified, string_literal, surround, terminal,
 };
 
 fn lower_qualified(module: &str, imported_name: &str) -> Result<CodeBlock, SigilStitchError> {
@@ -432,10 +431,13 @@ fn lower_structural_object(
         };
         nodes.extend(lowered.nodes);
     }
-    let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "{ ", " }", "{", "}", nodes)
-        .with_coupled_edges()
-        .with_trailing_separator(TrailingCommaPolicy::IfBroken, ";");
-    Ok(block(vec![CodeNode::Layout(layout)]))
+    Ok(crate::lang::layout::delimited_coupled(
+        crate::lang::layout::LayoutDelimiters::asymmetric("{ ", " }", "{", "}"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ";",
+        nodes,
+    ))
 }
 
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {

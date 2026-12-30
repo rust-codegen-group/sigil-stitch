@@ -220,7 +220,11 @@ mod tests {
                 walk_nodes_mut(nodes, &|nodes| {
                     for node in nodes {
                         if let CodeNode::Layout(layout) = node {
-                            layout.nodes_mut().pop();
+                            *layout.nodes_mut() = vec![
+                                CodeNode::Dedent,
+                                CodeNode::Literal("first".to_owned()),
+                                CodeNode::Indent,
+                            ];
                         }
                     }
                 });
@@ -279,7 +283,11 @@ mod tests {
                 walk_nodes_mut(nodes, &|slice| {
                     for node in slice {
                         if let CodeNode::Layout(layout) = node {
-                            layout.nodes_mut().pop();
+                            *layout.nodes_mut() = vec![
+                                CodeNode::Dedent,
+                                CodeNode::Literal("first".to_owned()),
+                                CodeNode::Indent,
+                            ];
                         }
                     }
                 });
@@ -303,5 +311,149 @@ mod tests {
             source.render_standalone(&TypeScript::new(), 80).unwrap(),
             expected_before
         );
+    }
+
+    #[test]
+    fn rewrite_rejects_non_empty_line_suffix_boundary_and_choice_indent_markers() {
+        use crate::code_node::{
+            CandidateEdgeWrap, ChoiceRecipe, FallbackTemplate, LayoutBlock, LayoutBreakMode,
+            LeadingCandidateFit, LeadingCandidateTemplate,
+        };
+
+        let boundary = CodeBlock {
+            nodes: vec![CodeNode::Layout(LayoutBlock::line_suffix_boundary())],
+        };
+        for injected in [
+            CodeNode::Literal("leak".to_owned()),
+            CodeNode::TypeRef(TypeName::primitive("string")),
+        ] {
+            let err = boundary
+                .rewrite_source(&DiagnosticPath::root("source"), |nodes| {
+                    walk_nodes_mut(nodes, &|slice| {
+                        for node in slice {
+                            if let CodeNode::Layout(layout) = node {
+                                layout.nodes_mut().push(injected.clone());
+                            }
+                        }
+                    });
+                    Ok(())
+                })
+                .unwrap_err();
+            assert_eq!(
+                err.source_preparation(),
+                Some(&SourcePreparationError::InvalidRewrittenSource {
+                    context: "source.node[0]".to_owned(),
+                    violation: StructureViolation::MalformedLayoutEdges,
+                })
+            );
+        }
+
+        // Unresolved indent markers in any ChoiceRecipe candidate text field fail closed.
+        let cases = [
+            ChoiceRecipe::new(
+                LayoutBreakMode::Space,
+                false,
+                vec![LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::Flat,
+                    prefix: "%<".to_owned(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                }],
+                FallbackTemplate {
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                },
+            ),
+            ChoiceRecipe::new(
+                LayoutBreakMode::Space,
+                false,
+                vec![LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::Flat,
+                    prefix: String::new(),
+                    suffix: "%>".to_owned(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                }],
+                FallbackTemplate {
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                },
+            ),
+            ChoiceRecipe::new(
+                LayoutBreakMode::Space,
+                false,
+                vec![LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::Flat,
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: Some("%<".to_owned()),
+                }],
+                FallbackTemplate {
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                },
+            ),
+            ChoiceRecipe::new(
+                LayoutBreakMode::Space,
+                false,
+                vec![LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::Flat,
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                }],
+                FallbackTemplate {
+                    prefix: String::new(),
+                    suffix: "%<".to_owned(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                },
+            ),
+            ChoiceRecipe::new(
+                LayoutBreakMode::Space,
+                false,
+                vec![LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::Flat,
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                }],
+                FallbackTemplate {
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: Some("%>".to_owned()),
+                },
+            ),
+        ];
+        let base = CodeBlock::of("ok", ()).unwrap();
+        for recipe in cases {
+            let err = base
+                .rewrite_source(&DiagnosticPath::root("source"), |nodes| {
+                    *nodes = vec![CodeNode::Layout(LayoutBlock::choice(
+                        recipe.clone(),
+                        vec![CodeNode::Literal("x".to_owned())],
+                    ))];
+                    Ok(())
+                })
+                .unwrap_err();
+            assert!(matches!(
+                err.source_preparation(),
+                Some(SourcePreparationError::InvalidRewrittenSource {
+                    violation: StructureViolation::UnresolvedIndentMarker { .. },
+                    ..
+                })
+            ));
+        }
     }
 }

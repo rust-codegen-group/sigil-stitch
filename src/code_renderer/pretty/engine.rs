@@ -1,3 +1,4 @@
+use super::super::ResolvedSuffixWidth;
 use super::ir::{
     CallScope, CandidateFit, FlatSummary, GroupId, LayoutProgram, Mode, Op, OpRange, StrSlice,
 };
@@ -181,12 +182,20 @@ impl LayoutState {
 }
 
 #[derive(Clone, Copy, Debug)]
+struct PendingSuffix {
+    range: OpRange,
+    width_mode: ResolvedSuffixWidth,
+}
+
+#[derive(Clone, Copy, Debug)]
 enum Cmd {
     Range {
         start: usize,
         end: usize,
         mode: Mode,
         single_line: bool,
+        in_suffix: bool,
+        ignore_width: bool,
     },
     ExitIndentedScope {
         added_base: usize,
@@ -196,6 +205,15 @@ enum Cmd {
         #[cfg(test)]
         candidate_index: usize,
     },
+    EmitHardLine,
+    EmitExpandedSoftLine,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProbeFlushKind {
+    HardLine,
+    ExpandedSoftLine,
+    Boundary,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -206,10 +224,16 @@ enum ProbeCmd {
         mode: Mode,
         single_line: bool,
         in_candidate: bool,
+        in_suffix: bool,
+        ignore_width: bool,
     },
     ExitIndentedScope {
         added_base: usize,
         promoted: usize,
+    },
+    AfterSuffixFlush {
+        kind: ProbeFlushKind,
+        in_candidate: bool,
     },
 }
 
@@ -219,6 +243,8 @@ struct Checkpoint {
     state: LayoutState,
     cmd_stack_len: usize,
     group_mode_log_len: usize,
+    line_suffix_head: usize,
+    line_suffix_len: usize,
     choice_start: usize,
     choice_end: usize,
     next_candidate: usize,
@@ -237,9 +263,15 @@ struct Engine<'a> {
     cmd_stack: Vec<Cmd>,
     group_modes: Vec<Option<Mode>>,
     group_mode_log: Vec<(GroupId, Option<Mode>)>,
+    /// Append-only suffix queue for transaction-safe adaptive rollback.
+    /// Pending entries live in `line_suffixes[line_suffix_head..]`.
+    line_suffixes: Vec<PendingSuffix>,
+    line_suffix_head: usize,
     checkpoints: Vec<Checkpoint>,
     completed_rollbacks: usize,
     probe_stack: Vec<ProbeCmd>,
+    probe_suffixes: Vec<PendingSuffix>,
+    probe_suffix_head: usize,
     probe_overlay: Vec<(u64, Mode)>,
     probe_epoch: u64,
     in_probe: bool,
@@ -269,9 +301,13 @@ impl<'a> Engine<'a> {
             cmd_stack: Vec::new(),
             group_modes: vec![None; group_count],
             group_mode_log: Vec::new(),
+            line_suffixes: Vec::new(),
+            line_suffix_head: 0,
             checkpoints: Vec::new(),
             completed_rollbacks: 0,
             probe_stack: Vec::new(),
+            probe_suffixes: Vec::new(),
+            probe_suffix_head: 0,
             probe_overlay: vec![(0, Mode::Flat); group_count],
             probe_epoch: 1,
             in_probe: false,
@@ -292,6 +328,57 @@ impl<'a> Engine<'a> {
         }
     }
 
+    fn has_pending_suffixes_render(&self) -> bool {
+        self.line_suffix_head < self.line_suffixes.len()
+    }
+
+    fn maybe_compact_line_suffixes(&mut self) {
+        if self.checkpoints.is_empty() && self.line_suffix_head == self.line_suffixes.len() {
+            self.line_suffixes.clear();
+            self.line_suffix_head = 0;
+        }
+    }
+
+    fn push_pending_suffixes_render(&mut self) {
+        let start = self.line_suffix_head;
+        let end = self.line_suffixes.len();
+        self.line_suffix_head = end;
+        for index in (start..end).rev() {
+            let suffix = self.line_suffixes[index];
+            if !suffix.range.is_empty() {
+                self.cmd_stack.push(Cmd::Range {
+                    start: suffix.range.start(),
+                    end: suffix.range.end(),
+                    mode: Mode::Expanded,
+                    single_line: false,
+                    in_suffix: true,
+                    ignore_width: suffix.width_mode == ResolvedSuffixWidth::IgnoreWidth,
+                });
+            }
+        }
+        self.record_command_depth();
+    }
+
+    fn push_pending_suffixes_probe(&mut self, in_candidate: bool) {
+        let start = self.probe_suffix_head;
+        let end = self.probe_suffixes.len();
+        self.probe_suffix_head = end;
+        for index in (start..end).rev() {
+            let suffix = self.probe_suffixes[index];
+            if !suffix.range.is_empty() {
+                self.probe_stack.push(ProbeCmd::Range {
+                    start: suffix.range.start(),
+                    end: suffix.range.end(),
+                    mode: Mode::Expanded,
+                    single_line: false,
+                    in_candidate,
+                    in_suffix: true,
+                    ignore_width: suffix.width_mode == ResolvedSuffixWidth::IgnoreWidth,
+                });
+            }
+        }
+    }
+
     fn execute(&mut self) -> Result<(), SigilStitchError> {
         self.program.validate_program()?;
         if !self.program.root.is_empty() {
@@ -300,237 +387,359 @@ impl<'a> Engine<'a> {
                 end: self.program.root.end(),
                 mode: Mode::Expanded,
                 single_line: false,
+                in_suffix: false,
+                ignore_width: false,
             });
             self.record_command_depth();
         }
 
-        while let Some(cmd) = self.cmd_stack.pop() {
-            match cmd {
-                Cmd::ExitIndentedScope {
-                    added_base,
-                    promoted,
-                } => {
-                    self.state.exit_indented_scope(added_base, promoted)?;
-                }
-                Cmd::EndAdaptiveCandidate {
-                    #[cfg(test)]
-                    candidate_index,
-                } => {
-                    if self.state.column > self.width
-                        || self.probe(None, false, None)? == FitOutcome::Overflow
-                    {
-                        self.rollback_adaptive()?;
-                    } else {
-                        self.checkpoints.pop();
-                        if self.checkpoints.is_empty() {
-                            self.group_mode_log.clear();
-                        }
-                        #[cfg(test)]
-                        self.push_trace(TraceEvent::AdaptiveCommit { candidate_index });
+        loop {
+            while let Some(cmd) = self.cmd_stack.pop() {
+                match cmd {
+                    Cmd::ExitIndentedScope {
+                        added_base,
+                        promoted,
+                    } => {
+                        self.state.exit_indented_scope(added_base, promoted)?;
                     }
-                }
-                Cmd::Range {
-                    mut start,
-                    end,
-                    mode,
-                    single_line,
-                } => {
-                    while start < end {
-                        let op_index = start;
-                        let op = self.program.ops[op_index];
-                        start += 1;
+                    Cmd::EmitHardLine => {
+                        self.reserve_output(1)?;
+                        self.output.push('\n');
+                        self.state.on_hard_line();
+                        self.maybe_compact_line_suffixes();
+                    }
+                    Cmd::EmitExpandedSoftLine => {
+                        self.state.on_expanded_soft_line()?;
+                        self.reserve_output(1)?;
+                        self.output.push('\n');
+                        self.maybe_compact_line_suffixes();
+                    }
+                    Cmd::EndAdaptiveCandidate {
                         #[cfg(test)]
+                        candidate_index,
+                    } => {
+                        if self.state.column > self.width
+                            || self.probe(None, false, None)? == FitOutcome::Overflow
                         {
-                            self.stats.executed_ops = self.stats.executed_ops.saturating_add(1);
+                            self.rollback_adaptive()?;
+                        } else {
+                            self.checkpoints.pop();
+                            if self.checkpoints.is_empty() {
+                                self.group_mode_log.clear();
+                                self.maybe_compact_line_suffixes();
+                            }
+                            #[cfg(test)]
+                            self.push_trace(TraceEvent::AdaptiveCommit { candidate_index });
                         }
+                    }
+                    Cmd::Range {
+                        mut start,
+                        end,
+                        mode,
+                        single_line,
+                        in_suffix,
+                        ignore_width,
+                    } => {
+                        while start < end {
+                            let op_index = start;
+                            let op = self.program.ops[op_index];
+                            start += 1;
+                            #[cfg(test)]
+                            {
+                                self.stats.executed_ops = self.stats.executed_ops.saturating_add(1);
+                            }
 
-                        match op {
-                            Op::Text {
-                                text,
-                                width,
-                                indent_at_line_start,
-                            } => {
-                                let overflowed =
-                                    self.emit_text_render(text, width, indent_at_line_start)?;
-                                if overflowed && !self.checkpoints.is_empty() {
-                                    self.rollback_adaptive()?;
-                                    break;
-                                }
-                            }
-                            Op::EnsureIndent => {
-                                if self.state.pending_indent_depth().is_some() {
-                                    self.materialize_pending_indent_render()?;
-                                    if self.state.column > self.width
-                                        && !self.checkpoints.is_empty()
-                                    {
+                            match op {
+                                Op::Text {
+                                    text,
+                                    width,
+                                    indent_at_line_start,
+                                } => {
+                                    let width_mode = if ignore_width {
+                                        ResolvedSuffixWidth::IgnoreWidth
+                                    } else {
+                                        ResolvedSuffixWidth::MeasureWidth
+                                    };
+                                    let overflowed = self.emit_text_render(
+                                        text,
+                                        width,
+                                        indent_at_line_start,
+                                        width_mode,
+                                    )?;
+                                    if !ignore_width && overflowed && !self.checkpoints.is_empty() {
                                         self.rollback_adaptive()?;
                                         break;
                                     }
                                 }
-                            }
-                            Op::HardLine => {
-                                self.reserve_output(1)?;
-                                self.output.push('\n');
-                                self.state.on_hard_line();
-                            }
-                            Op::SoftLine {
-                                flat_text,
-                                flat_width,
-                            } => match mode {
-                                Mode::Flat => {
-                                    let overflowed =
-                                        self.emit_text_render(flat_text, flat_width, true)?;
-                                    if overflowed && !self.checkpoints.is_empty() {
-                                        self.rollback_adaptive()?;
-                                        break;
+                                Op::EnsureIndent => {
+                                    if self.state.pending_indent_depth().is_some() {
+                                        self.materialize_pending_indent_render(ignore_width)?;
+                                        if !ignore_width
+                                            && self.state.column > self.width
+                                            && !self.checkpoints.is_empty()
+                                        {
+                                            self.rollback_adaptive()?;
+                                            break;
+                                        }
                                     }
                                 }
-                                Mode::Expanded => {
-                                    self.state.on_expanded_soft_line()?;
+                                Op::HardLine => {
+                                    if !in_suffix && self.has_pending_suffixes_render() {
+                                        if start < end {
+                                            self.cmd_stack.push(Cmd::Range {
+                                                start,
+                                                end,
+                                                mode,
+                                                single_line,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
+                                        self.cmd_stack.push(Cmd::EmitHardLine);
+                                        self.push_pending_suffixes_render();
+                                        break;
+                                    }
                                     self.reserve_output(1)?;
                                     self.output.push('\n');
+                                    self.state.on_hard_line();
                                 }
-                            },
-                            Op::IndentDelta { delta, conditional } => {
-                                self.state.apply_indent_delta(delta, conditional, mode)?;
-                            }
-                            Op::Group {
-                                id,
-                                body,
-                                force_break,
-                            } => {
-                                let group_count = self.group_modes.len();
-                                if id.0 >= group_count {
-                                    return Err(RenderError::InternalLayoutInvariant {
-                                        violation: LayoutInvariantViolation::InvalidGroupId {
-                                            group_id: id.0,
-                                            group_count,
-                                        },
+                                Op::SoftLine {
+                                    flat_text,
+                                    flat_width,
+                                } => match mode {
+                                    Mode::Flat => {
+                                        let width_mode = if ignore_width {
+                                            ResolvedSuffixWidth::IgnoreWidth
+                                        } else {
+                                            ResolvedSuffixWidth::MeasureWidth
+                                        };
+                                        let overflowed = self.emit_text_render(
+                                            flat_text, flat_width, true, width_mode,
+                                        )?;
+                                        if !ignore_width
+                                            && overflowed
+                                            && !self.checkpoints.is_empty()
+                                        {
+                                            self.rollback_adaptive()?;
+                                            break;
+                                        }
                                     }
-                                    .into());
+                                    Mode::Expanded => {
+                                        if !in_suffix && self.has_pending_suffixes_render() {
+                                            if start < end {
+                                                self.cmd_stack.push(Cmd::Range {
+                                                    start,
+                                                    end,
+                                                    mode,
+                                                    single_line,
+                                                    in_suffix,
+                                                    ignore_width,
+                                                });
+                                            }
+                                            self.cmd_stack.push(Cmd::EmitExpandedSoftLine);
+                                            self.push_pending_suffixes_render();
+                                            break;
+                                        }
+                                        self.state.on_expanded_soft_line()?;
+                                        self.reserve_output(1)?;
+                                        self.output.push('\n');
+                                    }
+                                },
+                                Op::IndentDelta { delta, conditional } => {
+                                    self.state.apply_indent_delta(delta, conditional, mode)?;
                                 }
-                                if start < end {
-                                    self.cmd_stack.push(Cmd::Range {
-                                        start,
-                                        end,
-                                        mode,
-                                        single_line,
-                                    });
-                                }
-                                let (child_mode, child_single_line) =
-                                    self.decide_group(id, body, force_break, single_line)?;
-                                self.record_group_mode(id, child_mode);
-                                if !body.is_empty() {
-                                    self.cmd_stack.push(Cmd::Range {
-                                        start: body.start(),
-                                        end: body.end(),
-                                        mode: child_mode,
-                                        single_line: child_single_line,
-                                    });
-                                }
-                                self.record_command_depth();
-                                break;
-                            }
-                            Op::IfBreak {
-                                group,
-                                broken,
-                                flat,
-                            } => {
-                                let group_mode = self.resolve_group_mode_render(group, op_index)?;
-                                let selected = match group_mode {
-                                    Mode::Expanded => broken,
-                                    Mode::Flat => flat,
-                                };
-                                if !selected.is_empty() {
+                                Op::Group {
+                                    id,
+                                    body,
+                                    force_break,
+                                } => {
+                                    let group_count = self.group_modes.len();
+                                    if id.0 >= group_count {
+                                        return Err(RenderError::InternalLayoutInvariant {
+                                            violation: LayoutInvariantViolation::InvalidGroupId {
+                                                group_id: id.0,
+                                                group_count,
+                                            },
+                                        }
+                                        .into());
+                                    }
                                     if start < end {
                                         self.cmd_stack.push(Cmd::Range {
                                             start,
                                             end,
                                             mode,
                                             single_line,
+                                            in_suffix,
+                                            ignore_width,
                                         });
                                     }
-                                    self.cmd_stack.push(Cmd::Range {
-                                        start: selected.start(),
-                                        end: selected.end(),
-                                        mode,
-                                        single_line,
-                                    });
+                                    let (child_mode, child_single_line) =
+                                        self.decide_group(id, body, force_break, single_line)?;
+                                    self.record_group_mode(id, child_mode);
+                                    if !body.is_empty() {
+                                        self.cmd_stack.push(Cmd::Range {
+                                            start: body.start(),
+                                            end: body.end(),
+                                            mode: child_mode,
+                                            single_line: child_single_line,
+                                            in_suffix,
+                                            ignore_width,
+                                        });
+                                    }
                                     self.record_command_depth();
                                     break;
                                 }
-                            }
-                            Op::Choice {
-                                start: c_start,
-                                len: c_len,
-                            } => {
-                                if c_len == 0 {
-                                    continue;
-                                }
-                                if start < end {
-                                    self.cmd_stack.push(Cmd::Range {
-                                        start,
-                                        end,
-                                        mode,
-                                        single_line,
-                                    });
-                                }
-                                if single_line {
-                                    let first = self.program.candidates[c_start];
-                                    if !first.range.is_empty() {
+                                Op::IfBreak {
+                                    group,
+                                    broken,
+                                    flat,
+                                } => {
+                                    let group_mode =
+                                        self.resolve_group_mode_render(group, op_index)?;
+                                    let selected = match group_mode {
+                                        Mode::Expanded => broken,
+                                        Mode::Flat => flat,
+                                    };
+                                    if !selected.is_empty() {
+                                        if start < end {
+                                            self.cmd_stack.push(Cmd::Range {
+                                                start,
+                                                end,
+                                                mode,
+                                                single_line,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
                                         self.cmd_stack.push(Cmd::Range {
-                                            start: first.range.start(),
-                                            end: first.range.end(),
-                                            mode: Mode::Flat,
-                                            single_line: true,
+                                            start: selected.start(),
+                                            end: selected.end(),
+                                            mode,
+                                            single_line,
+                                            in_suffix,
+                                            ignore_width,
+                                        });
+                                        self.record_command_depth();
+                                        break;
+                                    }
+                                }
+                                Op::Choice {
+                                    start: c_start,
+                                    len: c_len,
+                                } => {
+                                    if c_len == 0 {
+                                        continue;
+                                    }
+                                    if start < end {
+                                        self.cmd_stack.push(Cmd::Range {
+                                            start,
+                                            end,
+                                            mode,
+                                            single_line,
+                                            in_suffix,
+                                            ignore_width,
+                                        });
+                                    }
+                                    if single_line {
+                                        let first = self.program.candidates[c_start];
+                                        if !first.range.is_empty() {
+                                            self.cmd_stack.push(Cmd::Range {
+                                                start: first.range.start(),
+                                                end: first.range.end(),
+                                                mode: Mode::Flat,
+                                                single_line: true,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
+                                        self.record_command_depth();
+                                    } else {
+                                        self.dispatch_choice(c_start, c_start + c_len, c_start)?;
+                                    }
+                                    break;
+                                }
+                                Op::Call { range, scope } => {
+                                    if start < end {
+                                        self.cmd_stack.push(Cmd::Range {
+                                            start,
+                                            end,
+                                            mode,
+                                            single_line,
+                                            in_suffix,
+                                            ignore_width,
+                                        });
+                                    }
+                                    if let CallScope::Indented {
+                                        extra_base_indent,
+                                        promote_continuation,
+                                    } = scope
+                                    {
+                                        let (added_base, promoted) =
+                                            self.state.enter_indented_scope(
+                                                extra_base_indent,
+                                                promote_continuation,
+                                            )?;
+                                        self.cmd_stack.push(Cmd::ExitIndentedScope {
+                                            added_base,
+                                            promoted,
+                                        });
+                                    }
+                                    if !range.is_empty() {
+                                        self.cmd_stack.push(Cmd::Range {
+                                            start: range.start(),
+                                            end: range.end(),
+                                            mode,
+                                            single_line,
+                                            in_suffix,
+                                            ignore_width,
                                         });
                                     }
                                     self.record_command_depth();
-                                } else {
-                                    self.dispatch_choice(c_start, c_start + c_len, c_start)?;
+                                    break;
                                 }
-                                break;
-                            }
-                            Op::Call { range, scope } => {
-                                if start < end {
-                                    self.cmd_stack.push(Cmd::Range {
-                                        start,
-                                        end,
-                                        mode,
-                                        single_line,
-                                    });
+                                Op::LineSuffix { range, width_mode } => {
+                                    if !range.is_empty() {
+                                        self.line_suffixes
+                                            .push(PendingSuffix { range, width_mode });
+                                    }
                                 }
-                                if let CallScope::Indented {
-                                    extra_base_indent,
-                                    promote_continuation,
-                                } = scope
-                                {
-                                    let (added_base, promoted) = self.state.enter_indented_scope(
-                                        extra_base_indent,
-                                        promote_continuation,
-                                    )?;
-                                    self.cmd_stack.push(Cmd::ExitIndentedScope {
-                                        added_base,
-                                        promoted,
-                                    });
+                                Op::LineSuffixBoundary => {
+                                    if !in_suffix && self.has_pending_suffixes_render() {
+                                        if start < end {
+                                            self.cmd_stack.push(Cmd::Range {
+                                                start,
+                                                end,
+                                                mode,
+                                                single_line,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
+                                        self.cmd_stack.push(Cmd::EmitHardLine);
+                                        self.push_pending_suffixes_render();
+                                        break;
+                                    }
                                 }
-                                if !range.is_empty() {
-                                    self.cmd_stack.push(Cmd::Range {
-                                        start: range.start(),
-                                        end: range.end(),
-                                        mode,
-                                        single_line,
-                                    });
+                                Op::BreakParent => {
+                                    if mode == Mode::Flat && !self.checkpoints.is_empty() {
+                                        self.rollback_adaptive()?;
+                                        break;
+                                    }
                                 }
-                                self.record_command_depth();
-                                break;
                             }
                         }
                     }
                 }
             }
+
+            if self.has_pending_suffixes_render() {
+                self.push_pending_suffixes_render();
+                continue;
+            }
+            break;
         }
 
+        self.maybe_compact_line_suffixes();
         Ok(())
     }
 
@@ -551,22 +760,29 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn materialize_pending_indent_render(&mut self) -> Result<(), SigilStitchError> {
+    fn materialize_pending_indent_render(
+        &mut self,
+        ignore_width: bool,
+    ) -> Result<(), SigilStitchError> {
         let Some(depth) = self.state.pending_indent_depth() else {
             return Ok(());
         };
-        let indent_width = depth.checked_mul(self.indent_unit_width).ok_or(
-            RenderError::OutputCapacityOverflow {
-                path: RenderPath::Pretty,
-                kind: RenderCapacityOverflow::ColumnWidth,
-            },
-        )?;
-        let next_col = self.state.column.checked_add(indent_width).ok_or(
-            RenderError::OutputCapacityOverflow {
-                path: RenderPath::Pretty,
-                kind: RenderCapacityOverflow::ColumnWidth,
-            },
-        )?;
+        let next_col = if ignore_width {
+            self.state.column
+        } else {
+            let indent_width = depth.checked_mul(self.indent_unit_width).ok_or(
+                RenderError::OutputCapacityOverflow {
+                    path: RenderPath::Pretty,
+                    kind: RenderCapacityOverflow::ColumnWidth,
+                },
+            )?;
+            self.state.column.checked_add(indent_width).ok_or(
+                RenderError::OutputCapacityOverflow {
+                    path: RenderPath::Pretty,
+                    kind: RenderCapacityOverflow::ColumnWidth,
+                },
+            )?
+        };
         let total_bytes = depth.checked_mul(self.indent_unit.len()).ok_or(
             RenderError::OutputCapacityOverflow {
                 path: RenderPath::Pretty,
@@ -587,23 +803,24 @@ impl<'a> Engine<'a> {
         slice: StrSlice,
         width: usize,
         indent_at_line_start: bool,
+        width_mode: ResolvedSuffixWidth,
     ) -> Result<bool, SigilStitchError> {
         if slice.is_empty() {
             return Ok(false);
         }
+        let ignore_width = width_mode == ResolvedSuffixWidth::IgnoreWidth;
         if indent_at_line_start {
-            self.materialize_pending_indent_render()?;
+            self.materialize_pending_indent_render(ignore_width)?;
         } else {
             self.state.line_start = LinePosition::MidLine;
         }
-        let next_col =
-            self.state
-                .column
-                .checked_add(width)
-                .ok_or(RenderError::OutputCapacityOverflow {
-                    path: RenderPath::Pretty,
-                    kind: RenderCapacityOverflow::ColumnWidth,
-                })?;
+        let effective_width = if ignore_width { 0 } else { width };
+        let next_col = self.state.column.checked_add(effective_width).ok_or(
+            RenderError::OutputCapacityOverflow {
+                path: RenderPath::Pretty,
+                kind: RenderCapacityOverflow::ColumnWidth,
+            },
+        )?;
         let text = self.program.str(slice);
         self.reserve_output(text.len())?;
         self.output.push_str(text);
@@ -701,6 +918,8 @@ impl<'a> Engine<'a> {
                         end: candidate.range.end(),
                         mode: Mode::Expanded,
                         single_line: false,
+                        in_suffix: false,
+                        ignore_width: false,
                     });
                     self.record_command_depth();
                 }
@@ -718,6 +937,8 @@ impl<'a> Engine<'a> {
                                 end: candidate.range.end(),
                                 mode: Mode::Flat,
                                 single_line: true,
+                                in_suffix: false,
+                                ignore_width: false,
                             });
                             self.record_command_depth();
                         }
@@ -734,6 +955,8 @@ impl<'a> Engine<'a> {
                                 end: candidate.range.end(),
                                 mode: Mode::Expanded,
                                 single_line: false,
+                                in_suffix: false,
+                                ignore_width: false,
                             });
                             self.record_command_depth();
                         }
@@ -767,6 +990,8 @@ impl<'a> Engine<'a> {
                         state: self.state,
                         cmd_stack_len: self.cmd_stack.len(),
                         group_mode_log_len: self.group_mode_log.len(),
+                        line_suffix_head: self.line_suffix_head,
+                        line_suffix_len: self.line_suffixes.len(),
                         choice_start,
                         choice_end,
                         next_candidate: idx + 1,
@@ -791,6 +1016,8 @@ impl<'a> Engine<'a> {
                             end: candidate.range.end(),
                             mode: initial_mode,
                             single_line: false,
+                            in_suffix: false,
+                            ignore_width: false,
                         });
                     }
                     self.record_command_depth();
@@ -822,6 +1049,8 @@ impl<'a> Engine<'a> {
             let (id, previous) = self.group_mode_log.pop().expect("log entry checked");
             self.group_modes[id.0] = previous;
         }
+        self.line_suffixes.truncate(cp.line_suffix_len);
+        self.line_suffix_head = cp.line_suffix_head;
         self.dispatch_choice(cp.choice_start, cp.choice_end, cp.next_candidate)
     }
 
@@ -859,6 +1088,10 @@ impl<'a> Engine<'a> {
         }
         self.advance_probe_epoch();
         self.probe_stack.clear();
+        self.probe_suffixes.clear();
+        self.probe_suffixes
+            .extend_from_slice(&self.line_suffixes[self.line_suffix_head..]);
+        self.probe_suffix_head = 0;
 
         if let Some((id, mode)) = seed_group {
             self.set_probe_overlay(id, mode)?;
@@ -871,12 +1104,16 @@ impl<'a> Engine<'a> {
                     end,
                     mode,
                     single_line,
+                    in_suffix,
+                    ignore_width,
                 } => self.probe_stack.push(ProbeCmd::Range {
                     start,
                     end,
                     mode,
                     single_line,
                     in_candidate: false,
+                    in_suffix,
+                    ignore_width,
                 }),
                 Cmd::ExitIndentedScope {
                     added_base,
@@ -884,6 +1121,14 @@ impl<'a> Engine<'a> {
                 } => self.probe_stack.push(ProbeCmd::ExitIndentedScope {
                     added_base,
                     promoted,
+                }),
+                Cmd::EmitHardLine => self.probe_stack.push(ProbeCmd::AfterSuffixFlush {
+                    kind: ProbeFlushKind::HardLine,
+                    in_candidate: false,
+                }),
+                Cmd::EmitExpandedSoftLine => self.probe_stack.push(ProbeCmd::AfterSuffixFlush {
+                    kind: ProbeFlushKind::ExpandedSoftLine,
+                    in_candidate: false,
                 }),
                 Cmd::EndAdaptiveCandidate { .. } => {}
             }
@@ -898,113 +1143,294 @@ impl<'a> Engine<'a> {
                 mode,
                 single_line,
                 in_candidate: true,
+                in_suffix: false,
+                ignore_width: false,
             });
         }
 
         let mut state = self.state;
 
-        while let Some(cmd) = self.probe_stack.pop() {
-            match cmd {
-                ProbeCmd::ExitIndentedScope {
-                    added_base,
-                    promoted,
-                } => {
-                    state.exit_indented_scope(added_base, promoted)?;
-                }
-                ProbeCmd::Range {
-                    mut start,
-                    end,
-                    mode,
-                    single_line,
-                    in_candidate,
-                } => {
-                    while start < end {
-                        let op_index = start;
-                        let op = self.program.ops[op_index];
-                        start += 1;
-                        #[cfg(test)]
-                        {
-                            self.stats.probe_ops = self.stats.probe_ops.saturating_add(1);
+        loop {
+            while let Some(cmd) = self.probe_stack.pop() {
+                match cmd {
+                    ProbeCmd::ExitIndentedScope {
+                        added_base,
+                        promoted,
+                    } => {
+                        state.exit_indented_scope(added_base, promoted)?;
+                    }
+                    ProbeCmd::AfterSuffixFlush { kind, in_candidate } => match kind {
+                        ProbeFlushKind::HardLine | ProbeFlushKind::Boundary => {
+                            if !in_candidate {
+                                return Ok(FitOutcome::Fits);
+                            }
+                            if check_all_lines {
+                                state.on_hard_line();
+                            } else {
+                                return Ok(FitOutcome::Overflow);
+                            }
                         }
+                        ProbeFlushKind::ExpandedSoftLine => {
+                            if !in_candidate {
+                                return Ok(FitOutcome::Fits);
+                            }
+                            if check_all_lines {
+                                state.on_expanded_soft_line()?;
+                            } else {
+                                return Ok(FitOutcome::Overflow);
+                            }
+                        }
+                    },
+                    ProbeCmd::Range {
+                        mut start,
+                        end,
+                        mode,
+                        single_line,
+                        in_candidate,
+                        in_suffix,
+                        ignore_width,
+                    } => {
+                        while start < end {
+                            let op_index = start;
+                            let op = self.program.ops[op_index];
+                            start += 1;
+                            #[cfg(test)]
+                            {
+                                self.stats.probe_ops = self.stats.probe_ops.saturating_add(1);
+                            }
 
-                        match op {
-                            Op::Text {
-                                text,
-                                width,
-                                indent_at_line_start,
-                            } => {
-                                if self.probe_text(&mut state, text, width, indent_at_line_start)
-                                    == FitOutcome::Overflow
-                                {
-                                    return Ok(FitOutcome::Overflow);
-                                }
-                            }
-                            Op::EnsureIndent => {
-                                if state.pending_indent_depth().is_some()
-                                    && self.materialize_pending_indent_probe(&mut state)
-                                        == FitOutcome::Overflow
-                                {
-                                    return Ok(FitOutcome::Overflow);
-                                }
-                            }
-                            Op::HardLine => {
-                                if !in_candidate {
-                                    return Ok(FitOutcome::Fits);
-                                }
-                                if check_all_lines {
-                                    state.on_hard_line();
-                                } else {
-                                    return Ok(FitOutcome::Overflow);
-                                }
-                            }
-                            Op::SoftLine {
-                                flat_text,
-                                flat_width,
-                            } => match mode {
-                                Mode::Flat => {
-                                    if self.probe_text(&mut state, flat_text, flat_width, true)
-                                        == FitOutcome::Overflow
+                            match op {
+                                Op::Text {
+                                    text,
+                                    width,
+                                    indent_at_line_start,
+                                } => {
+                                    if ignore_width {
+                                        if !text.is_empty() {
+                                            state.line_start = LinePosition::MidLine;
+                                        }
+                                    } else if self.probe_text(
+                                        &mut state,
+                                        text,
+                                        width,
+                                        indent_at_line_start,
+                                    ) == FitOutcome::Overflow
                                     {
                                         return Ok(FitOutcome::Overflow);
                                     }
                                 }
-                                Mode::Expanded => {
+                                Op::EnsureIndent => {
+                                    if state.pending_indent_depth().is_some() {
+                                        if ignore_width {
+                                            state.line_start = LinePosition::MidLine;
+                                        } else if self.materialize_pending_indent_probe(&mut state)
+                                            == FitOutcome::Overflow
+                                        {
+                                            return Ok(FitOutcome::Overflow);
+                                        }
+                                    }
+                                }
+                                Op::HardLine => {
+                                    if in_suffix {
+                                        state.on_hard_line();
+                                        continue;
+                                    }
+                                    if self.probe_suffix_head < self.probe_suffixes.len() {
+                                        if start < end {
+                                            self.probe_stack.push(ProbeCmd::Range {
+                                                start,
+                                                end,
+                                                mode,
+                                                single_line,
+                                                in_candidate,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
+                                        self.probe_stack.push(ProbeCmd::AfterSuffixFlush {
+                                            kind: ProbeFlushKind::HardLine,
+                                            in_candidate,
+                                        });
+                                        self.push_pending_suffixes_probe(in_candidate);
+                                        break;
+                                    }
                                     if !in_candidate {
                                         return Ok(FitOutcome::Fits);
                                     }
                                     if check_all_lines {
-                                        state.on_expanded_soft_line()?;
+                                        state.on_hard_line();
                                     } else {
                                         return Ok(FitOutcome::Overflow);
                                     }
                                 }
-                            },
-                            Op::IndentDelta { delta, conditional } => {
-                                state.apply_indent_delta(delta, conditional, mode)?;
-                            }
-                            Op::Group {
-                                id,
-                                body,
-                                force_break,
-                            } => {
-                                let (child_mode, child_single_line) = if in_candidate {
-                                    if check_all_lines {
-                                        (Mode::Expanded, false)
-                                    } else if force_break {
-                                        (Mode::Expanded, single_line)
-                                    } else {
-                                        (Mode::Flat, single_line)
+                                Op::SoftLine {
+                                    flat_text,
+                                    flat_width,
+                                } => match mode {
+                                    Mode::Flat => {
+                                        if !ignore_width
+                                            && self
+                                                .probe_text(&mut state, flat_text, flat_width, true)
+                                                == FitOutcome::Overflow
+                                        {
+                                            return Ok(FitOutcome::Overflow);
+                                        }
                                     }
-                                } else {
-                                    let child_mode = if force_break || !single_line {
-                                        Mode::Expanded
+                                    Mode::Expanded => {
+                                        if !in_suffix
+                                            && self.probe_suffix_head < self.probe_suffixes.len()
+                                        {
+                                            if start < end {
+                                                self.probe_stack.push(ProbeCmd::Range {
+                                                    start,
+                                                    end,
+                                                    mode,
+                                                    single_line,
+                                                    in_candidate,
+                                                    in_suffix,
+                                                    ignore_width,
+                                                });
+                                            }
+                                            self.probe_stack.push(ProbeCmd::AfterSuffixFlush {
+                                                kind: ProbeFlushKind::ExpandedSoftLine,
+                                                in_candidate,
+                                            });
+                                            self.push_pending_suffixes_probe(in_candidate);
+                                            break;
+                                        }
+                                        if !in_candidate {
+                                            return Ok(FitOutcome::Fits);
+                                        }
+                                        if check_all_lines {
+                                            state.on_expanded_soft_line()?;
+                                        } else {
+                                            return Ok(FitOutcome::Overflow);
+                                        }
+                                    }
+                                },
+                                Op::IndentDelta { delta, conditional } => {
+                                    state.apply_indent_delta(delta, conditional, mode)?;
+                                }
+                                Op::Group {
+                                    id,
+                                    body,
+                                    force_break,
+                                } => {
+                                    let (child_mode, child_single_line) = if in_candidate {
+                                        if check_all_lines {
+                                            (Mode::Expanded, false)
+                                        } else if force_break {
+                                            (Mode::Expanded, single_line)
+                                        } else {
+                                            (Mode::Flat, single_line)
+                                        }
                                     } else {
-                                        Mode::Flat
+                                        let child_mode = if force_break || !single_line {
+                                            Mode::Expanded
+                                        } else {
+                                            Mode::Flat
+                                        };
+                                        (child_mode, single_line)
                                     };
-                                    (child_mode, single_line)
-                                };
-                                self.set_probe_overlay(id, child_mode)?;
-                                if !body.is_empty() {
+                                    self.set_probe_overlay(id, child_mode)?;
+                                    if !body.is_empty() {
+                                        if start < end {
+                                            self.probe_stack.push(ProbeCmd::Range {
+                                                start,
+                                                end,
+                                                mode,
+                                                single_line,
+                                                in_candidate,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
+                                        self.probe_stack.push(ProbeCmd::Range {
+                                            start: body.start(),
+                                            end: body.end(),
+                                            mode: child_mode,
+                                            single_line: child_single_line,
+                                            in_candidate,
+                                            in_suffix,
+                                            ignore_width,
+                                        });
+                                        break;
+                                    }
+                                }
+                                Op::IfBreak {
+                                    group,
+                                    broken,
+                                    flat,
+                                } => {
+                                    let group_mode =
+                                        self.resolve_group_mode_probe(group, op_index)?;
+                                    let selected = match group_mode {
+                                        Mode::Expanded => broken,
+                                        Mode::Flat => flat,
+                                    };
+                                    if !selected.is_empty() {
+                                        if start < end {
+                                            self.probe_stack.push(ProbeCmd::Range {
+                                                start,
+                                                end,
+                                                mode,
+                                                single_line,
+                                                in_candidate,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
+                                        self.probe_stack.push(ProbeCmd::Range {
+                                            start: selected.start(),
+                                            end: selected.end(),
+                                            mode,
+                                            single_line,
+                                            in_candidate,
+                                            in_suffix,
+                                            ignore_width,
+                                        });
+                                        break;
+                                    }
+                                }
+                                Op::Choice {
+                                    start: c_start,
+                                    len: c_len,
+                                } => {
+                                    if c_len == 0 {
+                                        continue;
+                                    }
+                                    let (chosen_index, chosen_mode, chosen_single_line) =
+                                        if single_line {
+                                            (c_start, Mode::Flat, true)
+                                        } else {
+                                            (c_start + c_len - 1, Mode::Expanded, false)
+                                        };
+                                    let chosen = self.program.candidates[chosen_index];
+                                    if !chosen.range.is_empty() {
+                                        if start < end {
+                                            self.probe_stack.push(ProbeCmd::Range {
+                                                start,
+                                                end,
+                                                mode,
+                                                single_line,
+                                                in_candidate,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
+                                        self.probe_stack.push(ProbeCmd::Range {
+                                            start: chosen.range.start(),
+                                            end: chosen.range.end(),
+                                            mode: chosen_mode,
+                                            single_line: chosen_single_line,
+                                            in_candidate,
+                                            in_suffix,
+                                            ignore_width,
+                                        });
+                                        break;
+                                    }
+                                }
+                                Op::Call { range, scope } => {
                                     if start < end {
                                         self.probe_stack.push(ProbeCmd::Range {
                                             start,
@@ -1012,124 +1438,86 @@ impl<'a> Engine<'a> {
                                             mode,
                                             single_line,
                                             in_candidate,
+                                            in_suffix,
+                                            ignore_width,
                                         });
                                     }
-                                    self.probe_stack.push(ProbeCmd::Range {
-                                        start: body.start(),
-                                        end: body.end(),
-                                        mode: child_mode,
-                                        single_line: child_single_line,
-                                        in_candidate,
-                                    });
-                                    break;
-                                }
-                            }
-                            Op::IfBreak {
-                                group,
-                                broken,
-                                flat,
-                            } => {
-                                let group_mode = self.resolve_group_mode_probe(group, op_index)?;
-                                let selected = match group_mode {
-                                    Mode::Expanded => broken,
-                                    Mode::Flat => flat,
-                                };
-                                if !selected.is_empty() {
-                                    if start < end {
-                                        self.probe_stack.push(ProbeCmd::Range {
-                                            start,
-                                            end,
-                                            mode,
-                                            single_line,
-                                            in_candidate,
-                                        });
-                                    }
-                                    self.probe_stack.push(ProbeCmd::Range {
-                                        start: selected.start(),
-                                        end: selected.end(),
-                                        mode,
-                                        single_line,
-                                        in_candidate,
-                                    });
-                                    break;
-                                }
-                            }
-                            Op::Choice {
-                                start: c_start,
-                                len: c_len,
-                            } => {
-                                if c_len == 0 {
-                                    continue;
-                                }
-                                let (chosen_index, chosen_mode, chosen_single_line) = if single_line
-                                {
-                                    (c_start, Mode::Flat, true)
-                                } else {
-                                    (c_start + c_len - 1, Mode::Expanded, false)
-                                };
-                                let chosen = self.program.candidates[chosen_index];
-                                if !chosen.range.is_empty() {
-                                    if start < end {
-                                        self.probe_stack.push(ProbeCmd::Range {
-                                            start,
-                                            end,
-                                            mode,
-                                            single_line,
-                                            in_candidate,
-                                        });
-                                    }
-                                    self.probe_stack.push(ProbeCmd::Range {
-                                        start: chosen.range.start(),
-                                        end: chosen.range.end(),
-                                        mode: chosen_mode,
-                                        single_line: chosen_single_line,
-                                        in_candidate,
-                                    });
-                                    break;
-                                }
-                            }
-                            Op::Call { range, scope } => {
-                                if start < end {
-                                    self.probe_stack.push(ProbeCmd::Range {
-                                        start,
-                                        end,
-                                        mode,
-                                        single_line,
-                                        in_candidate,
-                                    });
-                                }
-                                if let CallScope::Indented {
-                                    extra_base_indent,
-                                    promote_continuation,
-                                } = scope
-                                {
-                                    let (added_base, promoted) = state.enter_indented_scope(
+                                    if let CallScope::Indented {
                                         extra_base_indent,
                                         promote_continuation,
-                                    )?;
-                                    self.probe_stack.push(ProbeCmd::ExitIndentedScope {
-                                        added_base,
-                                        promoted,
-                                    });
+                                    } = scope
+                                    {
+                                        let (added_base, promoted) = state.enter_indented_scope(
+                                            extra_base_indent,
+                                            promote_continuation,
+                                        )?;
+                                        self.probe_stack.push(ProbeCmd::ExitIndentedScope {
+                                            added_base,
+                                            promoted,
+                                        });
+                                    }
+                                    if !range.is_empty() {
+                                        self.probe_stack.push(ProbeCmd::Range {
+                                            start: range.start(),
+                                            end: range.end(),
+                                            mode,
+                                            single_line,
+                                            in_candidate,
+                                            in_suffix,
+                                            ignore_width,
+                                        });
+                                    }
+                                    break;
                                 }
-                                if !range.is_empty() {
-                                    self.probe_stack.push(ProbeCmd::Range {
-                                        start: range.start(),
-                                        end: range.end(),
-                                        mode,
-                                        single_line,
-                                        in_candidate,
-                                    });
+                                Op::LineSuffix { range, width_mode } => {
+                                    if !range.is_empty() {
+                                        self.probe_suffixes
+                                            .push(PendingSuffix { range, width_mode });
+                                    }
                                 }
-                                break;
+                                Op::LineSuffixBoundary => {
+                                    if !in_suffix
+                                        && self.probe_suffix_head < self.probe_suffixes.len()
+                                    {
+                                        if single_line || (in_candidate && !check_all_lines) {
+                                            return Ok(FitOutcome::Overflow);
+                                        }
+                                        if start < end {
+                                            self.probe_stack.push(ProbeCmd::Range {
+                                                start,
+                                                end,
+                                                mode,
+                                                single_line,
+                                                in_candidate,
+                                                in_suffix,
+                                                ignore_width,
+                                            });
+                                        }
+                                        self.probe_stack.push(ProbeCmd::AfterSuffixFlush {
+                                            kind: ProbeFlushKind::Boundary,
+                                            in_candidate,
+                                        });
+                                        self.push_pending_suffixes_probe(in_candidate);
+                                        break;
+                                    }
+                                }
+                                Op::BreakParent => {
+                                    if single_line || mode == Mode::Flat {
+                                        return Ok(FitOutcome::Overflow);
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        Ok(FitOutcome::Fits)
+            if self.probe_suffix_head < self.probe_suffixes.len() {
+                self.push_pending_suffixes_probe(false);
+                continue;
+            }
+            return Ok(FitOutcome::Fits);
+        }
     }
 
     fn set_probe_overlay(&mut self, id: GroupId, mode: Mode) -> Result<(), SigilStitchError> {

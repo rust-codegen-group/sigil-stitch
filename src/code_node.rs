@@ -196,20 +196,197 @@ pub enum TrailingCommaPolicy {
     Always,
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct LayoutRecipe {
-    group_mode: LayoutGroupMode,
-    break_mode: LayoutBreakMode,
-    trailing_comma: TrailingCommaPolicy,
+pub(crate) enum LayoutRecipe {
+    /// Ordinary, coupled-edge, or separate-edge layout group.
+    Group(GroupRecipe),
+    /// Ordered multi-candidate layout sharing `nodes` via `Op::Call`.
+    Choice(ChoiceRecipe),
+    /// Deferred line-end suffix emitted before the next real line break,
+    /// `LineSuffixBoundary`, or end of document.
+    LineSuffix(LineSuffixRecipe),
+    /// Flush boundary for pending line suffixes (`nodes` must be empty).
+    LineSuffixBoundary,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct GroupRecipe {
+    pub(crate) group_mode: LayoutGroupMode,
+    pub(crate) break_mode: LayoutBreakMode,
     #[serde(default)]
-    trailing_separator: Option<String>,
+    pub(crate) custom_flat_break: Option<String>,
     #[serde(default)]
-    force_break: bool,
+    pub(crate) edge_mode: GroupEdgeMode,
     #[serde(default)]
-    edges: LayoutEdges,
-    flat_prefix: String,
-    flat_suffix: String,
-    broken_prefix: String,
-    broken_suffix: String,
+    pub(crate) group_binding: GroupBinding,
+    pub(crate) trailing_comma: TrailingCommaPolicy,
+    #[serde(default)]
+    pub(crate) trailing_separator: Option<String>,
+    #[serde(default)]
+    pub(crate) force_break: bool,
+    pub(crate) flat_prefix: String,
+    pub(crate) flat_suffix: String,
+    pub(crate) broken_prefix: String,
+    pub(crate) broken_suffix: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum GroupBinding {
+    #[default]
+    Own,
+    /// Adopt a direct child `Layout(Group)` (or single-layer `Nested([Layout(Group)])`)
+    /// so it shares this group's `GroupId` without affecting grandchildren.
+    AdoptDirectChild,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum GroupEdgeMode {
+    #[default]
+    None,
+    /// Opening and closing continuation edges share this group's break decision.
+    Coupled(CoupledEdgeShape),
+    /// Outer `Consistent(Empty)` group owns prefix/suffix and opening/closing edges,
+    /// while an inner group owns item breaks and trailing separator.
+    SeparateInner,
+}
+
+/// Constrained coupled-edge shapes guaranteeing matched continuation scopes.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum CoupledEdgeShape {
+    /// Symmetric open/close continuation (`Indent(+1)` + `SoftLine(Empty)` ... `Dedent(-1)` + `SoftLine(Empty)`).
+    Enclosed {
+        #[serde(default)]
+        broken_leading_prefix: String,
+    },
+    /// Open continuation without a closing break (`Indent(+1)` + `SoftLine(Empty)` ... `Dedent(-1)`).
+    IndentedOpen {
+        #[serde(default)]
+        broken_leading_prefix: String,
+    },
+    /// Already inside an indented slot: emit `broken_leading_prefix` on broken path only.
+    InlineLeading {
+        #[serde(default)]
+        broken_leading_prefix: String,
+    },
+}
+
+impl CoupledEdgeShape {
+    pub(crate) fn broken_leading_prefix(&self) -> &str {
+        match self {
+            Self::Enclosed {
+                broken_leading_prefix,
+            }
+            | Self::IndentedOpen {
+                broken_leading_prefix,
+            }
+            | Self::InlineLeading {
+                broken_leading_prefix,
+            } => broken_leading_prefix,
+        }
+    }
+
+    pub(crate) fn indents_body(&self) -> bool {
+        matches!(self, Self::Enclosed { .. } | Self::IndentedOpen { .. })
+    }
+
+    pub(crate) fn breaks_before_close(&self) -> bool {
+        matches!(self, Self::Enclosed { .. })
+    }
+}
+
+/// Ordered multi-candidate layout guaranteeing at least one leading candidate
+/// and a single terminal fallback candidate.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ChoiceRecipe {
+    pub(crate) force_fallback: bool,
+    pub(crate) body_break_mode: LayoutBreakMode,
+    pub(crate) leading: Vec<LeadingCandidateTemplate>,
+    pub(crate) fallback: FallbackTemplate,
+}
+
+impl ChoiceRecipe {
+    pub(crate) fn new(
+        body_break_mode: LayoutBreakMode,
+        force_fallback: bool,
+        leading: Vec<LeadingCandidateTemplate>,
+        fallback: FallbackTemplate,
+    ) -> Self {
+        debug_assert!(
+            !leading.is_empty(),
+            "ChoiceRecipe requires at least one leading candidate"
+        );
+        Self {
+            force_fallback,
+            body_break_mode,
+            leading,
+            fallback,
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LeadingCandidateTemplate {
+    pub(crate) fit: LeadingCandidateFit,
+    pub(crate) prefix: String,
+    pub(crate) suffix: String,
+    pub(crate) edge_wrap: CandidateEdgeWrap,
+    #[serde(default)]
+    pub(crate) trailing_separator: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum LeadingCandidateFit {
+    Flat,
+    AllLines,
+    Adaptive { flat_body_soft_breaks: bool },
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct FallbackTemplate {
+    pub(crate) prefix: String,
+    pub(crate) suffix: String,
+    pub(crate) edge_wrap: CandidateEdgeWrap,
+    #[serde(default)]
+    pub(crate) trailing_separator: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum CandidateEdgeWrap {
+    None,
+    HardLineIndented {
+        extra_indent: usize,
+        break_before_suffix: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LineSuffixRecipe {
+    #[serde(default)]
+    pub(crate) width_mode: SuffixWidthMode,
+    #[serde(default)]
+    pub(crate) break_policy: SuffixBreakPolicy,
+}
+
+/// Whether a deferred line suffix forces its enclosing group to break.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum SuffixBreakPolicy {
+    #[default]
+    KeepParent,
+    BreakParent,
+}
+
+impl SuffixBreakPolicy {
+    pub(crate) fn breaks_parent(self) -> bool {
+        matches!(self, Self::BreakParent)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum SuffixWidthMode {
+    #[default]
+    IgnoreWidth,
+    MeasureWidth,
+    /// Delegate to `RendererLang::comment_layout()` on the first comment in the suffix.
+    FromCommentLayout,
 }
 
 #[doc(hidden)]
@@ -241,23 +418,7 @@ pub enum LayoutForceBreak {
     Forced,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum LayoutEdges {
-    #[default]
-    Ordinary,
-    Coupled,
-    PreferInner,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LayoutEdge {
-    OpenIndent,
-    Open,
-    CloseDedent,
-    Close,
-}
-
-impl LayoutRecipe {
+impl GroupRecipe {
     pub(crate) fn new(
         group_mode: LayoutGroupMode,
         break_mode: LayoutBreakMode,
@@ -269,15 +430,25 @@ impl LayoutRecipe {
         Self {
             group_mode,
             break_mode,
+            custom_flat_break: None,
+            edge_mode: GroupEdgeMode::None,
+            group_binding: GroupBinding::Own,
             trailing_comma: TrailingCommaPolicy::Never,
             trailing_separator: None,
             force_break: false,
-            edges: LayoutEdges::Ordinary,
             flat_prefix: flat_prefix.into(),
             flat_suffix: flat_suffix.into(),
             broken_prefix: broken_prefix.into(),
             broken_suffix: broken_suffix.into(),
         }
+    }
+
+    pub(crate) fn trailing_separator(&self) -> &str {
+        self.trailing_separator.as_deref().unwrap_or(",")
+    }
+
+    pub(crate) fn force_break(&self) -> bool {
+        self.force_break || self.trailing_comma == TrailingCommaPolicy::Always
     }
 }
 
@@ -292,14 +463,14 @@ impl LayoutBlock {
         nodes: Vec<CodeNode>,
     ) -> Self {
         Self {
-            recipe: LayoutRecipe::new(
+            recipe: LayoutRecipe::Group(GroupRecipe::new(
                 group_mode,
                 break_mode,
                 flat_prefix,
                 flat_suffix,
                 broken_prefix,
                 broken_suffix,
-            ),
+            )),
             nodes,
         }
     }
@@ -323,10 +494,76 @@ impl LayoutBlock {
         )
     }
 
+    pub(crate) fn choice(recipe: ChoiceRecipe, nodes: Vec<CodeNode>) -> Self {
+        Self {
+            recipe: LayoutRecipe::Choice(recipe),
+            nodes,
+        }
+    }
+
+    pub(crate) fn line_suffix(
+        width_mode: SuffixWidthMode,
+        break_policy: SuffixBreakPolicy,
+        nodes: Vec<CodeNode>,
+    ) -> Self {
+        Self {
+            recipe: LayoutRecipe::LineSuffix(LineSuffixRecipe {
+                width_mode,
+                break_policy,
+            }),
+            nodes,
+        }
+    }
+
+    pub(crate) fn line_suffix_boundary() -> Self {
+        Self {
+            recipe: LayoutRecipe::LineSuffixBoundary,
+            nodes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn recipe(&self) -> &LayoutRecipe {
+        &self.recipe
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn with_custom_flat_break(mut self, flat_break: impl Into<String>) -> Self {
+        if let LayoutRecipe::Group(group) = &mut self.recipe {
+            group.custom_flat_break = Some(flat_break.into());
+        }
+        self
+    }
+
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub(crate) fn with_group_binding(mut self, binding: GroupBinding) -> Self {
+        if let LayoutRecipe::Group(group) = &mut self.recipe {
+            group.group_binding = binding;
+        }
+        self
+    }
+
     pub(crate) fn with_trailing_comma(mut self, trailing_comma: TrailingCommaPolicy) -> Self {
-        self.recipe.trailing_comma = trailing_comma;
-        if trailing_comma == TrailingCommaPolicy::Never {
-            self.recipe.trailing_separator = None;
+        match &mut self.recipe {
+            LayoutRecipe::Group(group) => {
+                group.trailing_comma = trailing_comma;
+                if trailing_comma == TrailingCommaPolicy::Never {
+                    group.trailing_separator = None;
+                }
+            }
+            LayoutRecipe::Choice(choice) => {
+                choice.fallback.trailing_separator = (trailing_comma != TrailingCommaPolicy::Never)
+                    .then(|| {
+                        choice
+                            .fallback
+                            .trailing_separator
+                            .clone()
+                            .unwrap_or_else(|| ",".to_owned())
+                    });
+                if trailing_comma == TrailingCommaPolicy::Always {
+                    choice.force_fallback = true;
+                }
+            }
+            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}
         }
         self
     }
@@ -336,137 +573,210 @@ impl LayoutBlock {
         policy: TrailingCommaPolicy,
         separator: &str,
     ) -> Self {
-        self.recipe.trailing_comma = policy;
-        self.recipe.trailing_separator =
-            (policy != TrailingCommaPolicy::Never).then(|| separator.to_owned());
+        match &mut self.recipe {
+            LayoutRecipe::Group(group) => {
+                group.trailing_comma = policy;
+                group.trailing_separator =
+                    (policy != TrailingCommaPolicy::Never).then(|| separator.to_owned());
+            }
+            LayoutRecipe::Choice(choice) => {
+                choice.fallback.trailing_separator =
+                    (policy != TrailingCommaPolicy::Never).then(|| separator.to_owned());
+                if policy == TrailingCommaPolicy::Always {
+                    choice.force_fallback = true;
+                }
+            }
+            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}
+        }
         self
-    }
-
-    pub(crate) fn trailing_separator(&self) -> &str {
-        self.recipe.trailing_separator.as_deref().unwrap_or(",")
     }
 
     pub(crate) fn with_force_break(mut self, force_break: bool) -> Self {
-        self.recipe.force_break |= force_break;
+        match &mut self.recipe {
+            LayoutRecipe::Group(group) => group.force_break |= force_break,
+            LayoutRecipe::Choice(choice) => choice.force_fallback |= force_break,
+            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}
+        }
         self
-    }
-
-    pub(crate) fn force_break(&self) -> bool {
-        self.recipe.force_break || self.recipe.trailing_comma == TrailingCommaPolicy::Always
     }
 
     pub(crate) fn with_coupled_edges(self) -> Self {
-        self.with_continuation_scope(LayoutEdges::Coupled)
+        self.with_coupled_shape(CoupledEdgeShape::Enclosed {
+            broken_leading_prefix: String::new(),
+        })
     }
 
-    /// Let the child layout fit on its own before trying a surrounding continuation.
-    pub(crate) fn with_preferred_inner_breaks(self) -> Self {
-        self.with_continuation_scope(LayoutEdges::PreferInner)
-    }
-
-    fn with_continuation_scope(mut self, edges: LayoutEdges) -> Self {
-        self.recipe.edges = edges;
-        self.nodes
-            .splice(..0, [CodeNode::Indent, CodeNode::SoftBreak]);
-        self.nodes.extend([CodeNode::Dedent, CodeNode::SoftBreak]);
+    pub(crate) fn with_coupled_shape(mut self, shape: CoupledEdgeShape) -> Self {
+        if let LayoutRecipe::Group(group) = &mut self.recipe {
+            group.edge_mode = GroupEdgeMode::Coupled(shape);
+        }
         self
     }
 
-    pub(crate) fn has_synthetic_edges(&self) -> bool {
-        self.recipe.edges != LayoutEdges::Ordinary
+    pub(crate) fn with_separate_inner_edges(mut self) -> Self {
+        if let LayoutRecipe::Group(group) = &mut self.recipe {
+            group.edge_mode = GroupEdgeMode::SeparateInner;
+        }
+        self
     }
 
-    pub(crate) fn has_valid_edge_shell(&self) -> bool {
-        !self.has_synthetic_edges()
-            || matches!(
-                self.nodes.as_slice(),
-                [
-                    CodeNode::Indent,
-                    CodeNode::SoftBreak,
-                    ..,
-                    CodeNode::Dedent,
-                    CodeNode::SoftBreak
-                ]
-            )
+    /// Let the child layout fit on its own before trying a surrounding continuation.
+    #[cfg(test)]
+    pub(crate) fn with_preferred_inner_breaks(self) -> Self {
+        let LayoutRecipe::Group(group) = self.recipe else {
+            return self;
+        };
+        let trailing_separator = (group.trailing_comma != TrailingCommaPolicy::Never)
+            .then(|| group.trailing_separator().to_owned());
+        let force_fallback = group.force_break();
+        let recipe = ChoiceRecipe::new(
+            group.break_mode,
+            force_fallback,
+            vec![LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::Adaptive {
+                    flat_body_soft_breaks: true,
+                },
+                prefix: group.flat_prefix,
+                suffix: group.flat_suffix,
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            }],
+            FallbackTemplate {
+                prefix: group.broken_prefix,
+                suffix: group.broken_suffix,
+                edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                    extra_indent: 1,
+                    break_before_suffix: true,
+                },
+                trailing_separator,
+            },
+        );
+        Self {
+            recipe: LayoutRecipe::Choice(recipe),
+            nodes: self.nodes,
+        }
+    }
+
+    pub(crate) fn requires_balanced_body_indent(&self) -> bool {
+        match &self.recipe {
+            LayoutRecipe::Group(group) => matches!(
+                group.edge_mode,
+                GroupEdgeMode::Coupled(_) | GroupEdgeMode::SeparateInner
+            ),
+            LayoutRecipe::Choice(_) => true,
+            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => false,
+        }
     }
 
     pub(crate) fn has_valid_edge_structure(&self) -> bool {
-        if !self.has_synthetic_edges() {
-            return true;
-        }
-        if !self.has_valid_edge_shell() {
-            return false;
-        }
-        let body = &self.nodes[2..self.nodes.len() - 2];
-        let mut depth: usize = 0;
-        for node in body {
-            match node {
-                CodeNode::Indent => {
-                    let Some(next) = depth.checked_add(1) else {
-                        return false;
-                    };
-                    depth = next;
+        match &self.recipe {
+            LayoutRecipe::Group(group) => {
+                if group
+                    .custom_flat_break
+                    .as_deref()
+                    .is_some_and(|text| text.contains(['\r', '\n', '\0']))
+                {
+                    return false;
                 }
-                CodeNode::Dedent => {
-                    let Some(next) = depth.checked_sub(1) else {
-                        return false;
-                    };
-                    depth = next;
+                if !self.requires_balanced_body_indent() {
+                    return true;
                 }
-                _ => {}
+                has_balanced_direct_indent(&self.nodes)
             }
-        }
-        depth == 0
-    }
-
-    pub(crate) fn edge_at(&self, index: usize) -> Option<LayoutEdge> {
-        if !self.has_synthetic_edges() || self.nodes.len() < 4 {
-            return None;
-        }
-        let len = self.nodes.len();
-        if index == 0 {
-            Some(LayoutEdge::OpenIndent)
-        } else if index == 1 {
-            Some(LayoutEdge::Open)
-        } else if index + 2 == len {
-            Some(LayoutEdge::CloseDedent)
-        } else if index + 1 == len {
-            Some(LayoutEdge::Close)
-        } else {
-            None
+            LayoutRecipe::Choice(choice) => {
+                !choice.leading.is_empty() && has_balanced_direct_indent(&self.nodes)
+            }
+            LayoutRecipe::LineSuffix(_) => is_valid_line_suffix_body(&self.nodes),
+            LayoutRecipe::LineSuffixBoundary => self.nodes.is_empty(),
         }
     }
 
-    pub(crate) fn prefers_inner_breaks(&self) -> bool {
-        self.recipe.edges == LayoutEdges::PreferInner
+    pub(crate) fn is_tail_transparent(&self) -> bool {
+        matches!(
+            &self.recipe,
+            LayoutRecipe::Group(group)
+                if group.edge_mode == GroupEdgeMode::None
+                    && group.flat_suffix.is_empty()
+                    && group.broken_suffix.is_empty()
+                    && group.trailing_comma == TrailingCommaPolicy::Never
+        )
     }
 
-    pub(crate) fn trailing_comma(&self) -> TrailingCommaPolicy {
-        self.recipe.trailing_comma
+    pub(crate) fn is_empty_with(&self, node_is_empty: impl Fn(&CodeNode) -> bool) -> bool {
+        match &self.recipe {
+            LayoutRecipe::Group(group) => {
+                group.flat_prefix.is_empty()
+                    && group.flat_suffix.is_empty()
+                    && group.broken_prefix.is_empty()
+                    && group.broken_suffix.is_empty()
+                    && !(group.force_break()
+                        && group.trailing_comma != TrailingCommaPolicy::Never
+                        && !group.trailing_separator().is_empty())
+                    && match &group.edge_mode {
+                        GroupEdgeMode::Coupled(shape) => shape.broken_leading_prefix().is_empty(),
+                        GroupEdgeMode::None | GroupEdgeMode::SeparateInner => true,
+                    }
+                    && self.nodes.iter().all(node_is_empty)
+            }
+            LayoutRecipe::Choice(choice) => {
+                choice.leading.iter().all(|candidate| {
+                    candidate.prefix.is_empty()
+                        && candidate.suffix.is_empty()
+                        && candidate
+                            .trailing_separator
+                            .as_deref()
+                            .is_none_or(str::is_empty)
+                }) && choice.fallback.prefix.is_empty()
+                    && choice.fallback.suffix.is_empty()
+                    && choice
+                        .fallback
+                        .trailing_separator
+                        .as_deref()
+                        .is_none_or(str::is_empty)
+                    && self.nodes.iter().all(node_is_empty)
+            }
+            LayoutRecipe::LineSuffix(_) => self.nodes.iter().all(node_is_empty),
+            // A boundary flushes pending line suffixes and must not be dropped as empty.
+            LayoutRecipe::LineSuffixBoundary => false,
+        }
     }
 
-    pub(crate) fn group_mode(&self) -> LayoutGroupMode {
-        self.recipe.group_mode
-    }
-
-    pub(crate) fn break_mode(&self) -> LayoutBreakMode {
-        self.recipe.break_mode
-    }
-
-    pub(crate) fn flat_prefix(&self) -> &str {
-        &self.recipe.flat_prefix
-    }
-
-    pub(crate) fn flat_suffix(&self) -> &str {
-        &self.recipe.flat_suffix
-    }
-
-    pub(crate) fn broken_prefix(&self) -> &str {
-        &self.recipe.broken_prefix
-    }
-
-    pub(crate) fn broken_suffix(&self) -> &str {
-        &self.recipe.broken_suffix
+    pub(crate) fn for_each_text_field(&self, mut f: impl FnMut(&str, &'static str)) {
+        match &self.recipe {
+            LayoutRecipe::Group(group) => {
+                f(&group.flat_prefix, "layout flat prefix");
+                f(&group.flat_suffix, "layout flat suffix");
+                f(&group.broken_prefix, "layout broken prefix");
+                f(&group.broken_suffix, "layout broken suffix");
+                if group.trailing_comma != TrailingCommaPolicy::Never {
+                    f(group.trailing_separator(), "layout trailing separator");
+                }
+                if let Some(flat_break) = &group.custom_flat_break {
+                    f(flat_break, "layout flat break");
+                }
+                if let GroupEdgeMode::Coupled(shape) = &group.edge_mode {
+                    f(
+                        shape.broken_leading_prefix(),
+                        "layout broken leading prefix",
+                    );
+                }
+            }
+            LayoutRecipe::Choice(choice) => {
+                for candidate in &choice.leading {
+                    f(&candidate.prefix, "layout candidate prefix");
+                    f(&candidate.suffix, "layout candidate suffix");
+                    if let Some(sep) = &candidate.trailing_separator {
+                        f(sep, "layout candidate trailing separator");
+                    }
+                }
+                f(&choice.fallback.prefix, "layout fallback prefix");
+                f(&choice.fallback.suffix, "layout fallback suffix");
+                if let Some(sep) = &choice.fallback.trailing_separator {
+                    f(sep, "layout fallback trailing separator");
+                }
+            }
+            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}
+        }
     }
 
     pub(crate) fn nodes(&self) -> &[CodeNode] {
@@ -476,6 +786,54 @@ impl LayoutBlock {
     pub(crate) fn nodes_mut(&mut self) -> &mut Vec<CodeNode> {
         &mut self.nodes
     }
+}
+
+fn has_balanced_direct_indent(nodes: &[CodeNode]) -> bool {
+    let mut depth: usize = 0;
+    for node in nodes {
+        match node {
+            CodeNode::Indent => {
+                let Some(next) = depth.checked_add(1) else {
+                    return false;
+                };
+                depth = next;
+            }
+            CodeNode::Dedent => {
+                let Some(next) = depth.checked_sub(1) else {
+                    return false;
+                };
+                depth = next;
+            }
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
+fn is_valid_line_suffix_body(nodes: &[CodeNode]) -> bool {
+    nodes.iter().all(|node| match node {
+        CodeNode::Literal(_)
+        | CodeNode::InlineLiteral(_)
+        | CodeNode::Comment(_)
+        | CodeNode::NameRef(_)
+        | CodeNode::StringLit(_)
+        | CodeNode::VerbatimStr(_)
+        | CodeNode::Attribute(_)
+        | CodeNode::Newline
+        | CodeNode::StatementBegin => true,
+        CodeNode::TypeRef(_)
+        | CodeNode::FloatValue(_)
+        | CodeNode::Nested(_)
+        | CodeNode::Layout(_)
+        | CodeNode::Sequence(_)
+        | CodeNode::SoftBreak
+        | CodeNode::Indent
+        | CodeNode::Dedent
+        | CodeNode::StatementEnd
+        | CodeNode::BlockOpenIntent { .. }
+        | CodeNode::BlockCloseIntent { .. }
+        | CodeNode::BranchCloseIntent { .. } => false,
+    })
 }
 
 /// A single node in the code generation tree.

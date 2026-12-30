@@ -76,24 +76,26 @@ a `%T` slot.
   accessors such as `error.format()` or `error.source_preparation()` rather
   than matching the former flat `SigilStitchError` variants.
 - Width-aware layout now runs on sigil-stitch's built-in iterative engine
-  instead of the `pretty` crate. The `RenderTarget` type and `RenderError`
-  variants no longer produced by the built-in renderer (`OutputWrite`,
-  `InvalidUtf8`, `MissingDocumentGroup`, `MissingRootDocument`,
-  `MissingCompletedLayout`, `MissingCompletedGroup`, and
-  `MissingPreferredEdges`) have been removed, while
-  `IncompletePreferredEdges` is retained.
+  instead of the `pretty` crate, and `LayoutBlock` expresses continuation edges
+  declaratively without synthetic edge nodes. The `RenderTarget` type and
+  `RenderError` variants no longer produced by the built-in renderer
+  (`OutputWrite`, `InvalidUtf8`, `MissingDocumentGroup`, `MissingRootDocument`,
+  `MissingCompletedLayout`, `MissingCompletedGroup`, `MissingPreferredEdges`,
+  and `IncompletePreferredEdges`) have been removed.
 - `RenderError` adds structured variants for multiline indentation rejection
   (`InvalidIndentUnit`), arithmetic/buffer limits (`OutputCapacityOverflow`
   with `RenderCapacityOverflow`), and internal layout invariant violations
-  (`InternalLayoutInvariant` with `LayoutInvariantViolation` and
-  `PreferredEdgeSide`). `RendererLang::indent_unit()` must not contain `\n`;
+  (`InternalLayoutInvariant` with `LayoutInvariantViolation`, including
+  `InvalidGroupId`, `UndecidedGroup`, `DynamicAllLinesCandidate`,
+  `CyclicCallGraph`, `DisallowedLineSuffixOp`, `MalformedChoice`, and
+  `MultilineFlatBreak`). `RendererLang::indent_unit()` must not contain `\n`;
   `FileSpec::render()` (including import-only and raw files) and standalone
   rendering reject multiline indent units with `InvalidIndentUnit`.
 - Relative negative-indent blocks (such as `CodeBlock::of("%<x%>", ())`) may
   still borrow enclosing block indentation in ordinary nested blocks, but they
   are now rejected with `StructureViolation::MalformedLayoutEdges` when
-  inserted directly into a layout with synthetic continuation edges (such as
-  Python `FieldSpec` initializers).
+  inserted directly into a layout with continuation edges or candidate wrappers
+  (such as Python `FieldSpec` initializers).
 - Regenerate stored specs and source trees. `generic_entries` now contains
   `GenericParamSpec` values directly, without `Modern` or `Legacy` wrappers.
   Enum variants reject the old `value` field even when it is null, but still

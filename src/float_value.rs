@@ -80,7 +80,12 @@ fn contains_source_content(nodes: &[CodeNode]) -> bool {
         }
         CodeNode::TypeRef(type_name) => !type_name.is_empty(),
         CodeNode::Nested(block) => contains_source_content(&block.nodes),
-        CodeNode::Layout(layout) => contains_source_content(layout.nodes()),
+        CodeNode::Layout(layout) => match layout.recipe() {
+            crate::code_node::LayoutRecipe::LineSuffix(_)
+            | crate::code_node::LayoutRecipe::LineSuffixBoundary => false,
+            crate::code_node::LayoutRecipe::Group(_)
+            | crate::code_node::LayoutRecipe::Choice(_) => contains_source_content(layout.nodes()),
+        },
         CodeNode::Sequence(children) => contains_source_content(children),
         CodeNode::SoftBreak
         | CodeNode::Indent

@@ -287,7 +287,7 @@ Lowering](type_name_lowering.md) for the complete contract.
 
 ## Structured Source Container: CodeBlock
 
-A `CodeBlock` stores `nodes: Vec<CodeNode>` — a tree of self-contained nodes (`Literal`, `TypeRef`, `FloatValue`, `NameRef`, `StringLit`, `Comment`, `Nested`, `Sequence`, and `Layout`, etc.). Format strings are parsed at build time and immediately converted to `CodeNode` nodes. Each node is self-contained: `TypeRef(TypeName)` carries its type reference directly, `FloatValue` carries its exact format and bits, and control-flow nodes carry a language-neutral `BlockIntent` (`BlockOpenIntent`, `BlockCloseIntent`, `BranchCloseIntent`) with no per-language rendering policy. `CodeNode::Layout(LayoutBlock)` is the additive structured carrier for target-owned delimiter alternatives: it keeps flat/broken prefixes and suffixes, edge/item break policy, conditional trailing commas, and explicit continuation `Indent`/`Dedent` nodes without exposing a target AST.
+A `CodeBlock` stores `nodes: Vec<CodeNode>` — a tree of self-contained nodes (`Literal`, `TypeRef`, `FloatValue`, `NameRef`, `StringLit`, `Comment`, `Nested`, `Sequence`, and `Layout`, etc.). Format strings are parsed at build time and immediately converted to `CodeNode` nodes. Each node is self-contained: `TypeRef(TypeName)` carries its type reference directly, `FloatValue` carries its exact format and bits, and control-flow nodes carry a language-neutral `BlockIntent` (`BlockOpenIntent`, `BlockCloseIntent`, `BranchCloseIntent`) with no per-language rendering policy. `CodeNode::Layout(LayoutBlock)` is the declarative structured carrier for target-owned layout recipes (`Group`, `Choice`, `LineSuffix`, and `LineSuffixBoundary`): it keeps flat/broken prefixes and suffixes, edge/item break and group-binding policies, conditional trailing separators, ordered multi-candidate choices, and deferred line-end suffixes without synthetic edge nodes or a target AST. Grammar-neutral capsule builders live in `src/lang/layout.rs`, while target-specific delimiter and wrapping rules stay in per-language modules.
 
 Python's private layout planner lowers delimiter roles, comprehension clauses,
 precedence-sensitive control headers, and declaration spacing into this carrier.
@@ -636,7 +636,7 @@ not rewrite the tree or lower another type root:
 | `VerbatimStr(s)` | Call `lang.render_verbatim_string()` |
 | `InlineLiteral(s)` | Emit raw literal |
 | `Nested(block)` | Recursively render the inner CodeBlock |
-| `Layout(block)` | Emit target-owned flat/broken delimiter alternatives and render structured children in one explicit group |
+| `Layout(block)` | Interpret a declarative layout recipe (`Group`, `Choice`, `LineSuffix`, or `LineSuffixBoundary`) over its structured children |
 | `Comment(s)` | Emit with `lang.line_comment_prefix()` |
 | `SoftBreak` | Pretty-print decision point |
 | `Indent` / `Dedent` | Adjust indent level |
@@ -654,23 +654,28 @@ closed with `RenderError::InvalidIndentUnit` otherwise. CodeBlocks without
 (`src/code_renderer/direct.rs`). When a `SoftBreak` or non-trivial `Layout`
 exists anywhere in the tree, the same walker lowers the whole tree through
 `src/code_renderer/pretty.rs` into a flat arena layout program evaluated
-iteratively with lazy line-start indentation and ordered candidate selection.
-Ordinary groups probe flat width and trailing same-line content with
-overflow-free remaining-width checks; preferred-inner layouts speculatively
-render directly into the output buffer with fail-fast overflow rollback and a
-deterministic reservation-based rollback budget. `Nested`, `Sequence`, and
-`Layout` nodes form layout groups without resetting renderer state. Both
-adapters sum display width per text or indent-unit event (`unicode-width` with
-tabs counted as one column), preserve `indent_unit()` bytes verbatim, and fail
-closed with `RenderError::OutputCapacityOverflow` on arithmetic or buffer
-capacity limits.
+iteratively with lazy line-start indentation, ordered candidate selection
+(`Flat`, `AllLines`, `Adaptive`, and `Fallback`), group binding (including
+`AdoptDirectChild` for shared delimiter/body break decisions), and deferred
+line-end suffixes (`LineSuffix` / `LineSuffixBoundary`) with transaction-safe
+checkpoint rollback. Ordinary groups probe flat width and trailing same-line
+content with overflow-free remaining-width checks; adaptive candidates
+speculatively render directly into the output buffer with fail-fast overflow
+rollback and a deterministic reservation-based rollback budget. `Nested`,
+`Sequence`, and `Layout` nodes form layout groups without resetting renderer
+state. Both adapters sum display width per text or indent-unit event
+(`unicode-width` with tabs counted as one column), preserve `indent_unit()`
+bytes verbatim, and fail closed with `RenderError::OutputCapacityOverflow` on
+arithmetic or buffer capacity limits.
 
-A broken `Layout` alternative uses explicit `Indent`/`Dedent` nodes around its
-continuation items. The layout engine applies those continuation scopes only
-while the Layout group is expanded, so flat output remains unindented, empty
-lines receive no dangling indentation, and nested groups do not inherit an
-unconditional continuation depth. Ordinary language block and source
-continuations use the same explicit nodes.
+Broken `Layout` edge alternatives (`Coupled`, `SeparateInner`, and wrapped
+`Choice` candidates) emit conditional continuation indentation directly from the
+declarative recipe, while body content stays stored once without synthetic
+edge nodes. The layout engine applies conditional continuation scopes only
+while the owning layout group is expanded, so flat output remains unindented,
+empty lines receive no dangling indentation, and nested groups do not inherit an
+unconditional continuation depth. Ordinary language block and body source
+continuations continue to use explicit `Indent`/`Dedent` nodes.
 
 A concrete example of the conflict resolution:
 

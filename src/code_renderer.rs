@@ -4,8 +4,11 @@ mod pretty;
 mod tests;
 
 use crate::code_block::CodeBlock;
-use crate::code_node::{CodeNode, LayoutBlock, LayoutEdge, TrailingCommaPolicy};
-use crate::error::{LayoutInvariantViolation, RenderError, RenderPath, SigilStitchError};
+use crate::code_node::{
+    CodeNode, CoupledEdgeShape, GroupBinding, GroupEdgeMode, LayoutBlock, LayoutRecipe,
+    SuffixBreakPolicy, SuffixWidthMode, TrailingCommaPolicy,
+};
+use crate::error::{RenderError, RenderPath, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::{CommentLayout, RendererLang};
 use crate::source_preparation::SourcePreparer;
@@ -48,13 +51,13 @@ impl<'a> CodeRenderer<'a> {
         if requires_pretty_adapter(nodes) {
             let mut adapter = PrettyAdapter::new(indent_unit, self.width);
             adapter.begin_group(LayoutGroup::IndependentBreaks)?;
-            self.walk_nodes(nodes, None, &mut adapter)?;
+            self.walk_nodes(nodes, &mut adapter)?;
             adapter.end_group()?;
             adapter.finish()
         } else {
             let mut adapter = DirectAdapter::new(indent_unit, self.width);
             adapter.begin_group(LayoutGroup::IndependentBreaks)?;
-            self.walk_nodes(nodes, None, &mut adapter)?;
+            self.walk_nodes(nodes, &mut adapter)?;
             adapter.end_group()?;
             adapter.finish()
         }
@@ -99,10 +102,33 @@ impl<'a> CodeRenderer<'a> {
             .join("\n")
     }
 
+    fn resolve_suffix_width(
+        &self,
+        mode: SuffixWidthMode,
+        nodes: &[CodeNode],
+    ) -> ResolvedSuffixWidth {
+        match mode {
+            SuffixWidthMode::IgnoreWidth => ResolvedSuffixWidth::IgnoreWidth,
+            SuffixWidthMode::MeasureWidth => ResolvedSuffixWidth::MeasureWidth,
+            SuffixWidthMode::FromCommentLayout => {
+                let is_opaque = nodes.iter().find_map(|node| match node {
+                    CodeNode::Comment(comment) => {
+                        Some(self.lang.comment_layout(comment) == CommentLayout::WidthOpaque)
+                    }
+                    _ => None,
+                });
+                if is_opaque.unwrap_or(false) {
+                    ResolvedSuffixWidth::IgnoreWidth
+                } else {
+                    ResolvedSuffixWidth::MeasureWidth
+                }
+            }
+        }
+    }
+
     fn walk_nodes<A: RenderAdapter>(
         &self,
         nodes: &[CodeNode],
-        layout: Option<&LayoutBlock>,
         adapter: &mut A,
     ) -> Result<(), SigilStitchError> {
         for (index, node) in nodes.iter().enumerate() {
@@ -146,25 +172,40 @@ impl<'a> CodeRenderer<'a> {
                 }
                 CodeNode::Nested(block) => {
                     adapter.begin_group(LayoutGroup::IndependentBreaks)?;
-                    self.walk_nodes(&block.nodes, None, adapter)?;
+                    self.walk_nodes(&block.nodes, adapter)?;
                     adapter.end_group()?;
                 }
-                CodeNode::Layout(layout) => {
-                    if layout.has_synthetic_edges() && !layout.has_valid_edge_shell() {
-                        if layout.prefers_inner_breaks() {
-                            return Err(RenderError::IncompletePreferredEdges.into());
-                        }
-                        return Err(RenderError::InternalLayoutInvariant {
-                            violation: LayoutInvariantViolation::MalformedCoupledEdges {
-                                path: A::PATH,
-                            },
-                        }
-                        .into());
+                CodeNode::Layout(layout) => match layout.recipe() {
+                    LayoutRecipe::LineSuffix(recipe) => {
+                        let width_mode =
+                            self.resolve_suffix_width(recipe.width_mode, layout.nodes());
+                        adapter.begin_line_suffix(width_mode, recipe.break_policy)?;
+                        self.walk_nodes(layout.nodes(), adapter)?;
+                        adapter.end_line_suffix()?;
                     }
-                    adapter.begin_layout(layout)?;
-                    self.walk_nodes(layout.nodes(), Some(layout), adapter)?;
-                    adapter.end_layout(layout)?;
-                }
+                    LayoutRecipe::LineSuffixBoundary => {
+                        adapter.line_suffix_boundary()?;
+                    }
+                    LayoutRecipe::Group(group)
+                        if group.group_binding == GroupBinding::AdoptDirectChild
+                            && !matches!(group.edge_mode, GroupEdgeMode::SeparateInner) =>
+                    {
+                        if let Some(inner) = find_adoptable_child_group(layout.nodes()) {
+                            adapter.begin_adopted_group(layout, inner)?;
+                            self.walk_nodes(inner.nodes(), adapter)?;
+                            adapter.end_adopted_group(layout, inner)?;
+                        } else {
+                            adapter.begin_layout(layout)?;
+                            self.walk_nodes(layout.nodes(), adapter)?;
+                            adapter.end_layout(layout)?;
+                        }
+                    }
+                    LayoutRecipe::Group(_) | LayoutRecipe::Choice(_) => {
+                        adapter.begin_layout(layout)?;
+                        self.walk_nodes(layout.nodes(), adapter)?;
+                        adapter.end_layout(layout)?;
+                    }
+                },
                 CodeNode::Comment(text) => {
                     let rendered = Self::resolve_comment(self.lang, text);
                     adapter.comment_text(&rendered, self.lang.comment_layout(text))?;
@@ -172,18 +213,9 @@ impl<'a> CodeRenderer<'a> {
                 CodeNode::Attribute(text) => {
                     adapter.structured_text(&self.lang.render_attribute(text))?;
                 }
-                CodeNode::SoftBreak => match layout.and_then(|layout| layout.edge_at(index)) {
-                    Some(edge) => adapter.layout_edge(edge)?,
-                    None => adapter.soft_break()?,
-                },
-                CodeNode::Indent => match layout.and_then(|layout| layout.edge_at(index)) {
-                    Some(edge) => adapter.layout_edge(edge)?,
-                    None => adapter.indent()?,
-                },
-                CodeNode::Dedent => match layout.and_then(|layout| layout.edge_at(index)) {
-                    Some(edge) => adapter.layout_edge(edge)?,
-                    None => adapter.dedent()?,
-                },
+                CodeNode::SoftBreak => adapter.soft_break()?,
+                CodeNode::Indent => adapter.indent()?,
+                CodeNode::Dedent => adapter.dedent()?,
                 CodeNode::StatementBegin => adapter.ensure_indent()?,
                 CodeNode::StatementEnd => {
                     let suffix = self.lang.render_statement_end()?;
@@ -212,13 +244,43 @@ impl<'a> CodeRenderer<'a> {
                 }
                 CodeNode::Sequence(children) => {
                     adapter.begin_group(LayoutGroup::ConsistentBreaks)?;
-                    self.walk_nodes(children, None, adapter)?;
+                    self.walk_nodes(children, adapter)?;
                     adapter.end_group()?;
                 }
             }
         }
         Ok(())
     }
+}
+
+/// Match `[Layout(Group)]` or single-layer `[Nested([Layout(Group)])]` where
+/// the inner group can share its parent's `GroupId` directly.
+fn find_adoptable_child_group(nodes: &[CodeNode]) -> Option<&LayoutBlock> {
+    let candidate = match nodes {
+        [CodeNode::Layout(inner)] => inner,
+        [CodeNode::Nested(nested)] => match nested.nodes.as_slice() {
+            [CodeNode::Layout(inner)] => inner,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let LayoutRecipe::Group(inner_group) = candidate.recipe() else {
+        return None;
+    };
+    let compatible_edge = matches!(
+        inner_group.edge_mode,
+        GroupEdgeMode::None | GroupEdgeMode::Coupled(CoupledEdgeShape::InlineLeading { .. })
+    );
+    compatible_edge.then_some(candidate)
+}
+
+/// Resolved width policy for a deferred line-suffix entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResolvedSuffixWidth {
+    /// Emit exact bytes without charging width against the preceding code line.
+    IgnoreWidth,
+    /// Measure suffix display width on the line where it flushes.
+    MeasureWidth,
 }
 
 #[derive(Clone, Copy)]
@@ -234,9 +296,25 @@ trait RenderAdapter {
     fn ensure_indent(&mut self) -> Result<(), SigilStitchError>;
     fn hard_break(&mut self) -> Result<(), SigilStitchError>;
     fn soft_break(&mut self) -> Result<(), SigilStitchError>;
-    fn layout_edge(&mut self, edge: LayoutEdge) -> Result<(), SigilStitchError>;
     fn begin_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError>;
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError>;
+    fn begin_adopted_group(
+        &mut self,
+        outer: &LayoutBlock,
+        inner: &LayoutBlock,
+    ) -> Result<(), SigilStitchError>;
+    fn end_adopted_group(
+        &mut self,
+        outer: &LayoutBlock,
+        inner: &LayoutBlock,
+    ) -> Result<(), SigilStitchError>;
+    fn begin_line_suffix(
+        &mut self,
+        width_mode: ResolvedSuffixWidth,
+        break_policy: SuffixBreakPolicy,
+    ) -> Result<(), SigilStitchError>;
+    fn end_line_suffix(&mut self) -> Result<(), SigilStitchError>;
+    fn line_suffix_boundary(&mut self) -> Result<(), SigilStitchError>;
     fn indent(&mut self) -> Result<(), SigilStitchError>;
     fn dedent(&mut self) -> Result<(), SigilStitchError>;
     fn begin_group(&mut self, group: LayoutGroup) -> Result<(), SigilStitchError>;
@@ -325,10 +403,19 @@ pub(super) fn requires_pretty_adapter(nodes: &[CodeNode]) -> bool {
 }
 
 fn layout_requires_pretty_adapter(layout: &LayoutBlock) -> bool {
-    layout.force_break()
-        || layout.prefers_inner_breaks()
-        || layout.trailing_comma() != TrailingCommaPolicy::Never
-        || layout.flat_prefix() != layout.broken_prefix()
-        || layout.flat_suffix() != layout.broken_suffix()
-        || requires_pretty_adapter(layout.nodes())
+    match layout.recipe() {
+        LayoutRecipe::Choice(_)
+        | LayoutRecipe::LineSuffix(_)
+        | LayoutRecipe::LineSuffixBoundary => true,
+        LayoutRecipe::Group(group) => {
+            group.force_break()
+                || group.trailing_comma != TrailingCommaPolicy::Never
+                || group.edge_mode != GroupEdgeMode::None
+                || group.group_binding == GroupBinding::AdoptDirectChild
+                || group.custom_flat_break.is_some()
+                || group.flat_prefix != group.broken_prefix
+                || group.flat_suffix != group.broken_suffix
+                || requires_pretty_adapter(layout.nodes())
+        }
+    }
 }

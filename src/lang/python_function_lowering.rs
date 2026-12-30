@@ -116,14 +116,15 @@ fn signature_layout(parameters: Vec<CodeBlock>, tail: CodeBlock) -> CodeBlock {
     let signature = if parameter_count == 1 {
         // A singleton always gets a comma if its parameter list breaks. End
         // the capsule at the closing edge (before the return annotation), so
-        // its conditional comma is emitted before that edge's pending break.
-        let mut edges = vec![CodeNode::Indent, CodeNode::SoftBreak];
-        edges.extend(items);
-        edges.extend([CodeNode::Dedent, CodeNode::SoftBreak]);
-        let mut signature = vec![CodeNode::Layout(
-            LayoutBlock::consistent(LayoutBreakMode::Empty, "", "", "", "", edges)
-                .with_trailing_comma(TrailingCommaPolicy::IfBroken),
-        )];
+        // its conditional comma is emitted before that edge's closing break.
+        let mut signature = crate::lang::layout::delimited_coupled(
+            crate::lang::layout::LayoutDelimiters::EMPTY,
+            LayoutBreakMode::Empty,
+            TrailingCommaPolicy::IfBroken,
+            ",",
+            items,
+        )
+        .nodes;
         signature.extend(tail.nodes);
         signature
     } else {

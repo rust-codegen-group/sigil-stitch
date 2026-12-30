@@ -3,7 +3,7 @@ use super::{direct::DirectAdapter, pretty::PrettyAdapter};
 
 use crate::code_block::{CodeBlock, CommentArg, StringLitArg, VerbatimStrArg};
 use crate::code_node::{BlockIntent, LayoutBlock, LayoutBreakMode, LayoutGroupMode};
-use crate::error::{SourcePreparationError, StructureViolation};
+use crate::error::{LayoutInvariantViolation, SourcePreparationError, StructureViolation};
 use crate::float_value::FloatValue;
 use crate::import::ImportGroup;
 use crate::lang::typescript::TypeScript;
@@ -866,15 +866,7 @@ fn pretty_adapter_rejects_unbalanced_layout_scopes() {
     preferred_overflow
         .begin_layout(&preferred_comma_layout)
         .unwrap();
-    preferred_overflow
-        .layout_edge(LayoutEdge::OpenIndent)
-        .unwrap();
-    preferred_overflow.layout_edge(LayoutEdge::Open).unwrap();
     preferred_overflow.hard_break().unwrap();
-    preferred_overflow
-        .layout_edge(LayoutEdge::CloseDedent)
-        .unwrap();
-    preferred_overflow.layout_edge(LayoutEdge::Close).unwrap();
     preferred_overflow.set_indent_depth_for_test(usize::MAX);
     assert_eq!(
         preferred_overflow.end_layout(&preferred_comma_layout),
@@ -1409,16 +1401,6 @@ fn pretty_adapter_rejects_mismatched_group_and_layout_ends() {
             path: RenderPath::Pretty
         }
         .into())
-    );
-
-    let incomplete_preferred =
-        LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
-            .with_preferred_inner_breaks();
-    let mut incomplete = PrettyAdapter::new("  ", 80);
-    incomplete.begin_layout(&incomplete_preferred).unwrap();
-    assert_eq!(
-        incomplete.end_layout(&incomplete_preferred),
-        Err(RenderError::IncompletePreferredEdges.into())
     );
 }
 
@@ -2367,7 +2349,7 @@ fn coupled_layout_supports_custom_trailing_separator() {
 
     let serialized = serde_json::to_value(&flat_or_broken).unwrap();
     let mut without_separator = serialized.clone();
-    without_separator["nodes"][0]["Layout"]["recipe"]
+    without_separator["nodes"][0]["Layout"]["recipe"]["Group"]
         .as_object_mut()
         .unwrap()
         .remove("trailing_separator");
@@ -2842,9 +2824,7 @@ fn compile_pretty_program_with_inlining(
     let mut adapter =
         PrettyAdapter::new(lang.indent_unit(), width).with_group_inlining(enable_group_inlining);
     adapter.begin_group(LayoutGroup::IndependentBreaks).unwrap();
-    renderer
-        .walk_nodes(&prepared.nodes, None, &mut adapter)
-        .unwrap();
+    renderer.walk_nodes(&prepared.nodes, &mut adapter).unwrap();
     adapter.end_group().unwrap();
     adapter.compile_program().unwrap()
 }
@@ -3458,8 +3438,6 @@ fn indented_call_scope_delta_undo_preserves_cross_container_base_indent() {
     let preferred = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
         .with_preferred_inner_breaks();
     adapter.begin_layout(&preferred).unwrap();
-    adapter.layout_edge(LayoutEdge::OpenIndent).unwrap();
-    adapter.layout_edge(LayoutEdge::Open).unwrap();
     adapter.begin_group(LayoutGroup::IndependentBreaks).unwrap();
     assert_eq!(
         adapter.dedent(),
@@ -3865,7 +3843,10 @@ fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
     let mut nested_dyn = LayoutProgram::new();
     let inner_dyn = nested_dyn.reserve_group();
     let forced_outer = nested_dyn.reserve_group();
-    let inner_body = nested_dyn.push_ops([Op::HardLine]);
+    let inner_body = nested_dyn.push_ops([Op::SoftLine {
+        flat_text: super::pretty::ir::StrSlice::SPACE,
+        flat_width: 1,
+    }]);
     nested_dyn.finalize_group(inner_dyn, inner_body, false);
     let forced_body = nested_dyn.push_ops([Op::Group {
         id: inner_dyn,
@@ -4114,65 +4095,28 @@ fn probe_overlay_handles_ancestor_if_break_invalid_group_and_epoch_wraparound() 
 }
 
 #[test]
-fn bypassed_preparation_layout_edges_fail_closed_on_both_direct_and_pretty() {
-    use crate::error::PreferredEdgeSide;
-
+fn bypassed_preparation_unbalanced_layout_body_fails_closed_on_both_direct_and_pretty() {
     let ts = TypeScript::new();
     let imports = ImportGroup::new();
     let renderer = CodeRenderer::new(&ts, &imports, 80);
 
-    // Malformed Coupled layout routed to BOTH DirectAdapter (no SoftBreak) and
-    // PrettyAdapter (with SoftBreak), asserting exact RenderPath on each.
-    for (bad_nodes, expected_path) in [
-        (vec![], RenderPath::Direct),
-        (vec![CodeNode::Indent], RenderPath::Direct),
-        (vec![CodeNode::Indent, CodeNode::Dedent], RenderPath::Direct),
-        (
-            vec![
-                CodeNode::Indent,
-                CodeNode::Literal("x".to_owned()),
-                CodeNode::Dedent,
-            ],
-            RenderPath::Direct,
-        ),
-        (
-            vec![
-                CodeNode::Literal("a".to_owned()),
-                CodeNode::Literal("b".to_owned()),
-                CodeNode::Literal("c".to_owned()),
-                CodeNode::Literal("d".to_owned()),
-            ],
-            RenderPath::Direct,
-        ),
-        (vec![CodeNode::SoftBreak], RenderPath::Pretty),
+    for (bad_nodes, coupled_edges, expected_path) in [
+        (vec![CodeNode::Indent], false, RenderPath::Direct),
         (
             vec![CodeNode::Indent, CodeNode::SoftBreak],
+            false,
             RenderPath::Pretty,
         ),
-        (
-            vec![
-                CodeNode::Indent,
-                CodeNode::SoftBreak,
-                CodeNode::Literal("x".to_owned()),
-            ],
-            RenderPath::Pretty,
-        ),
-        (
-            vec![
-                CodeNode::Literal("a".to_owned()),
-                CodeNode::SoftBreak,
-                CodeNode::Literal("c".to_owned()),
-                CodeNode::Literal("d".to_owned()),
-            ],
-            RenderPath::Pretty,
-        ),
+        (vec![CodeNode::Indent], true, RenderPath::Pretty),
     ] {
-        let mut coupled =
-            LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new())
-                .with_coupled_edges();
-        *coupled.nodes_mut() = bad_nodes.clone();
+        let mut group =
+            LayoutBlock::consistent(LayoutBreakMode::Space, "(", ")", "(", ")", Vec::new());
+        if coupled_edges {
+            group = group.with_coupled_edges();
+        }
+        *group.nodes_mut() = bad_nodes.clone();
         let block = CodeBlock {
-            nodes: vec![CodeNode::Layout(coupled)],
+            nodes: vec![CodeNode::Layout(group)],
         };
         assert_eq!(
             requires_pretty_adapter(&block.nodes),
@@ -4181,91 +4125,42 @@ fn bypassed_preparation_layout_edges_fail_closed_on_both_direct_and_pretty() {
         let err = renderer.render_prepared(&block).unwrap_err();
         assert_eq!(
             err.render(),
-            Some(&RenderError::InternalLayoutInvariant {
-                violation: LayoutInvariantViolation::MalformedCoupledEdges {
-                    path: expected_path,
-                }
+            Some(&RenderError::UnbalancedLayoutIndent {
+                path: expected_path,
             })
         );
 
         let mut preferred =
-            LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new())
+            LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
                 .with_preferred_inner_breaks();
         *preferred.nodes_mut() = bad_nodes;
         let pblock = CodeBlock {
             nodes: vec![CodeNode::Layout(preferred)],
         };
         let err = renderer.render_prepared(&pblock).unwrap_err();
-        assert_eq!(err.render(), Some(&RenderError::IncompletePreferredEdges));
+        assert_eq!(
+            err.render(),
+            Some(&RenderError::UnbalancedLayoutIndent {
+                path: RenderPath::Pretty,
+            })
+        );
     }
 
-    // DirectAdapter rejects duplicate/out-of-order edge events and incomplete coupled layout.
-    let coupled = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new())
-        .with_coupled_edges();
+    // DirectAdapter and PrettyAdapter both reject unmatched layout ends and
+    // unmatched line-suffix ends.
     let mut direct = DirectAdapter::new("  ", 80);
-    direct.begin_layout(&coupled).unwrap();
     assert_eq!(
-        direct.layout_edge(LayoutEdge::Open),
-        Err(RenderError::InternalLayoutInvariant {
-            violation: LayoutInvariantViolation::MalformedCoupledEdges {
-                path: RenderPath::Direct,
-            }
+        direct.end_line_suffix(),
+        Err(RenderError::UnmatchedLayoutEnd {
+            path: RenderPath::Direct,
         }
         .into())
     );
-    direct.layout_edge(LayoutEdge::OpenIndent).unwrap();
+    let mut pretty = PrettyAdapter::new("  ", 80);
     assert_eq!(
-        direct.layout_edge(LayoutEdge::OpenIndent),
-        Err(RenderError::InternalLayoutInvariant {
-            violation: LayoutInvariantViolation::MalformedCoupledEdges {
-                path: RenderPath::Direct,
-            }
-        }
-        .into())
-    );
-    assert_eq!(
-        direct.end_layout(&coupled),
-        Err(RenderError::InternalLayoutInvariant {
-            violation: LayoutInvariantViolation::MalformedCoupledEdges {
-                path: RenderPath::Direct,
-            }
-        }
-        .into())
-    );
-
-    // PrettyAdapter detects SourceOutsidePreferredEdges on both BeforeOpen and AfterClose.
-    let preferred = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
-        .with_preferred_inner_breaks();
-    let mut before_open = PrettyAdapter::new("  ", 80);
-    before_open.begin_layout(&preferred).unwrap();
-    before_open.layout_edge(LayoutEdge::OpenIndent).unwrap();
-    before_open.raw_text("LOST").unwrap();
-    assert_eq!(
-        before_open.layout_edge(LayoutEdge::Open),
-        Err(RenderError::InternalLayoutInvariant {
-            violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
-                op_index: 0,
-                side: PreferredEdgeSide::BeforeOpen,
-            }
-        }
-        .into())
-    );
-
-    let mut after_close = PrettyAdapter::new("  ", 80);
-    after_close.begin_layout(&preferred).unwrap();
-    after_close.layout_edge(LayoutEdge::OpenIndent).unwrap();
-    after_close.layout_edge(LayoutEdge::Open).unwrap();
-    after_close.raw_text("ok").unwrap();
-    after_close.layout_edge(LayoutEdge::CloseDedent).unwrap();
-    after_close.layout_edge(LayoutEdge::Close).unwrap();
-    after_close.raw_text("TAIL").unwrap();
-    assert_eq!(
-        after_close.end_layout(&preferred),
-        Err(RenderError::InternalLayoutInvariant {
-            violation: LayoutInvariantViolation::SourceOutsidePreferredEdges {
-                op_index: 1,
-                side: PreferredEdgeSide::AfterClose,
-            }
+        pretty.end_line_suffix(),
+        Err(RenderError::UnmatchedLayoutEnd {
+            path: RenderPath::Pretty,
         }
         .into())
     );
@@ -4559,19 +4454,19 @@ fn preparation_validates_malformed_layout_edges_across_typename_and_float_lowere
             if !self.bad_float {
                 return Ok(CodeBlock::of("1.0", ()).unwrap());
             }
-            let mut layout = LayoutBlock::consistent(
+            let layout = LayoutBlock::consistent(
                 LayoutBreakMode::Space,
                 "",
                 "",
                 "(",
                 ")",
-                vec![CodeNode::Literal("1.0".to_owned())],
+                vec![
+                    CodeNode::Dedent,
+                    CodeNode::Literal("1.0".to_owned()),
+                    CodeNode::Indent,
+                ],
             )
             .with_preferred_inner_breaks();
-            // Inject source before opening edge while preserving indent balance.
-            layout
-                .nodes_mut()
-                .insert(0, CodeNode::Literal("LOST".to_owned()));
             Ok(CodeBlock {
                 nodes: vec![CodeNode::Layout(layout)],
             })
@@ -4662,4 +4557,1766 @@ fn import_alias_expansion_flips_layout_width_boundary_including_go_qualification
     let wide_imports: Vec<_> = wide.lines().take(5).collect();
     let narrow_imports: Vec<_> = narrow.lines().take(5).collect();
     assert_eq!(wide_imports, narrow_imports);
+}
+
+#[test]
+fn declarative_layout_carrier_helpers_and_validation_invariants() {
+    use crate::code_node::{
+        CandidateEdgeWrap, ChoiceRecipe, CoupledEdgeShape, FallbackTemplate, GroupBinding,
+        LayoutForceBreak, LeadingCandidateFit, LeadingCandidateTemplate, SuffixBreakPolicy,
+        SuffixWidthMode,
+    };
+    use crate::lang::layout::{line_suffix, line_suffix_boundary, ordered_choice};
+
+    // Empty group is empty; forced group with IfBroken trailing separator is non-empty;
+    // boundary is non-empty so empty-block guards never drop it.
+    let empty_group = CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "",
+            "",
+            "",
+            "",
+            Vec::new(),
+        ))],
+    };
+    assert!(empty_group.is_empty());
+    let forced_if_broken_empty = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new())
+                .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+                .with_force_break(true),
+        )],
+    };
+    assert!(!forced_if_broken_empty.is_empty());
+    assert_eq!(render_block(&forced_if_broken_empty, 80), ",");
+
+    // TrailingCommaPolicy::Always on a Choice forces fallback consistently with Group.
+    let always_comma_choice = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(",
+                ")",
+                vec![CodeNode::Literal("x".to_owned())],
+            )
+            .with_preferred_inner_breaks()
+            .with_trailing_comma(TrailingCommaPolicy::Always),
+        )],
+    };
+    assert_eq!(render_block(&always_comma_choice, 80), "(\n  x,\n)");
+
+    let boundary = line_suffix_boundary();
+    assert!(!boundary.is_empty());
+    let empty_suffix = line_suffix(
+        SuffixWidthMode::IgnoreWidth,
+        SuffixBreakPolicy::KeepParent,
+        Vec::new(),
+    );
+    assert!(empty_suffix.is_empty());
+    let non_empty_suffix = line_suffix(
+        SuffixWidthMode::IgnoreWidth,
+        SuffixBreakPolicy::KeepParent,
+        vec![CodeNode::Literal(" // note".to_owned())],
+    );
+    assert!(!non_empty_suffix.is_empty());
+
+    // Closing suffix prevents ends_with_newline / for_inline_composition from
+    // penetrating into the layout body and stripping an inner trailing newline.
+    let closed_with_newline = CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "(",
+            ")",
+            "(",
+            ")",
+            vec![CodeNode::Literal("x".to_owned()), CodeNode::Newline],
+        ))],
+    };
+    assert!(!closed_with_newline.ends_with_newline_or_block_close());
+    assert!(!closed_with_newline.__sigil_ends_with_newline());
+    let inline = closed_with_newline.for_inline_composition();
+    assert_eq!(render_block(&inline, 80), "(x\n)");
+
+    // Deserializing a malformed ChoiceRecipe with zero leading candidates fails closed.
+    let valid_choice = ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Automatic,
+        vec![LeadingCandidateTemplate {
+            fit: LeadingCandidateFit::Flat,
+            prefix: "(".to_owned(),
+            suffix: ")".to_owned(),
+            edge_wrap: CandidateEdgeWrap::None,
+            trailing_separator: None,
+        }],
+        FallbackTemplate {
+            prefix: "(".to_owned(),
+            suffix: ")".to_owned(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: true,
+            },
+            trailing_separator: None,
+        },
+        vec![CodeNode::Literal("x".to_owned())],
+    );
+    let mut malformed_json = serde_json::to_value(&valid_choice).unwrap();
+    malformed_json["nodes"][0]["Layout"]["recipe"]["Choice"]["leading"] = serde_json::json!([]);
+    let decoded_bad: CodeBlock = serde_json::from_value(malformed_json).unwrap();
+    let ts = TypeScript::new();
+    let imports = ImportGroup::new();
+    let err = CodeRenderer::new(&ts, &imports, 80)
+        .render(&decoded_bad)
+        .unwrap_err();
+    assert!(matches!(
+        err.source_preparation(),
+        Some(SourcePreparationError::InvalidRewrittenSource {
+            violation: StructureViolation::MalformedLayoutEdges,
+            ..
+        })
+    ));
+
+    // Multiline custom_flat_break fails closed during preparation AND on bypassed
+    // render_prepared without panicking in LayoutProgram::intern_str.
+    let multiline_flat_break_block = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(",
+                ")",
+                vec![
+                    CodeNode::Literal("a".to_owned()),
+                    CodeNode::SoftBreak,
+                    CodeNode::Literal("b".to_owned()),
+                ],
+            )
+            .with_custom_flat_break(";\n"),
+        )],
+    };
+    let prep_err = CodeRenderer::new(&ts, &imports, 80)
+        .render(&multiline_flat_break_block)
+        .unwrap_err();
+    assert!(matches!(
+        prep_err.source_preparation(),
+        Some(SourcePreparationError::InvalidRewrittenSource {
+            violation: StructureViolation::MalformedLayoutEdges,
+            ..
+        })
+    ));
+    let bypassed_err = CodeRenderer::new(&ts, &imports, 80)
+        .render_prepared(&multiline_flat_break_block)
+        .unwrap_err();
+    assert_eq!(
+        bypassed_err.render(),
+        Some(&RenderError::InternalLayoutInvariant {
+            violation: LayoutInvariantViolation::MultilineFlatBreak,
+        })
+    );
+
+    // Root-level, indented-level, and adopted negative-dip body (`%<x%>`) inside
+    // layouts requiring balanced body indent (including Coupled(InlineLeading))
+    // all report MalformedLayoutEdges, while Nested([Dedent]) at root depth 0
+    // still reports UnbalancedIndent and legal cross-Nested relative indent succeeds.
+    let neg_dip_body = vec![
+        CodeNode::Dedent,
+        CodeNode::Literal("x".to_owned()),
+        CodeNode::Indent,
+    ];
+    let inline_leading_neg_dip =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", neg_dip_body.clone())
+            .with_coupled_shape(CoupledEdgeShape::InlineLeading {
+                broken_leading_prefix: "| ".to_owned(),
+            });
+    for layout in [
+        LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "(",
+            ")",
+            "(",
+            ")",
+            neg_dip_body.clone(),
+        )
+        .with_coupled_edges(),
+        inline_leading_neg_dip.clone(),
+        LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "(",
+            ")",
+            "(",
+            ")",
+            neg_dip_body.clone(),
+        )
+        .with_separate_inner_edges(),
+        LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", neg_dip_body)
+            .with_preferred_inner_breaks(),
+    ] {
+        let root_block = CodeBlock {
+            nodes: vec![CodeNode::Layout(layout.clone())],
+        };
+        let root_err = CodeRenderer::new(&ts, &imports, 80)
+            .render(&root_block)
+            .unwrap_err();
+        assert!(matches!(
+            root_err.source_preparation(),
+            Some(SourcePreparationError::InvalidRewrittenSource {
+                violation: StructureViolation::MalformedLayoutEdges,
+                ..
+            })
+        ));
+        let indented_block = CodeBlock {
+            nodes: vec![CodeNode::Indent, CodeNode::Layout(layout), CodeNode::Dedent],
+        };
+        let indented_err = CodeRenderer::new(&ts, &imports, 80)
+            .render(&indented_block)
+            .unwrap_err();
+        assert!(matches!(
+            indented_err.source_preparation(),
+            Some(SourcePreparationError::InvalidRewrittenSource {
+                violation: StructureViolation::MalformedLayoutEdges,
+                ..
+            })
+        ));
+    }
+    let adopted_neg_dip = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                " = ",
+                "",
+                " =",
+                "",
+                vec![CodeNode::Layout(inline_leading_neg_dip)],
+            )
+            .with_coupled_shape(CoupledEdgeShape::IndentedOpen {
+                broken_leading_prefix: String::new(),
+            })
+            .with_group_binding(GroupBinding::AdoptDirectChild),
+        )],
+    };
+    let adopted_err = CodeRenderer::new(&ts, &imports, 80)
+        .render(&adopted_neg_dip)
+        .unwrap_err();
+    assert!(matches!(
+        adopted_err.source_preparation(),
+        Some(SourcePreparationError::InvalidRewrittenSource {
+            violation: StructureViolation::MalformedLayoutEdges,
+            ..
+        })
+    ));
+
+    let root_nested_dedent = CodeBlock {
+        nodes: vec![CodeNode::Nested(CodeBlock {
+            nodes: vec![CodeNode::Dedent, CodeNode::Indent],
+        })],
+    };
+    let err = CodeRenderer::new(&ts, &imports, 80)
+        .render(&root_nested_dedent)
+        .unwrap_err();
+    assert!(matches!(
+        err.source_preparation(),
+        Some(SourcePreparationError::InvalidRewrittenSource {
+            violation: StructureViolation::UnbalancedIndent { depth: -1 },
+            ..
+        })
+    ));
+
+    let cross_nested_legal = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Nested(CodeBlock {
+                nodes: vec![
+                    CodeNode::Dedent,
+                    CodeNode::Literal("ok".to_owned()),
+                    CodeNode::Indent,
+                ],
+            }),
+            CodeNode::Dedent,
+        ],
+    };
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 80)
+            .render(&cross_nested_legal)
+            .unwrap(),
+        "ok"
+    );
+
+    // Lowerer returning LineSuffix for FloatValue or TypeName is rejected.
+    #[derive(Debug)]
+    struct SuffixLowererLang {
+        return_boundary_for_type: bool,
+    }
+    impl RendererLang for SuffixLowererLang {
+        fn file_extension(&self) -> &str {
+            "suf"
+        }
+        fn line_comment_prefix(&self) -> &str {
+            "//"
+        }
+        fn lower_type_name(&self, _type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+            if self.return_boundary_for_type {
+                Ok(line_suffix_boundary())
+            } else {
+                Ok(line_suffix(
+                    SuffixWidthMode::IgnoreWidth,
+                    SuffixBreakPolicy::KeepParent,
+                    vec![CodeNode::Literal("// note".to_owned())],
+                ))
+            }
+        }
+        fn lower_float_value(&self, _value: &FloatValue) -> Result<CodeBlock, SigilStitchError> {
+            Ok(line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::Literal("// -0.0".to_owned())],
+            ))
+        }
+    }
+    let fv = FloatValue::from_f32(-0.0);
+    let float_err = CodeRenderer::new(
+        &SuffixLowererLang {
+            return_boundary_for_type: false,
+        },
+        &imports,
+        80,
+    )
+    .render(&CodeBlock::of("%L", (fv,)).unwrap())
+    .unwrap_err();
+    assert!(matches!(
+        float_err.source_preparation(),
+        Some(SourcePreparationError::InvalidFloatValueLowering { language, .. })
+            if language == "suf"
+    ));
+    for boundary_mode in [false, true] {
+        let type_err = CodeRenderer::new(
+            &SuffixLowererLang {
+                return_boundary_for_type: boundary_mode,
+            },
+            &imports,
+            80,
+        )
+        .render(&CodeBlock::of("%T", (TypeName::primitive("T"),)).unwrap())
+        .unwrap_err();
+        assert!(matches!(
+            type_err.source_preparation(),
+            Some(SourcePreparationError::InvalidTypeNameLowering { language, .. })
+                if language == "suf"
+        ));
+    }
+
+    // force_fallback Choice nested inside BOTH Flat `(Flat, true)` AND Adaptive
+    // `(Flat, false)` still forces expansion, and trailing_separator in
+    // CandidateEdgeWrap::None places the separator before a trailing SoftBreak.
+    let inner_forced = ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Forced,
+        vec![LeadingCandidateTemplate {
+            fit: LeadingCandidateFit::Flat,
+            prefix: "[".to_owned(),
+            suffix: "]".to_owned(),
+            edge_wrap: CandidateEdgeWrap::None,
+            trailing_separator: None,
+        }],
+        FallbackTemplate {
+            prefix: "[".to_owned(),
+            suffix: "]".to_owned(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: true,
+            },
+            trailing_separator: None,
+        },
+        vec![CodeNode::Literal("v".to_owned())],
+    );
+    let outer_flat_choice = ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Automatic,
+        vec![LeadingCandidateTemplate {
+            fit: LeadingCandidateFit::Flat,
+            prefix: "f(".to_owned(),
+            suffix: ")".to_owned(),
+            edge_wrap: CandidateEdgeWrap::None,
+            trailing_separator: None,
+        }],
+        FallbackTemplate {
+            prefix: "f(".to_owned(),
+            suffix: ")".to_owned(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: true,
+            },
+            trailing_separator: None,
+        },
+        inner_forced.nodes.clone(),
+    );
+    assert_eq!(
+        render_block(&outer_flat_choice, 80),
+        "f(\n  [\n    v\n  ]\n)"
+    );
+
+    let outer_adaptive_flat_choice = ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Automatic,
+        vec![LeadingCandidateTemplate {
+            fit: LeadingCandidateFit::Adaptive {
+                flat_body_soft_breaks: true,
+            },
+            prefix: "f(".to_owned(),
+            suffix: ")".to_owned(),
+            edge_wrap: CandidateEdgeWrap::None,
+            trailing_separator: None,
+        }],
+        FallbackTemplate {
+            prefix: "f(".to_owned(),
+            suffix: ")".to_owned(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: true,
+            },
+            trailing_separator: None,
+        },
+        inner_forced.nodes,
+    );
+    assert_eq!(
+        render_block(&outer_adaptive_flat_choice, 80),
+        "f([\n  v\n])"
+    );
+
+    let none_wrap_trailing = CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::choice(
+            ChoiceRecipe::new(
+                LayoutBreakMode::Space,
+                true,
+                vec![LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::Flat,
+                    prefix: "(".to_owned(),
+                    suffix: ")".to_owned(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                }],
+                FallbackTemplate {
+                    prefix: "(".to_owned(),
+                    suffix: ")".to_owned(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: Some(",".to_owned()),
+                },
+            ),
+            vec![CodeNode::Literal("x".to_owned()), CodeNode::SoftBreak],
+        ))],
+    };
+    assert_eq!(render_block(&none_wrap_trailing, 80), "(x,\n)");
+}
+
+#[test]
+fn all_lines_choice_with_type_ref_and_float_value_is_invariant_across_optimizations() {
+    use super::pretty::engine::{EngineOptions, render_with_options};
+    use super::pretty::ir::{Candidate, CandidateFit, LayoutProgram, Op, StrSlice};
+    use crate::code_node::{
+        CandidateEdgeWrap, FallbackTemplate, LayoutForceBreak, LeadingCandidateFit,
+        LeadingCandidateTemplate,
+    };
+    use crate::lang::layout::ordered_choice;
+    use crate::lang::rust::Rust;
+
+    // 3-candidate Choice(Flat, AllLines, Fallback) containing both a lowered
+    // TypeRef and a lowered FloatValue (each wrapped in Nested by preparation).
+    let choice_block = ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Automatic,
+        vec![
+            LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::Flat,
+                prefix: "let x = (".to_owned(),
+                suffix: ");".to_owned(),
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            },
+            LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::AllLines,
+                prefix: "let x = (".to_owned(),
+                suffix: ");".to_owned(),
+                edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                    extra_indent: 1,
+                    break_before_suffix: true,
+                },
+                trailing_separator: Some(",".to_owned()),
+            },
+        ],
+        FallbackTemplate {
+            prefix: "let x = (\n  // fallback".to_owned(),
+            suffix: ");".to_owned(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: true,
+            },
+            trailing_separator: Some(",".to_owned()),
+        },
+        vec![
+            CodeNode::TypeRef(TypeName::primitive("f64")),
+            CodeNode::Literal(",".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::FloatValue(FloatValue::from_f64(1.5)),
+        ],
+    );
+
+    let rust = Rust::new();
+    // Width 68 forces Flat (`let x = (f64, ::core::primitive::f64::from_bits(0x...));`,
+    // 76 cols) to overflow while AllLines (`    ::core::primitive::f64::from_bits(0x...),`,
+    // 64 cols) fits cleanly with zero rollbacks.
+    let mut outputs = Vec::new();
+    for enable_group_inlining in [false, true] {
+        let program =
+            compile_pretty_program_with_inlining(&rust, &choice_block, 68, enable_group_inlining);
+        for enable_pruning in [false, true] {
+            let (out, stats, _) = render_with_options(
+                &program,
+                rust.indent_unit(),
+                text_display_width(rust.indent_unit()),
+                68,
+                EngineOptions {
+                    enable_pruning,
+                    ..EngineOptions::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(stats.rollbacks, 0);
+            assert_eq!(stats.adaptive_attempts, 0);
+            outputs.push(out);
+        }
+    }
+    assert!(outputs.windows(2).all(|pair| pair[0] == pair[1]));
+    assert!(
+        outputs[0].starts_with("let x = (\n    f64,\n    ::core::primitive::f64::from_bits("),
+        "{}",
+        outputs[0]
+    );
+    assert!(!outputs[0].contains("// fallback"), "{}", outputs[0]);
+
+    // A trivially-deterministic unforced group whose GroupId IS referenced by
+    // Op::IfBreak must still be rejected in AllLines so probe and execute cannot diverge.
+    let mut prog = LayoutProgram::new();
+    let gid = prog.reserve_group();
+    let a = prog.intern_str("a");
+    let b = prog.intern_str("b");
+    let body = prog.push_ops([Op::Text {
+        text: a,
+        width: 1,
+        indent_at_line_start: true,
+    }]);
+    prog.finalize_group(gid, body, false);
+    let broken_r = prog.push_ops([Op::Text {
+        text: b,
+        width: 1,
+        indent_at_line_start: true,
+    }]);
+    let cand = prog.push_ops([
+        Op::Group {
+            id: gid,
+            body,
+            force_break: false,
+        },
+        Op::IfBreak {
+            group: gid,
+            broken: broken_r,
+            flat: super::pretty::ir::OpRange::EMPTY,
+        },
+    ]);
+    let err = prog
+        .push_candidates(&[
+            Candidate {
+                range: cand,
+                fit: CandidateFit::AllLines,
+            },
+            Candidate {
+                range: body,
+                fit: CandidateFit::Fallback,
+            },
+        ])
+        .unwrap_err();
+    assert!(matches!(
+        err.render(),
+        Some(RenderError::InternalLayoutInvariant {
+            violation: LayoutInvariantViolation::DynamicAllLinesCandidate {
+                candidate_index: 0,
+                ..
+            }
+        })
+    ));
+    let _ = StrSlice::EMPTY;
+}
+
+#[test]
+fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
+    use super::pretty::engine::{EngineOptions, render_with_options};
+    use super::pretty::ir::{Candidate, CandidateFit, LayoutProgram, Mode, Op};
+    use crate::code_node::{
+        CandidateEdgeWrap, FallbackTemplate, LayoutForceBreak, LeadingCandidateFit,
+        LeadingCandidateTemplate, SuffixBreakPolicy, SuffixWidthMode,
+    };
+    use crate::lang::layout::{
+        ChoiceSuffixBreak, LayoutDelimiters, line_suffix, line_suffix_boundary, ordered_choice,
+    };
+
+    // 1. Suffix(S) -> HardLine -> Text(B) flushes S before newline without losing B.
+    let preserve_tail = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("A".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::Literal(" // S".to_owned())],
+            )),
+            CodeNode::Newline,
+            CodeNode::Literal("B".to_owned()),
+        ],
+    };
+    assert_eq!(render_block(&preserve_tail, 80), "A // S\nB");
+
+    // 2. Adaptive -> Suffix -> EndAdaptiveCandidate -> ; -> EOF measures MeasureWidth
+    //    suffixes accurately at EOF while ignoring IgnoreWidth suffixes.
+    let make_eof_suffix_choice = |mode: SuffixWidthMode| CodeBlock {
+        nodes: vec![
+            CodeNode::Nested(ordered_choice(
+                LayoutBreakMode::Space,
+                LayoutForceBreak::Automatic,
+                vec![LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::Adaptive {
+                        flat_body_soft_breaks: true,
+                    },
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                }],
+                FallbackTemplate {
+                    prefix: "(\n".to_owned(),
+                    suffix: "\n)".to_owned(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                },
+                vec![
+                    CodeNode::Literal("foo".to_owned()),
+                    CodeNode::Nested(line_suffix(
+                        mode,
+                        SuffixBreakPolicy::KeepParent,
+                        vec![CodeNode::Literal(" // long_note".to_owned())],
+                    )),
+                ],
+            )),
+            CodeNode::Literal(";".to_owned()),
+        ],
+    };
+    assert_eq!(
+        render_block(&make_eof_suffix_choice(SuffixWidthMode::MeasureWidth), 10),
+        "(\nfoo // long_note\n);"
+    );
+    assert_eq!(
+        render_block(&make_eof_suffix_choice(SuffixWidthMode::IgnoreWidth), 10),
+        "foo; // long_note"
+    );
+
+    // 3. Two-level nested Adaptive checkpoints:
+    //    S0 enqueued before CP1 -> CP1 flushes S0 via HardLine & enqueues S1 ->
+    //    CP2 flushes S1 via HardLine & enqueues S2.
+    let build_nested_suffix_program = |cp2_overflows: bool, cp1_tail_overflows: bool| {
+        let mut p = LayoutProgram::new();
+        let s0_t = p.intern_str(" // S0");
+        let s1_t = p.intern_str(" // S1");
+        let s2_t = p.intern_str(" // S2");
+        let a_t = p.intern_str("a");
+        let b_t = p.intern_str("b");
+        let c_t = p.intern_str(if cp2_overflows {
+            "cccccccccccccccc"
+        } else {
+            "c"
+        });
+        let fb2_t = p.intern_str("fb2");
+        let tail1_t = p.intern_str(if cp1_tail_overflows {
+            "dddddddddddddddd"
+        } else {
+            "d"
+        });
+        let fb1_t = p.intern_str("fb1");
+
+        let s0 = p.push_ops([Op::Text {
+            text: s0_t,
+            width: 6,
+            indent_at_line_start: true,
+        }]);
+        let s1 = p.push_ops([Op::Text {
+            text: s1_t,
+            width: 6,
+            indent_at_line_start: true,
+        }]);
+        let s2 = p.push_ops([Op::Text {
+            text: s2_t,
+            width: 6,
+            indent_at_line_start: true,
+        }]);
+        let cp2_cand = p.push_ops([
+            Op::HardLine,
+            Op::Text {
+                text: c_t,
+                width: if cp2_overflows { 16 } else { 1 },
+                indent_at_line_start: true,
+            },
+            Op::LineSuffix {
+                range: s2,
+                width_mode: ResolvedSuffixWidth::IgnoreWidth,
+            },
+        ]);
+        let cp2_fb = p.push_ops([
+            Op::HardLine,
+            Op::Text {
+                text: fb2_t,
+                width: 3,
+                indent_at_line_start: true,
+            },
+        ]);
+        let (c2s, c2l) = p
+            .push_candidates(&[
+                Candidate {
+                    range: cp2_cand,
+                    fit: CandidateFit::Adaptive {
+                        initial_mode: Mode::Flat,
+                    },
+                },
+                Candidate {
+                    range: cp2_fb,
+                    fit: CandidateFit::Fallback,
+                },
+            ])
+            .unwrap();
+        let cp1_cand = p.push_ops([
+            Op::HardLine,
+            Op::Text {
+                text: b_t,
+                width: 1,
+                indent_at_line_start: true,
+            },
+            Op::LineSuffix {
+                range: s1,
+                width_mode: ResolvedSuffixWidth::IgnoreWidth,
+            },
+            Op::Choice {
+                start: c2s,
+                len: c2l,
+            },
+            Op::HardLine,
+            Op::Text {
+                text: tail1_t,
+                width: if cp1_tail_overflows { 16 } else { 1 },
+                indent_at_line_start: true,
+            },
+        ]);
+        let cp1_fb = p.push_ops([
+            Op::HardLine,
+            Op::Text {
+                text: fb1_t,
+                width: 3,
+                indent_at_line_start: true,
+            },
+        ]);
+        let (c1s, c1l) = p
+            .push_candidates(&[
+                Candidate {
+                    range: cp1_cand,
+                    fit: CandidateFit::Adaptive {
+                        initial_mode: Mode::Flat,
+                    },
+                },
+                Candidate {
+                    range: cp1_fb,
+                    fit: CandidateFit::Fallback,
+                },
+            ])
+            .unwrap();
+        p.root = p.push_ops([
+            Op::Text {
+                text: a_t,
+                width: 1,
+                indent_at_line_start: true,
+            },
+            Op::LineSuffix {
+                range: s0,
+                width_mode: ResolvedSuffixWidth::IgnoreWidth,
+            },
+            Op::Choice {
+                start: c1s,
+                len: c1l,
+            },
+        ]);
+        p
+    };
+
+    // Case 3a: CP2 rolls back -> S1 is restored and flushed before fb2; S2 discarded.
+    let prog_cp2_rb = build_nested_suffix_program(true, false);
+    let (out_cp2_rb, stats_cp2_rb, _) =
+        render_with_options(&prog_cp2_rb, "  ", 2, 10, EngineOptions::default()).unwrap();
+    assert_eq!(out_cp2_rb, "a // S0\nb // S1\nfb2\nd");
+    assert_eq!(stats_cp2_rb.rollbacks, 1);
+
+    // Case 3b: CP2 commits, then CP1 rolls back -> S0 restored; S1 & S2 discarded.
+    let prog_cp1_rb = build_nested_suffix_program(false, true);
+    let (out_cp1_rb, stats_cp1_rb, _) =
+        render_with_options(&prog_cp1_rb, "  ", 2, 10, EngineOptions::default()).unwrap();
+    assert_eq!(out_cp1_rb, "a // S0\nfb1");
+    assert_eq!(stats_cp1_rb.rollbacks, 1);
+
+    // Case 3c: Rollback budget 0 and 1 preserve S0 cleanly without suffix loss.
+    let (out_b0, _, _) = render_with_options(
+        &prog_cp2_rb,
+        "  ",
+        2,
+        10,
+        EngineOptions {
+            rollback_budget: 0,
+            ..EngineOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(out_b0, "a // S0\nfb1");
+    let (out_b1, _, _) = render_with_options(
+        &prog_cp2_rb,
+        "  ",
+        2,
+        10,
+        EngineOptions {
+            rollback_budget: 1,
+            ..EngineOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(out_b1, "a // S0\nb // S1\nfb2\nd");
+
+    // 4. Multiline MeasureWidth vs IgnoreWidth suffix inside AllLines, plus
+    //    external pending MeasureWidth suffix entering AllLines.
+    let make_multiline_all_lines = |mode: SuffixWidthMode| {
+        ordered_choice(
+            LayoutBreakMode::Space,
+            LayoutForceBreak::Automatic,
+            vec![LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::AllLines,
+                prefix: "head".to_owned(),
+                suffix: String::new(),
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            }],
+            FallbackTemplate {
+                prefix: "fb".to_owned(),
+                suffix: String::new(),
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            },
+            vec![CodeNode::Nested(line_suffix(
+                mode,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::Literal("a\nvery_long_second_line".to_owned())],
+            ))],
+        )
+    };
+    assert_eq!(
+        render_block(&make_multiline_all_lines(SuffixWidthMode::MeasureWidth), 12),
+        "fba\nvery_long_second_line"
+    );
+    assert_eq!(
+        render_block(&make_multiline_all_lines(SuffixWidthMode::IgnoreWidth), 12),
+        "heada\nvery_long_second_line"
+    );
+
+    let external_into_all_lines = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("pre".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::MeasureWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::Literal(" // wide_suffix".to_owned())],
+            )),
+            CodeNode::Nested(ordered_choice(
+                LayoutBreakMode::Space,
+                LayoutForceBreak::Automatic,
+                vec![LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::AllLines,
+                    prefix: String::new(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                }],
+                FallbackTemplate {
+                    prefix: "FALLBACK:".to_owned(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                },
+                vec![
+                    CodeNode::Literal("x".to_owned()),
+                    CodeNode::Newline,
+                    CodeNode::Literal("y".to_owned()),
+                ],
+            )),
+        ],
+    };
+    assert_eq!(
+        render_block(&external_into_all_lines, 12),
+        "preFALLBACK:x // wide_suffix\ny"
+    );
+
+    // 5. LineSuffixBoundary flushes in Flat without double newline in Expanded.
+    let boundary_group = CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "",
+            "",
+            "",
+            "",
+            vec![
+                CodeNode::Literal("a".to_owned()),
+                CodeNode::Nested(line_suffix(
+                    SuffixWidthMode::IgnoreWidth,
+                    SuffixBreakPolicy::KeepParent,
+                    vec![CodeNode::Literal(" // c".to_owned())],
+                )),
+                CodeNode::SoftBreak,
+                CodeNode::Nested(line_suffix_boundary()),
+                CodeNode::Literal("b".to_owned()),
+            ],
+        ))],
+    };
+    // Flat probe sees boundary with pending suffix and overflows, expanding the
+    // SoftBreak which flushes `// c` so boundary emits no extra blank line.
+    assert_eq!(render_block(&boundary_group, 80), "a // c\nb");
+
+    // Direct flat flush when no SoftBreak precedes boundary (without Nested wrapper
+    // so the remaining ops in the same range follow Op::LineSuffixBoundary directly).
+    let direct_boundary = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("a".to_owned()),
+            CodeNode::Layout(LayoutBlock::line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::Literal(" // c".to_owned())],
+            )),
+            CodeNode::Layout(LayoutBlock::line_suffix_boundary()),
+            CodeNode::Literal("b".to_owned()),
+        ],
+    };
+    assert_eq!(render_block(&direct_boundary, 80), "a // c\nb");
+
+    // 6. BreakParent inside Adaptive(Flat) triggers rollback, while an enclosing
+    //    Choice stops upward propagates_break from an inner broken group.
+    let break_parent_adaptive = ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Automatic,
+        vec![LeadingCandidateTemplate {
+            fit: LeadingCandidateFit::Adaptive {
+                flat_body_soft_breaks: true,
+            },
+            prefix: "(".to_owned(),
+            suffix: ")".to_owned(),
+            edge_wrap: CandidateEdgeWrap::None,
+            trailing_separator: None,
+        }],
+        FallbackTemplate {
+            prefix: "(".to_owned(),
+            suffix: ")".to_owned(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: true,
+            },
+            trailing_separator: None,
+        },
+        vec![
+            CodeNode::Literal("a,".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::BreakParent,
+                vec![CodeNode::Literal(" // item".to_owned())],
+            )),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("b".to_owned()),
+        ],
+    );
+    assert_eq!(
+        render_block(&break_parent_adaptive, 80),
+        "(\n  a, // item\n  b\n)"
+    );
+
+    // Inner group breaks due to break_parent, but outer hugging Choice keeps `f({` compact.
+    let inner_obj_with_comment = crate::lang::layout::delimited_coupled(
+        LayoutDelimiters::asymmetric("{ ", " }", "{", "}"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::Never,
+        ",",
+        vec![
+            CodeNode::Literal("a: 1,".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::BreakParent,
+                vec![CodeNode::Literal(" // A".to_owned())],
+            )),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("b: 2".to_owned()),
+        ],
+    );
+    let hugging_call = crate::lang::layout::prefer_inner_choice(
+        LayoutDelimiters::symmetric("f(", ")"),
+        ChoiceSuffixBreak::NewLine,
+        None,
+        LayoutBreakMode::Space,
+        vec![CodeNode::Nested(inner_obj_with_comment.clone())],
+    );
+    assert_eq!(
+        render_block(&hugging_call, 80),
+        "f({\n  a: 1, // A\n  b: 2\n})"
+    );
+
+    // Non-hugging outer LayoutGroup propagates break_parent upward through Nested.
+    let outer_group_call = crate::lang::layout::delimited_coupled(
+        LayoutDelimiters::symmetric("f(", ")"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::Never,
+        ",",
+        vec![CodeNode::Nested(inner_obj_with_comment)],
+    );
+    assert_eq!(
+        render_block(&outer_group_call, 80),
+        "f(\n  {\n    a: 1, // A\n    b: 2\n  }\n)"
+    );
+
+    // 7. DirectAdapter handles line_suffix (including comment_text, multiline,
+    //    hard_break flush, multiline comment flush, EOF flush, and MeasureWidth),
+    //    line_suffix_boundary, custom_flat_break, Choice, AdoptDirectChild, and
+    //    fail-closed nesting checks symmetrically with PrettyAdapter.
+    let mut direct = DirectAdapter::new("  ", 80);
+    direct.begin_group(LayoutGroup::IndependentBreaks).unwrap();
+    direct.raw_text("a").unwrap();
+    direct
+        .begin_line_suffix(
+            ResolvedSuffixWidth::MeasureWidth,
+            SuffixBreakPolicy::KeepParent,
+        )
+        .unwrap();
+    // Nested begin_line_suffix and closing outer group/layout while capturing fail closed.
+    assert_eq!(
+        direct.begin_line_suffix(
+            ResolvedSuffixWidth::IgnoreWidth,
+            SuffixBreakPolicy::KeepParent,
+        ),
+        Err(RenderError::InternalLayoutInvariant {
+            violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
+        }
+        .into())
+    );
+    assert_eq!(
+        direct.end_group(),
+        Err(RenderError::UnmatchedGroupEnd {
+            path: RenderPath::Direct,
+        }
+        .into())
+    );
+    direct.ensure_indent().unwrap();
+    direct
+        .comment_text(" // d", CommentLayout::WidthAware)
+        .unwrap();
+    direct.hard_break().unwrap();
+    direct.raw_text("cont").unwrap();
+    direct.end_line_suffix().unwrap();
+    direct.line_suffix_boundary().unwrap();
+    direct.raw_text("b").unwrap();
+    direct
+        .begin_line_suffix(
+            ResolvedSuffixWidth::IgnoreWidth,
+            SuffixBreakPolicy::KeepParent,
+        )
+        .unwrap();
+    direct.raw_text(" // eof").unwrap();
+    direct.end_line_suffix().unwrap();
+    direct.end_group().unwrap();
+    assert_eq!(direct.finish().unwrap(), "a // d\ncont\nb // eof");
+
+    // Multiline comment_text flushes pending suffixes before its internal newline.
+    let mut direct_multiline_comment = DirectAdapter::new("  ", 80);
+    direct_multiline_comment
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    direct_multiline_comment.raw_text("a").unwrap();
+    direct_multiline_comment
+        .begin_line_suffix(
+            ResolvedSuffixWidth::IgnoreWidth,
+            SuffixBreakPolicy::KeepParent,
+        )
+        .unwrap();
+    direct_multiline_comment.raw_text(" // suf").unwrap();
+    direct_multiline_comment.end_line_suffix().unwrap();
+    direct_multiline_comment
+        .comment_text(" // c1\n// c2", CommentLayout::WidthAware)
+        .unwrap();
+    direct_multiline_comment.end_group().unwrap();
+    assert_eq!(
+        direct_multiline_comment.finish().unwrap(),
+        "a // c1 // suf\n// c2"
+    );
+
+    let mut direct_hb = DirectAdapter::new("  ", 80);
+    direct_hb
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    direct_hb.raw_text("x").unwrap();
+    direct_hb
+        .begin_line_suffix(
+            ResolvedSuffixWidth::IgnoreWidth,
+            SuffixBreakPolicy::KeepParent,
+        )
+        .unwrap();
+    direct_hb.raw_text(" // hb").unwrap();
+    direct_hb.end_line_suffix().unwrap();
+    direct_hb.hard_break().unwrap();
+    direct_hb.raw_text("y").unwrap();
+    direct_hb.end_group().unwrap();
+    assert_eq!(direct_hb.finish().unwrap(), "x // hb\ny");
+
+    // Unclosed line suffix fails finish() with UnclosedGroup.
+    let mut direct_unclosed = DirectAdapter::new("  ", 80);
+    direct_unclosed
+        .begin_line_suffix(
+            ResolvedSuffixWidth::IgnoreWidth,
+            SuffixBreakPolicy::KeepParent,
+        )
+        .unwrap();
+    assert_eq!(
+        direct_unclosed.finish(),
+        Err(RenderError::UnclosedGroup {
+            path: RenderPath::Direct,
+        }
+        .into())
+    );
+
+    let custom_group =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "{ ", " }", "{", "}", Vec::new())
+            .with_custom_flat_break("; ");
+    let mut direct_custom = DirectAdapter::new("  ", 80);
+    direct_custom
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    direct_custom.begin_layout(&custom_group).unwrap();
+    direct_custom.raw_text("a: 1").unwrap();
+    direct_custom.soft_break().unwrap();
+    direct_custom.raw_text("b: 2").unwrap();
+    direct_custom.end_layout(&custom_group).unwrap();
+    direct_custom.end_group().unwrap();
+    assert_eq!(direct_custom.finish().unwrap(), "{ a: 1; b: 2 }");
+
+    let direct_choice_layout =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "(", ")", "(", ")", Vec::new())
+            .with_preferred_inner_breaks();
+    let mut direct_choice = DirectAdapter::new("  ", 80);
+    direct_choice
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    direct_choice.begin_layout(&direct_choice_layout).unwrap();
+    direct_choice.raw_text("v").unwrap();
+    direct_choice.end_layout(&direct_choice_layout).unwrap();
+    direct_choice.end_group().unwrap();
+    assert_eq!(direct_choice.finish().unwrap(), "(v)");
+
+    let outer_adopt =
+        LayoutBlock::consistent(LayoutBreakMode::Space, " = ", ";", " =", ";", Vec::new());
+    let inner_adopt =
+        LayoutBlock::consistent(LayoutBreakMode::Space, "(", ")", "(", ")", Vec::new());
+    let mut direct_adopt = DirectAdapter::new("  ", 80);
+    direct_adopt
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    direct_adopt.raw_text("x").unwrap();
+    direct_adopt
+        .begin_adopted_group(&outer_adopt, &inner_adopt)
+        .unwrap();
+    direct_adopt.raw_text("A | B").unwrap();
+    direct_adopt
+        .end_adopted_group(&outer_adopt, &inner_adopt)
+        .unwrap();
+    direct_adopt.end_group().unwrap();
+    assert_eq!(direct_adopt.finish().unwrap(), "x = (A | B);");
+}
+
+#[test]
+fn adopt_direct_child_merges_group_and_is_invariant_across_optimizations() {
+    use super::pretty::engine::{EngineOptions, render_with_options};
+    use crate::code_node::{CoupledEdgeShape, GroupBinding};
+    use crate::lang::layout::{LayoutDelimiters, coupled_with_shape, delimited_coupled};
+
+    let make_union = |include_grandchild_obj: bool| {
+        let mut nodes = vec![
+            CodeNode::Literal("ShortA".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("| ".to_owned()),
+        ];
+        if include_grandchild_obj {
+            nodes.push(CodeNode::Nested(delimited_coupled(
+                LayoutDelimiters::asymmetric("{ ", " }", "{", "}"),
+                LayoutBreakMode::Space,
+                TrailingCommaPolicy::IfBroken,
+                ";",
+                vec![
+                    CodeNode::Literal("ok: true;".to_owned()),
+                    CodeNode::SoftBreak,
+                    CodeNode::Literal("count: number".to_owned()),
+                ],
+            )));
+        } else {
+            nodes.push(CodeNode::Literal("ShortB".to_owned()));
+        }
+        coupled_with_shape(
+            LayoutDelimiters::EMPTY,
+            LayoutBreakMode::Space,
+            CoupledEdgeShape::InlineLeading {
+                broken_leading_prefix: "| ".to_owned(),
+            },
+            nodes,
+        )
+    };
+
+    let wrap_alias = |prefix: &str, rhs_nodes: Vec<CodeNode>| CodeBlock {
+        nodes: vec![
+            CodeNode::Literal(prefix.to_owned()),
+            CodeNode::Layout(
+                LayoutBlock::consistent(LayoutBreakMode::Space, " = ", "", " =", "", rhs_nodes)
+                    .with_coupled_shape(CoupledEdgeShape::IndentedOpen {
+                        broken_leading_prefix: String::new(),
+                    })
+                    .with_group_binding(GroupBinding::AdoptDirectChild),
+            ),
+            CodeNode::Literal(";".to_owned()),
+        ],
+    };
+
+    // 1. Direct [Layout(Group)] child and single-layer [Nested([Layout(Group)])]
+    //    child both adopt the union into the alias `=` group and match across all
+    //    4 pruning x inlining combinations.
+    let direct_case = wrap_alias("export type VeryLongAliasName", make_union(false).nodes);
+    let nested_case = wrap_alias(
+        "export type VeryLongAliasName",
+        vec![CodeNode::Nested(make_union(false))],
+    );
+    let ts = TypeScript::new();
+    for width in [80, 40] {
+        let mut results = Vec::new();
+        for block in [&direct_case, &nested_case] {
+            for inlining in [false, true] {
+                let program = compile_pretty_program_with_inlining(&ts, block, width, inlining);
+                for pruning in [false, true] {
+                    let (out, _, _) = render_with_options(
+                        &program,
+                        ts.indent_unit(),
+                        text_display_width(ts.indent_unit()),
+                        width,
+                        EngineOptions {
+                            enable_pruning: pruning,
+                            ..EngineOptions::default()
+                        },
+                    )
+                    .unwrap();
+                    results.push(out);
+                }
+            }
+        }
+        assert!(results.windows(2).all(|pair| pair[0] == pair[1]));
+        if width == 80 {
+            assert_eq!(
+                results[0],
+                "export type VeryLongAliasName = ShortA | ShortB;"
+            );
+        } else {
+            assert_eq!(
+                results[0],
+                "export type VeryLongAliasName =\n  | ShortA\n  | ShortB;"
+            );
+        }
+    }
+
+    // 2. Grandchild object inside adopted union keeps its own independent GroupId.
+    let with_grandchild = wrap_alias("type Result", vec![CodeNode::Nested(make_union(true))]);
+    assert_eq!(
+        render_block(&with_grandchild, 40),
+        "type Result =\n  | ShortA\n  | { ok: true; count: number };"
+    );
+    assert_eq!(
+        render_block(&with_grandchild, 20),
+        "type Result =\n  | ShortA\n  | {\n    ok: true;\n    count: number;\n  };"
+    );
+
+    // 3. Non-adoptable child (plain literal) falls back cleanly to ordinary Group.
+    let plain_rhs = wrap_alias(
+        "export type VeryLongAliasName",
+        vec![CodeNode::Literal("PlainType".to_owned())],
+    );
+    assert_eq!(
+        render_block(&plain_rhs, 30),
+        "export type VeryLongAliasName =\n  PlainType;"
+    );
+
+    // 4. Enclosed coupled shape with broken_leading_prefix and custom_flat_break.
+    let parenthesized_union = coupled_with_shape(
+        LayoutDelimiters::symmetric("(", ")"),
+        LayoutBreakMode::Space,
+        CoupledEdgeShape::Enclosed {
+            broken_leading_prefix: "| ".to_owned(),
+        },
+        vec![
+            CodeNode::Literal("VeryLongAlpha".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("| VeryLongBeta".to_owned()),
+        ],
+    );
+    assert_eq!(
+        render_block(&parenthesized_union, 80),
+        "(VeryLongAlpha | VeryLongBeta)"
+    );
+    assert_eq!(
+        render_block(&parenthesized_union, 20),
+        "(\n  | VeryLongAlpha\n  | VeryLongBeta\n)"
+    );
+
+    let no_semi_obj = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "{ ",
+                " }",
+                "{",
+                "}",
+                vec![
+                    CodeNode::Literal("alpha: string".to_owned()),
+                    CodeNode::SoftBreak,
+                    CodeNode::Literal("beta: number".to_owned()),
+                ],
+            )
+            .with_custom_flat_break("; ")
+            .with_coupled_edges(),
+        )],
+    };
+    assert_eq!(
+        render_block(&no_semi_obj, 80),
+        "{ alpha: string; beta: number }"
+    );
+    assert_eq!(
+        render_block(&no_semi_obj, 20),
+        "{\n  alpha: string\n  beta: number\n}"
+    );
+}
+
+#[test]
+fn ir_validator_rejects_disallowed_ops_and_cycles_in_line_suffix() {
+    use super::pretty::engine::render;
+    use super::pretty::ir::{
+        CallScope, Candidate, CandidateFit, LayoutProgram, Op, OpRange, StrSlice,
+    };
+
+    let expect_disallowed_suffix_err = |program: &LayoutProgram| {
+        let err = render(program, "  ", 2, 80).unwrap_err();
+        assert!(
+            matches!(
+                err.render(),
+                Some(RenderError::InternalLayoutInvariant {
+                    violation: LayoutInvariantViolation::DisallowedLineSuffixOp { .. }
+                })
+            ),
+            "expected DisallowedLineSuffixOp, got {err:?}"
+        );
+    };
+
+    // Every disallowed op inside Op::LineSuffix is rejected by validate_program.
+    type SuffixBodyBuilder = fn(&mut LayoutProgram) -> OpRange;
+    let base_builders: [SuffixBodyBuilder; 9] = [
+        |p| {
+            let inner = p.push_ops([Op::Text {
+                text: StrSlice::SPACE,
+                width: 1,
+                indent_at_line_start: true,
+            }]);
+            p.push_ops([Op::LineSuffix {
+                range: inner,
+                width_mode: ResolvedSuffixWidth::IgnoreWidth,
+            }])
+        },
+        |p| p.push_ops([Op::LineSuffixBoundary]),
+        |p| p.push_ops([Op::BreakParent]),
+        |p| {
+            p.push_ops([Op::SoftLine {
+                flat_text: StrSlice::SPACE,
+                flat_width: 1,
+            }])
+        },
+        |p| {
+            p.push_ops([Op::IndentDelta {
+                delta: 1,
+                conditional: false,
+            }])
+        },
+        |p| {
+            let gid = p.reserve_group();
+            p.finalize_group(gid, OpRange::EMPTY, false);
+            p.push_ops([Op::Group {
+                id: gid,
+                body: OpRange::EMPTY,
+                force_break: false,
+            }])
+        },
+        |p| {
+            let gid = p.reserve_group();
+            p.finalize_group(gid, OpRange::EMPTY, false);
+            p.push_ops([Op::IfBreak {
+                group: gid,
+                broken: OpRange::EMPTY,
+                flat: OpRange::EMPTY,
+            }])
+        },
+        |p| {
+            let (cs, cl) = p
+                .push_candidates(&[Candidate {
+                    range: OpRange::EMPTY,
+                    fit: CandidateFit::Fallback,
+                }])
+                .unwrap();
+            p.push_ops([Op::Choice { start: cs, len: cl }])
+        },
+        |p| {
+            p.push_ops([Op::Call {
+                range: OpRange::EMPTY,
+                scope: CallScope::Indented {
+                    extra_base_indent: 1,
+                    promote_continuation: false,
+                },
+            }])
+        },
+    ];
+    for build_body in base_builders {
+        let mut prog = LayoutProgram::new();
+        let bad = build_body(&mut prog);
+        prog.root = prog.push_ops([Op::LineSuffix {
+            range: bad,
+            width_mode: ResolvedSuffixWidth::IgnoreWidth,
+        }]);
+        expect_disallowed_suffix_err(&prog);
+    }
+
+    // Shared OpRange called outside AND inside a suffix:
+    // clean text range passes; range containing SoftLine is rejected inside suffix
+    // even when first visited outside suffix.
+    {
+        let mut ok_shared = LayoutProgram::new();
+        let txt = ok_shared.intern_str("ok");
+        let shared = ok_shared.push_ops([Op::Text {
+            text: txt,
+            width: 2,
+            indent_at_line_start: true,
+        }]);
+        let suf = ok_shared.push_ops([Op::Call {
+            range: shared,
+            scope: CallScope::Plain,
+        }]);
+        ok_shared.root = ok_shared.push_ops([
+            Op::Call {
+                range: shared,
+                scope: CallScope::Plain,
+            },
+            Op::LineSuffix {
+                range: suf,
+                width_mode: ResolvedSuffixWidth::IgnoreWidth,
+            },
+        ]);
+        assert_eq!(render(&ok_shared, "  ", 2, 80).unwrap(), "okok");
+    }
+    {
+        let mut bad_shared = LayoutProgram::new();
+        let shared = bad_shared.push_ops([Op::SoftLine {
+            flat_text: StrSlice::SPACE,
+            flat_width: 1,
+        }]);
+        let suf = bad_shared.push_ops([Op::Call {
+            range: shared,
+            scope: CallScope::Plain,
+        }]);
+        bad_shared.root = bad_shared.push_ops([
+            Op::Call {
+                range: shared,
+                scope: CallScope::Plain,
+            },
+            Op::LineSuffix {
+                range: suf,
+                width_mode: ResolvedSuffixWidth::IgnoreWidth,
+            },
+        ]);
+        expect_disallowed_suffix_err(&bad_shared);
+    }
+
+    // Nested LineSuffix inside an unselected Op::IfBreak branch is still rejected.
+    {
+        let mut unselected = LayoutProgram::new();
+        let gid = unselected.reserve_group();
+        let leaf = unselected.push_ops([Op::Text {
+            text: StrSlice::SPACE,
+            width: 1,
+            indent_at_line_start: true,
+        }]);
+        let inner_suf = unselected.push_ops([Op::LineSuffix {
+            range: leaf,
+            width_mode: ResolvedSuffixWidth::IgnoreWidth,
+        }]);
+        let outer_suf = unselected.push_ops([Op::LineSuffix {
+            range: inner_suf,
+            width_mode: ResolvedSuffixWidth::IgnoreWidth,
+        }]);
+        let body = unselected.push_ops([Op::IfBreak {
+            group: gid,
+            broken: outer_suf,
+            flat: leaf,
+        }]);
+        unselected.finalize_group(gid, body, false);
+        unselected.root = unselected.push_ops([Op::Group {
+            id: gid,
+            body,
+            force_break: false,
+        }]);
+        expect_disallowed_suffix_err(&unselected);
+    }
+
+    // Call cycle reached through Op::LineSuffix is rejected with CyclicCallGraph.
+    {
+        let mut cyclic = LayoutProgram::new();
+        let (a, _) = cyclic.push_cyclic_call_pair_for_test();
+        cyclic.root = cyclic.push_ops([Op::LineSuffix {
+            range: a,
+            width_mode: ResolvedSuffixWidth::IgnoreWidth,
+        }]);
+        let err = render(&cyclic, "  ", 2, 80).unwrap_err();
+        assert!(matches!(
+            err.render(),
+            Some(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::CyclicCallGraph { .. }
+            })
+        ));
+    }
+
+    // Op::Choice shape validation rejects empty, premature-Fallback, non-Fallback-final,
+    // and out-of-bounds candidate slices in both push_candidates and validate_program.
+    {
+        let mut p = LayoutProgram::new();
+        assert_eq!(
+            p.push_candidates(&[]),
+            Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::MalformedChoice { start: 0, len: 0 },
+            }
+            .into())
+        );
+        assert_eq!(
+            p.push_candidates(&[Candidate {
+                range: OpRange::EMPTY,
+                fit: CandidateFit::Flat,
+            }]),
+            Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::MalformedChoice { start: 0, len: 1 },
+            }
+            .into())
+        );
+        assert_eq!(
+            p.push_candidates(&[
+                Candidate {
+                    range: OpRange::EMPTY,
+                    fit: CandidateFit::Fallback,
+                },
+                Candidate {
+                    range: OpRange::EMPTY,
+                    fit: CandidateFit::Fallback,
+                },
+            ]),
+            Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::MalformedChoice { start: 0, len: 2 },
+            }
+            .into())
+        );
+
+        // validate_program rejects raw out-of-bounds and zero-length Op::Choice ops.
+        let mut empty_choice_prog = LayoutProgram::new();
+        empty_choice_prog.root = empty_choice_prog.push_ops([Op::Choice { start: 0, len: 0 }]);
+        assert_eq!(
+            render(&empty_choice_prog, "  ", 2, 80),
+            Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::MalformedChoice { start: 0, len: 0 },
+            }
+            .into())
+        );
+        let mut oob_choice_prog = LayoutProgram::new();
+        oob_choice_prog.root = oob_choice_prog.push_ops([Op::Choice { start: 0, len: 3 }]);
+        assert_eq!(
+            render(&oob_choice_prog, "  ", 2, 80),
+            Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::MalformedChoice { start: 0, len: 3 },
+            }
+            .into())
+        );
+    }
+}
+
+#[test]
+fn python_field_pragma_handles_both_comment_and_line_suffix_entries() {
+    use crate::code_node::{SuffixBreakPolicy, SuffixWidthMode};
+    use crate::lang::layout::{
+        ChoiceSuffixBreak, LayoutDelimiters, line_suffix, prefer_inner_choice,
+    };
+    use crate::lang::python::Python;
+    use crate::spec::field_spec::FieldSpec;
+    use crate::spec::modifiers::TypeKind;
+    use crate::spec::type_spec::TypeSpec;
+
+    let build_field_file = |init: CodeBlock| {
+        let field = FieldSpec::builder("value", TypeName::primitive("str"))
+            .initializer(init)
+            .build()
+            .unwrap();
+        let ty = TypeSpec::builder("Model", TypeKind::Class)
+            .add_field(field)
+            .build()
+            .unwrap();
+        FileSpec::builder_with("model.py", Python::new())
+            .add_type(ty)
+            .build()
+            .unwrap()
+    };
+
+    // 1. Legacy CodeBlockBuilder::add_comment pragma entry.
+    let mut legacy_init = CodeBlock::builder();
+    legacy_init.add("\"a_long_string_value\"  ", ());
+    legacy_init.add_comment("type: ignore");
+    let legacy_file = build_field_file(legacy_init.build().unwrap());
+    let legacy_wide = legacy_file.render(45).unwrap();
+    assert!(
+        legacy_wide.contains("    value: str = \"a_long_string_value\"  # type: ignore\n"),
+        "{legacy_wide}"
+    );
+
+    // 2. Declarative Nested(Layout(LineSuffix(FromCommentLayout))) pragma entry
+    //    behaves identically: pragma ignores width (WidthOpaque) while an
+    //    ordinary comment of the same length triggers width-aware wrapping (WidthAware).
+    let suffix_pragma_init = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("\"a_long_string_value\"".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::FromCommentLayout,
+                SuffixBreakPolicy::KeepParent,
+                vec![
+                    CodeNode::Literal("  ".to_owned()),
+                    CodeNode::Comment("type: ignore".to_owned()),
+                ],
+            )),
+        ],
+    };
+    let suffix_ordinary_init = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("\"a_long_string_value\"".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::FromCommentLayout,
+                SuffixBreakPolicy::KeepParent,
+                vec![
+                    CodeNode::Literal("  ".to_owned()),
+                    CodeNode::Comment("regular note".to_owned()),
+                ],
+            )),
+        ],
+    };
+    let pragma_out = build_field_file(suffix_pragma_init).render(45).unwrap();
+    let ordinary_out = build_field_file(suffix_ordinary_init).render(45).unwrap();
+    assert_eq!(pragma_out, legacy_wide);
+    assert!(
+        ordinary_out.contains(
+            "    value: str = (\n        \"a_long_string_value\"  # regular note\n    )\n"
+        ),
+        "{ordinary_out}"
+    );
+
+    // Narrower width wraps value into parens while keeping pragma on closing `)` line.
+    let pragma_narrow = build_field_file(CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("\"a_long_string_value\"".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::FromCommentLayout,
+                SuffixBreakPolicy::KeepParent,
+                vec![
+                    CodeNode::Literal("  ".to_owned()),
+                    CodeNode::Comment("type: ignore".to_owned()),
+                ],
+            )),
+        ],
+    })
+    .render(35)
+    .unwrap();
+    assert!(
+        pragma_narrow.contains(
+            "    value: str = (\n        \"a_long_string_value\"\n    )  # type: ignore\n"
+        ),
+        "{pragma_narrow}"
+    );
+
+    // 3. Explicit MeasureWidth and multi-comment FromCommentLayout (starting with
+    //    WidthAware comment) measure even a pragma comment's display width, matching
+    //    SuffixWidthMode rather than zeroing width via CommentLayout::WidthOpaque.
+    let py = Python::new();
+    let imports = ImportGroup::new();
+    let measured_pragma = prefer_inner_choice(
+        LayoutDelimiters::asymmetric("x = ", "", "x = (", ")"),
+        ChoiceSuffixBreak::SameLine,
+        None,
+        LayoutBreakMode::Space,
+        vec![
+            CodeNode::Literal("val".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::MeasureWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![
+                    CodeNode::Literal("  ".to_owned()),
+                    CodeNode::Comment("type: ignore".to_owned()),
+                ],
+            )),
+        ],
+    );
+    // `x = val  # type: ignore` is 23 cols (> 18), so MeasureWidth forces wrapping;
+    // with ChoiceSuffixBreak::SameLine, `)` stays on the same line and the deferred
+    // line suffix flushes after `)` at EOF.
+    assert_eq!(
+        CodeRenderer::new(&py, &imports, 18)
+            .render(&measured_pragma)
+            .unwrap(),
+        "x = (\n    val)  # type: ignore"
+    );
+
+    let multi_comment_from_layout = prefer_inner_choice(
+        LayoutDelimiters::asymmetric("x = ", "", "x = (", ")"),
+        ChoiceSuffixBreak::NewLine,
+        None,
+        LayoutBreakMode::Space,
+        vec![
+            CodeNode::Literal("v".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::FromCommentLayout,
+                SuffixBreakPolicy::KeepParent,
+                vec![
+                    CodeNode::Literal("  ".to_owned()),
+                    CodeNode::Comment("ok".to_owned()),
+                    CodeNode::Literal(" ".to_owned()),
+                    CodeNode::Comment("type: ignore".to_owned()),
+                ],
+            )),
+        ],
+    );
+    // First comment (`# ok`) is WidthAware -> whole suffix resolves to MeasureWidth,
+    // so `x = v  # ok # type: ignore` (26 cols > 18) triggers wrapping.
+    assert_eq!(
+        CodeRenderer::new(&py, &imports, 18)
+            .render(&multi_comment_from_layout)
+            .unwrap(),
+        "x = (\n    v  # ok # type: ignore\n)"
+    );
 }

@@ -41,10 +41,12 @@ reviewing a PR. For general Rust rules, see the
 
 - **Route every non-trivial `LayoutBlock` to `PrettyAdapter` regardless of
   `SoftBreak` presence.** `requires_pretty_adapter` in
-  [code_renderer.rs](../src/code_renderer.rs) must route any `LayoutBlock` with
-  `force_break`, `prefers_inner_breaks`, `trailing_comma != Never`, or
-  asymmetric `flat_* != broken_*` delimiters to `PrettyAdapter`, searching
-  recursively through `Nested` and `Sequence`.
+  [code_renderer.rs](../src/code_renderer.rs) must route any `Choice`,
+  `LineSuffix`, `LineSuffixBoundary`, or `Group` with `force_break`,
+  `edge_mode != None`, `group_binding == AdoptDirectChild`,
+  `trailing_comma != Never`, `custom_flat_break.is_some()`, or asymmetric
+  `flat_* != broken_*` delimiters to `PrettyAdapter`, searching recursively
+  through `Nested` and `Sequence`.
 - **Keep direct and pretty adapter invariants symmetric.** Scope layout-local
   `conditional_indent` separately from block indentation, verify matched
   group/layout nesting, propagate errors from `finish()`, and keep
