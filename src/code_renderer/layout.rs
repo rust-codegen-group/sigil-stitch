@@ -33,6 +33,10 @@ enum WidthPolicy {
 enum FrameKind {
     Group,
     LayoutGroup,
+    AdoptedTail {
+        group_id: GroupId,
+        force_break: bool,
+    },
     Choice,
     LineSuffix {
         width_mode: ResolvedSuffixWidth,
@@ -56,11 +60,17 @@ struct Frame {
 
 impl Frame {
     fn is_layout_indent_scope(&self) -> bool {
-        matches!(self.kind, FrameKind::LayoutGroup | FrameKind::Choice)
+        matches!(
+            self.kind,
+            FrameKind::LayoutGroup | FrameKind::AdoptedTail { .. } | FrameKind::Choice
+        )
     }
 
     fn tracks_conditional_indent(&self) -> bool {
-        matches!(self.kind, FrameKind::LayoutGroup)
+        matches!(
+            self.kind,
+            FrameKind::LayoutGroup | FrameKind::AdoptedTail { .. }
+        )
     }
 }
 
@@ -481,6 +491,15 @@ impl LayoutAdapter {
                         Mode::Expanded
                     },
                 },
+                LeadingCandidateFit::AdaptiveFirstLine {
+                    flat_body_soft_breaks,
+                } => CandidateFit::AdaptiveFirstLine {
+                    initial_mode: if flat_body_soft_breaks {
+                        Mode::Flat
+                    } else {
+                        Mode::Expanded
+                    },
+                },
             };
             candidates.push(Candidate { range, fit });
         }
@@ -554,6 +573,59 @@ impl LayoutAdapter {
         }
     }
 
+    fn assemble_coupled_group_ops(
+        &mut self,
+        group: &GroupRecipe,
+        shape: Option<&CoupledEdgeShape>,
+        mut frame: Frame,
+        group_id: Option<GroupId>,
+        force_break: bool,
+    ) -> Result<Vec<Op>, SigilStitchError> {
+        self.insert_trailing_separator(
+            &mut frame,
+            group_id,
+            force_break,
+            group.trailing_comma,
+            group.trailing_separator(),
+        );
+        let leading_prefix = shape.map_or("", CoupledEdgeShape::broken_leading_prefix);
+        let prefix_ops = self.build_branch_ops(
+            group_id,
+            force_break,
+            &group.flat_prefix,
+            &group.broken_prefix,
+        );
+        let leading_ops = if leading_prefix.is_empty() {
+            Vec::new()
+        } else {
+            self.build_branch_ops(group_id, force_break, "", leading_prefix)
+        };
+        let suffix_ops = self.build_branch_ops(
+            group_id,
+            force_break,
+            &group.flat_suffix,
+            &group.broken_suffix,
+        );
+
+        let _ = self.continuation_depth()?;
+        let mut combined = Vec::with_capacity(
+            prefix_ops.len() + leading_ops.len() + frame.ops.len() + suffix_ops.len() + 4,
+        );
+        combined.extend(prefix_ops);
+        if shape.is_some_and(CoupledEdgeShape::indents_body) {
+            Self::push_open_conditional_edge(&mut combined);
+        }
+        combined.extend(leading_ops);
+        combined.extend(frame.ops);
+        Self::push_close_conditional_edge(
+            &mut combined,
+            shape.is_some_and(CoupledEdgeShape::indents_body),
+            shape.is_some_and(CoupledEdgeShape::breaks_before_close),
+        );
+        combined.extend(suffix_ops);
+        Ok(combined)
+    }
+
     fn emit_finalized_group(
         &mut self,
         reserved_group_id: Option<GroupId>,
@@ -582,7 +654,7 @@ impl LayoutAdapter {
             if require_layout_group {
                 frame.kind == FrameKind::LayoutGroup
             } else {
-                frame.is_layout_indent_scope()
+                matches!(frame.kind, FrameKind::LayoutGroup | FrameKind::Choice)
             }
         });
         if self.frames.len() <= 1 || !valid_top {
@@ -695,49 +767,13 @@ impl LayoutAdapter {
                         || (group.trailing_comma == TrailingCommaPolicy::IfBroken
                             && !group.trailing_separator().is_empty()));
                 let reserved_group_id = needs_if_break.then(|| self.program.reserve_group());
-                self.insert_trailing_separator(
-                    &mut frame,
+                let combined = self.assemble_coupled_group_ops(
+                    group,
+                    Some(shape),
+                    frame,
                     reserved_group_id,
                     force_break,
-                    group.trailing_comma,
-                    group.trailing_separator(),
-                );
-
-                let prefix_ops = self.build_branch_ops(
-                    reserved_group_id,
-                    force_break,
-                    &group.flat_prefix,
-                    &group.broken_prefix,
-                );
-                let leading_ops = if leading_prefix.is_empty() {
-                    Vec::new()
-                } else {
-                    self.build_branch_ops(reserved_group_id, force_break, "", leading_prefix)
-                };
-                let suffix_ops = self.build_branch_ops(
-                    reserved_group_id,
-                    force_break,
-                    &group.flat_suffix,
-                    &group.broken_suffix,
-                );
-
-                let _ = self.continuation_depth()?;
-                let mut combined = Vec::with_capacity(
-                    prefix_ops.len() + leading_ops.len() + frame.ops.len() + suffix_ops.len() + 4,
-                );
-                combined.extend(prefix_ops);
-                if shape.indents_body() {
-                    Self::push_open_conditional_edge(&mut combined);
-                }
-                combined.extend(leading_ops);
-                combined.extend(frame.ops);
-                Self::push_close_conditional_edge(
-                    &mut combined,
-                    shape.indents_body(),
-                    shape.breaks_before_close(),
-                );
-                combined.extend(suffix_ops);
-
+                )?;
                 self.emit_finalized_group(
                     reserved_group_id,
                     combined,
@@ -840,6 +876,14 @@ fn push_split_text_into(
                 indent_at_line_start,
             });
         }
+    }
+}
+
+fn wrapper_indent(edge_mode: &GroupEdgeMode) -> usize {
+    match edge_mode {
+        GroupEdgeMode::None => 0,
+        GroupEdgeMode::Coupled(shape) => usize::from(shape.indents_body()),
+        GroupEdgeMode::SeparateInner => 1,
     }
 }
 
@@ -1031,11 +1075,7 @@ impl RenderAdapter for LayoutAdapter {
                     LayoutGroupMode::Independent => LayoutGroup::IndependentBreaks,
                     LayoutGroupMode::Consistent => LayoutGroup::ConsistentBreaks,
                 };
-                let wrapper_indent = match &group.edge_mode {
-                    GroupEdgeMode::None => 0,
-                    GroupEdgeMode::Coupled(shape) => usize::from(shape.indents_body()),
-                    GroupEdgeMode::SeparateInner => 1,
-                };
+                let wrapper_indent = wrapper_indent(&group.edge_mode);
                 if wrapper_indent > 0 {
                     let _ = self.check_continuation_depth(wrapper_indent)?;
                 }
@@ -1104,11 +1144,8 @@ impl RenderAdapter for LayoutAdapter {
             LayoutGroupMode::Independent => LayoutGroup::IndependentBreaks,
             LayoutGroupMode::Consistent => LayoutGroup::ConsistentBreaks,
         };
-        let wrapper_indent = match &outer_group.edge_mode {
-            GroupEdgeMode::None => 0,
-            GroupEdgeMode::Coupled(shape) => usize::from(shape.indents_body()),
-            GroupEdgeMode::SeparateInner => 1,
-        };
+        let wrapper_indent =
+            wrapper_indent(&outer_group.edge_mode) + wrapper_indent(&inner_group.edge_mode);
         if wrapper_indent > 0 {
             let _ = self.check_continuation_depth(wrapper_indent)?;
         }
@@ -1240,6 +1277,87 @@ impl RenderAdapter for LayoutAdapter {
         combined.extend(outer_suffix_ops);
 
         self.emit_finalized_group(reserved_group_id, combined, force_break, propagates_break);
+        Ok(())
+    }
+
+    fn begin_adopted_tail(
+        &mut self,
+        outer: &LayoutBlock,
+        inner: &LayoutBlock,
+    ) -> Result<(), SigilStitchError> {
+        let (LayoutRecipe::Group(outer_group), LayoutRecipe::Group(inner_group)) =
+            (outer.recipe(), inner.recipe())
+        else {
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
+        };
+        let frame = self.pop_layout_frame(true)?;
+        let propagates_break = frame.propagates_break;
+        let has_direct_break_parent = frame.has_direct_break_parent;
+        let force_break =
+            outer_group.force_break() || inner_group.force_break() || propagates_break;
+        let group_id = self.program.reserve_group();
+        let inner_shape = match &inner_group.edge_mode {
+            GroupEdgeMode::Coupled(shape) => Some(shape),
+            GroupEdgeMode::None | GroupEdgeMode::SeparateInner => None,
+        };
+        let combined = self.assemble_coupled_group_ops(
+            inner_group,
+            inner_shape,
+            frame,
+            Some(group_id),
+            force_break,
+        )?;
+        let tail_layout = match outer_group.group_mode {
+            LayoutGroupMode::Independent => LayoutGroup::IndependentBreaks,
+            LayoutGroupMode::Consistent => LayoutGroup::ConsistentBreaks,
+        };
+        let custom_flat_break =
+            self.intern_custom_flat_break(outer_group.custom_flat_break.as_deref())?;
+
+        self.frames.push(Frame {
+            ops: combined,
+            layout: tail_layout,
+            break_mode: outer_group.break_mode,
+            custom_flat_break,
+            kind: FrameKind::AdoptedTail {
+                group_id,
+                force_break,
+            },
+            force_break,
+            propagates_break,
+            has_direct_break_parent,
+            wrapper_conditional_indent: 0,
+            body_conditional_indent: 0,
+            last_trailing_break_index: None,
+        });
+        Ok(())
+    }
+
+    fn end_adopted_tail(&mut self, _outer: &LayoutBlock) -> Result<(), SigilStitchError> {
+        let Some(FrameKind::AdoptedTail {
+            group_id,
+            force_break,
+        }) = self.frames.last().map(|frame| frame.kind)
+        else {
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
+        };
+        if self
+            .frames
+            .last()
+            .expect("tail frame checked")
+            .body_conditional_indent
+            != 0
+        {
+            return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
+        }
+        let frame = self.frames.pop().expect("tail frame checked");
+        let final_force_break = force_break || frame.propagates_break;
+        self.emit_finalized_group(
+            Some(group_id),
+            frame.ops,
+            final_force_break,
+            frame.propagates_break,
+        );
         Ok(())
     }
 

@@ -5,8 +5,8 @@ mod tests;
 
 use crate::code_block::CodeBlock;
 use crate::code_node::{
-    CodeNode, CoupledEdgeShape, GroupBinding, GroupEdgeMode, LayoutBlock, LayoutRecipe,
-    SuffixBreakPolicy, SuffixWidthMode, TrailingCommaPolicy,
+    CodeNode, CoupledEdgeShape, GroupBinding, GroupEdgeMode, LayoutBlock, LayoutGroupMode,
+    LayoutRecipe, SuffixBreakPolicy, SuffixWidthMode, TrailingCommaPolicy,
 };
 use crate::error::{RenderError, RenderPath, SigilStitchError};
 use crate::import::ImportGroup;
@@ -190,10 +190,22 @@ impl<'a> CodeRenderer<'a> {
                         if group.group_binding == GroupBinding::AdoptDirectChild
                             && !matches!(group.edge_mode, GroupEdgeMode::SeparateInner) =>
                     {
-                        if let Some(inner) = find_adoptable_child_group(layout.nodes()) {
+                        if let Some((inner, tail)) =
+                            find_adoptable_child_group(group, layout.nodes())
+                        {
                             adapter.begin_adopted_group(layout, inner)?;
-                            self.walk_nodes(inner.nodes(), adapter)?;
-                            adapter.end_adopted_group(layout, inner)?;
+                            if is_hanging_continuation(inner) {
+                                self.walk_hanging_continuation_adopted(inner.nodes(), adapter)?;
+                            } else {
+                                self.walk_nodes(inner.nodes(), adapter)?;
+                            }
+                            if tail.is_empty() {
+                                adapter.end_adopted_group(layout, inner)?;
+                            } else {
+                                adapter.begin_adopted_tail(layout, inner)?;
+                                self.walk_nodes(tail, adapter)?;
+                                adapter.end_adopted_tail(layout)?;
+                            }
                         } else {
                             adapter.begin_layout(layout)?;
                             self.walk_nodes(layout.nodes(), adapter)?;
@@ -202,7 +214,11 @@ impl<'a> CodeRenderer<'a> {
                     }
                     LayoutRecipe::Group(_) | LayoutRecipe::Choice(_) => {
                         adapter.begin_layout(layout)?;
-                        self.walk_nodes(layout.nodes(), adapter)?;
+                        if is_hanging_continuation(layout) {
+                            self.walk_hanging_continuation_standalone(layout.nodes(), adapter)?;
+                        } else {
+                            self.walk_nodes(layout.nodes(), adapter)?;
+                        }
                         adapter.end_layout(layout)?;
                     }
                 },
@@ -251,27 +267,107 @@ impl<'a> CodeRenderer<'a> {
         }
         Ok(())
     }
+
+    fn walk_hanging_continuation_standalone<A: RenderAdapter>(
+        &self,
+        nodes: &[CodeNode],
+        adapter: &mut A,
+    ) -> Result<(), SigilStitchError> {
+        let Some((head, tail)) = nodes.split_first() else {
+            return Ok(());
+        };
+        self.walk_nodes(std::slice::from_ref(head), adapter)?;
+        if !tail.is_empty() {
+            adapter.indent()?;
+            self.walk_nodes(tail, adapter)?;
+            adapter.dedent()?;
+        }
+        Ok(())
+    }
+
+    fn walk_hanging_continuation_adopted<A: RenderAdapter>(
+        &self,
+        nodes: &[CodeNode],
+        adapter: &mut A,
+    ) -> Result<(), SigilStitchError> {
+        let Some((head, tail)) = nodes.split_first() else {
+            return Ok(());
+        };
+        adapter.indent()?;
+        self.walk_nodes(std::slice::from_ref(head), adapter)?;
+        adapter.dedent()?;
+        self.walk_nodes(tail, adapter)
+    }
 }
 
-/// Match `[Layout(Group)]` or single-layer `[Nested([Layout(Group)])]` where
-/// the inner group can share its parent's `GroupId` directly.
-fn find_adoptable_child_group(nodes: &[CodeNode]) -> Option<&LayoutBlock> {
-    let candidate = match nodes {
-        [CodeNode::Layout(inner)] => inner,
-        [CodeNode::Nested(nested)] => match nested.nodes.as_slice() {
-            [CodeNode::Layout(inner)] => inner,
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let LayoutRecipe::Group(inner_group) = candidate.recipe() else {
+fn is_hanging_continuation(layout: &LayoutBlock) -> bool {
+    matches!(
+        layout.recipe(),
+        LayoutRecipe::Group(group)
+            if matches!(
+                group.edge_mode,
+                GroupEdgeMode::Coupled(CoupledEdgeShape::HangingContinuation)
+            )
+    )
+}
+
+fn adoptable_single_child(inner: &LayoutBlock) -> Option<(&LayoutBlock, &[CodeNode])> {
+    let LayoutRecipe::Group(inner_group) = inner.recipe() else {
         return None;
     };
     let compatible_edge = matches!(
         inner_group.edge_mode,
-        GroupEdgeMode::None | GroupEdgeMode::Coupled(CoupledEdgeShape::InlineLeading { .. })
+        GroupEdgeMode::None
+            | GroupEdgeMode::Coupled(
+                CoupledEdgeShape::InlineLeading { .. } | CoupledEdgeShape::HangingContinuation
+            )
     );
-    compatible_edge.then_some(candidate)
+    compatible_edge.then_some((inner, &[]))
+}
+
+/// Match an adoptable direct child group for [`GroupBinding::AdoptDirectChild`].
+///
+/// Supports either:
+/// - `[Layout(Group)]` or single-layer `[Nested([Layout(Group)])]` where the
+///   inner group has `None`, `InlineLeading`, or `HangingContinuation` edges
+///   (no trailing siblings), or
+/// - `[Layout(Group(Coupled(Enclosed))), tail..]` when the outer consistent
+///   group carries no delimiters, custom flat breaks, or edges of its own,
+///   coupling the enclosed delimiter's break decision with the flat probe of
+///   `tail`.
+fn find_adoptable_child_group<'a>(
+    outer: &crate::code_node::GroupRecipe,
+    nodes: &'a [CodeNode],
+) -> Option<(&'a LayoutBlock, &'a [CodeNode])> {
+    match nodes {
+        [CodeNode::Layout(inner)] => adoptable_single_child(inner),
+        [CodeNode::Nested(nested)] => match nested.nodes.as_slice() {
+            [CodeNode::Layout(inner)] => adoptable_single_child(inner),
+            _ => None,
+        },
+        [CodeNode::Layout(inner), tail @ ..] if !tail.is_empty() => {
+            if outer.group_mode != LayoutGroupMode::Consistent
+                || outer.edge_mode != GroupEdgeMode::None
+                || outer.custom_flat_break.is_some()
+                || !outer.flat_prefix.is_empty()
+                || !outer.broken_prefix.is_empty()
+                || !outer.flat_suffix.is_empty()
+                || !outer.broken_suffix.is_empty()
+                || outer.trailing_comma != TrailingCommaPolicy::Never
+            {
+                return None;
+            }
+            let LayoutRecipe::Group(inner_group) = inner.recipe() else {
+                return None;
+            };
+            matches!(
+                inner_group.edge_mode,
+                GroupEdgeMode::Coupled(CoupledEdgeShape::Enclosed { .. })
+            )
+            .then_some((inner, tail))
+        }
+        _ => None,
+    }
 }
 
 /// Resolved width policy for a deferred line-suffix entry.
@@ -308,6 +404,12 @@ trait RenderAdapter {
         outer: &LayoutBlock,
         inner: &LayoutBlock,
     ) -> Result<(), SigilStitchError>;
+    fn begin_adopted_tail(
+        &mut self,
+        outer: &LayoutBlock,
+        inner: &LayoutBlock,
+    ) -> Result<(), SigilStitchError>;
+    fn end_adopted_tail(&mut self, outer: &LayoutBlock) -> Result<(), SigilStitchError>;
     fn begin_line_suffix(
         &mut self,
         width_mode: ResolvedSuffixWidth,
@@ -365,7 +467,7 @@ pub(crate) fn validate_indent_unit(lang: &dyn RendererLang) -> Result<&str, Sigi
     Ok(indent_unit)
 }
 
-pub(super) fn text_display_width(text: &str) -> usize {
+pub(crate) fn text_display_width(text: &str) -> usize {
     if !text.contains('\t') {
         unicode_width::UnicodeWidthStr::width(text)
     } else {

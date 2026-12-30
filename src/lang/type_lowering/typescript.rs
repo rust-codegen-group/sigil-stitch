@@ -2,10 +2,12 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::typescript::TypeScript;
+use crate::lang::typescript_layout::{self, DeclarationHeritageKind};
 use crate::spec::modifiers::{TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
 use crate::spec::where_spec::{GenericParamView, WhereConstraint};
@@ -95,63 +97,74 @@ pub(crate) fn lower(
     if type_.kind() == TypeKind::TypeAlias {
         let mut block = CodeBlock::builder();
         preamble(&mut block, lang, &type_)?;
-        let mut arguments = Vec::new();
-        let params = type_parameters(&type_, &mut arguments);
-        arguments.push(Arg::TypeName(
-            type_.target_type().expect("validated target").clone(),
-        ));
         let export = if type_.modifiers().visibility == Visibility::Public {
             "export "
         } else {
             ""
         };
-        block.add(
-            &format!("{export}type {}{params} = %T;", type_.name()),
-            arguments,
-        );
+        block.add("%L", format!("{export}type {}", type_.name()));
+        if let Some(params) = lower_type_parameters(&type_) {
+            block.push_nodes(params.nodes);
+        }
+        let target = type_.target_type().expect("validated target");
+        block.push_nodes(typescript_layout::type_alias_rhs(target).nodes);
+        let statement_end = lang.render_statement_end()?;
+        if !statement_end.is_empty() {
+            block.add("%L", statement_end);
+        }
         block.add_line();
         return Ok(vec![block.build()?]);
     }
     let mut block = CodeBlock::builder();
     preamble(&mut block, lang, &type_)?;
-    let mut format = String::new();
+    let mut prefix = String::new();
     if type_.modifiers().visibility == Visibility::Public {
-        format.push_str("export ");
+        prefix.push_str("export ");
     }
     if type_.modifiers().is_abstract {
-        format.push_str("abstract ");
+        prefix.push_str("abstract ");
     }
-    format.push_str(match type_.kind() {
-        TypeKind::Interface | TypeKind::Trait => "interface ",
-        TypeKind::Enum => "enum ",
-        TypeKind::Class | TypeKind::Struct => "class ",
+    let (keyword, heritage_kind) = match type_.kind() {
+        TypeKind::Interface | TypeKind::Trait => {
+            ("interface ", Some(DeclarationHeritageKind::Interface))
+        }
+        TypeKind::Enum => ("enum ", None),
+        TypeKind::Class | TypeKind::Struct => ("class ", Some(DeclarationHeritageKind::Class)),
         TypeKind::TypeAlias | TypeKind::Newtype => unreachable!(),
-    });
-    format.push_str(type_.name());
-    let mut arguments = Vec::new();
-    format.push_str(&type_parameters(&type_, &mut arguments));
-    if !type_.nominal_super_types().is_empty() {
-        format.push_str(" extends ");
-        for (index, base) in type_.nominal_super_types().iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(base.clone()));
-        }
+    };
+    prefix.push_str(keyword);
+    prefix.push_str(type_.name());
+
+    if let Some(kind) = heritage_kind {
+        let extends = type_
+            .nominal_super_types()
+            .iter()
+            .map(|base| CodeBlock {
+                nodes: vec![CodeNode::TypeRef(base.clone())],
+            })
+            .collect();
+        let implements = type_
+            .implemented_types()
+            .iter()
+            .map(|implemented| CodeBlock {
+                nodes: vec![CodeNode::TypeRef(implemented.clone())],
+            })
+            .collect();
+        block.push_nodes(
+            typescript_layout::declaration_header(
+                kind,
+                CodeBlock {
+                    nodes: vec![CodeNode::Literal(prefix)],
+                },
+                lower_type_parameters(&type_),
+                extends,
+                implements,
+            )
+            .nodes,
+        );
+    } else {
+        block.add("%L {", prefix);
     }
-    if !type_.implemented_types().is_empty() {
-        format.push_str(" implements ");
-        for (index, implemented) in type_.implemented_types().iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(implemented.clone()));
-        }
-    }
-    format.push_str(" {");
-    block.add(&format, arguments);
     block.add_line();
     block.add("%>", ());
     let variants = common::emit_variants(&mut block, lang, &type_)?;
@@ -172,30 +185,19 @@ pub(crate) fn lower(
     Ok(vec![block.build()?])
 }
 
-fn type_parameters(type_: &ValidatedType<'_>, arguments: &mut Vec<Arg>) -> String {
+fn lower_type_parameters(type_: &ValidatedType<'_>) -> Option<CodeBlock> {
     if type_.type_params().is_empty() {
-        return String::new();
+        return None;
     }
-    let mut format = String::from("<");
-    for (index, parameter) in type_.type_params().iter().enumerate() {
-        if index > 0 {
-            format.push_str(", ");
-        }
-        format.push_str(parameter.name());
-        let bounds = parameter_bounds(parameter, type_.where_constraints());
-        if !bounds.is_empty() {
-            format.push_str(" extends ");
-            for (bound_index, bound) in bounds.into_iter().enumerate() {
-                if bound_index > 0 {
-                    format.push_str(" & ");
-                }
-                format.push_str("%T");
-                arguments.push(Arg::TypeName(bound.clone()));
-            }
-        }
-    }
-    format.push('>');
-    format
+    let items = type_
+        .type_params()
+        .iter()
+        .map(|parameter| {
+            let bounds = parameter_bounds(parameter, type_.where_constraints());
+            typescript_layout::type_parameter(parameter.name(), &bounds)
+        })
+        .collect();
+    Some(typescript_layout::type_parameters(items))
 }
 
 fn parameter_bounds<'a>(

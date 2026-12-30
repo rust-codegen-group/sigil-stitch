@@ -111,6 +111,10 @@ pub(in crate::code_renderer) enum CandidateFit {
     AllLines,
     /// Speculative in-place rendering with fail-fast overflow rollback.
     Adaptive { initial_mode: Mode },
+    /// Speculative in-place rendering that commits on the first line break
+    /// within width so over-width interior lines do not roll back the outer
+    /// choice.
+    AdaptiveFirstLine { initial_mode: Mode },
     /// Guaranteed-legal final candidate emitted in `(Mode::Expanded, false)`
     /// without overflow failure.
     Fallback,

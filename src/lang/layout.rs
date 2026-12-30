@@ -51,7 +51,6 @@ impl<'a> LayoutDelimiters<'a> {
 /// Whether the fallback candidate of [`prefer_inner_choice`] breaks before its closing suffix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ChoiceSuffixBreak {
-    #[cfg_attr(not(test), expect(dead_code))]
     SameLine,
     NewLine,
 }
@@ -118,8 +117,50 @@ pub(crate) fn delimited_separate_edges(
 
 /// Build a two-candidate choice that prefers keeping outer delimiters flat
 /// while allowing inner groups to break, falling back to an indented wrapped
-/// form when the preferred form overflows.
+/// form when any line of the preferred form overflows.
 pub(crate) fn prefer_inner_choice(
+    delimiters: LayoutDelimiters<'_>,
+    suffix_break: ChoiceSuffixBreak,
+    trailing_separator: Option<&str>,
+    body_break_mode: LayoutBreakMode,
+    nodes: Vec<CodeNode>,
+) -> CodeBlock {
+    prefer_inner_choice_with_fit(
+        LeadingCandidateFit::Adaptive {
+            flat_body_soft_breaks: true,
+        },
+        delimiters,
+        suffix_break,
+        trailing_separator,
+        body_break_mode,
+        nodes,
+    )
+}
+
+/// Build a two-candidate choice that keeps outer delimiters flat whenever its
+/// first line fits within width, committing on the first inner line break so
+/// over-width interior lines do not trigger an outer rollback.
+pub(crate) fn prefer_inner_choice_first_line(
+    delimiters: LayoutDelimiters<'_>,
+    suffix_break: ChoiceSuffixBreak,
+    trailing_separator: Option<&str>,
+    body_break_mode: LayoutBreakMode,
+    nodes: Vec<CodeNode>,
+) -> CodeBlock {
+    prefer_inner_choice_with_fit(
+        LeadingCandidateFit::AdaptiveFirstLine {
+            flat_body_soft_breaks: true,
+        },
+        delimiters,
+        suffix_break,
+        trailing_separator,
+        body_break_mode,
+        nodes,
+    )
+}
+
+fn prefer_inner_choice_with_fit(
+    fit: LeadingCandidateFit,
     delimiters: LayoutDelimiters<'_>,
     suffix_break: ChoiceSuffixBreak,
     trailing_separator: Option<&str>,
@@ -130,9 +171,7 @@ pub(crate) fn prefer_inner_choice(
         body_break_mode,
         false,
         vec![LeadingCandidateTemplate {
-            fit: LeadingCandidateFit::Adaptive {
-                flat_body_soft_breaks: true,
-            },
+            fit,
             prefix: delimiters.flat_prefix.to_owned(),
             suffix: delimiters.flat_suffix.to_owned(),
             edge_wrap: CandidateEdgeWrap::None,
@@ -174,7 +213,6 @@ pub(crate) fn ordered_choice(
 }
 
 /// Build a coupled group with an explicit [`CoupledEdgeShape`].
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn coupled_with_shape(
     delimiters: LayoutDelimiters<'_>,
     break_mode: LayoutBreakMode,

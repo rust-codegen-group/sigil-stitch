@@ -267,6 +267,11 @@ pub(crate) enum CoupledEdgeShape {
         #[serde(default)]
         broken_leading_prefix: String,
     },
+    /// First child stays on the current line while subsequent children indent
+    /// by one conditional level when broken standalone; when adopted by an
+    /// `IndentedOpen` parent that prefixes the first child, the first child's
+    /// internal continuations indent by one conditional level instead.
+    HangingContinuation,
 }
 
 impl CoupledEdgeShape {
@@ -281,6 +286,7 @@ impl CoupledEdgeShape {
             | Self::InlineLeading {
                 broken_leading_prefix,
             } => broken_leading_prefix,
+            Self::HangingContinuation => "",
         }
     }
 
@@ -337,7 +343,15 @@ pub(crate) struct LeadingCandidateTemplate {
 pub(crate) enum LeadingCandidateFit {
     Flat,
     AllLines,
-    Adaptive { flat_body_soft_breaks: bool },
+    Adaptive {
+        flat_body_soft_breaks: bool,
+    },
+    /// Adaptive candidate that validates only its first line and commits once
+    /// that line breaks within width (preventing over-width lines inside a
+    /// compound body from rolling back an outer assignment or constraint edge).
+    AdaptiveFirstLine {
+        flat_body_soft_breaks: bool,
+    },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -526,7 +540,6 @@ impl LayoutBlock {
         &self.recipe
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn with_custom_flat_break(mut self, flat_break: impl Into<String>) -> Self {
         if let LayoutRecipe::Group(group) = &mut self.recipe {
             group.custom_flat_break = Some(flat_break.into());
@@ -534,7 +547,6 @@ impl LayoutBlock {
         self
     }
 
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) fn with_group_binding(mut self, binding: GroupBinding) -> Self {
         if let LayoutRecipe::Group(group) = &mut self.recipe {
             group.group_binding = binding;

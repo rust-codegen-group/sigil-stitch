@@ -242,13 +242,14 @@ fn typescript_integer_literals_compose_with_postfix_union_and_application_types(
             ]),
         ),
     ]);
-    for width in [8, 240] {
-        let output = render_type(value.clone(), &TypeScript::new(), false, width).unwrap();
-        assert_eq!(
-            output.split_whitespace().collect::<String>(),
-            "[(-1)[],0|null,Record<'status',200|201>]"
-        );
-    }
+    let wide = render_type(value.clone(), &TypeScript::new(), false, 240).unwrap();
+    assert_eq!(wide, "[(-1)[], 0 | null, Record<'status', 200 | 201>]");
+
+    let narrow = render_type(value, &TypeScript::new(), false, 8).unwrap();
+    assert_eq!(
+        narrow,
+        "[\n  (-1)[],\n  | 0\n  | null,\n  Record<\n    'status',\n    | 200\n    | 201\n  >,\n]"
+    );
 }
 
 #[test]

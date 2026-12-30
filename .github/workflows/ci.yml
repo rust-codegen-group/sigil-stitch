@@ -43,6 +43,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: scripts/check-ruff-python.sh
 
+  oxfmt-typescript:
+    name: Oxfmt TypeScript compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: oxfmt@0.85.0
+      - run: scripts/check-oxfmt-typescript.sh
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -107,7 +119,7 @@ jobs:
   basics:
     name: Basics
     runs-on: ubuntu-latest
-    needs: [fmt, clippy, doc, semver, examples, ruff-python]
+    needs: [fmt, clippy, doc, semver, examples, ruff-python, oxfmt-typescript]
     steps:
       - run: exit 0
 

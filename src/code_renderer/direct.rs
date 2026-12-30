@@ -148,6 +148,21 @@ impl<'a> DirectAdapter<'a> {
         self.at_line_start = true;
         Ok(())
     }
+
+    fn pop_layout_group(&mut self) -> Result<(), SigilStitchError> {
+        if self.capturing_suffix.is_some()
+            || self.groups.len() <= 1
+            || !self.groups.last().is_some_and(|group| group.is_layout)
+        {
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
+        }
+        let group = self.groups.last().expect("layout group checked");
+        if group.body_conditional_indent != 0 {
+            return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
+        }
+        self.groups.pop();
+        Ok(())
+    }
 }
 
 impl RenderAdapter for DirectAdapter<'_> {
@@ -271,17 +286,7 @@ impl RenderAdapter for DirectAdapter<'_> {
     }
 
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
-        if self.capturing_suffix.is_some()
-            || self.groups.len() <= 1
-            || !self.groups.last().is_some_and(|group| group.is_layout)
-        {
-            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
-        }
-        let group = self.groups.last().expect("layout group checked");
-        if group.body_conditional_indent != 0 {
-            return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
-        }
-        self.groups.pop();
+        self.pop_layout_group()?;
         let flat_suffix = match layout.recipe() {
             LayoutRecipe::Group(group) => group.flat_suffix.as_str(),
             LayoutRecipe::Choice(choice) => choice
@@ -320,17 +325,7 @@ impl RenderAdapter for DirectAdapter<'_> {
         outer: &LayoutBlock,
         inner: &LayoutBlock,
     ) -> Result<(), SigilStitchError> {
-        if self.capturing_suffix.is_some()
-            || self.groups.len() <= 1
-            || !self.groups.last().is_some_and(|group| group.is_layout)
-        {
-            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
-        }
-        let group = self.groups.last().expect("layout group checked");
-        if group.body_conditional_indent != 0 {
-            return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
-        }
-        self.groups.pop();
+        self.pop_layout_group()?;
         if let LayoutRecipe::Group(inner_group) = inner.recipe() {
             self.structured_text(&inner_group.flat_suffix)?;
         }
@@ -338,6 +333,35 @@ impl RenderAdapter for DirectAdapter<'_> {
             self.structured_text(&outer_group.flat_suffix)?;
         }
         Ok(())
+    }
+
+    fn begin_adopted_tail(
+        &mut self,
+        outer: &LayoutBlock,
+        inner: &LayoutBlock,
+    ) -> Result<(), SigilStitchError> {
+        let (LayoutRecipe::Group(outer_group), LayoutRecipe::Group(inner_group)) =
+            (outer.recipe(), inner.recipe())
+        else {
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
+        };
+        self.pop_layout_group()?;
+        self.structured_text(&inner_group.flat_suffix)?;
+        self.groups.push(DirectGroup {
+            break_mode: outer_group.break_mode,
+            custom_flat_break: outer_group.custom_flat_break.clone(),
+            is_layout: true,
+            body_conditional_indent: 0,
+        });
+        Ok(())
+    }
+
+    fn end_adopted_tail(&mut self, outer: &LayoutBlock) -> Result<(), SigilStitchError> {
+        let LayoutRecipe::Group(outer_group) = outer.recipe() else {
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
+        };
+        self.pop_layout_group()?;
+        self.structured_text(&outer_group.flat_suffix)
     }
 
     fn begin_line_suffix(

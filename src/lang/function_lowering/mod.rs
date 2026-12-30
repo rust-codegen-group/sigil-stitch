@@ -46,6 +46,10 @@ impl SignatureBuilder {
         self.nodes.push(CodeNode::Nested(code));
     }
 
+    pub(crate) fn push_nodes(&mut self, nodes: Vec<CodeNode>) {
+        self.nodes.extend(nodes);
+    }
+
     pub(crate) fn append_to(self, block: &mut CodeBlockBuilder) {
         block.push_nodes(self.nodes);
     }

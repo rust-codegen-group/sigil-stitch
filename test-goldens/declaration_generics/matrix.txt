@@ -2086,11 +2086,17 @@ function work<T>(first: T): T {
   body
 }
 ===== typescript type one width=12 =====
-class Box<T> {
+class Box<
+  T,
+> {
   value: T;
 }
 ===== typescript function one width=12 =====
-function work<T>(first: T): T {
+function work<
+  T,
+>(
+  first: T,
+): T {
   body
 }
 ===== typescript type many width=100 =====
@@ -2102,12 +2108,20 @@ function work<T, U>(first: T, second: U): T {
   body
 }
 ===== typescript type many width=12 =====
-class Box<T, U> {
+class Box<
+  T,
+  U,
+> {
   value: T;
 }
 ===== typescript function many width=12 =====
-function work<T, U>(first: T,
-  second: U): T {
+function work<
+  T,
+  U,
+>(
+  first: T,
+  second: U,
+): T {
   body
 }
 ===== typescript type bounded width=100 =====
@@ -2119,11 +2133,19 @@ function work<T extends Bound>(first: T): T {
   body
 }
 ===== typescript type bounded width=12 =====
-class Box<T extends Bound> {
+class Box<
+  T extends
+    Bound,
+> {
   value: T;
 }
 ===== typescript function bounded width=12 =====
-function work<T extends Bound>(first: T): T {
+function work<
+  T extends
+    Bound,
+>(
+  first: T,
+): T {
   body
 }
 ===== typescript type explicit-constraint width=100 =====
@@ -2131,7 +2153,10 @@ class Box<T extends Bound> {
   value: T;
 }
 ===== typescript type explicit-constraint width=12 =====
-class Box<T extends Bound> {
+class Box<
+  T extends
+    Bound,
+> {
   value: T;
 }
 ===== typescript type context-bound width=100 =====
@@ -2163,7 +2188,12 @@ function work<T extends Bound>(value: T): T {
   body
 }
 ===== typescript function explicit-constraint width=12 =====
-function work<T extends Bound>(value: T): T {
+function work<
+  T extends
+    Bound,
+>(
+  value: T,
+): T {
   body
 }
 ===== typescript type imported-constraints width=100 =====
@@ -2184,14 +2214,26 @@ function work<T extends FirstConstraint, U extends SecondConstraint>(value: T): 
 import { FirstConstraint } from 'alpha';
 import { SecondConstraint } from 'beta';
 
-class Box<T extends FirstConstraint, U extends SecondConstraint> {
+class Box<
+  T extends
+    FirstConstraint,
+  U extends
+    SecondConstraint,
+> {
   value: T;
 }
 ===== typescript function imported-constraints width=12 =====
 import { FirstConstraint } from 'alpha';
 import { SecondConstraint } from 'beta';
 
-function work<T extends FirstConstraint, U extends SecondConstraint>(value: T): U {
+function work<
+  T extends
+    FirstConstraint,
+  U extends
+    SecondConstraint,
+>(
+  value: T,
+): U {
   body
 }
 ===== zsh type zero width=100 =====

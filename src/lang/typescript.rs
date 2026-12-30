@@ -70,6 +70,33 @@ impl TypeScript {
         self.extension = s.to_string();
         self
     }
+
+    fn format_named_import(
+        &self,
+        keyword: &str,
+        names: &[String],
+        module: &str,
+        term: &str,
+        width: usize,
+    ) -> String {
+        let module_literal = self.render_string_literal(module);
+        let single_line = format!(
+            "{keyword} {{ {} }} from {module_literal}{term}",
+            names.join(", ")
+        );
+        if names.len() <= 1 || crate::code_renderer::text_display_width(&single_line) <= width {
+            return single_line;
+        }
+
+        let mut out = format!("{keyword} {{\n");
+        for name in names {
+            out.push_str(&self.indent);
+            out.push_str(name);
+            out.push_str(",\n");
+        }
+        out.push_str(&format!("}} from {module_literal}{term}"));
+        out
+    }
 }
 
 pub(crate) const TS_RESERVED: &[&str] = &[
@@ -177,7 +204,7 @@ impl RendererLang for TypeScript {
         &self,
         type_name: &crate::type_name::TypeName,
     ) -> Result<crate::code_block::CodeBlock, crate::error::SigilStitchError> {
-        crate::lang::type_name_lowering::typescript(type_name)
+        crate::lang::type_name_lowering::typescript(self, type_name)
     }
     fn file_extension(&self) -> &str {
         &self.extension
@@ -630,6 +657,10 @@ impl CodeLang for TypeScript {
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {
+        self.render_imports_with_width(imports, usize::MAX)
+    }
+
+    fn render_imports_with_width(&self, imports: &ImportGroup, width: usize) -> String {
         let mut lines = Vec::new();
         let term = if self.uses_semicolons { ";" } else { "" };
 
@@ -680,22 +711,24 @@ impl CodeLang for TypeScript {
             value_names.sort();
 
             if !type_names.is_empty() {
-                lines.push(format!(
-                    "import type {{ {} }} from {}{term}",
-                    type_names.join(", "),
-                    self.render_string_literal(module),
+                lines.push(self.format_named_import(
+                    "import type",
+                    &type_names,
+                    module,
+                    term,
+                    width,
                 ));
             }
             if !value_names.is_empty() {
-                lines.push(format!(
-                    "import {{ {} }} from {}{term}",
-                    value_names.join(", "),
-                    self.render_string_literal(module),
-                ));
+                lines.push(self.format_named_import("import", &value_names, module, term, width));
             }
         }
 
         lines.join("\n")
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {

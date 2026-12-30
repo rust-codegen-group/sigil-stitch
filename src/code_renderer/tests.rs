@@ -936,7 +936,7 @@ fn lowered_infix_type_sequences_break_consistently() {
 
     assert_eq!(
         render_block(&block, 20),
-        "type Value = Alpha\n| Beta\n| Gamma"
+        "type Value = Alpha\n  | Beta\n  | Gamma"
     );
 }
 
@@ -6319,4 +6319,427 @@ fn python_field_pragma_handles_both_comment_and_line_suffix_entries() {
             .unwrap(),
         "x = (\n    v  # ok # type: ignore\n)"
     );
+}
+
+#[test]
+fn adopted_enclosed_group_with_tail_couples_flat_probe_and_stays_symmetric() {
+    use crate::code_node::{
+        CoupledEdgeShape, GroupBinding, LayoutBlock, LayoutBreakMode, SuffixBreakPolicy,
+        SuffixWidthMode, TrailingCommaPolicy,
+    };
+    use crate::lang::layout::line_suffix;
+    use crate::lang::typescript::TypeScript;
+
+    let build_signature = |leading_prefix: &str,
+                           inner_nodes: Vec<CodeNode>,
+                           tail_nodes: Vec<CodeNode>| {
+        let inner =
+            LayoutBlock::consistent(LayoutBreakMode::Space, "(", ")", "(", ")", inner_nodes)
+                .with_coupled_shape(CoupledEdgeShape::Enclosed {
+                    broken_leading_prefix: leading_prefix.to_owned(),
+                })
+                .with_trailing_separator(TrailingCommaPolicy::IfBroken, ",");
+        let mut outer_nodes = vec![CodeNode::Layout(inner)];
+        outer_nodes.extend(tail_nodes);
+        CodeBlock {
+            nodes: vec![
+                CodeNode::Literal("fn".to_owned()),
+                CodeNode::Layout(
+                    LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", outer_nodes)
+                        .with_group_binding(GroupBinding::AdoptDirectChild),
+                ),
+            ],
+        }
+    };
+
+    let union_tail = vec![CodeNode::Layout(
+        LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            ": ",
+            "",
+            ":",
+            "",
+            vec![
+                CodeNode::Literal("AlphaType".to_owned()),
+                CodeNode::SoftBreak,
+                CodeNode::Literal("| BetaType".to_owned()),
+            ],
+        )
+        .with_coupled_shape(CoupledEdgeShape::IndentedOpen {
+            broken_leading_prefix: "| ".to_owned(),
+        }),
+    )];
+    let block = build_signature(
+        "",
+        vec![CodeNode::Literal("id: string".to_owned())],
+        union_tail.clone(),
+    );
+
+    let ts = TypeScript::new();
+    let imports = ImportGroup::new();
+    // Wide: whole signature stays flat.
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 60).render(&block).unwrap(),
+        "fn(id: string): AlphaType | BetaType"
+    );
+    // Medium: outer adopts tail into flat probe, breaks `(id: string,)` first,
+    // leaving `: AlphaType | BetaType` flat on the closing `)` line.
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 30).render(&block).unwrap(),
+        "fn(\n  id: string,\n): AlphaType | BetaType"
+    );
+    // Narrow: both `(id: string,)` and the union tail break independently.
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 18).render(&block).unwrap(),
+        "fn(\n  id: string,\n):\n  | AlphaType\n  | BetaType"
+    );
+
+    // Pruning x inlining equivalence across all 4 combinations.
+    for enable_group_inlining in [false, true] {
+        for enable_pruning in [false, true] {
+            let mut adapter =
+                LayoutAdapter::new("  ", 30).with_group_inlining(enable_group_inlining);
+            let renderer = CodeRenderer::new(&ts, &imports, 30);
+            adapter.begin_group(LayoutGroup::IndependentBreaks).unwrap();
+            renderer.walk_nodes(&block.nodes, &mut adapter).unwrap();
+            adapter.end_group().unwrap();
+            let program = adapter.compile_program().unwrap();
+            let options = layout::engine::EngineOptions {
+                enable_pruning,
+                ..layout::engine::EngineOptions::default()
+            };
+            let (out, _, _) =
+                layout::engine::render_with_options(&program, "  ", 2, 30, options).unwrap();
+            assert_eq!(out, "fn(\n  id: string,\n): AlphaType | BetaType");
+        }
+    }
+
+    // Broken leading prefix inside an adopted enclosed inner group works cleanly.
+    let prefixed = build_signature(
+        "> ",
+        vec![CodeNode::Literal("x".to_owned())],
+        vec![CodeNode::Literal(": R".to_owned())],
+    );
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 6)
+            .render(&prefixed)
+            .unwrap(),
+        "fn(\n  > x,\n): R"
+    );
+
+    // Break-propagating LineSuffix inside the tail forces the adopted outer group to break.
+    let comment_in_tail = build_signature(
+        "",
+        vec![CodeNode::Literal("x".to_owned())],
+        vec![
+            CodeNode::Literal(": R".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::BreakParent,
+                vec![CodeNode::Literal(" // break".to_owned())],
+            )),
+        ],
+    );
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 80)
+            .render(&comment_in_tail)
+            .unwrap(),
+        "fn(\n  x,\n): R // break"
+    );
+
+    // DirectAdapter walks adopted enclosed + tail cleanly in flat mode.
+    let mut direct = DirectAdapter::new("  ", 80);
+    let renderer = CodeRenderer::new(&ts, &imports, 80);
+    direct.begin_group(LayoutGroup::IndependentBreaks).unwrap();
+    renderer.walk_nodes(&block.nodes, &mut direct).unwrap();
+    direct.end_group().unwrap();
+    assert_eq!(
+        direct.finish().unwrap(),
+        "fn(id: string): AlphaType | BetaType"
+    );
+
+    // Non-empty outer delimiters do not take the adopted-tail shortcut and fall back cleanly.
+    let non_empty_outer = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "[",
+                "]",
+                "[",
+                "]",
+                vec![
+                    CodeNode::Layout(
+                        LayoutBlock::consistent(
+                            LayoutBreakMode::Space,
+                            "(",
+                            ")",
+                            "(",
+                            ")",
+                            vec![CodeNode::Literal("x".to_owned())],
+                        )
+                        .with_coupled_edges(),
+                    ),
+                    CodeNode::Literal(": R".to_owned()),
+                ],
+            )
+            .with_group_binding(GroupBinding::AdoptDirectChild),
+        )],
+    };
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 80)
+            .render(&non_empty_outer)
+            .unwrap(),
+        "[(x): R]"
+    );
+
+    // Unbalanced indent inside adopted tail fails closed on both LayoutAdapter and DirectAdapter.
+    let unbalanced_tail = build_signature(
+        "",
+        vec![CodeNode::Literal("x".to_owned())],
+        vec![CodeNode::Indent, CodeNode::Literal(": R".to_owned())],
+    );
+    let mut layout_bad = LayoutAdapter::new("  ", 80);
+    layout_bad
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    assert!(matches!(
+        renderer.walk_nodes(&unbalanced_tail.nodes, &mut layout_bad),
+        Err(SigilStitchError::Render {
+            source: RenderError::UnbalancedLayoutIndent {
+                path: RenderPath::Layout
+            }
+        })
+    ));
+
+    let mut direct_bad = DirectAdapter::new("  ", 80);
+    direct_bad
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    assert!(matches!(
+        renderer.walk_nodes(&unbalanced_tail.nodes, &mut direct_bad),
+        Err(SigilStitchError::Render {
+            source: RenderError::UnbalancedLayoutIndent {
+                path: RenderPath::Direct
+            }
+        })
+    ));
+
+    // DirectAdapter fails closed on mismatched recipe in begin_adopted_tail/end_adopted_tail.
+    let choice_layout = LayoutBlock::choice(
+        crate::code_node::ChoiceRecipe::new(
+            LayoutBreakMode::Space,
+            false,
+            vec![crate::code_node::LeadingCandidateTemplate {
+                fit: crate::code_node::LeadingCandidateFit::Flat,
+                prefix: String::new(),
+                suffix: String::new(),
+                edge_wrap: crate::code_node::CandidateEdgeWrap::None,
+                trailing_separator: None,
+            }],
+            crate::code_node::FallbackTemplate {
+                prefix: String::new(),
+                suffix: String::new(),
+                edge_wrap: crate::code_node::CandidateEdgeWrap::None,
+                trailing_separator: None,
+            },
+        ),
+        vec![CodeNode::Literal("x".to_owned())],
+    );
+    let mut direct_mismatch = DirectAdapter::new("  ", 80);
+    direct_mismatch
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    assert!(matches!(
+        direct_mismatch.begin_adopted_tail(&choice_layout, &choice_layout),
+        Err(SigilStitchError::Render {
+            source: RenderError::UnmatchedLayoutEnd {
+                path: RenderPath::Direct
+            }
+        })
+    ));
+    assert!(matches!(
+        direct_mismatch.end_adopted_tail(&choice_layout),
+        Err(SigilStitchError::Render {
+            source: RenderError::UnmatchedLayoutEnd {
+                path: RenderPath::Direct
+            }
+        })
+    ));
+
+    // LayoutAdapter::end_layout rejects an open AdoptedTail frame instead of popping it.
+    let inner_group = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "(",
+        ")",
+        "(",
+        ")",
+        vec![CodeNode::Literal("x".to_owned())],
+    )
+    .with_coupled_edges();
+    let outer_group = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "",
+        "",
+        vec![CodeNode::Layout(inner_group.clone())],
+    )
+    .with_group_binding(GroupBinding::AdoptDirectChild);
+    let mut layout_mismatch = LayoutAdapter::new("  ", 80);
+    layout_mismatch
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    layout_mismatch
+        .begin_adopted_group(&outer_group, &inner_group)
+        .unwrap();
+    layout_mismatch
+        .begin_adopted_tail(&outer_group, &inner_group)
+        .unwrap();
+    assert!(matches!(
+        layout_mismatch.end_layout(&outer_group),
+        Err(SigilStitchError::Render {
+            source: RenderError::UnmatchedLayoutEnd {
+                path: RenderPath::Layout
+            }
+        })
+    ));
+}
+
+#[test]
+fn adaptive_first_line_commits_on_first_break_and_respects_outer_all_lines_checkpoint() {
+    use crate::lang::layout::{
+        ChoiceSuffixBreak, LayoutDelimiters, delimited_coupled, prefer_inner_choice,
+        prefer_inner_choice_first_line,
+    };
+    use crate::lang::typescript::TypeScript;
+
+    let ts = TypeScript::new();
+    let imports = ImportGroup::new();
+
+    // Inner object has an over-width member line (62 cols > 50) while line 1
+    // (`export type Subject = {`, 23 cols) fits. AdaptiveFirstLine commits on
+    // line 1's break instead of rolling back after `=`.
+    let inner_obj = delimited_coupled(
+        LayoutDelimiters::asymmetric("{ ", " }", "{", "}"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ";",
+        vec![CodeNode::Literal(
+            "veryLongResponseStatusFieldName: VeryLongStatusLiteralUnion".to_owned(),
+        )],
+    );
+    let alias = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("export type Subject".to_owned()),
+            CodeNode::Nested(prefer_inner_choice_first_line(
+                LayoutDelimiters::asymmetric(" = ", "", " =", ""),
+                ChoiceSuffixBreak::SameLine,
+                None,
+                LayoutBreakMode::Space,
+                inner_obj.nodes.clone(),
+            )),
+            CodeNode::Literal(";".to_owned()),
+        ],
+    };
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 50).render(&alias).unwrap(),
+        "export type Subject = {\n  veryLongResponseStatusFieldName: VeryLongStatusLiteralUnion;\n};"
+    );
+    // When line 1 itself overflows (`export type Subject = {`, 23 > 20), it still rolls back.
+    assert_eq!(
+        CodeRenderer::new(&ts, &imports, 20).render(&alias).unwrap(),
+        "export type Subject =\n  {\n    veryLongResponseStatusFieldName: VeryLongStatusLiteralUnion;\n  };"
+    );
+
+    // Nested AdaptiveFirstLine inside an outer Adaptive (AllLines): when the
+    // inner FirstLine commits on line 1 and line 2 overflows, the outer AllLines
+    // checkpoint still rolls back cleanly without corrupting the command stack.
+    let nested = prefer_inner_choice(
+        LayoutDelimiters::asymmetric("outer(", ")", "outer(", ")"),
+        ChoiceSuffixBreak::NewLine,
+        None,
+        LayoutBreakMode::Space,
+        vec![CodeNode::Nested(prefer_inner_choice_first_line(
+            LayoutDelimiters::asymmetric("lhs = ", "", "lhs =", ""),
+            ChoiceSuffixBreak::SameLine,
+            None,
+            LayoutBreakMode::Space,
+            inner_obj.nodes,
+        ))],
+    );
+    let rendered = CodeRenderer::new(&ts, &imports, 50)
+        .render(&nested)
+        .unwrap();
+    assert_eq!(
+        rendered,
+        "outer(\n  lhs = {\n    veryLongResponseStatusFieldName: VeryLongStatusLiteralUnion;\n  }\n)"
+    );
+}
+
+#[test]
+fn hanging_continuation_stays_symmetric_across_direct_and_layout_adapters() {
+    use crate::code_node::{CoupledEdgeShape, GroupBinding, LayoutBlock, LayoutBreakMode};
+    use crate::lang::layout::coupled_with_shape;
+    use crate::lang::typescript::TypeScript;
+
+    let ts = TypeScript::new();
+    let imports = ImportGroup::new();
+    let renderer = CodeRenderer::new(&ts, &imports, 15);
+
+    let hanging = coupled_with_shape(
+        crate::lang::layout::LayoutDelimiters::EMPTY,
+        LayoutBreakMode::Space,
+        CoupledEdgeShape::HangingContinuation,
+        vec![
+            CodeNode::Nested(CodeBlock::of("AlphaItem", ()).unwrap()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("| ".to_owned()),
+            CodeNode::Indent,
+            CodeNode::Literal("BetaItem".to_owned()),
+            CodeNode::Dedent,
+        ],
+    );
+
+    // Standalone: first item stays inline, continuation indents +1.
+    assert_eq!(
+        renderer.render(&hanging).unwrap(),
+        "AlphaItem\n  | BetaItem"
+    );
+
+    // Adopted by IndentedOpen: both items align at +1 with leading `| `.
+    let adopted = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("type T".to_owned()),
+            CodeNode::Layout(
+                LayoutBlock::consistent(
+                    LayoutBreakMode::Space,
+                    " = ",
+                    "",
+                    " =",
+                    "",
+                    hanging.nodes.clone(),
+                )
+                .with_coupled_shape(CoupledEdgeShape::IndentedOpen {
+                    broken_leading_prefix: "| ".to_owned(),
+                })
+                .with_group_binding(GroupBinding::AdoptDirectChild),
+            ),
+        ],
+    };
+    assert_eq!(
+        renderer.render(&adopted).unwrap(),
+        "type T =\n  | AlphaItem\n  | BetaItem"
+    );
+
+    // DirectAdapter walks both standalone and adopted hanging continuations flat.
+    for (block, expected) in [
+        (&hanging, "AlphaItem | BetaItem"),
+        (&adopted, "type T = AlphaItem | BetaItem"),
+    ] {
+        let mut direct = DirectAdapter::new("  ", 80);
+        direct.begin_group(LayoutGroup::IndependentBreaks).unwrap();
+        renderer.walk_nodes(&block.nodes, &mut direct).unwrap();
+        direct.end_group().unwrap();
+        assert_eq!(direct.finish().unwrap(), expected);
+    }
 }

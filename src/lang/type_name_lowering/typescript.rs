@@ -1,13 +1,17 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
-use crate::code_node::{CodeNode, LayoutBreakMode, TrailingCommaPolicy};
 use crate::error::SigilStitchError;
 use crate::lang::type_lowering::typescript::is_identifier;
+use crate::lang::typescript::TypeScript;
+use crate::lang::typescript_layout::{
+    self, AttachedPrefix, ParameterList, RestParameterTail, SemicolonStyle, SingleObjectHug,
+    TypeArgumentStyle, UnionContext,
+};
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::{StructuralObjectMember, StructuralObjectMemberPresence, TypeName};
 use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join_soft, literal, name, qualified, string_literal, surround, terminal,
+    concat, literal, name, qualified, string_literal, surround, terminal,
 };
 
 fn lower_qualified(module: &str, imported_name: &str) -> Result<CodeBlock, SigilStitchError> {
@@ -42,25 +46,12 @@ fn lower_qualified(module: &str, imported_name: &str) -> Result<CodeBlock, Sigil
     Ok(qualified(module, ".", imported_name))
 }
 
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
-}
-
 fn prefix(prefix: &str, inner: CodeBlock) -> CodeBlock {
     concat([literal(prefix), inner])
 }
 
 fn postfix(inner: CodeBlock, suffix: &str) -> CodeBlock {
     concat([inner, literal(suffix)])
-}
-
-fn infix(items: Vec<CodeBlock>, separator: &str) -> CodeBlock {
-    join_soft(items, separator.trim_start())
 }
 
 fn associated_index(base: CodeBlock, member: &str) -> CodeBlock {
@@ -110,16 +101,101 @@ fn precedence(type_name: &TypeName) -> Precedence {
     }
 }
 
+enum UnionLeaf<'a> {
+    Type(&'a TypeName),
+    Null,
+}
+
+fn collect_union_leaves<'a>(type_name: &'a TypeName, leaves: &mut Vec<UnionLeaf<'a>>) {
+    match type_name {
+        TypeName::Union(members) => {
+            for member in members {
+                collect_union_leaves(member, leaves);
+            }
+        }
+        TypeName::Optional(inner) => {
+            collect_union_leaves(inner, leaves);
+            leaves.push(UnionLeaf::Null);
+        }
+        other => leaves.push(UnionLeaf::Type(other)),
+    }
+}
+
+fn collect_intersection_members<'a>(type_name: &'a TypeName, members: &mut Vec<&'a TypeName>) {
+    if let TypeName::Intersection(items) = type_name {
+        for item in items {
+            collect_intersection_members(item, members);
+        }
+    } else {
+        members.push(type_name);
+    }
+}
+
+fn lower_union(
+    lang: &TypeScript,
+    type_name: &TypeName,
+    context: UnionContext,
+) -> Result<CodeBlock, SigilStitchError> {
+    let mut leaves = Vec::new();
+    collect_union_leaves(type_name, &mut leaves);
+    let rendered = leaves
+        .into_iter()
+        .map(|leaf| match leaf {
+            UnionLeaf::Type(member) => lower_at(lang, member, Precedence::Union),
+            UnionLeaf::Null => Ok(literal("null")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(typescript_layout::union(rendered, context))
+}
+
+fn lower_intersection(
+    lang: &TypeScript,
+    type_name: &TypeName,
+) -> Result<CodeBlock, SigilStitchError> {
+    let mut members = Vec::new();
+    collect_intersection_members(type_name, &mut members);
+    let rendered = members
+        .into_iter()
+        .map(|member| lower_at(lang, member, Precedence::Intersection))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(typescript_layout::intersection(rendered))
+}
+
+fn lower_slot(lang: &TypeScript, type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+    if typescript_layout::is_multi_member_union(type_name) {
+        lower_union(lang, type_name, UnionContext::DelimitedSlot)
+    } else {
+        lower_at(lang, type_name, Precedence::Function)
+    }
+}
+
+fn lower_attached_type(
+    lang: &TypeScript,
+    type_name: &TypeName,
+    prefix: AttachedPrefix,
+) -> Result<CodeBlock, SigilStitchError> {
+    if typescript_layout::is_multi_member_union(type_name) {
+        lower_union(lang, type_name, UnionContext::AttachedRhs(prefix))
+    } else {
+        Ok(concat([
+            literal(prefix.flat()),
+            lower_at(lang, type_name, Precedence::Function)?,
+        ]))
+    }
+}
+
 fn lower_at(
+    lang: &TypeScript,
     type_name: &TypeName,
     minimum_precedence: Precedence,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let block = lower_unparenthesized(type_name)?;
     if precedence(type_name) < minimum_precedence {
-        Ok(surround("(", block, ")"))
-    } else {
-        Ok(block)
+        if typescript_layout::is_multi_member_union(type_name) {
+            return lower_union(lang, type_name, UnionContext::ParenthesizedOperand);
+        }
+        return Ok(surround("(", lower_unparenthesized(lang, type_name)?, ")"));
     }
+    lower_unparenthesized(lang, type_name)
 }
 
 fn supports_generic_application(type_name: &TypeName) -> bool {
@@ -132,7 +208,10 @@ fn supports_generic_application(type_name: &TypeName) -> bool {
     )
 }
 
-fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+fn lower_unparenthesized(
+    lang: &TypeScript,
+    type_name: &TypeName,
+) -> Result<CodeBlock, SigilStitchError> {
     Ok(match type_name {
         TypeName::Importable {
             module,
@@ -148,71 +227,62 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
                 "TypeScript type argument lists must not be empty",
             ));
         }
-        TypeName::Array(inner) => postfix(lower_at(inner, Precedence::Postfix)?, "[]"),
+        TypeName::Array(inner) => postfix(lower_at(lang, inner, Precedence::Postfix)?, "[]"),
         TypeName::ReadonlyArray(inner) => prefix(
             "readonly ",
-            postfix(lower_at(inner, Precedence::Postfix)?, "[]"),
+            postfix(lower_at(lang, inner, Precedence::Postfix)?, "[]"),
         ),
         TypeName::Application { base, arguments } if supports_generic_application(base) => {
+            let mut single_value = None;
             let mut rendered = Vec::with_capacity(arguments.len());
             for argument in arguments {
-                rendered.push(match argument {
-                    TypeArgument::Single(value) => lower_at(value, Precedence::Function)?,
+                match argument {
+                    TypeArgument::Single(value) => {
+                        if arguments.len() == 1 {
+                            single_value = Some(value);
+                        }
+                        rendered.push(lower_slot(lang, value)?);
+                    }
                     TypeArgument::Expansion { .. } => {
                         return Err(unsupported(
                             "TypeScript has no expansion syntax in a generic argument list",
                         ));
                     }
-                });
+                }
             }
-            generic_delimited(lower_at(base, Precedence::Postfix)?, rendered, "<", ">")
+            let style = match single_value {
+                Some(value) => typescript_layout::single_type_argument_style(value),
+                None => TypeArgumentStyle::Delimited,
+            };
+            concat([
+                lower_at(lang, base, Precedence::Postfix)?,
+                typescript_layout::type_arguments(rendered, style),
+            ])
         }
         TypeName::Application { .. } => {
             Err(unsupported("TypeScript application requires a named base"))?
         }
         TypeName::Parameter(name) => literal(name.clone()),
-        TypeName::Union(members) => infix(
-            members
-                .iter()
-                .map(|member| lower_at(member, Precedence::Union))
-                .collect::<Result<_, _>>()?,
-            " | ",
-        ),
-        TypeName::Intersection(members) => infix(
-            members
-                .iter()
-                .map(|member| lower_at(member, Precedence::Intersection))
-                .collect::<Result<_, _>>()?,
-            " & ",
-        ),
+        TypeName::Union(_) | TypeName::Optional(_) => {
+            lower_union(lang, type_name, UnionContext::Root)?
+        }
+        TypeName::Intersection(_) => lower_intersection(lang, type_name)?,
         TypeName::Pointer(_) => Err(unsupported("TypeScript has no pointer type expression"))?,
         TypeName::Slice(_) => Err(unsupported(
             "TypeScript has no slice type distinct from an array",
         ))?,
         TypeName::Map { key, value } => concat([
             literal("Record"),
-            delimited_soft(
-                "<",
-                vec![
-                    lower_at(key, Precedence::Function)?,
-                    lower_at(value, Precedence::Function)?,
-                ],
-                ",",
-                ">",
+            typescript_layout::type_arguments(
+                vec![lower_slot(lang, key)?, lower_slot(lang, value)?],
+                TypeArgumentStyle::Delimited,
             ),
         ]),
-        TypeName::Optional(inner) => infix(
-            vec![lower_at(inner, Precedence::Union)?, literal("null")],
-            " | ",
-        ),
-        TypeName::Tuple(elements) => delimited_soft(
-            "[",
+        TypeName::Tuple(elements) => typescript_layout::tuple(
             elements
                 .iter()
-                .map(|element| lower_at(element, Precedence::Function))
+                .map(|element| lower_slot(lang, element))
                 .collect::<Result<_, _>>()?,
-            ",",
-            "]",
         ),
         TypeName::Reference { .. } => {
             Err(unsupported("TypeScript has no reference type modifier"))?
@@ -220,17 +290,13 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
         TypeName::Callable {
             parameters,
             returns,
-        } => concat([
-            lower_callable_parameters(parameters)?,
-            literal(" => "),
-            lower_callable_return(returns)?,
-        ]),
-        TypeName::StructuralObject(members) => lower_structural_object(members)?,
+        } => lower_callable_signature(lang, parameters, returns, AttachedPrefix::Arrow)?,
+        TypeName::StructuralObject(members) => lower_structural_object(lang, members)?,
         TypeName::AssociatedType {
             base,
             qualifier: None,
             member,
-        } => associated_index(lower_at(base, Precedence::Postfix)?, member),
+        } => associated_index(lower_at(lang, base, Precedence::Postfix)?, member),
         TypeName::AssociatedType {
             qualifier: Some(_), ..
         } => Err(unsupported(
@@ -250,17 +316,40 @@ fn lower_unparenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchE
     })
 }
 
-fn lower_callable_return(returns: &[TypeName]) -> Result<CodeBlock, SigilStitchError> {
+fn lower_callable_return_clause(
+    lang: &TypeScript,
+    returns: &[TypeName],
+    prefix: AttachedPrefix,
+) -> Result<CodeBlock, SigilStitchError> {
     match returns {
-        [] => Ok(literal("void")),
-        [return_type] => lower_at(return_type, Precedence::Function),
+        [] => Ok(concat([literal(prefix.flat()), literal("void")])),
+        [return_type] => lower_attached_type(lang, return_type, prefix),
         _ => Err(unsupported(
             "TypeScript supports at most one callable return slot",
         )),
     }
 }
 
-fn lower_callable_parameters(parameters: &[CallableParam]) -> Result<CodeBlock, SigilStitchError> {
+fn lower_callable_signature(
+    lang: &TypeScript,
+    parameters: &[CallableParam],
+    returns: &[TypeName],
+    return_prefix: AttachedPrefix,
+) -> Result<CodeBlock, SigilStitchError> {
+    let parameter_list = lower_callable_parameter_items(lang, parameters)?;
+    let tail = lower_callable_return_clause(lang, returns, return_prefix)?;
+    let coupling = typescript_layout::return_tail_coupling(returns.first());
+    Ok(typescript_layout::parameters_with_return(
+        parameter_list,
+        tail,
+        coupling,
+    ))
+}
+
+fn lower_callable_parameter_items(
+    lang: &TypeScript,
+    parameters: &[CallableParam],
+) -> Result<ParameterList, SigilStitchError> {
     let mut labels = std::collections::HashSet::new();
     for parameter in parameters {
         let label = match parameter {
@@ -300,6 +389,21 @@ fn lower_callable_parameters(parameters: &[CallableParam]) -> Result<CodeBlock, 
             }
         }
     }
+
+    let rest_tail = if rest_seen {
+        RestParameterTail::TrailingRest
+    } else {
+        RestParameterTail::None
+    };
+    let hug = match parameters {
+        [CallableParam::Single { type_name, .. }]
+            if typescript_layout::is_non_empty_structural_object(type_name) =>
+        {
+            SingleObjectHug::Enabled
+        }
+        _ => SingleObjectHug::Disabled,
+    };
+
     let params = parameters
         .iter()
         .enumerate()
@@ -316,11 +420,13 @@ fn lower_callable_parameters(parameters: &[CallableParam]) -> Result<CodeBlock, 
                     presence,
                 } => {
                     let label = label.clone().unwrap_or_else(|| generated.clone());
-                    let optional = matches!(presence, CallableParamPresence::Optional);
+                    let prefix = match presence {
+                        CallableParamPresence::Optional => AttachedPrefix::OptionalColon,
+                        CallableParamPresence::Required => AttachedPrefix::Colon,
+                    };
                     Ok(concat([
                         name(label),
-                        literal(if optional { "?: " } else { ": " }),
-                        lower_at(type_name, Precedence::Function)?,
+                        lower_attached_type(lang, type_name, prefix)?,
                     ]))
                 }
                 CallableParam::Repeated {
@@ -332,7 +438,7 @@ fn lower_callable_parameters(parameters: &[CallableParam]) -> Result<CodeBlock, 
                         literal("..."),
                         name(label),
                         literal(": "),
-                        lower_at(element_type, Precedence::Postfix)?,
+                        lower_at(lang, element_type, Precedence::Postfix)?,
                         literal("[]"),
                     ]))
                 }
@@ -344,14 +450,18 @@ fn lower_callable_parameters(parameters: &[CallableParam]) -> Result<CodeBlock, 
                     Ok(concat([
                         literal("..."),
                         name(label),
-                        literal(": "),
-                        lower_at(pattern, Precedence::Function)?,
+                        lower_attached_type(lang, pattern, AttachedPrefix::Colon)?,
                     ]))
                 }
             }
         })
         .collect::<Result<Vec<_>, SigilStitchError>>()?;
-    Ok(delimited_soft("(", params, ",", ")"))
+
+    Ok(ParameterList {
+        items: params,
+        rest: rest_tail,
+        hug,
+    })
 }
 
 fn lower_member_name(member_name: &str) -> CodeBlock {
@@ -373,14 +483,15 @@ fn lower_method_name(method_name: &str) -> CodeBlock {
 }
 
 fn lower_structural_object(
+    lang: &TypeScript,
     members: &[StructuralObjectMember],
 ) -> Result<CodeBlock, SigilStitchError> {
     if members.is_empty() {
         return Ok(literal("{}"));
     }
     let mut seen_names = std::collections::HashSet::new();
-    let mut nodes = Vec::new();
-    for (index, member) in members.iter().enumerate() {
+    let mut lowered_members = Vec::with_capacity(members.len());
+    for member in members {
         let member_name = match member {
             StructuralObjectMember::Property { name, .. }
             | StructuralObjectMember::Method { name, .. } => name.as_str(),
@@ -389,10 +500,6 @@ fn lower_structural_object(
             return Err(unsupported(
                 "TypeScript structural object members must have distinct names",
             ));
-        }
-        if index > 0 {
-            nodes.push(CodeNode::Literal(";".to_owned()));
-            nodes.push(CodeNode::SoftBreak);
         }
         let lowered = match member {
             StructuralObjectMember::Property {
@@ -406,11 +513,11 @@ fn lower_structural_object(
                     parts.push(literal("readonly "));
                 }
                 parts.push(lower_member_name(name));
-                parts.push(literal(match presence {
-                    StructuralObjectMemberPresence::Optional => "?: ",
-                    StructuralObjectMemberPresence::Required => ": ",
-                }));
-                parts.push(lower_at(type_name, Precedence::Function)?);
+                let prefix = match presence {
+                    StructuralObjectMemberPresence::Optional => AttachedPrefix::OptionalColon,
+                    StructuralObjectMemberPresence::Required => AttachedPrefix::Colon,
+                };
+                parts.push(lower_attached_type(lang, type_name, prefix)?);
                 concat(parts)
             }
             StructuralObjectMember::Method {
@@ -423,23 +530,26 @@ fn lower_structural_object(
                 if *presence == StructuralObjectMemberPresence::Optional {
                     parts.push(literal("?"));
                 }
-                parts.push(lower_callable_parameters(parameters)?);
-                parts.push(literal(": "));
-                parts.push(lower_callable_return(returns)?);
+                parts.push(lower_callable_signature(
+                    lang,
+                    parameters,
+                    returns,
+                    AttachedPrefix::Colon,
+                )?);
                 concat(parts)
             }
         };
-        nodes.extend(lowered.nodes);
+        lowered_members.push(lowered);
     }
-    Ok(crate::lang::layout::delimited_coupled(
-        crate::lang::layout::LayoutDelimiters::asymmetric("{ ", " }", "{", "}"),
-        LayoutBreakMode::Space,
-        TrailingCommaPolicy::IfBroken,
-        ";",
-        nodes,
+    Ok(typescript_layout::structural_object(
+        lowered_members,
+        SemicolonStyle::from_lang(lang),
     ))
 }
 
-pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    lower_at(type_name, Precedence::Function)
+pub(crate) fn lower(
+    lang: &TypeScript,
+    type_name: &TypeName,
+) -> Result<CodeBlock, SigilStitchError> {
+    lower_at(lang, type_name, Precedence::Function)
 }
