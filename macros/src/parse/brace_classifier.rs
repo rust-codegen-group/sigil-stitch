@@ -6,6 +6,7 @@
 
 use proc_macro2::{Delimiter, TokenTree};
 
+use super::MacroLang;
 use super::util::{is_ident, is_semicolon};
 
 /// Classification result for a brace group at the statement level.
@@ -29,8 +30,12 @@ pub(super) enum BraceKind {
 /// Use this as the primary decision point; the two short-circuits in
 /// `parse_one_statement` (next-token-is-`;` and next-token-is-`=`) are
 /// handled inline because they depend on outer loop context.
-pub(super) fn classify(prefix_tokens: &[TokenTree], group: &proc_macro2::Group) -> BraceKind {
-    if looks_like_control_flow_header(prefix_tokens) {
+pub(super) fn classify(
+    prefix_tokens: &[TokenTree],
+    group: &proc_macro2::Group,
+    lang: MacroLang,
+) -> BraceKind {
+    if looks_like_control_flow_header(prefix_tokens, lang) {
         // Don't intercept `$if(cond) { ... }` or `$for(pat in expr) { ... }`
         // — these are inline meta directives, not target-language control flow.
         if ends_with_sigil_directive(prefix_tokens) {
@@ -56,14 +61,21 @@ pub(super) fn classify(prefix_tokens: &[TokenTree], group: &proc_macro2::Group) 
         }
     });
 
-    // Exception: `foo() { $... }` where a paren group precedes the brace
-    // (method shorthand / function declaration) and the body contains
-    // sigil-stitch markers. Without this, `foo() { $C_each(items); }` is
-    // misclassified as a function call with an object-literal argument.
+    // Exception: `foo() { $... }` where a paren group immediately precedes the
+    // brace (method shorthand / function declaration) and the body contains
+    // sigil-stitch markers, or a TypeScript method shorthand whose body
+    // contains statements (`collect(a, ...rest) { return; }`).
+    let last_is_paren = prefix_tokens.len().checked_sub(1).is_some_and(|i| {
+        matches!(
+            &prefix_tokens[i],
+            TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis
+        ) && !is_interpolation_paren(prefix_tokens, i)
+    });
     let body_has_meta = has_meta_marker(group);
     let body_has_stmt_marker = has_statement_marker(group);
     let is_function_body = last_is_eq && has_paren_group && should_be_block(group);
-    let is_method_with_meta = has_paren_group && body_has_meta;
+    let is_method_with_meta = last_is_paren && body_has_meta;
+    let is_ts_method_body = lang.is_typescript() && last_is_paren && should_be_block(group);
     // `= { $C_each(...) }` — object literal containing statement-level markers.
     // Use `has_statement_marker` (not `has_meta_marker`) to avoid triggering on
     // inline specifiers like `$S("x")` inside Lua table constructors.
@@ -73,7 +85,11 @@ pub(super) fn classify(prefix_tokens: &[TokenTree], group: &proc_macro2::Group) 
     // a paren group, `return { $C_each(fields); }` must not be inlined.
     let is_body_with_stmt_marker = body_has_stmt_marker;
 
-    if is_function_body || is_method_with_meta || is_eq_object_with_stmt || is_body_with_stmt_marker
+    if is_function_body
+        || is_method_with_meta
+        || is_ts_method_body
+        || is_eq_object_with_stmt
+        || is_body_with_stmt_marker
     {
         BraceKind::ControlFlow
     } else {
@@ -89,7 +105,7 @@ pub(super) fn classify(prefix_tokens: &[TokenTree], group: &proc_macro2::Group) 
 /// with `=`, `,`, `return`, or a single identifier before `()` (function call
 /// with table argument, e.g. `foo(...) {`). Everything else defaults to
 /// `true` (→ control flow), which is correct for all brace languages.
-pub(super) fn looks_like_control_flow_header(tokens: &[TokenTree]) -> bool {
+pub(super) fn looks_like_control_flow_header(tokens: &[TokenTree], lang: MacroLang) -> bool {
     if tokens.is_empty() {
         return false;
     }
@@ -113,6 +129,24 @@ pub(super) fn looks_like_control_flow_header(tokens: &[TokenTree]) -> bool {
     // `return` → returning a table
     if is_ident(last, "return") {
         return false;
+    }
+
+    // TypeScript expression and type-position braces: ternary `?` / `:`,
+    // nullish `??`, logical/type `|` / `&`, `export default { ... }`, and
+    // non-switch-label type annotations `const x: { ... } = ...`.
+    if lang.is_typescript() {
+        if matches!(last, TokenTree::Punct(p) if matches!(p.as_char(), '?' | '|' | '&')) {
+            return false;
+        }
+        if matches!(last, TokenTree::Punct(p) if p.as_char() == ':')
+            && !is_ident(&tokens[0], "case")
+            && !is_ident(&tokens[0], "default")
+        {
+            return false;
+        }
+        if is_ident(last, "default") && n >= 2 && is_ident(&tokens[n - 2], "export") {
+            return false;
+        }
     }
 
     // `(...)` group — check if it's a function call with table argument.

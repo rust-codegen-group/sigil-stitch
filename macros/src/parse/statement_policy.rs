@@ -1,6 +1,7 @@
 use proc_macro2::{Delimiter, Spacing, TokenTree};
 
 use super::MacroLang;
+use super::util::{is_js_var_decl_keyword, is_semicolon, is_single_equals};
 
 /// Statement-level target role retained until body separators are decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +79,34 @@ impl StatementPolicy {
             return tokens.to_vec();
         }
         strip_parenthesized_condition(tokens, self.lang).unwrap_or_else(|| tokens.to_vec())
+    }
+
+    /// Recognize TypeScript typed destructuring patterns such as
+    /// `const { name, age }: Props = person;` so the `{ ... }` pattern stays
+    /// part of the statement instead of starting a control-flow block.
+    pub(super) fn is_typed_destructuring_brace(
+        &self,
+        collected: &[TokenTree],
+        after_brace: &[TokenTree],
+    ) -> bool {
+        if !self.lang.is_typescript() {
+            return false;
+        }
+        if !collected.last().is_some_and(is_js_var_decl_keyword) {
+            return false;
+        }
+        if !matches!(after_brace.first(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
+            return false;
+        }
+        for (index, token) in after_brace.iter().enumerate().skip(1) {
+            if is_semicolon(token) {
+                return false;
+            }
+            if is_single_equals(after_brace, index) {
+                return true;
+            }
+        }
+        false
     }
 }
 

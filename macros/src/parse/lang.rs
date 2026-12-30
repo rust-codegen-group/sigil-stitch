@@ -61,6 +61,10 @@ impl MacroLang {
         matches!(self, Self::Python)
     }
 
+    pub(crate) fn is_typescript(self) -> bool {
+        matches!(self, Self::TypeScript)
+    }
+
     pub(crate) fn is_shell(self) -> bool {
         matches!(self, Self::Bash | Self::Zsh)
     }

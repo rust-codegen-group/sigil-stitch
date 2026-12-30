@@ -10,7 +10,7 @@ use super::recovery::{LineBoundary, Recovered, line_boundary};
 use super::rust_interpolation::{parse_expr, parse_string_expr};
 use super::spacing::MacroSpacingPolicy;
 use super::statement_policy::StatementPolicy;
-use super::util::{is_ident, is_semicolon};
+use super::util::{is_ident, is_only_inline_comments, is_semicolon};
 use crate::ir::{Branch, BranchIntent, QuoteArg, Statement};
 
 pub(super) fn parse_one_statement(
@@ -91,6 +91,7 @@ pub(super) fn parse_one_statement(
         if let TokenTree::Group(g) = tt
             && g.delimiter() == Delimiter::Brace
         {
+            let statement_policy = StatementPolicy::for_language(lang);
             // Look ahead: if next token is `;`, this is NOT control flow
             // (it's an object literal or struct init in a statement),
             // UNLESS the preceding tokens indicate control flow AND the
@@ -98,7 +99,7 @@ pub(super) fn parse_one_statement(
             let next = pos + 1;
             if next < tokens.len()
                 && is_semicolon(&tokens[next])
-                && (!brace_classifier::looks_like_control_flow_header(&collected)
+                && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g))
             {
                 // When the body contains statement-level markers, the brace
@@ -124,11 +125,14 @@ pub(super) fn parse_one_statement(
 
             // Look ahead: if next token is `=` (alone), this is a destructuring
             // pattern, not control flow (e.g. `const { name, age } = person;`).
-            if next < tokens.len()
-                && let TokenTree::Punct(eq_p) = &tokens[next]
-                && eq_p.as_char() == '='
-                && eq_p.spacing() == Spacing::Alone
-            {
+            let is_destructuring_brace = next < tokens.len()
+                && (matches!(
+                    &tokens[next],
+                    TokenTree::Punct(eq_p)
+                        if eq_p.as_char() == '=' && eq_p.spacing() == Spacing::Alone
+                ) || statement_policy
+                    .is_typed_destructuring_brace(&collected, &tokens[next..]));
+            if is_destructuring_brace {
                 collected.push(tt.clone());
                 prev_end_line = Some(tt.span().end().line);
                 pos += 1;
@@ -142,7 +146,7 @@ pub(super) fn parse_one_statement(
             // languages (Lua, Ruby, Elixir) use `{` for table/hash literals
             // and can only detect control flow from surrounding keywords.
             // Delegated to `brace_classifier` for the heuristic logic.
-            match brace_classifier::classify(&collected, g) {
+            match brace_classifier::classify(&collected, g, lang) {
                 BraceKind::Literal => {
                     collected.push(tt.clone());
                     prev_end_line = Some(tt.span().end().line);
@@ -251,8 +255,9 @@ fn parse_control_flow(
     policy: MacroSpacingPolicy,
 ) -> Result<(Statement, usize), syn::Error> {
     let statement_policy = StatementPolicy::for_language(lang);
+    let header_policy = MacroSpacingPolicy::for_control_header(lang);
     let normalized_condition = statement_policy.normalize_control_header(condition_tokens);
-    let condition = tokens_to_format(&normalized_condition, lang)?;
+    let condition = tokens_to_format_with_policy(&normalized_condition, lang, header_policy)?;
     let intent = classify_branch(&normalized_condition, lang);
     let body_tokens: Vec<TokenTree> = first_brace.stream().into_iter().collect();
     let body = parse_body(&body_tokens, lang, policy)?;
@@ -295,10 +300,17 @@ fn parse_control_flow(
 
                     let normalized_condition_tokens = statement_policy
                         .normalize_branch_condition(&else_condition_tokens, is_elif_like);
+                    let bare_else_with_comments = is_bare_else
+                        && !else_condition_tokens.is_empty()
+                        && is_only_inline_comments(&else_condition_tokens);
                     let mut condition = if normalized_condition_tokens.is_empty() {
                         crate::ir::FormattedCode::new()
                     } else {
-                        tokens_to_format(&normalized_condition_tokens, lang)?
+                        tokens_to_format_with_policy(
+                            &normalized_condition_tokens,
+                            lang,
+                            header_policy,
+                        )?
                     };
                     let prefix = if is_bare_else {
                         "else"
@@ -307,13 +319,19 @@ fn parse_control_flow(
                     };
                     if condition.format().is_empty() {
                         condition.format_mut().push_str(prefix);
+                    } else if bare_else_with_comments
+                        && header_policy.inline_comment_suffix().is_some()
+                    {
+                        // Deferred line suffixes carry their own leading spacing so
+                        // `else` stays tight before `{` or `:`.
+                        condition.format_mut().insert_str(0, prefix);
                     } else {
                         condition.format_mut().insert_str(0, &format!("{prefix} "));
                     }
 
                     let branch_intent = if is_elif_like {
                         BranchIntent::ElseIf
-                    } else if else_condition_tokens.is_empty() {
+                    } else if else_condition_tokens.is_empty() || bare_else_with_comments {
                         BranchIntent::Else
                     } else {
                         match classify_branch(&normalized_condition_tokens, lang) {

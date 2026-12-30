@@ -407,3 +407,401 @@ fn multi_bound_and_union_bound_type_parameters_preserve_precedence() {
         "export interface Box<\n  T extends (Alpha | Beta) & Gamma,\n  U extends\n    | VeryLongLeftBound\n    | VeryLongRightBound,\n> {\n  value(): T;\n}\n"
     );
 }
+
+#[test]
+fn quoted_object_hugging_rolls_back_only_when_first_line_overflows() {
+    let block = sigil_quote!(TypeScript {
+        createClient({ url: $S("https://very-long-api.example.com/v1/endpoint"), timeout: 5000 });
+        veryLongFunctionNameThatDefinitelyExceedsFortyColumns({ host: $S("localhost"), port: 8080 });
+        createClient([firstVeryLongItem, secondVeryLongItem]);
+        createClient({});
+    })
+    .unwrap();
+
+    let rendered = FileSpec::builder_with("hugging.ts", TypeScript::new())
+        .add_code(block)
+        .build()
+        .unwrap()
+        .render(40)
+        .unwrap();
+
+    assert_eq!(
+        rendered,
+        concat!(
+            "createClient({\n",
+            "  url: 'https://very-long-api.example.com/v1/endpoint',\n",
+            "  timeout: 5000,\n",
+            "});\n",
+            "veryLongFunctionNameThatDefinitelyExceedsFortyColumns(\n",
+            "  { host: 'localhost', port: 8080 },\n",
+            ");\n",
+            "createClient([\n",
+            "  firstVeryLongItem,\n",
+            "  secondVeryLongItem,\n",
+            "]);\n",
+            "createClient({});\n",
+        )
+    );
+}
+
+#[test]
+fn quoted_trailing_comma_policy_separates_type_args_rest_and_spread() {
+    let type_args = ["VeryLongFirstTypeArg", "VeryLongSecondTypeArg"];
+    let block = sigil_quote!(TypeScript {
+        const res = call(veryLongFirstArgument, ...veryLongSpreadArguments);
+        function collect(veryLongFirstParam: string, ...veryLongRestParams: string[]): void {
+            return;
+        }
+        const { veryLongFirstProperty, ...veryLongRestProps } = person;
+        const [veryLongFirstItem, ...veryLongRestItems] = items;
+        const { typedAlpha, typedBeta }: Props = source;
+        const picked = pick<$for(arg in &type_args; separator = ", ", trailing = true) { $N(*arg) }>(res);
+        function pair<VeryLongFirstParam, VeryLongSecondParam>(first: VeryLongFirstParam): void {
+            return;
+        }
+    })
+    .unwrap();
+
+    let rendered = FileSpec::builder_with("roles.ts", TypeScript::new())
+        .add_code(block)
+        .build()
+        .unwrap()
+        .render(40)
+        .unwrap();
+
+    assert!(
+        rendered.contains("call(\n  veryLongFirstArgument,\n  ...veryLongSpreadArguments,\n);"),
+        "call spread keeps trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "function collect(\n  veryLongFirstParam: string,\n  ...veryLongRestParams: string[]\n): void {"
+        ),
+        "rest parameter forbids trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const {\n  veryLongFirstProperty,\n  ...veryLongRestProps\n} = person;"),
+        "object rest destructuring forbids trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const [\n  veryLongFirstItem,\n  ...veryLongRestItems\n] = items;"),
+        "array rest destructuring forbids trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const {\n  typedAlpha,\n  typedBeta,\n}: Props = source;"),
+        "typed object destructuring stays a statement and wraps cleanly:\n{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "const picked = pick<\n  VeryLongFirstTypeArg,\n  VeryLongSecondTypeArg\n>(res);"
+        ),
+        "TypeArguments clamp even trailing = true loops to Never:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("function pair<\n  VeryLongFirstParam,\n  VeryLongSecondParam,\n>("),
+        "TypeParameters emit IfBroken trailing comma:\n{rendered}"
+    );
+}
+
+#[test]
+fn quoted_comparisons_nested_generics_and_mapped_types_stay_accurate() {
+    let block = sigil_quote!(TypeScript {
+        const cmpLower = a < b && c > d;
+        const cmpUpper = Alpha < Beta && Gamma > Delta;
+        const nested = makeMap<string, Record<VeryLongKeyName, VeryLongValueName>>();
+        type Readonly<T> = { readonly [K in keyof T]: T[K]; };
+        type LongMapped<T> = { readonly [VeryLongMappedKeyName in keyof T]: T[VeryLongMappedKeyName]; };
+        const computed = { [veryLongComputedPropertyKey]: value, other: 1 };
+    })
+    .unwrap();
+
+    let rendered = FileSpec::builder_with("generics_and_cmp.ts", TypeScript::new())
+        .add_code(block)
+        .build()
+        .unwrap()
+        .render(40)
+        .unwrap();
+
+    assert!(
+        rendered.contains("const cmpLower = a < b && c > d;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const cmpUpper = Alpha < Beta && Gamma > Delta;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "const nested = makeMap<\n  string,\n  Record<\n    VeryLongKeyName,\n    VeryLongValueName\n  >\n>();"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("{readonly [K in keyof T]: T[K];};"),
+        "{rendered}"
+    );
+    assert!(
+        rendered
+            .contains("{readonly [VeryLongMappedKeyName in keyof T]: T[VeryLongMappedKeyName];};"),
+        "mapped-type key bracket must never receive an array trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "const computed = {\n  [veryLongComputedPropertyKey]: value,\n  other: 1,\n};"
+        ),
+        "computed property key bracket must never receive an array trailing comma:\n{rendered}"
+    );
+}
+
+#[test]
+fn quoted_typescript_inline_comments_place_separators_before_suffix_without_drift() {
+    let block = sigil_quote!(TypeScript {
+        $comment("Standalone header comment");
+        const result = computeValue(firstArg, secondArg) $comment("trailing note that is definitely longer than eighty columns total");
+        const callA = f(a, $comment("A") b);
+        const callB = f(a $comment("A"), b);
+        const callLast = f(a, b $comment("last"));
+        const callLastExplicit = f(a, b, $comment("last"));
+        const hugged = createClient({ host: $S("localhost"), $comment("primary host") port: 8080 });
+        if (ready) $comment("enter branch") {
+            start();
+        }
+    })
+    .unwrap();
+
+    let wide = FileSpec::builder_with("comments.ts", TypeScript::new())
+        .add_code(block.clone())
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+    assert!(
+        wide.contains(
+            "// Standalone header comment\nconst result = computeValue(firstArg, secondArg); // trailing note that is definitely longer than eighty columns total\n"
+        ),
+        "statement-trailing comment ignores width and renders after semicolon:\n{wide}"
+    );
+    assert!(
+        wide.contains("const callA = f(\n  a, // A\n  b,\n);\n"),
+        "comma-then-comment attaches to first item without drifting:\n{wide}"
+    );
+    assert!(
+        wide.contains("const callB = f(\n  a, // A\n  b,\n);\n"),
+        "comment-then-comma produces identical layout:\n{wide}"
+    );
+    assert!(
+        wide.contains("const callLast = f(\n  a,\n  b, // last\n);\n"),
+        "last item comment places trailing comma before suffix:\n{wide}"
+    );
+    assert!(
+        wide.contains("const callLastExplicit = f(\n  a,\n  b, // last\n);\n"),
+        "explicit trailing comma before last comment avoids double comma:\n{wide}"
+    );
+    assert!(
+        wide.contains(
+            "const hugged = createClient({\n  host: 'localhost', // primary host\n  port: 8080,\n});\n"
+        ),
+        "list comment breaks inner object while keeping outer hugging call intact:\n{wide}"
+    );
+    assert!(
+        wide.contains("if (ready) { // enter branch\n  start();\n}\n"),
+        "control-header comment renders after opening brace:\n{wide}"
+    );
+
+    let narrow = FileSpec::builder_with("comments.ts", TypeScript::new())
+        .add_code(block)
+        .build()
+        .unwrap()
+        .render(40)
+        .unwrap();
+    assert!(
+        narrow.contains(
+            "const result = computeValue(\n  firstArg,\n  secondArg,\n); // trailing note that is definitely longer than eighty columns total\n"
+        ),
+        "narrow width wraps code while keeping semicolon before trailing comment:\n{narrow}"
+    );
+}
+
+#[test]
+fn quoted_typescript_edge_cases_preserve_braces_comparisons_rest_and_comments() {
+    let union_ty = TypeName::union(vec![
+        TypeName::primitive("VeryLongUserAccount"),
+        TypeName::primitive("VeryLongAdminAccount"),
+    ]);
+    let rest_params = ["veryLongRestArg: string[]"];
+
+    let block = sigil_quote!(TypeScript {
+        const ternaryObj = cond ? { a: 1 } : { b: 2 };
+        const nullishObj = getDefault() ?? { host: $S("localhost") } $comment("fallback");
+        const typedObj: () => Obj = { a: $S("x") } $comment("typed");
+        export type UnionObj = { a: string; } | { b: number; };
+        const { alpha, beta }: { alpha: number } | null = source;
+        const map: { [K in keyof T]: T[K] } = obj;
+        const typedLit: { a: number } = val;
+        type Rec = Record<string, { a: string, b: number }>;
+        export default { host: $S("localhost"), port: 8080 };
+        function unpack([veryLongFirst, ...veryLongRest]: string[]): void {
+            return;
+        }
+        const [first, { veryLongPropertyKey, ...veryLongRestProps }] = items;
+        const [{ veryLongOnlyKey, ...veryLongOnlyRest }] = items;
+        const { items = [veryLongFirst, ...veryLongSpread] } = obj;
+        class Service {
+            constructor(veryLongFirst, ...veryLongRest) {
+                return;
+            }
+            collect(veryLongFirst, ...veryLongRest) {
+                return;
+            }
+        }
+        function restLoop($for(p in &rest_params; separator = ", ", trailing = true) { ...$L(*p) }): void {
+            return;
+        }
+        const callCmp = foo(Alpha < Beta, Gamma > Delta);
+        const arrCmp = [Alpha < Beta, Gamma > Delta];
+        const singleCmp = Alpha < Beta;
+        const ternaryCmp = Alpha < 10 ? true : Beta > 20;
+        const anon = function<VeryLongFirstParam, VeryLongSecondParam>(x: VeryLongFirstParam): void {
+            return;
+        };
+        function* gen<VeryLongFirstParam, VeryLongSecondParam>(x: VeryLongFirstParam): void {
+            return;
+        }
+        type Account = $T(union_ty) $comment("union note");
+        if (ready) $comment("enter") {
+            start();
+        } else $comment("fallback") {
+            stop();
+        }
+        const leadComment = f($comment("A") a, b);
+        const parenComment = ($comment("note") value);
+        const unaryComment = -$comment("neg")1;
+    })
+    .unwrap();
+
+    let rendered = FileSpec::builder_with("edge_cases.ts", TypeScript::new())
+        .add_code(block)
+        .build()
+        .unwrap()
+        .render(40)
+        .unwrap();
+
+    assert!(
+        rendered.contains("const ternaryObj = cond ? { a: 1 } : {\n  b: 2,\n};"),
+        "{rendered}"
+    );
+    assert!(
+        rendered
+            .contains("const nullishObj = getDefault() ?? {\n  host: 'localhost',\n}; // fallback"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const typedObj: () => Obj = { a: 'x' }; // typed"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("export type UnionObj = {a: string;} | {b: number;};"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const {\n  alpha,\n  beta,\n}: {alpha: number} | null = source;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const map: {[K in keyof T]: T[K]} = obj;"),
+        "mapped type annotation must stay unstructured:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const typedLit: {a: number} = val;"),
+        "type literal before = must not become destructuring:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("type Rec = Record<\n  string,\n  {a: string, b: number}\n>;"),
+        "type literal inside TypeArguments must stay unstructured:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("export default {\n  host: 'localhost',\n  port: 8080,\n};"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("function unpack(\n  [\n    veryLongFirst,\n    ...veryLongRest\n  ]: string[],\n): void {"),
+        "array destructuring parameter must forbid trailing comma after rest:\n{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "const [\n  first,\n  {\n    veryLongPropertyKey,\n    ...veryLongRestProps\n  },\n] = items;"
+        ),
+        "nested object destructuring in array destructuring forbids rest trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "const [\n  {\n    veryLongOnlyKey,\n    ...veryLongOnlyRest\n  },\n] = items;"
+        ),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "const {\n  items = [\n    veryLongFirst,\n    ...veryLongSpread,\n  ],\n} = obj;"
+        ),
+        "default spread array inside destructuring keeps trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("constructor(\n    veryLongFirst,\n    ...veryLongRest\n  ) {"),
+        "constructor rest parameter forbids trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("collect(\n    veryLongFirst,\n    ...veryLongRest\n  ) {"),
+        "untyped method rest parameter forbids trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("function restLoop(\n  ...veryLongRestArg: string[]\n): void {"),
+        "$for rest loop forbids trailing comma even with trailing = true:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const callCmp = foo(\n  Alpha < Beta,\n  Gamma > Delta,\n);"),
+        "uppercase comparison args must not fuse into a generic:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const arrCmp = [\n  Alpha < Beta,\n  Gamma > Delta,\n];"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const singleCmp = Alpha < Beta;"),
+        "unmatched uppercase comparison must keep spaces:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const ternaryCmp = Alpha < 10 ? true : Beta > 20;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered
+            .contains("const anon = function<\n  VeryLongFirstParam,\n  VeryLongSecondParam,\n>("),
+        "anonymous generic function gets TypeParameters trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("function* gen<\n  VeryLongFirstParam,\n  VeryLongSecondParam,\n>("),
+        "generator generic function gets TypeParameters trailing comma:\n{rendered}"
+    );
+    assert!(
+        rendered.contains(
+            "type Account =\n  | VeryLongUserAccount\n  | VeryLongAdminAccount; // union note\n"
+        ),
+        "type alias trailing comment keeps leading space:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("if (ready) { // enter\n  start();\n} else { // fallback\n  stop();\n}"),
+        "else branch inline comment preserves BranchIntent::Else and clean spacing:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const leadComment = f(\n  a, // A\n  b,\n);"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const parenComment = (value); // note"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const unaryComment = -1; // neg"),
+        "{rendered}"
+    );
+}

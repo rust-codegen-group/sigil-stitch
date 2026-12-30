@@ -117,28 +117,35 @@ content and structure are not a portable cross-language program.
 
 ### Layout capsule
 
-The parser lowers its choices through a closed macro-owned `LayoutPlan` (`Inline`
-or `Delimited`) rather than passing independent layout booleans through codegen.
-The delimited plan is converted once into the hidden grammar-neutral
-`LayoutOptions` carrier before it becomes a `LayoutBlock`; the shared renderer
-never sees parser-owned Python roles or separator expressions.
+The parser lowers its choices through a closed macro-owned `LayoutPlan` (`Inline`,
+`Delimited`, or `HuggingChoice`) rather than passing independent layout booleans
+through codegen. Macro plans and inline `$comment` suffixes lower through hidden
+grammar-neutral `CodeBlock` helpers (`__sigil_layout_with_options`,
+`__sigil_hugging_layout`, `__sigil_line_suffix`), while quoted TypeScript
+`type Name = $T(ty);` aliases reuse the target-owned hidden helper
+`lang::typescript::__sigil_type_alias_rhs` so the shared renderer never sees
+parser-owned language roles or separator expressions.
 
 `CodeNode::Layout(LayoutBlock)` is the shared structured carrier for a target-owned
-fit/break recipe. A capsule stores flat and broken delimiter alternatives, edge,
-item, and clause break policy, conditional trailing-comma behavior, one consistent
-or independent group policy, and explicit `Indent`/`Dedent` nodes around broken
-continuation items. The scopes are interpreted only while the Layout group is
-active, so flat output remains unindented and nested groups do not inherit a
-leaked continuation depth. Python lowers its private group/item policy into this
-carrier and validates structured output against the pinned Ruff fixed-point
-oracle; other targets continue using their existing `Nested`, `Sequence`, and
-`SoftBreak` semantics. `TrailingCommaPolicy` records whether a comma is never
-emitted, emitted only on a broken path, or requires a broken path. Target-local
-comment width behavior and parser-known separator intent are carried as small
-policy facts; the shared renderer does not infer grammar from extensions or
-runtime strings. It is not a public Python AST, and raw `$L` content is never
-re-tokenized into a capsule. Raw/provider-owned source is outside sigil-stitch's
-Ruff repair responsibility.
+declarative fit/break recipe. Its private `LayoutRecipe` covers consistent or
+independent delimiter groups (coupled or separate inner edges, optional direct
+child adoption, asymmetric flat/broken delimiters, conditional trailing commas),
+ordered multi-candidate choices that share one semantic body without cloning
+AST nodes, deferred line-end suffixes (`LineSuffix` with configurable width and
+parent-break policy), and explicit suffix flush boundaries (`LineSuffixBoundary`).
+Continuation scopes are interpreted only while the Layout group is active, so
+flat output remains unindented and nested groups do not inherit a leaked
+continuation depth. Python and TypeScript lower their private declaration, type,
+macro group, and inline-comment policies into this carrier and validate
+structured output against the pinned Ruff and Oxfmt fixed-point oracles; other
+targets continue using their existing `Nested`, `Sequence`, and `SoftBreak`
+semantics. `TrailingCommaPolicy` records whether a comma is never emitted,
+emitted only on a broken path, or requires a broken path. Target-local comment
+width behavior and parser-known separator intent are carried as small policy
+facts; the shared renderer does not infer grammar from extensions or runtime
+strings. It is not a public target AST, and raw `$L` content is never
+re-tokenized into a capsule. Raw or provider-owned source remains outside
+sigil-stitch's formatter repair responsibility.
 
 ### Generic binding and kind expression
 

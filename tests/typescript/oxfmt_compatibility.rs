@@ -1034,3 +1034,143 @@ fn imports_and_configuration_variants_are_oxfmt_fixed_points() {
         assert_oxfmt_file(&with_member, &lang, &[40, 80]);
     }
 }
+
+#[test]
+#[ignore = "requires the pinned Oxfmt 0.85.0 oracle; run scripts/check-oxfmt-typescript.sh"]
+fn quoted_typescript_groups_and_hugging_are_oxfmt_fixed_points() {
+    let lang = TypeScript::new();
+
+    let union_ty = TypeName::union(vec![
+        TypeName::primitive("VeryLongUserAccount"),
+        TypeName::primitive("VeryLongAdminAccount"),
+    ]);
+    let record_ty = TypeName::map(
+        TypeName::primitive("VeryLongFirstKey"),
+        TypeName::primitive("VeryLongSecondValue"),
+    );
+
+    let block = sigil_quote!(TypeScript {
+        const config = { timeout: 5000, retries: 3, endpoint: $S("https://example.com") };
+        const nested = { firstLongKey: 1, secondLongKey: { innerAlpha: 2, innerBeta: 3 } };
+        const emptyObj = {};
+        const emptyArr = [];
+        createClient({});
+        createClient({ host: $S("localhost") });
+        createClient({ host: $S("localhost"), port: 8080 });
+        createClient({ url: $S("https://very-long-api.example.com/v1/endpoint"), timeout: 5000 });
+        veryLongFunctionNameThatDefinitelyExceedsFortyColumns({ host: $S("localhost"), port: 8080 });
+        createClient([firstVeryLongItem, secondVeryLongItem]);
+        call(veryLongFirstArgument, ...veryLongSpreadArguments);
+        const arrSpread = [firstVeryLongItem, ...veryLongRestItems];
+        const objSpread = { firstVeryLongKey: 1, ...veryLongRestProps };
+        const { veryLongFirstProperty, veryLongSecondProperty } = person;
+        const { veryLongFirstProperty: aliasProp, ...veryLongRestProps } = person;
+        const [veryLongFirstItem, ...veryLongRestItems] = items;
+        const { name, age } = person;
+        const t = c ? { a: 1 } : { b: 2 };
+        const [firstItem, { veryLongKey, ...veryLongRestProps }] = items;
+        const { defaultItems = [veryLongFirst, ...veryLongSpread] } = source;
+        function unpack(tag: string, [veryLongFirst, ...veryLongRest]: string[]): void {
+            return;
+        }
+        function* gen<VeryLongFirstParam, VeryLongSecondParam>(first: VeryLongFirstParam): void {
+            return;
+        }
+        class Collector {
+            collect(veryLongFirstParam, ...veryLongRestParams) {
+                return;
+            }
+        }
+        export default { host: $S("localhost"), port: 8080 };
+        const ok = a < b && c > d;
+        const cmpCall = foo(Alpha < Beta, Gamma > Delta);
+        const result = identity<VeryLongFirstTypeArg, VeryLongSecondTypeArg>(value);
+        const nestedGeneric = makeMap<string, Record<VeryLongKeyName, VeryLongValueName>>();
+        function pair<VeryLongFirstParam, VeryLongSecondParam>(first: VeryLongFirstParam, second: VeryLongSecondParam): void {
+            return;
+        }
+        function collect(veryLongFirstParam: string, ...veryLongRestParams: string[]): void {
+            return;
+        }
+        const computed = { [computedKeyName]: computedValue, extraField: 1 };
+        type Account = $T(union_ty);
+        export type Pair<T, U> = $T(record_ty);
+    })
+    .unwrap();
+
+    let file = FileSpec::builder_with("quoted_groups.ts", lang.clone())
+        .add_code(block)
+        .build()
+        .unwrap();
+    assert_oxfmt_file(&file, &lang, &WIDTHS);
+
+    // `$for` loops across 0 / 1 / N items, including verifying that `TypeArguments`
+    // never emit an illegal trailing comma even when `trailing = true`.
+    let cases: [(&str, &[&str], &[&str]); 3] = [
+        ("quoted_loop_empty.ts", &[], &[]),
+        (
+            "quoted_loop_one.ts",
+            &["veryLongSingleArgumentName"],
+            &["OnlyTypeArg"],
+        ),
+        (
+            "quoted_loop_many.ts",
+            &[
+                "veryLongFirstArgumentName",
+                "veryLongSecondArgumentName",
+                "veryLongThirdArgumentName",
+            ],
+            &["VeryLongFirstTypeArg", "VeryLongSecondTypeArg"],
+        ),
+    ];
+    for (filename, items, type_args) in cases {
+        let loop_block = sigil_quote!(TypeScript {
+            const arr = [$for(item in items; separator = ", ") { $N(*item) }];
+            const obj = { $for(item in items; separator = ", ") { $N(*item): 1 } };
+            const res = invoke($for(item in items; separator = ", ") { $N(*item) });
+            $if(!type_args.is_empty()) {
+                const typed = pick<$for(arg in type_args; separator = ", ", trailing = true) { $N(*arg) }>(res);
+                function genericFn<$for(arg in type_args; separator = ", ") { $N(*arg) }>(): void {
+                    return;
+                }
+            }
+        })
+        .unwrap();
+        let loop_file = FileSpec::builder_with(filename, lang.clone())
+            .add_code(loop_block)
+            .build()
+            .unwrap();
+        assert_oxfmt_file(&loop_file, &lang, &[40, 80, 100]);
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned Oxfmt 0.85.0 oracle; run scripts/check-oxfmt-typescript.sh"]
+fn quoted_typescript_inline_comments_are_oxfmt_fixed_points() {
+    let lang = TypeScript::new();
+
+    let block = sigil_quote!(TypeScript {
+        $comment("Initialize the service configuration");
+        const result = computeValue(firstArg, secondArg) $comment("trailing note that is definitely longer than eighty columns total");
+        const config = { host: $S("localhost"), $comment("primary host") port: 8080 };
+        const altConfig = { host: $S("localhost") $comment("primary host"), port: 8080 };
+        const hugged = createClient({ host: $S("localhost"), $comment("primary host") port: 8080 });
+        const callA = invoke(firstArg, $comment("first") secondArg);
+        const callB = invoke(firstArg $comment("first"), secondArg);
+        const callLast = invoke(firstArg, secondArg $comment("last"));
+        const callLastExplicit = invoke(firstArg, secondArg, $comment("last"));
+        const list = [firstItem, $comment("first") secondItem, $comment("second")];
+        const fallback = getDefault() ?? { host: $S("localhost") } $comment("fallback");
+        type Account = $T(TypeName::union(vec![
+            TypeName::primitive("VeryLongUserAccount"),
+            TypeName::primitive("VeryLongAdminAccount"),
+        ])) $comment("union note");
+    })
+    .unwrap();
+
+    let file = FileSpec::builder_with("quoted_comments.ts", lang.clone())
+        .add_code(block)
+        .build()
+        .unwrap();
+    assert_oxfmt_file(&file, &lang, &WIDTHS);
+}

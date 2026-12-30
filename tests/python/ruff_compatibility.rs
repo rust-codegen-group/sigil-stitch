@@ -587,3 +587,76 @@ fn owned_layout_engine_python_edge_cases_are_ruff_fixed_points() {
         .unwrap();
     assert_ruff_file(&two_fields_file, &[40, 50, 88]);
 }
+
+#[test]
+#[ignore = "requires the pinned Ruff 0.17.5 oracle; run scripts/check-ruff-python.sh"]
+fn quoted_python_inline_comments_and_pragmas_are_ruff_fixed_points() {
+    let block = sigil_quote!(Python {
+        if ready $comment("enter branch") {
+            result_a = call(first_arg, $comment("first") second_arg)
+            result_b = call(first_arg $comment("first"), second_arg)
+            result_last = call(first_arg, second_arg $comment("last"))
+            result_last_comma = call(first_arg, second_arg, $comment("last"))
+            cond_arg = call(first_choice if ready else second_choice, $comment("branch") extra_arg)
+            cond_last = call(first_choice if ready else second_choice, extra_arg, $comment("last"))
+            cond_pragma = first_choice if ready else second_choice $comment("noqa: E501")
+            items = [first_item, $comment("first") second_item, $comment("second")]
+        } else $comment("fallback branch") {
+            stop()
+        }
+    })
+    .unwrap();
+    assert_ruff_file(&quoted_file("inline_comments.py", block), &WIDTHS);
+
+    let mut builder_pragma = CodeBlock::builder();
+    builder_pragma
+        .add("make_value()  ", ())
+        .add_comment("type: ignore[assignment, attr-defined]");
+    let mut builder_note = CodeBlock::builder();
+    builder_note
+        .add("\"a_long_string_value\"  ", ())
+        .add_comment("regular note");
+
+    let pragma_vs_normal = TypeSpec::builder("CommentModel", TypeKind::Class)
+        .add_field(
+            FieldSpec::builder("other", TypeName::primitive("VeryLongAnnotatedTypeName"))
+                .initializer(
+                    sigil_quote!(Python {
+                        make_value() $comment("type: ignore[assignment, attr-defined]")
+                    })
+                    .unwrap(),
+                )
+                .build()
+                .unwrap(),
+        )
+        .add_field(
+            FieldSpec::builder("built", TypeName::primitive("VeryLongAnnotatedTypeName"))
+                .initializer(builder_pragma.build().unwrap())
+                .build()
+                .unwrap(),
+        )
+        .add_field(
+            FieldSpec::builder("note_field", TypeName::primitive("str"))
+                .initializer(
+                    sigil_quote!(Python {
+                        "a_long_string_value" $comment("regular note")
+                    })
+                    .unwrap(),
+                )
+                .build()
+                .unwrap(),
+        )
+        .add_field(
+            FieldSpec::builder("built_note", TypeName::primitive("str"))
+                .initializer(builder_note.build().unwrap())
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    let comment_file = FileSpec::builder_with("comment_model.py", Python::new())
+        .add_type(pragma_vs_normal)
+        .build()
+        .unwrap();
+    assert_ruff_file(&comment_file, &[45, 50, 51, 52, 53, 88, 100]);
+}

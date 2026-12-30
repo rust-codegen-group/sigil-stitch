@@ -16,6 +16,7 @@ mod spacing;
 mod statement_policy;
 mod statements;
 mod stmt_rewrite;
+mod typescript_groups;
 mod util;
 
 pub(crate) use crate::ir::ParsedInput;

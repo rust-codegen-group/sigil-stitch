@@ -455,7 +455,12 @@ fn test_inline_for_trailing_reuses_separator() {
 
     assert_quote!(TypeScript, {
         const values = [$for(value in &values; separator = ", ", trailing = true) { $L(*value) }];
-    }, "const values = [1, 2, ];\n");
+    }, "const values = [\n  1,\n  2,\n];\n");
+
+    // Verbatim non-comma separators still append the trailing separator directly.
+    assert_quote!(TypeScript, {
+        const flags = $for(value in &values; separator = " | ", trailing = true) { $L(*value) };
+    }, "const flags = 1 | 2 | ;\n");
 }
 
 #[test]
@@ -504,7 +509,7 @@ fn test_inline_if_ts_object_literal_exact() {
     })
     .unwrap();
     let output = render_ts(&block);
-    assert_eq!(output, "const obj = {enabled: true};\n");
+    assert_eq!(output, "const obj = { enabled: true };\n");
 }
 
 #[test]

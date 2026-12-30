@@ -465,14 +465,36 @@ impl CodeBlock {
     #[doc(hidden)]
     pub fn __sigil_layout_with_options(children: Self, options: LayoutOptions) -> Self {
         match options.edges {
-            crate::code_node::LayoutEdgeMode::Coupled => children.__sigil_coupled_layout(
-                options.flat_suffix,
-                options.trailing_comma,
-                matches!(
-                    options.force_break,
-                    crate::code_node::LayoutForceBreak::Forced
-                ),
-            ),
+            crate::code_node::LayoutEdgeMode::Coupled => {
+                if children.is_empty() {
+                    let mut nodes = Vec::new();
+                    if !options.broken_prefix.is_empty() {
+                        nodes.push(CodeNode::Literal(options.broken_prefix.to_owned()));
+                    }
+                    if !options.broken_suffix.is_empty() {
+                        nodes.push(CodeNode::Literal(options.broken_suffix.to_owned()));
+                    }
+                    return Self { nodes };
+                }
+                Self {
+                    nodes: vec![CodeNode::Layout(
+                        crate::code_node::LayoutBlock::consistent(
+                            options.break_mode,
+                            options.flat_prefix,
+                            options.flat_suffix,
+                            options.broken_prefix,
+                            options.broken_suffix,
+                            children.nodes,
+                        )
+                        .with_trailing_comma(options.trailing_comma)
+                        .with_force_break(matches!(
+                            options.force_break,
+                            crate::code_node::LayoutForceBreak::Forced
+                        ))
+                        .with_coupled_edges(),
+                    )],
+                }
+            }
             edge_mode => Self::__sigil_layout_with_policy(
                 children,
                 matches!(
@@ -492,6 +514,43 @@ impl CodeBlock {
                 options.broken_suffix,
             ),
         }
+    }
+
+    /// Wrap a single compound argument (such as a TypeScript object or array
+    /// literal) so the outer delimiters hug the body whenever the first line
+    /// fits within width, falling back to an indented wrapped form with a
+    /// trailing comma otherwise.
+    #[doc(hidden)]
+    pub fn __sigil_hugging_layout(children: Self, open: &str, close: &str) -> Self {
+        if children.is_empty() {
+            return Self {
+                nodes: vec![CodeNode::Literal(format!("{open}{close}"))],
+            };
+        }
+        crate::lang::layout::prefer_inner_choice_first_line(
+            crate::lang::layout::LayoutDelimiters::symmetric(open, close),
+            crate::lang::layout::ChoiceSuffixBreak::NewLine,
+            Some(","),
+            crate::code_node::LayoutBreakMode::Space,
+            children.nodes,
+        )
+    }
+
+    /// Wrap an inline comment emitted by `sigil_quote!` in a deferred line
+    /// suffix so trailing separators (`;`, `,`, `)`) land before the comment.
+    #[doc(hidden)]
+    pub fn __sigil_line_suffix(
+        leading_ws: &str,
+        comment: String,
+        width_mode: crate::code_node::SuffixWidthMode,
+        break_policy: crate::code_node::SuffixBreakPolicy,
+    ) -> Self {
+        let mut nodes = Vec::with_capacity(2);
+        if !leading_ws.is_empty() {
+            nodes.push(CodeNode::Literal(leading_ws.to_owned()));
+        }
+        nodes.push(CodeNode::Comment(comment));
+        crate::lang::layout::line_suffix(width_mode, break_policy, nodes)
     }
 
     #[doc(hidden)]

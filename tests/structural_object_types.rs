@@ -133,7 +133,7 @@ fn response_intersection_and_error_union_preserve_imports_and_aliases() {
     assert!(narrow_detail.contains("import type { Problem } from './models';"));
     assert_eq!(
         narrow_detail,
-        "import type { Problem as LegacyProblem } from './legacy';\nimport type { Problem } from './models';\n\ntype Detail = {\n  kind: 'serviceUnavailable';\n  status: 503;\n  raw: Response;\n  value(): Promise<Problem>;\n}\n  | {\n      kind: 'unexpected';\n      status: number;\n      raw: Response;\n      value(): Promise<LegacyProblem>;\n    };\n"
+        "import type { Problem as LegacyProblem } from './legacy';\nimport type { Problem } from './models';\n\ntype Detail =\n  | {\n      kind: 'serviceUnavailable';\n      status: 503;\n      raw: Response;\n      value(): Promise<Problem>;\n    }\n  | {\n      kind: 'unexpected';\n      status: number;\n      raw: Response;\n      value(): Promise<LegacyProblem>;\n    };\n"
     );
 
     let structured_detail = FileSpec::builder_with("api.ts", TypeScript::new().with_indent("  "))

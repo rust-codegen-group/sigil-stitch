@@ -12,7 +12,7 @@ use super::spacing::{
     ColonContext, ColonSpacing, MacroSpacingPolicy, PrevTokenKind, SpacingState, maybe_space,
     maybe_space_with_colon,
 };
-use super::util::is_ident;
+use super::util::{is_ident, starts_inline_comment};
 use crate::ir::{FormattedCode, NoArgMarker, QuoteArg, Statement};
 
 /// Convert a sequence of tokens into a format string and typed argument list.
@@ -31,6 +31,13 @@ pub(super) fn tokens_to_format_with_policy(
     lang: MacroLang,
     policy: MacroSpacingPolicy,
 ) -> syn::Result<FormattedCode> {
+    if let Some(result) =
+        super::typescript_groups::format_type_alias_statement(tokens, policy, |lhs| {
+            format_regular_tokens(lhs, lang, policy)
+        })
+    {
+        return result;
+    }
     super::python_expressions::format_expression(tokens, policy, |fragment| {
         format_regular_tokens(fragment, lang, policy)
     })
@@ -77,6 +84,7 @@ fn tokens_to_format_inner(
     let mut pos = 0;
     let mut errors = None;
     let mut prev_end_line: Option<usize> = None;
+    let mut pending_comma_break = false;
     let base_column = tokens
         .first()
         .map(|tt| tt.span().start().column)
@@ -504,6 +512,11 @@ fn tokens_to_format_inner(
 
                 let expr_tokens = group.stream();
                 let expr_span = group.span();
+                let suffix_plan = if kind_str == "comment" {
+                    policy.inline_comment_suffix()
+                } else {
+                    None
+                };
                 let arg = match kind_str.as_str() {
                     "T" => parse_expr(expr_tokens, "$T", expr_span).map(QuoteArg::Type),
                     "N" => parse_expr(expr_tokens, "$N", expr_span).map(QuoteArg::Name),
@@ -514,7 +527,18 @@ fn tokens_to_format_inner(
                     "L" => parse_string_expr(expr_tokens, "$L", expr_span).map(QuoteArg::Literal),
                     "C" => parse_expr(expr_tokens, "$C", expr_span).map(QuoteArg::Code),
                     "comment" => {
-                        parse_string_expr(expr_tokens, "$comment", expr_span).map(QuoteArg::Comment)
+                        parse_string_expr(expr_tokens, "$comment", expr_span).map(|value| {
+                            if let Some(plan) = suffix_plan {
+                                QuoteArg::LineSuffixComment {
+                                    value,
+                                    leading_ws: plan.leading_ws,
+                                    width_mode: plan.width_mode,
+                                    break_policy: plan.break_policy,
+                                }
+                            } else {
+                                QuoteArg::Comment(value)
+                            }
+                        })
                     }
                     _ => Err(syn::Error::new(
                         id.span(),
@@ -530,9 +554,26 @@ fn tokens_to_format_inner(
                     }
                 };
 
-                if lang.is_python() && kind_str == "comment" && state.prev != PrevTokenKind::None {
-                    formatted.format_mut().push_str("  ");
-                } else if !adjacent_to_prev_specifier {
+                if suffix_plan.is_some() {
+                    // Deferred line suffixes emit zero bytes at their inline
+                    // position, so preserve `state.prev` unless flushing a
+                    // deferred comma soft break.
+                    formatted.push_argument(arg);
+                    if pending_comma_break {
+                        if pos + 1 < tokens.len() && !starts_inline_comment(tokens, pos + 1) {
+                            formatted.push_marker(NoArgMarker::SoftBreak);
+                            state.prev = PrevTokenKind::SoftBreak;
+                            state.prev_specifier_end = None;
+                            pending_comma_break = false;
+                        } else if pos + 1 >= tokens.len() {
+                            pending_comma_break = false;
+                        }
+                    }
+                    pos += 1;
+                    continue;
+                }
+
+                if !adjacent_to_prev_specifier {
                     maybe_space(
                         formatted.format_mut(),
                         state,
@@ -588,7 +629,38 @@ fn tokens_to_format_inner(
             }
             TokenTree::Punct(p) => {
                 let ch = p.as_char();
-                annotation = policy.annotate_punctuation(tokens, pos, annotation);
+                if ch == '<'
+                    && annotation == TokenAnnotation::GenericOpen
+                    && let Some((close_pos, child_policy, layout_spec)) =
+                        policy.match_angle_group(tokens, annotations, pos)
+                {
+                    maybe_space(
+                        formatted.format_mut(),
+                        state,
+                        PrevTokenKind::Punct('<', Spacing::Alone),
+                        annotation,
+                    );
+                    let angle_inner = &tokens[pos + 1..close_pos];
+                    match tokens_to_format_with_policy_and_layout(angle_inner, lang, child_policy) {
+                        Ok(inner_formatted) => formatted.push_layout(inner_formatted, layout_spec),
+                        Err(error) => combine(&mut errors, error),
+                    }
+                    prev_end_line = Some(tokens[close_pos].span().end().line);
+                    let close_next_is_joint_dollar = matches!(
+                        &tokens[close_pos],
+                        TokenTree::Punct(close_p)
+                            if is_joint_dollar_following(tokens, close_pos, close_p)
+                    );
+                    state.prev = if close_next_is_joint_dollar {
+                        PrevTokenKind::Punct('>', Spacing::Joint)
+                    } else {
+                        PrevTokenKind::Punct('>', Spacing::Alone)
+                    };
+                    state.prev_specifier_end = None;
+                    pos = close_pos + 1;
+                    continue;
+                }
+                annotation = policy.annotate_punctuation(tokens, annotations, pos, annotation);
                 let new_kind = PrevTokenKind::Punct(ch, p.spacing());
 
                 let is_double_colon_start = ch == ':'
@@ -645,19 +717,19 @@ fn tokens_to_format_inner(
                 } else {
                     formatted.format_mut().push(ch);
                 }
+                let deferred_comma_break = ch == ','
+                    && policy.break_after_comma()
+                    && pos + 1 < tokens.len()
+                    && policy.inline_comment_suffix().is_some()
+                    && starts_inline_comment(tokens, pos + 1);
                 if ch == ',' && policy.break_after_comma() && pos + 1 < tokens.len() {
-                    formatted.push_marker(NoArgMarker::SoftBreak);
+                    if deferred_comma_break {
+                        pending_comma_break = true;
+                    } else {
+                        formatted.push_marker(NoArgMarker::SoftBreak);
+                    }
                 }
-                let next_is_joint_dollar = p.spacing() == Spacing::Joint
-                    && next_is_adjacent(tokens, pos, p)
-                    && matches!(
-                        tokens.get(pos + 1),
-                        Some(TokenTree::Punct(next_p)) if next_p.as_char() == '$'
-                    )
-                    && !matches!(
-                        tokens.get(pos + 2),
-                        Some(TokenTree::Punct(after_dollar)) if after_dollar.as_char() == '+'
-                    );
+                let next_is_joint_dollar = is_joint_dollar_following(tokens, pos, p);
                 let is_ternary_q = is_ternary_question(tokens, pos, p, annotation, lang);
                 let is_ternary_colon = ch == ':'
                     && annotation == TokenAnnotation::Normal
@@ -680,7 +752,7 @@ fn tokens_to_format_inner(
                 }
                 policy = policy.after_punctuation(ch);
                 // Set prev based on annotation.
-                state.prev = if ch == ',' && policy.break_after_comma() {
+                state.prev = if ch == ',' && policy.break_after_comma() && !deferred_comma_break {
                     PrevTokenKind::SoftBreak
                 } else if is_ternary_q {
                     PrevTokenKind::Punct('?', Spacing::Alone)
@@ -790,14 +862,13 @@ fn tokens_to_format_inner(
                 {
                     maybe_space(formatted.format_mut(), state, new_kind, annotation);
                 }
-                formatted.format_mut().push_str(open);
 
                 let saved_ctx = state.colon_ctx;
                 let saved_ternary_depth = state.ternary_depth;
                 state.ternary_depth = 0;
                 let inner: Vec<TokenTree> = g.stream().into_iter().collect();
                 let group_policy = policy.enter_group(tokens, pos, g, annotation, &inner);
-                if group_policy.is_dict_group() {
+                if group_policy.uses_map_entry_colons() {
                     state.colon_ctx = ColonContext::MapEntry;
                 } else if g.delimiter() == Delimiter::Parenthesis
                     && pos > 0
@@ -812,7 +883,10 @@ fn tokens_to_format_inner(
                     state.prev = PrevTokenKind::GroupOpen;
                 }
 
-                if let Some(layout_spec) = group_policy.layout_spec(g, &inner, close) {
+                if let Some(layout_spec) = group_policy.layout_spec(g, &inner, open, close) {
+                    if !layout_spec.owns_open_delimiter() {
+                        formatted.format_mut().push_str(open);
+                    }
                     match tokens_to_format_with_policy_and_layout(&inner, lang, group_policy) {
                         Ok(inner_formatted) => formatted.push_layout(inner_formatted, layout_spec),
                         Err(error) => combine(&mut errors, error),
@@ -824,6 +898,7 @@ fn tokens_to_format_inner(
                     pos += 1;
                     continue;
                 }
+                formatted.format_mut().push_str(open);
                 // For parenthesized groups: if the first inner token is on a
                 // different line from `(`, emit a newline so content starts on
                 // a new line. This matches Go's paren-block behavior.
@@ -973,6 +1048,19 @@ fn is_shell_expansion_group(tokens: &[TokenTree], pos: usize, g: &proc_macro2::G
                 &tokens[pos - 1],
                 TokenTree::Punct(pp) if pp.as_char() == '$'
             ))
+}
+
+fn is_joint_dollar_following(tokens: &[TokenTree], pos: usize, p: &proc_macro2::Punct) -> bool {
+    p.spacing() == Spacing::Joint
+        && next_is_adjacent(tokens, pos, p)
+        && matches!(
+            tokens.get(pos + 1),
+            Some(TokenTree::Punct(next_p)) if next_p.as_char() == '$'
+        )
+        && !matches!(
+            tokens.get(pos + 2),
+            Some(TokenTree::Punct(after_dollar)) if after_dollar.as_char() == '+'
+        )
 }
 
 fn next_is_adjacent(tokens: &[TokenTree], pos: usize, p: &proc_macro2::Punct) -> bool {
