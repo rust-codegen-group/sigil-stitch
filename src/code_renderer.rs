@@ -1,5 +1,5 @@
 mod direct;
-mod pretty;
+mod layout;
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +15,7 @@ use crate::source_preparation::SourcePreparer;
 use crate::type_name::TypeName;
 use crate::type_name_lowering::DiagnosticPath;
 use direct::DirectAdapter;
-use pretty::PrettyAdapter;
+use layout::LayoutAdapter;
 
 /// Terminal renderer for fully prepared structured source.
 ///
@@ -48,8 +48,8 @@ impl<'a> CodeRenderer<'a> {
     pub(crate) fn render_prepared(&self, block: &CodeBlock) -> Result<String, SigilStitchError> {
         let indent_unit = validate_indent_unit(self.lang)?;
         let nodes = &block.nodes;
-        if requires_pretty_adapter(nodes) {
-            let mut adapter = PrettyAdapter::new(indent_unit, self.width);
+        if requires_layout_adapter(nodes) {
+            let mut adapter = LayoutAdapter::new(indent_unit, self.width);
             adapter.begin_group(LayoutGroup::IndependentBreaks)?;
             self.walk_nodes(nodes, &mut adapter)?;
             adapter.end_group()?;
@@ -376,12 +376,12 @@ pub(super) fn text_display_width(text: &str) -> usize {
     }
 }
 
-pub(super) fn requires_pretty_adapter(nodes: &[CodeNode]) -> bool {
+pub(super) fn requires_layout_adapter(nodes: &[CodeNode]) -> bool {
     nodes.iter().any(|node| match node {
         CodeNode::SoftBreak => true,
-        CodeNode::Nested(block) => requires_pretty_adapter(&block.nodes),
-        CodeNode::Layout(layout) => layout_requires_pretty_adapter(layout),
-        CodeNode::Sequence(children) => requires_pretty_adapter(children),
+        CodeNode::Nested(block) => requires_layout_adapter(&block.nodes),
+        CodeNode::Layout(layout) => layout_requires_layout_adapter(layout),
+        CodeNode::Sequence(children) => requires_layout_adapter(children),
         CodeNode::Literal(_)
         | CodeNode::TypeRef(_)
         | CodeNode::FloatValue(_)
@@ -402,7 +402,7 @@ pub(super) fn requires_pretty_adapter(nodes: &[CodeNode]) -> bool {
     })
 }
 
-fn layout_requires_pretty_adapter(layout: &LayoutBlock) -> bool {
+fn layout_requires_layout_adapter(layout: &LayoutBlock) -> bool {
     match layout.recipe() {
         LayoutRecipe::Choice(_)
         | LayoutRecipe::LineSuffix(_)
@@ -415,7 +415,7 @@ fn layout_requires_pretty_adapter(layout: &LayoutBlock) -> bool {
                 || group.custom_flat_break.is_some()
                 || group.flat_prefix != group.broken_prefix
                 || group.flat_suffix != group.broken_suffix
-                || requires_pretty_adapter(layout.nodes())
+                || requires_layout_adapter(layout.nodes())
         }
     }
 }

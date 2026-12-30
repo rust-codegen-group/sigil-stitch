@@ -440,7 +440,7 @@ fn payload_types_and_structured_annotations_preserve_import_tracking() {
 }
 
 #[test]
-fn nested_variant_values_preserve_direct_and_pretty_layout_paths() {
+fn nested_variant_values_preserve_direct_and_layout_renderer_paths() {
     let value = CodeBlock::of("first_operand%W+%Wsecond_operand", ()).unwrap();
     let variant = EnumVariantSpec::builder("Combined")
         .discriminant(value)
@@ -462,13 +462,13 @@ fn nested_variant_values_preserve_direct_and_pretty_layout_paths() {
     };
 
     let direct = make_file().render(120).unwrap();
-    let pretty = make_file().render(20).unwrap();
+    let layout = make_file().render(20).unwrap();
     assert!(
         direct.contains("Combined = first_operand + second_operand,"),
         "{direct}"
     );
-    assert!(pretty.contains("first_operand\n"), "{pretty}");
-    assert!(pretty.contains("+ second_operand,"), "{pretty}");
+    assert!(layout.contains("first_operand\n"), "{layout}");
+    assert!(layout.contains("+ second_operand,"), "{layout}");
 }
 
 #[test]

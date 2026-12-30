@@ -197,8 +197,8 @@ fn every_other_builtin_rejects_exact_float_construction_without_a_fallback() {
             FloatValue::Binary32(0),
             FloatValue::Binary64(0x7ff8_0000_0000_0042),
         ] {
-            for pretty in [false, true] {
-                let block = CodeBlock::of(if pretty { "%W%L" } else { "%L" }, value).unwrap();
+            for layout in [false, true] {
+                let block = CodeBlock::of(if layout { "%W%L" } else { "%L" }, value).unwrap();
                 let result = block.render_standalone(language.as_ref(), 80);
                 if registered.id == "rust" {
                     assert!(result.is_ok());
@@ -266,11 +266,11 @@ fn unchanged_external_adapters_reject_and_explicit_hook_errors_propagate() {
 }
 
 #[test]
-fn nested_values_render_through_direct_pretty_and_sequence_groups() {
+fn nested_values_render_through_direct_layout_and_sequence_groups() {
     let rust = Rust::new();
     let expected = "pair(::core::primitive::f32::from_bits(0x00000001u32),::core::primitive::f64::from_bits(0x7ff8000000000042u64))";
-    for pretty in [false, true] {
-        let format = if pretty {
+    for layout in [false, true] {
+        let format = if layout {
             "pair(%>%W%L,%W%L%<%W)"
         } else {
             "pair(%L,%L)"

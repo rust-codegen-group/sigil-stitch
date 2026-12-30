@@ -347,17 +347,17 @@ fn qualified_type_names_preserve_namespace_spelling_on_both_renderers() {
                 .qualify(),
         ] {
             let direct = CodeBlock::of("%T", (ty.clone(),)).unwrap();
-            let pretty = CodeBlock::of("ref:%W%T", (ty,)).unwrap();
+            let layout = CodeBlock::of("ref:%W%T", (ty,)).unwrap();
             assert_eq!(
                 direct.render_standalone(&TypeScript::new(), 100).unwrap(),
                 expected
             );
             assert_eq!(
-                pretty.render_standalone(&TypeScript::new(), 100).unwrap(),
+                layout.render_standalone(&TypeScript::new(), 100).unwrap(),
                 format!("ref: {expected}")
             );
             assert_eq!(
-                pretty.render_standalone(&TypeScript::new(), 8).unwrap(),
+                layout.render_standalone(&TypeScript::new(), 8).unwrap(),
                 format!("ref:\n{expected}")
             );
         }

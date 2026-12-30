@@ -120,10 +120,10 @@ impl LayoutState {
                 self.continuation_indent,
                 delta,
                 RenderError::LayoutIndentOverflow {
-                    path: RenderPath::Pretty,
+                    path: RenderPath::Layout,
                 },
                 RenderError::LayoutDedentUnderflow {
-                    path: RenderPath::Pretty,
+                    path: RenderPath::Layout,
                 },
             )?;
         } else {
@@ -131,10 +131,10 @@ impl LayoutState {
                 self.base_indent,
                 delta,
                 RenderError::IndentOverflow {
-                    path: RenderPath::Pretty,
+                    path: RenderPath::Layout,
                 },
                 RenderError::DedentUnderflow {
-                    path: RenderPath::Pretty,
+                    path: RenderPath::Layout,
                 },
             )?;
         }
@@ -171,7 +171,7 @@ impl LayoutState {
             self.base_indent
                 .checked_sub(added_base)
                 .ok_or(RenderError::DedentUnderflow {
-                    path: RenderPath::Pretty,
+                    path: RenderPath::Layout,
                 })?;
         self.continuation_indent = self
             .continuation_indent
@@ -754,7 +754,7 @@ impl<'a> Engine<'a> {
         self.output
             .try_reserve(additional)
             .map_err(|_| RenderError::OutputCapacityOverflow {
-                path: RenderPath::Pretty,
+                path: RenderPath::Layout,
                 kind: RenderCapacityOverflow::OutputBuffer,
             })?;
         Ok(())
@@ -772,20 +772,20 @@ impl<'a> Engine<'a> {
         } else {
             let indent_width = depth.checked_mul(self.indent_unit_width).ok_or(
                 RenderError::OutputCapacityOverflow {
-                    path: RenderPath::Pretty,
+                    path: RenderPath::Layout,
                     kind: RenderCapacityOverflow::ColumnWidth,
                 },
             )?;
             self.state.column.checked_add(indent_width).ok_or(
                 RenderError::OutputCapacityOverflow {
-                    path: RenderPath::Pretty,
+                    path: RenderPath::Layout,
                     kind: RenderCapacityOverflow::ColumnWidth,
                 },
             )?
         };
         let total_bytes = depth.checked_mul(self.indent_unit.len()).ok_or(
             RenderError::OutputCapacityOverflow {
-                path: RenderPath::Pretty,
+                path: RenderPath::Layout,
                 kind: RenderCapacityOverflow::IndentBytes,
             },
         )?;
@@ -817,7 +817,7 @@ impl<'a> Engine<'a> {
         let effective_width = if ignore_width { 0 } else { width };
         let next_col = self.state.column.checked_add(effective_width).ok_or(
             RenderError::OutputCapacityOverflow {
-                path: RenderPath::Pretty,
+                path: RenderPath::Layout,
                 kind: RenderCapacityOverflow::ColumnWidth,
             },
         )?;

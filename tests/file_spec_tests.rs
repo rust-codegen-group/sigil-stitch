@@ -1795,8 +1795,8 @@ impl CodeLang for CheckedRewriteTraceLang {
     }
 }
 
-fn positioned_checked_rewrite_block(position: RewriteFailPosition, pretty: bool) -> CodeBlock {
-    let mut marker = if pretty {
+fn positioned_checked_rewrite_block(position: RewriteFailPosition, layout: bool) -> CodeBlock {
+    let mut marker = if layout {
         CodeBlock::of("FAIL_REWRITE%Wtail", ()).unwrap()
     } else {
         CodeBlock::of("FAIL_REWRITE tail", ()).unwrap()
@@ -1887,8 +1887,8 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
         RewriteFailPosition::Sequence,
         RewriteFailPosition::Layout,
     ] {
-        for pretty in [false, true] {
-            let block = positioned_checked_rewrite_block(position, pretty);
+        for layout in [false, true] {
+            let block = positioned_checked_rewrite_block(position, layout);
 
             // Standalone rendering fails closed with zero later events and untouched block.
             let standalone_events = Rc::new(RefCell::new(Vec::new()));
@@ -1904,13 +1904,13 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
                     language: "checked".to_owned(),
                     reason: "adapter rewrite rejected source node".to_owned(),
                 }),
-                "position={}, pretty={pretty}: unexpected standalone error {standalone_err:?}",
+                "position={}, layout={layout}: unexpected standalone error {standalone_err:?}",
                 position.label()
             );
             assert_eq!(
                 standalone_events.borrow().as_slice(),
                 &[CheckedRewriteEvent::TryRewrite],
-                "position={}, pretty={pretty}: unexpected standalone events",
+                "position={}, layout={layout}: unexpected standalone events",
                 position.label()
             );
 
@@ -1923,7 +1923,7 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
             assert_eq!(
                 standalone_events.borrow().as_slice(),
                 &expected_standalone_success,
-                "position={}, pretty={pretty}: unexpected standalone recovery events",
+                "position={}, layout={layout}: unexpected standalone recovery events",
                 position.label()
             );
 
@@ -1946,7 +1946,7 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
             file.validate().unwrap();
             assert!(
                 file_events.borrow().is_empty(),
-                "position={}, pretty={pretty}: FileSpec::validate must not call try_rewrite_nodes",
+                "position={}, layout={layout}: FileSpec::validate must not call try_rewrite_nodes",
                 position.label()
             );
 
@@ -1954,13 +1954,13 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
             assert_eq!(
                 file_err,
                 standalone_err,
-                "position={}, pretty={pretty}: unexpected file error {file_err:?}",
+                "position={}, layout={layout}: unexpected file error {file_err:?}",
                 position.label()
             );
             assert_eq!(
                 file_events.borrow().as_slice(),
                 &[CheckedRewriteEvent::TryRewrite],
-                "position={}, pretty={pretty}: unexpected file events",
+                "position={}, layout={layout}: unexpected file events",
                 position.label()
             );
 
@@ -1975,7 +1975,7 @@ fn checked_rewrite_errors_abort_before_lowering_imports_and_rendering_at_every_p
             assert_eq!(
                 file_events.borrow().as_slice(),
                 &expected_file_success,
-                "position={}, pretty={pretty}: unexpected file recovery events",
+                "position={}, layout={layout}: unexpected file recovery events",
                 position.label()
             );
         }

@@ -56,7 +56,7 @@ The integration suites are grouped by the contract they protect:
   recursive unions, and lowered-import alias resolution. These are
   Rust behavior tests, not substitutes for target-compiler acceptance.
 - `tests/renderer_parity_tests.rs` covers all built-in languages on the direct
-  and pretty renderer paths, the exact five-operation renderer-event matrix, a
+  and layout renderer paths, the exact five-operation renderer-event matrix, a
   custom external adapter,
   non-default built-in indentation, nested and sequenced event ordering,
   fail-closed external event errors, resolved-import validation, and the exact
@@ -95,7 +95,7 @@ The integration suites are grouped by the contract they protect:
   normalized parameters, ordered declaration/type and case-form/record
   diagnostics, and case-only Dart metadata. The closed-sum lowering suite
   checks positional and record imports in all eight adapters, including
-  direct and pretty rendering for the algebraic lowerers.
+  direct and layout rendering for the algebraic lowerers.
 - `tests/closed_sum_contract_tests.rs` checks complete validated views,
   declaration/case metadata preservation, malformed same-version JSON,
   intrinsic builder failures, and target-owned generic and lifetime grammar.

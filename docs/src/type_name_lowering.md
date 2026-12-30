@@ -313,7 +313,7 @@ The implementation must prove:
 
 - every language in `tests/renderer_parity_tests.rs` handles each
   `TypeName` variant through its local lowerer or rejects it explicitly;
-- direct and pretty paths agree at wide widths and preserve intentional soft
+- direct and layout paths agree at wide widths and preserve intentional soft
   breaks at narrow widths;
 - unsupported compound forms fail in direct, nested, and `Sequence` blocks;
 - lowered imports survive nesting and alias collisions;

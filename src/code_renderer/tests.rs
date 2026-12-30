@@ -1,5 +1,5 @@
 use super::*;
-use super::{direct::DirectAdapter, pretty::PrettyAdapter};
+use super::{direct::DirectAdapter, layout::LayoutAdapter};
 
 use crate::code_block::{CodeBlock, CommentArg, StringLitArg, VerbatimStrArg};
 use crate::code_node::{BlockIntent, LayoutBlock, LayoutBreakMode, LayoutGroupMode};
@@ -465,7 +465,7 @@ fn haskell_class_opens_with_where() {
 }
 
 #[test]
-fn pretty_path_preserves_exact_tab_indentation() {
+fn layout_path_preserves_exact_tab_indentation() {
     let block = CodeBlock::of("list(%>%Walpha,%Wbeta%<%W)", ()).unwrap();
     let lang = test_lang("\t");
     let imports = ImportGroup::new();
@@ -477,7 +477,7 @@ fn pretty_path_preserves_exact_tab_indentation() {
 }
 
 #[test]
-fn pretty_path_preserves_exact_multi_character_indentation() {
+fn layout_path_preserves_exact_multi_character_indentation() {
     let block = CodeBlock::of("list(%>%Walpha,%Wbeta%<%W)", ()).unwrap();
     let lang = test_lang(".-");
     let imports = ImportGroup::new();
@@ -489,7 +489,7 @@ fn pretty_path_preserves_exact_multi_character_indentation() {
 }
 
 #[test]
-fn pretty_path_reindents_multiline_structured_text() {
+fn layout_path_reindents_multiline_structured_text() {
     let mut builder = CodeBlock::builder();
     builder.add("x(%>%W", ());
     builder.add_comment("first\nsecond");
@@ -518,9 +518,9 @@ fn opaque_multiline_hook_output_is_not_reindented() {
     let renderer = CodeRenderer::new(&lang, &imports, 80);
     assert_eq!(renderer.render(&direct).unwrap(), "  value: first\nsecond");
 
-    let pretty =
+    let layout =
         CodeBlock::of("x(%>%W%S%<)", (StringLitArg("first\nsecond".to_string()),)).unwrap();
-    assert_eq!(renderer.render(&pretty).unwrap(), "x( first\nsecond)");
+    assert_eq!(renderer.render(&layout).unwrap(), "x( first\nsecond)");
 
     let direct = CodeBlock::of(
         "%>value: %V%<",
@@ -529,24 +529,24 @@ fn opaque_multiline_hook_output_is_not_reindented() {
     .unwrap();
     assert_eq!(renderer.render(&direct).unwrap(), "  value: first\nsecond");
 
-    let pretty = CodeBlock::of(
+    let layout = CodeBlock::of(
         "x(%>%W%V%<)",
         (VerbatimStrArg("first\nsecond".to_string()),),
     )
     .unwrap();
-    assert_eq!(renderer.render(&pretty).unwrap(), "x( first\nsecond)");
+    assert_eq!(renderer.render(&layout).unwrap(), "x( first\nsecond)");
 
     let whitespace_lines = "first\n   \n\t\nsecond";
-    let pretty = CodeBlock::of("%S%Wtail", (StringLitArg(whitespace_lines.to_string()),)).unwrap();
+    let layout = CodeBlock::of("%S%Wtail", (StringLitArg(whitespace_lines.to_string()),)).unwrap();
     assert_eq!(
-        renderer.render(&pretty).unwrap(),
+        renderer.render(&layout).unwrap(),
         "first\n   \n\t\nsecond tail"
     );
 
-    let pretty =
+    let layout =
         CodeBlock::of("%V%Wtail", (VerbatimStrArg(whitespace_lines.to_string()),)).unwrap();
     assert_eq!(
-        renderer.render(&pretty).unwrap(),
+        renderer.render(&layout).unwrap(),
         "first\n   \n\t\nsecond tail"
     );
 }
@@ -581,7 +581,7 @@ fn broken_soft_break_does_not_indent_an_empty_line() {
 }
 
 #[test]
-fn nested_and_sequence_soft_breaks_select_the_pretty_adapter() {
+fn nested_and_sequence_soft_breaks_select_the_layout_adapter() {
     let nested = CodeBlock::of("nested(%>%Wa,%Wb%<)", ()).unwrap();
     let mut block = CodeBlock::of("outer[%L]", nested).unwrap();
     block.nodes.push(CodeNode::Sequence(vec![
@@ -599,7 +599,7 @@ fn nested_and_sequence_soft_breaks_select_the_pretty_adapter() {
 }
 
 #[test]
-fn sequence_soft_break_alone_selects_the_pretty_adapter() {
+fn sequence_soft_break_alone_selects_the_layout_adapter() {
     let mut block = CodeBlock::of("outer", ()).unwrap();
     block.nodes.push(CodeNode::Sequence(vec![
         CodeNode::SoftBreak,
@@ -615,7 +615,7 @@ fn prepared_renderer_rejects_non_terminal_types_and_deferred_floating_values() {
     let imports = ImportGroup::new();
     let renderer = CodeRenderer::new(&rust, &imports, 80);
     // Bypass preparation deliberately to check the terminal renderer's invariant.
-    for (prefix, path) in [("", RenderPath::Direct), ("%W", RenderPath::Pretty)] {
+    for (prefix, path) in [("", RenderPath::Direct), ("%W", RenderPath::Layout)] {
         let value = FloatValue::Binary32(0);
         let deferred = CodeBlock::of(&format!("{prefix}%L"), value).unwrap();
         assert_eq!(
@@ -755,19 +755,19 @@ fn direct_adapter_reports_invalid_internal_operations() {
 }
 
 #[test]
-fn pretty_adapter_reports_invalid_internal_operations() {
-    let mut adapter = PrettyAdapter::new("  ", 80);
+fn layout_adapter_reports_invalid_internal_operations() {
+    let mut adapter = LayoutAdapter::new("  ", 80);
     assert_eq!(
         adapter.dedent(),
         Err(RenderError::DedentUnderflow {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
     assert_eq!(
         adapter.end_group(),
         Err(RenderError::UnmatchedGroupEnd {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
@@ -775,7 +775,7 @@ fn pretty_adapter_reports_invalid_internal_operations() {
     assert_eq!(
         adapter.end_layout(&layout),
         Err(RenderError::UnmatchedLayoutEnd {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
@@ -788,7 +788,7 @@ fn pretty_adapter_reports_invalid_internal_operations() {
         "",
         vec![CodeNode::SoftBreak],
     );
-    let mut independent_adapter = PrettyAdapter::new("  ", 80);
+    let mut independent_adapter = LayoutAdapter::new("  ", 80);
     independent_adapter.begin_layout(&independent).unwrap();
     independent_adapter.soft_break().unwrap();
     independent_adapter.end_layout(&independent).unwrap();
@@ -797,51 +797,51 @@ fn pretty_adapter_reports_invalid_internal_operations() {
     assert_eq!(
         adapter.finish(),
         Err(RenderError::UnclosedGroup {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
 }
 
 #[test]
-fn pretty_adapter_rejects_unbalanced_layout_scopes() {
+fn layout_adapter_rejects_unbalanced_layout_scopes() {
     let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new());
 
-    let mut underflow = PrettyAdapter::new("  ", 80);
+    let mut underflow = LayoutAdapter::new("  ", 80);
     underflow.begin_layout(&layout).unwrap();
     assert_eq!(
         underflow.dedent(),
         Err(RenderError::LayoutDedentUnderflow {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
 
-    let mut unbalanced = PrettyAdapter::new("  ", 80);
+    let mut unbalanced = LayoutAdapter::new("  ", 80);
     unbalanced.begin_layout(&layout).unwrap();
     unbalanced.indent().unwrap();
-    let mut global_overflow = PrettyAdapter::new("  ", 80);
+    let mut global_overflow = LayoutAdapter::new("  ", 80);
     global_overflow.set_indent_depth_for_test(usize::MAX);
     assert_eq!(
         global_overflow.indent(),
         Err(RenderError::IndentOverflow {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
 
-    let mut layout_overflow = PrettyAdapter::new("  ", 80);
+    let mut layout_overflow = LayoutAdapter::new("  ", 80);
     layout_overflow.begin_layout(&layout).unwrap();
     layout_overflow.set_layout_indent_for_test(usize::MAX);
     assert_eq!(
         layout_overflow.indent(),
         Err(RenderError::LayoutIndentOverflow {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
 
-    let mut continuation_overflow = PrettyAdapter::new("  ", 80);
+    let mut continuation_overflow = LayoutAdapter::new("  ", 80);
     continuation_overflow.set_indent_depth_for_test(usize::MAX);
     continuation_overflow.begin_layout(&layout).unwrap();
     continuation_overflow.indent().unwrap();
@@ -853,7 +853,7 @@ fn pretty_adapter_rejects_unbalanced_layout_scopes() {
     assert_eq!(
         unbalanced.end_layout(&layout),
         Err(RenderError::UnbalancedLayoutIndent {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
@@ -862,7 +862,7 @@ fn pretty_adapter_rejects_unbalanced_layout_scopes() {
         LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
             .with_trailing_comma(TrailingCommaPolicy::IfBroken)
             .with_preferred_inner_breaks();
-    let mut preferred_overflow = PrettyAdapter::new("  ", 80);
+    let mut preferred_overflow = LayoutAdapter::new("  ", 80);
     preferred_overflow
         .begin_layout(&preferred_comma_layout)
         .unwrap();
@@ -905,9 +905,9 @@ fn multiline_type_continuations_use_block_indent_once() {
 
     for compound_type in compound_types {
         let direct = CodeBlock::of("%>value: %T%<", (compound_type.clone(),)).unwrap();
-        let pretty = CodeBlock::of("marker%W\n%>value: %T%<", (compound_type,)).unwrap();
+        let layout = CodeBlock::of("marker%W\n%>value: %T%<", (compound_type,)).unwrap();
 
-        for block in [&direct, &pretty] {
+        for block in [&direct, &layout] {
             let output = render_block(block, 20);
             let continuation = output
                 .lines()
@@ -1002,7 +1002,7 @@ fn renderer_state_is_local_after_checked_rewrite_error() {
 
     for bad in [
         CodeBlock::of("fail direct", ()).unwrap(),
-        CodeBlock::of("fail%Wpretty", ()).unwrap(),
+        CodeBlock::of("fail%Wlayout", ()).unwrap(),
     ] {
         assert!(matches!(
             renderer.render(&bad).unwrap_err().source_preparation(),
@@ -1032,7 +1032,7 @@ fn renderer_state_is_local_between_successful_calls() {
 }
 
 #[test]
-fn layout_indentation_matches_across_direct_and_pretty_adapters() {
+fn layout_indentation_matches_across_direct_and_layout_adapters() {
     let plain = CodeBlock::__sigil_layout(
         CodeBlock::of("value", ()).unwrap(),
         true,
@@ -1085,16 +1085,16 @@ fn layout_indentation_matches_across_direct_and_pretty_adapters() {
         ))],
     };
     let direct = render_block(&layout_with_nested, 80);
-    let pretty = render_block(
+    let layout = render_block(
         &CodeBlock::of("%L%Wtail", (layout_with_nested,)).unwrap(),
         80,
     );
     assert_eq!(direct, "(inner\n  line\n  seq)");
-    assert_eq!(pretty, "(inner\n  line\n  seq) tail");
+    assert_eq!(layout, "(inner\n  line\n  seq) tail");
 }
 
 #[test]
-fn layout_with_broken_alternatives_without_soft_break_selects_pretty_adapter() {
+fn layout_with_broken_alternatives_without_soft_break_selects_layout_adapter() {
     let diff_delimiters = CodeBlock {
         nodes: vec![CodeNode::Layout(LayoutBlock::consistent(
             LayoutBreakMode::Space,
@@ -1378,27 +1378,27 @@ fn preferred_layout_handles_leading_indent_force_break_and_trailing_comma() {
 }
 
 #[test]
-fn pretty_adapter_rejects_mismatched_group_and_layout_ends() {
+fn layout_adapter_rejects_mismatched_group_and_layout_ends() {
     let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new());
 
-    let mut group_as_layout = PrettyAdapter::new("  ", 80);
+    let mut group_as_layout = LayoutAdapter::new("  ", 80);
     group_as_layout
         .begin_group(LayoutGroup::IndependentBreaks)
         .unwrap();
     assert_eq!(
         group_as_layout.end_layout(&layout),
         Err(RenderError::UnmatchedLayoutEnd {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
 
-    let mut layout_as_group = PrettyAdapter::new("  ", 80);
+    let mut layout_as_group = LayoutAdapter::new("  ", 80);
     layout_as_group.begin_layout(&layout).unwrap();
     assert_eq!(
         layout_as_group.end_group(),
         Err(RenderError::UnmatchedGroupEnd {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
@@ -2427,8 +2427,8 @@ fn trailing_same_line_suffix_flips_group_and_adaptive_choice_decisions() {
 
 #[test]
 fn all_lines_candidate_rejects_multiline_overflow_and_checks_trailing_suffix() {
-    use super::pretty::engine::render;
-    use super::pretty::ir::{Candidate, CandidateFit, LayoutProgram, Op};
+    use super::layout::engine::render;
+    use super::layout::ir::{Candidate, CandidateFit, LayoutProgram, Op};
 
     let mut program = LayoutProgram::new();
     let a = program.intern_str("a = (");
@@ -2553,8 +2553,8 @@ fn all_lines_candidate_rejects_multiline_overflow_and_checks_trailing_suffix() {
 
 #[test]
 fn if_break_reads_enclosing_group_decision_not_inner_newlines() {
-    use super::pretty::engine::render;
-    use super::pretty::ir::{LayoutProgram, Op, OpRange};
+    use super::layout::engine::render;
+    use super::layout::ir::{LayoutProgram, Op, OpRange};
 
     let build_program = |inner_hard_break: bool, outer_text: &str| {
         let mut program = LayoutProgram::new();
@@ -2625,8 +2625,8 @@ fn if_break_reads_enclosing_group_decision_not_inner_newlines() {
 
 #[test]
 fn deeply_nested_adaptive_choices_stay_within_rollback_budget() {
-    use super::pretty::engine::{DEFAULT_ROLLBACK_BUDGET, EngineOptions, render_with_options};
-    use super::pretty::ir::{CallScope, Candidate, CandidateFit, LayoutProgram, Mode, Op};
+    use super::layout::engine::{DEFAULT_ROLLBACK_BUDGET, EngineOptions, render_with_options};
+    use super::layout::ir::{CallScope, Candidate, CandidateFit, LayoutProgram, Mode, Op};
 
     let mut program = LayoutProgram::new();
     let open = program.intern_str("(");
@@ -2705,8 +2705,8 @@ fn deeply_nested_adaptive_choices_stay_within_rollback_budget() {
 
 #[test]
 fn flat_candidate_checks_trailing_same_line_suffix_before_falling_back() {
-    use super::pretty::engine::render;
-    use super::pretty::ir::{Candidate, CandidateFit, LayoutProgram, Op};
+    use super::layout::engine::render;
+    use super::layout::ir::{Candidate, CandidateFit, LayoutProgram, Op};
 
     let mut program = LayoutProgram::new();
     let short = program.intern_str("flat_value");
@@ -2809,12 +2809,12 @@ fn large_statement_blocks_render_and_drop_safely_on_2mib_thread() {
         .expect("2 MiB worker thread must not overflow");
 }
 
-fn compile_pretty_program_with_inlining(
+fn compile_layout_program_with_inlining(
     lang: &dyn RendererLang,
     block: &CodeBlock,
     width: usize,
     enable_group_inlining: bool,
-) -> super::pretty::ir::LayoutProgram {
+) -> super::layout::ir::LayoutProgram {
     let imports = ImportGroup::new();
     let preparer = SourcePreparer::new(lang);
     let prepared = preparer
@@ -2822,7 +2822,7 @@ fn compile_pretty_program_with_inlining(
         .unwrap();
     let renderer = CodeRenderer::new(lang, &imports, width);
     let mut adapter =
-        PrettyAdapter::new(lang.indent_unit(), width).with_group_inlining(enable_group_inlining);
+        LayoutAdapter::new(lang.indent_unit(), width).with_group_inlining(enable_group_inlining);
     adapter.begin_group(LayoutGroup::IndependentBreaks).unwrap();
     renderer.walk_nodes(&prepared.nodes, &mut adapter).unwrap();
     adapter.end_group().unwrap();
@@ -2831,8 +2831,8 @@ fn compile_pretty_program_with_inlining(
 
 #[test]
 fn flat_conditional_indent_is_inert_around_expandable_child_group() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
-    use super::pretty::ir::{CallScope, Candidate, CandidateFit, LayoutProgram, Mode, Op};
+    use super::layout::engine::{EngineOptions, render_with_options};
+    use super::layout::ir::{CallScope, Candidate, CandidateFit, LayoutProgram, Mode, Op};
 
     let mut program = LayoutProgram::new();
     let child_id = program.reserve_group();
@@ -2853,7 +2853,7 @@ fn flat_conditional_indent_is_inert_around_expandable_child_group() {
             conditional: true,
         },
         Op::SoftLine {
-            flat_text: super::pretty::ir::StrSlice::EMPTY,
+            flat_text: super::layout::ir::StrSlice::EMPTY,
             flat_width: 0,
         },
         Op::Text {
@@ -2862,7 +2862,7 @@ fn flat_conditional_indent_is_inert_around_expandable_child_group() {
             indent_at_line_start: true,
         },
         Op::SoftLine {
-            flat_text: super::pretty::ir::StrSlice::SPACE,
+            flat_text: super::layout::ir::StrSlice::SPACE,
             flat_width: 1,
         },
         Op::Text {
@@ -2875,7 +2875,7 @@ fn flat_conditional_indent_is_inert_around_expandable_child_group() {
             conditional: true,
         },
         Op::SoftLine {
-            flat_text: super::pretty::ir::StrSlice::EMPTY,
+            flat_text: super::layout::ir::StrSlice::EMPTY,
             flat_width: 0,
         },
         Op::Text {
@@ -2970,7 +2970,7 @@ fn forced_preferred_inner_runs_expanded_inside_flat_adaptive_parent() {
 
 #[test]
 fn two_field_budget_and_optimization_toggles_are_output_and_rollback_equivalent() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
+    use super::layout::engine::{EngineOptions, render_with_options};
     use crate::lang::python::Python;
     use crate::spec::field_spec::FieldSpec;
     use crate::spec::modifiers::TypeKind;
@@ -3009,7 +3009,7 @@ fn two_field_budget_and_optimization_toggles_are_output_and_rollback_equivalent(
         let mut baseline: Option<String> = None;
         for enable_group_inlining in [false, true] {
             let program =
-                compile_pretty_program_with_inlining(&lang, block, 50, enable_group_inlining);
+                compile_layout_program_with_inlining(&lang, block, 50, enable_group_inlining);
             for enable_pruning in [false, true] {
                 let (rendered, stats, _) = render_with_options(
                     &program,
@@ -3042,8 +3042,8 @@ fn two_field_budget_and_optimization_toggles_are_output_and_rollback_equivalent(
 
 #[test]
 fn probe_remaining_width_keeps_pruning_and_inlining_error_equivalent_on_extreme_indent() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
-    use super::pretty::ir::{LayoutProgram, Op, OpRange};
+    use super::layout::engine::{EngineOptions, render_with_options};
+    use super::layout::ir::{LayoutProgram, Op, OpRange};
 
     // Simulate extreme indent_depth * indent_unit_width > usize::MAX on both
     // 32-bit and 64-bit targets by setting indent_unit_width = usize::MAX / 2 + 1
@@ -3168,7 +3168,7 @@ fn probe_remaining_width_keeps_pruning_and_inlining_error_equivalent_on_extreme_
 
 #[test]
 fn dedent_first_sequence_and_overflowed_line_zero_width_semantics_match_probe() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
+    use super::layout::engine::{EngineOptions, render_with_options};
 
     // Dedent-first Sequence must never guess line-start indent in FlatSummary.
     let dedent_seq = CodeBlock {
@@ -3183,7 +3183,7 @@ fn dedent_first_sequence_and_overflowed_line_zero_width_semantics_match_probe() 
         ],
     };
     let lang = TypeScript::new();
-    let prog = compile_pretty_program_with_inlining(&lang, &dedent_seq, 7, true);
+    let prog = compile_layout_program_with_inlining(&lang, &dedent_seq, 7, true);
     let (with_pruning, _, _) = render_with_options(
         &prog,
         "  ",
@@ -3286,8 +3286,8 @@ fn soft_line_captures_depth_while_hard_line_defers_base_indent_and_statement_beg
 
 #[test]
 fn orthogonal_mode_and_single_line_preserve_ancestor_commitment_across_forced_child() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
-    use super::pretty::ir::{Candidate, CandidateFit, LayoutProgram, Mode, Op, StrSlice};
+    use super::layout::engine::{EngineOptions, render_with_options};
+    use super::layout::ir::{Candidate, CandidateFit, LayoutProgram, Mode, Op, StrSlice};
 
     // Outer(Flat) -> Forced(Expanded) -> Normal(a%Wb)
     // Forced child has no direct SoftLine/HardLine, so Outer fits flat and the
@@ -3434,7 +3434,7 @@ fn indented_call_scope_delta_undo_preserves_cross_container_base_indent() {
     );
 
     // Synthetic wrapper indent must never pay for a body's block-level DedentUnderflow.
-    let mut adapter = PrettyAdapter::new("  ", 80);
+    let mut adapter = LayoutAdapter::new("  ", 80);
     let preferred = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "(", ")", Vec::new())
         .with_preferred_inner_breaks();
     adapter.begin_layout(&preferred).unwrap();
@@ -3442,7 +3442,7 @@ fn indented_call_scope_delta_undo_preserves_cross_container_base_indent() {
     assert_eq!(
         adapter.dedent(),
         Err(RenderError::DedentUnderflow {
-            path: RenderPath::Pretty
+            path: RenderPath::Layout
         }
         .into())
     );
@@ -3523,8 +3523,8 @@ fn group_inlining_excludes_call_and_respects_trailing_separator_boundaries() {
 
 #[test]
 fn inner_adaptive_commit_preserves_outer_rollback_log_and_budget_only_skips_adaptive() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
-    use super::pretty::ir::{CallScope, Candidate, CandidateFit, LayoutProgram, Mode, Op, OpRange};
+    use super::layout::engine::{EngineOptions, render_with_options};
+    use super::layout::ir::{CallScope, Candidate, CandidateFit, LayoutProgram, Mode, Op, OpRange};
 
     let mut prog = LayoutProgram::new();
     let inner_group = prog.reserve_group();
@@ -3698,7 +3698,7 @@ fn inner_adaptive_commit_preserves_outer_rollback_log_and_budget_only_skips_adap
         .position(|e| {
             matches!(
                 e,
-                super::pretty::engine::TraceEvent::AdaptiveCommit { candidate_index: 0 }
+                super::layout::engine::TraceEvent::AdaptiveCommit { candidate_index: 0 }
             )
         })
         .expect("inner adaptive must genuinely commit before outer rolls back");
@@ -3707,7 +3707,7 @@ fn inner_adaptive_commit_preserves_outer_rollback_log_and_budget_only_skips_adap
         .position(|e| {
             matches!(
                 e,
-                super::pretty::engine::TraceEvent::AdaptiveRollback { candidate_index: 2 }
+                super::layout::engine::TraceEvent::AdaptiveRollback { candidate_index: 2 }
             )
         })
         .expect("outer adaptive must roll back on second line");
@@ -3735,8 +3735,8 @@ fn inner_adaptive_commit_preserves_outer_rollback_log_and_budget_only_skips_adap
 }
 
 #[test]
-fn inlineable_zero_width_containers_keep_pretty_probe_ops_linear() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
+fn inlineable_zero_width_containers_keep_layout_probe_ops_linear() {
+    use super::layout::engine::{EngineOptions, render_with_options};
 
     let lang = TestLang {
         opaque_comments: true,
@@ -3746,15 +3746,15 @@ fn inlineable_zero_width_containers_keep_pretty_probe_ops_linear() {
 
     let build_and_check = |nodes: Vec<CodeNode>| {
         let mut all = nodes;
-        // Force PrettyAdapter routing via trailing newline + soft break.
+        // Force LayoutAdapter routing via trailing newline + soft break.
         all.push(CodeNode::Newline);
         all.push(CodeNode::SoftBreak);
         let block = CodeBlock { nodes: all };
         assert!(
-            requires_pretty_adapter(&block.nodes),
-            "stress input must route to PrettyAdapter"
+            requires_layout_adapter(&block.nodes),
+            "stress input must route to LayoutAdapter"
         );
-        let program = compile_pretty_program_with_inlining(&lang, &block, 80, true);
+        let program = compile_layout_program_with_inlining(&lang, &block, 80, true);
         let (_, stats, _) =
             render_with_options(&program, "  ", 2, 80, EngineOptions::default()).unwrap();
         assert!(
@@ -3805,7 +3805,7 @@ fn inlineable_zero_width_containers_keep_pretty_probe_ops_linear() {
 
 #[test]
 fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
-    use super::pretty::ir::{CallScope, Candidate, CandidateFit, LayoutProgram, Op};
+    use super::layout::ir::{CallScope, Candidate, CandidateFit, LayoutProgram, Op};
 
     // 1. Shared diamond DAG of depth 40 validates in linear time (would be 2^40 without dedup).
     let mut dag = LayoutProgram::new();
@@ -3844,7 +3844,7 @@ fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
     let inner_dyn = nested_dyn.reserve_group();
     let forced_outer = nested_dyn.reserve_group();
     let inner_body = nested_dyn.push_ops([Op::SoftLine {
-        flat_text: super::pretty::ir::StrSlice::SPACE,
+        flat_text: super::layout::ir::StrSlice::SPACE,
         flat_width: 1,
     }]);
     nested_dyn.finalize_group(inner_dyn, inner_body, false);
@@ -3891,7 +3891,7 @@ fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
                 fit: CandidateFit::AllLines,
             },
             Candidate {
-                range: super::pretty::ir::OpRange::EMPTY,
+                range: super::layout::ir::OpRange::EMPTY,
                 fit: CandidateFit::Fallback,
             },
         ])
@@ -3907,7 +3907,7 @@ fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
     let mut cyclic_root = LayoutProgram::new();
     let (root_a, _) = cyclic_root.push_cyclic_call_pair_for_test();
     cyclic_root.root = root_a;
-    let err = super::pretty::engine::render(&cyclic_root, "  ", 2, 80).unwrap_err();
+    let err = super::layout::engine::render(&cyclic_root, "  ", 2, 80).unwrap_err();
     assert!(matches!(
         err.render(),
         Some(RenderError::InternalLayoutInvariant {
@@ -3925,7 +3925,7 @@ fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
         }])
         .unwrap();
     cyclic_fallback.root = cyclic_fallback.push_ops([Op::Choice { start: cs, len: cl }]);
-    let err = super::pretty::engine::render(&cyclic_fallback, "  ", 2, 80).unwrap_err();
+    let err = super::layout::engine::render(&cyclic_fallback, "  ", 2, 80).unwrap_err();
     assert!(matches!(
         err.render(),
         Some(RenderError::InternalLayoutInvariant {
@@ -3936,8 +3936,8 @@ fn all_lines_validation_handles_shared_dags_forced_groups_and_call_cycles() {
 
 #[test]
 fn probe_overlay_handles_ancestor_if_break_invalid_group_and_epoch_wraparound() {
-    use super::pretty::engine::{render, render_with_initial_epoch_for_test};
-    use super::pretty::ir::{GroupId, LayoutProgram, Mode, Op, OpRange, StrSlice};
+    use super::layout::engine::{render, render_with_initial_epoch_for_test};
+    use super::layout::ir::{GroupId, LayoutProgram, Mode, Op, OpRange, StrSlice};
 
     // Ancestor group being probed as Flat while child reads IfBreak(ancestor)
     // and breaks/stays flat correctly.
@@ -4095,7 +4095,7 @@ fn probe_overlay_handles_ancestor_if_break_invalid_group_and_epoch_wraparound() 
 }
 
 #[test]
-fn bypassed_preparation_unbalanced_layout_body_fails_closed_on_both_direct_and_pretty() {
+fn bypassed_preparation_unbalanced_layout_body_fails_closed_on_both_direct_and_layout() {
     let ts = TypeScript::new();
     let imports = ImportGroup::new();
     let renderer = CodeRenderer::new(&ts, &imports, 80);
@@ -4105,9 +4105,9 @@ fn bypassed_preparation_unbalanced_layout_body_fails_closed_on_both_direct_and_p
         (
             vec![CodeNode::Indent, CodeNode::SoftBreak],
             false,
-            RenderPath::Pretty,
+            RenderPath::Layout,
         ),
-        (vec![CodeNode::Indent], true, RenderPath::Pretty),
+        (vec![CodeNode::Indent], true, RenderPath::Layout),
     ] {
         let mut group =
             LayoutBlock::consistent(LayoutBreakMode::Space, "(", ")", "(", ")", Vec::new());
@@ -4119,8 +4119,8 @@ fn bypassed_preparation_unbalanced_layout_body_fails_closed_on_both_direct_and_p
             nodes: vec![CodeNode::Layout(group)],
         };
         assert_eq!(
-            requires_pretty_adapter(&block.nodes),
-            expected_path == RenderPath::Pretty
+            requires_layout_adapter(&block.nodes),
+            expected_path == RenderPath::Layout
         );
         let err = renderer.render_prepared(&block).unwrap_err();
         assert_eq!(
@@ -4141,12 +4141,12 @@ fn bypassed_preparation_unbalanced_layout_body_fails_closed_on_both_direct_and_p
         assert_eq!(
             err.render(),
             Some(&RenderError::UnbalancedLayoutIndent {
-                path: RenderPath::Pretty,
+                path: RenderPath::Layout,
             })
         );
     }
 
-    // DirectAdapter and PrettyAdapter both reject unmatched layout ends and
+    // DirectAdapter and LayoutAdapter both reject unmatched layout ends and
     // unmatched line-suffix ends.
     let mut direct = DirectAdapter::new("  ", 80);
     assert_eq!(
@@ -4156,18 +4156,18 @@ fn bypassed_preparation_unbalanced_layout_body_fails_closed_on_both_direct_and_p
         }
         .into())
     );
-    let mut pretty = PrettyAdapter::new("  ", 80);
+    let mut layout = LayoutAdapter::new("  ", 80);
     assert_eq!(
-        pretty.end_line_suffix(),
+        layout.end_line_suffix(),
         Err(RenderError::UnmatchedLayoutEnd {
-            path: RenderPath::Pretty,
+            path: RenderPath::Layout,
         }
         .into())
     );
 }
 
 #[test]
-fn direct_and_pretty_enforce_capacity_overflow_and_per_unit_indent_width() {
+fn direct_and_layout_enforce_capacity_overflow_and_per_unit_indent_width() {
     use crate::error::RenderCapacityOverflow;
 
     // DirectAdapter ColumnWidth overflow on raw_text.
@@ -4206,30 +4206,30 @@ fn direct_and_pretty_enforce_capacity_overflow_and_per_unit_indent_width() {
         .into())
     );
 
-    // PrettyAdapter IndentBytes overflow on actual render().
-    let mut pretty_prog = super::pretty::ir::LayoutProgram::new();
-    let x = pretty_prog.intern_str("x");
-    pretty_prog.root = pretty_prog.push_ops([
-        super::pretty::ir::Op::IndentDelta {
+    // LayoutAdapter IndentBytes overflow on actual render().
+    let mut layout_prog = super::layout::ir::LayoutProgram::new();
+    let x = layout_prog.intern_str("x");
+    layout_prog.root = layout_prog.push_ops([
+        super::layout::ir::Op::IndentDelta {
             delta: isize::MAX,
             conditional: false,
         },
-        super::pretty::ir::Op::Text {
+        super::layout::ir::Op::Text {
             text: x,
             width: 1,
             indent_at_line_start: true,
         },
     ]);
     assert_eq!(
-        super::pretty::engine::render(&pretty_prog, "\u{200b}", 0, 80),
+        super::layout::engine::render(&layout_prog, "\u{200b}", 0, 80),
         Err(RenderError::OutputCapacityOverflow {
-            path: RenderPath::Pretty,
+            path: RenderPath::Layout,
             kind: RenderCapacityOverflow::IndentBytes,
         }
         .into())
     );
 
-    // Per-unit indent width matches across Direct and Pretty even for 2-level
+    // Per-unit indent width matches across Direct and Layout even for 2-level
     // Lam-Alef strings where concatenating two units would otherwise merge
     // `\u{0644}\u{0627}` (width 3 for repeated string vs 2 * 2 = 4 per-unit).
     let lam_alef_unit = "\u{0627}\u{0644}";
@@ -5012,8 +5012,8 @@ fn declarative_layout_carrier_helpers_and_validation_invariants() {
 
 #[test]
 fn all_lines_choice_with_type_ref_and_float_value_is_invariant_across_optimizations() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
-    use super::pretty::ir::{Candidate, CandidateFit, LayoutProgram, Op, StrSlice};
+    use super::layout::engine::{EngineOptions, render_with_options};
+    use super::layout::ir::{Candidate, CandidateFit, LayoutProgram, Op, StrSlice};
     use crate::code_node::{
         CandidateEdgeWrap, FallbackTemplate, LayoutForceBreak, LeadingCandidateFit,
         LeadingCandidateTemplate,
@@ -5069,7 +5069,7 @@ fn all_lines_choice_with_type_ref_and_float_value_is_invariant_across_optimizati
     let mut outputs = Vec::new();
     for enable_group_inlining in [false, true] {
         let program =
-            compile_pretty_program_with_inlining(&rust, &choice_block, 68, enable_group_inlining);
+            compile_layout_program_with_inlining(&rust, &choice_block, 68, enable_group_inlining);
         for enable_pruning in [false, true] {
             let (out, stats, _) = render_with_options(
                 &program,
@@ -5121,7 +5121,7 @@ fn all_lines_choice_with_type_ref_and_float_value_is_invariant_across_optimizati
         Op::IfBreak {
             group: gid,
             broken: broken_r,
-            flat: super::pretty::ir::OpRange::EMPTY,
+            flat: super::layout::ir::OpRange::EMPTY,
         },
     ]);
     let err = prog
@@ -5150,8 +5150,8 @@ fn all_lines_choice_with_type_ref_and_float_value_is_invariant_across_optimizati
 
 #[test]
 fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
-    use super::pretty::ir::{Candidate, CandidateFit, LayoutProgram, Mode, Op};
+    use super::layout::engine::{EngineOptions, render_with_options};
+    use super::layout::ir::{Candidate, CandidateFit, LayoutProgram, Mode, Op};
     use crate::code_node::{
         CandidateEdgeWrap, FallbackTemplate, LayoutForceBreak, LeadingCandidateFit,
         LeadingCandidateTemplate, SuffixBreakPolicy, SuffixWidthMode,
@@ -5589,7 +5589,7 @@ fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
     // 7. DirectAdapter handles line_suffix (including comment_text, multiline,
     //    hard_break flush, multiline comment flush, EOF flush, and MeasureWidth),
     //    line_suffix_boundary, custom_flat_break, Choice, AdoptDirectChild, and
-    //    fail-closed nesting checks symmetrically with PrettyAdapter.
+    //    fail-closed nesting checks symmetrically with LayoutAdapter.
     let mut direct = DirectAdapter::new("  ", 80);
     direct.begin_group(LayoutGroup::IndependentBreaks).unwrap();
     direct.raw_text("a").unwrap();
@@ -5744,7 +5744,7 @@ fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
 
 #[test]
 fn adopt_direct_child_merges_group_and_is_invariant_across_optimizations() {
-    use super::pretty::engine::{EngineOptions, render_with_options};
+    use super::layout::engine::{EngineOptions, render_with_options};
     use crate::code_node::{CoupledEdgeShape, GroupBinding};
     use crate::lang::layout::{LayoutDelimiters, coupled_with_shape, delimited_coupled};
 
@@ -5806,7 +5806,7 @@ fn adopt_direct_child_merges_group_and_is_invariant_across_optimizations() {
         let mut results = Vec::new();
         for block in [&direct_case, &nested_case] {
             for inlining in [false, true] {
-                let program = compile_pretty_program_with_inlining(&ts, block, width, inlining);
+                let program = compile_layout_program_with_inlining(&ts, block, width, inlining);
                 for pruning in [false, true] {
                     let (out, _, _) = render_with_options(
                         &program,
@@ -5910,8 +5910,8 @@ fn adopt_direct_child_merges_group_and_is_invariant_across_optimizations() {
 
 #[test]
 fn ir_validator_rejects_disallowed_ops_and_cycles_in_line_suffix() {
-    use super::pretty::engine::render;
-    use super::pretty::ir::{
+    use super::layout::engine::render;
+    use super::layout::ir::{
         CallScope, Candidate, CandidateFit, LayoutProgram, Op, OpRange, StrSlice,
     };
 

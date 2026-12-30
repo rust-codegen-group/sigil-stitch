@@ -8,10 +8,10 @@ use sigil_stitch::prelude::*;
 fn render_type(
     type_name: TypeName,
     language: &dyn CodeLang,
-    pretty: bool,
+    layout: bool,
     width: usize,
 ) -> Result<String, SigilStitchError> {
-    CodeBlock::of(if pretty { "value:%W%T" } else { "%T" }, (type_name,))?
+    CodeBlock::of(if layout { "value:%W%T" } else { "%T" }, (type_name,))?
         .render_standalone(language, width)
 }
 
@@ -30,9 +30,9 @@ fn canonical_integer_values_preserve_their_text_on_both_render_paths() {
                 expected
             );
             for width in [8, 240] {
-                let pretty = render_type(type_name.clone(), language, true, width).unwrap();
+                let layout = render_type(type_name.clone(), language, true, width).unwrap();
                 assert_eq!(
-                    pretty.split_whitespace().collect::<String>(),
+                    layout.split_whitespace().collect::<String>(),
                     format!("value:{expected}")
                 );
             }
@@ -139,10 +139,10 @@ fn malformed_integer_payloads_fail_intrinsic_validation_on_every_construction_pa
             // before asking the selected adapter for a representation.
             let nested = TypeName::map(TypeName::primitive("Key"), type_name);
             for language in languages {
-                for pretty in [false, true] {
+                for layout in [false, true] {
                     assert!(
                         matches!(
-                            render_type(nested.clone(), language, pretty, 8),
+                            render_type(nested.clone(), language, layout, 8),
                             Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::InvalidTypeName { context, reason } })
                                 if context.contains("map.value")
                                     && reason.contains("canonical ASCII decimal")
@@ -163,16 +163,16 @@ fn typescript_exactness_is_not_the_safe_integer_range_or_a_machine_word_bound() 
         let exact = 1_u128 << power;
         for sign in ["", "-"] {
             let value = format!("{sign}{exact}");
-            for pretty in [false, true] {
+            for layout in [false, true] {
                 let output =
-                    render_type(TypeName::integer_literal(&value), &ts, pretty, 8).unwrap();
+                    render_type(TypeName::integer_literal(&value), &ts, layout, 8).unwrap();
                 assert_eq!(
                     output.split_whitespace().collect::<String>(),
-                    format!("{}{value}", if pretty { "value:" } else { "" })
+                    format!("{}{value}", if layout { "value:" } else { "" })
                 );
                 let rounded = format!("{sign}{}", exact + 1);
                 assert!(matches!(
-                    render_type(TypeName::integer_literal(rounded), &ts, pretty, 8),
+                    render_type(TypeName::integer_literal(rounded), &ts, layout, 8),
                     Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, context, reason } })
                         if language == "ts" && context != "root" && reason.contains("exactly representable")
                 ));
@@ -267,18 +267,18 @@ fn scala_integer_literals_preserve_native_int_and_long_boundaries() {
         ("9223372036854775807", "9223372036854775807L"),
         ("-9223372036854775808", "-9223372036854775808L"),
     ] {
-        for pretty in [false, true] {
+        for layout in [false, true] {
             for width in [8, 240] {
                 let output = render_type(
                     TypeName::integer_literal(value),
                     &Scala::new(),
-                    pretty,
+                    layout,
                     width,
                 )
                 .unwrap();
                 assert_eq!(
                     output.split_whitespace().collect::<String>(),
-                    format!("{}{expected}", if pretty { "value:" } else { "" })
+                    format!("{}{expected}", if layout { "value:" } else { "" })
                 );
             }
         }
@@ -297,9 +297,9 @@ fn scala_rejects_values_outside_its_native_integer_literal_range() {
             TypeName::integer_literal(&value),
             TypeName::array(TypeName::integer_literal(&value)),
         ] {
-            for pretty in [false, true] {
+            for layout in [false, true] {
                 assert!(matches!(
-                    render_type(type_name.clone(), &Scala::new(), pretty, 8),
+                    render_type(type_name.clone(), &Scala::new(), layout, 8),
                     Err(SigilStitchError::SourcePreparation { source: sigil_stitch::error::SourcePreparationError::UnsupportedTypeName { language, context, reason } })
                         if language == "scala" && context != "root"
                             && reason.contains("outside Scala's Int and Long literal range")
@@ -344,11 +344,11 @@ fn scala_integer_literals_compose_without_flattening_types_or_imports() {
     let expected =
         "(Array[-1|200],Option[-9223372036854775808L],Box[2147483648L],(200)=>2147483648L)";
     for width in [8, 240] {
-        for pretty in [false, true] {
-            let output = render_type(value.clone(), &Scala::new(), pretty, width).unwrap();
+        for layout in [false, true] {
+            let output = render_type(value.clone(), &Scala::new(), layout, width).unwrap();
             assert_eq!(
                 output.split_whitespace().collect::<String>(),
-                format!("{}{expected}", if pretty { "value:" } else { "" })
+                format!("{}{expected}", if layout { "value:" } else { "" })
             );
         }
         let output = file.render(width).unwrap();
@@ -370,12 +370,12 @@ fn python_preserves_integers_beyond_machine_words_and_binary64_range() {
         u128::MAX.to_string(),
         format!("-1{}", "0".repeat(400)),
     ] {
-        for pretty in [false, true] {
+        for layout in [false, true] {
             let output =
-                render_type(TypeName::integer_literal(&value), &Python::new(), pretty, 8).unwrap();
+                render_type(TypeName::integer_literal(&value), &Python::new(), layout, 8).unwrap();
             assert_eq!(
                 output.split_whitespace().collect::<String>(),
-                format!("{}Literal[{value}]", if pretty { "value:" } else { "" })
+                format!("{}Literal[{value}]", if layout { "value:" } else { "" })
             );
         }
     }

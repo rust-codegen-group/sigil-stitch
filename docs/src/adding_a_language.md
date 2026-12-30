@@ -730,5 +730,5 @@ no unresolved `IntegerLiteral` TypeRef in the lowered block.
 After source rewrite, the core visits `TypeRef` nodes throughout the tree,
 including `Nested`, `Layout` and `Sequence` children. It validates each
 returned block before import collection and aborts the complete file on any
-failure. Direct and pretty rendering then consume the same fully lowered tree.
+failure. Direct and layout rendering then consume the same fully lowered tree.
 See [TypeName Validation and Lowering](type_name_lowering.md).

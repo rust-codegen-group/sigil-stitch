@@ -554,7 +554,7 @@ let t = TypeName::raw("keyof User");
 The same `TypeName` variant lowers differently per language. Each adapter
 constructs a non-empty `CodeBlock` for the complete accepted type expression;
 the core validates that block, collects its imports, resolves aliases, and then
-uses the ordinary direct or pretty renderer. Type blocks are produced after
+uses the ordinary direct or layout renderer. Type blocks are produced after
 source rewrite and are not rewritten a second time.
 
 | TypeName | TypeScript | Rust | Go | C++ |
