@@ -3,13 +3,14 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{FunctionLoweringError, SigilStitchError, SourcePreparationError};
-use crate::lang::function_lowering::{SignatureBuilder, tupled_parameter_list};
+use crate::lang::function_lowering::SignatureBuilder;
 use crate::lang::rust::Rust;
+use crate::lang::rust_layout::{self, WhereClausePresence, WhereTerminator};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
-use crate::spec::where_spec::WhereConstraint;
 
 pub(crate) fn validate_generic_parameters(
     lang: &Rust,
@@ -75,30 +76,74 @@ pub(crate) fn lower(
     }
     signature.push_literal("fn ");
     signature.push_literal(function.name());
-    append_type_parameters(&mut signature, &function.type_params());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
-    append_suffixes(&mut signature, function);
-    if let Some(returns) = function.returns() {
-        let native_empty = crate::type_name::TypeName::primitive("()");
-        let return_type = returns.first().unwrap_or(&native_empty);
-        signature.push_literal(" -> ");
-        signature.push_type(return_type);
+    let generic_params = rust_layout::ordered_generic_params(&function.type_params());
+    let lowered_params: Vec<CodeBlock> = function
+        .parameters()
+        .iter()
+        .map(|parameter| emit_parameter(lang, parameter))
+        .collect::<Result<_, _>>()?;
+    let return_type = function.returns().map(|returns| {
+        returns
+            .first()
+            .cloned()
+            .unwrap_or_else(|| crate::type_name::TypeName::primitive("()"))
+    });
+    let has_where = !function.where_constraints().is_empty();
+    let where_presence = if has_where {
+        WhereClausePresence::HasWhere
+    } else {
+        WhereClausePresence::None
+    };
+    let tail = if has_where {
+        CodeBlock { nodes: Vec::new() }
+    } else if function.body().is_some() {
+        CodeBlock {
+            nodes: vec![CodeNode::Literal(" {".to_owned())],
+        }
+    } else {
+        CodeBlock {
+            nodes: vec![CodeNode::Literal(";".to_owned())],
+        }
+    };
+    let has_params = !lowered_params.is_empty();
+    let (params_and_return, emitted_where_keyword) = rust_layout::function_params_and_return(
+        lowered_params,
+        function.suffixes(),
+        return_type,
+        where_presence,
+        tail,
+    );
+    if !generic_params.is_empty() && has_params {
+        signature.push_code(rust_layout::cascade_break_to_sibling(
+            rust_layout::generic_parameters(generic_params),
+            params_and_return,
+        ));
+    } else {
+        if !generic_params.is_empty() {
+            signature.push_code(rust_layout::generic_parameters(generic_params));
+        }
+        signature.push_code(params_and_return);
     }
     signature.append_to(&mut block);
-    append_where_constraints(&mut block, function.where_constraints());
+
+    if has_where {
+        if !emitted_where_keyword {
+            block.add_line();
+            block.add("where", ());
+        }
+        let terminator = if function.body().is_some() {
+            WhereTerminator::OpenBrace
+        } else {
+            WhereTerminator::Semicolon
+        };
+        block.push_nodes(
+            rust_layout::where_clause_predicates(function.where_constraints(), terminator).nodes,
+        );
+    } else {
+        block.add_line();
+    }
 
     if let Some(body) = function.body() {
-        if function.where_constraints().is_empty() {
-            block.add(" {", ());
-        } else {
-            block.add("{", ());
-        }
-        block.add_line();
         block.add("%>", ());
         block.add_code(body.clone());
         if !body.ends_with_newline_or_block_close() {
@@ -106,83 +151,17 @@ pub(crate) fn lower(
         }
         block.add("%<}", ());
         block.add_line();
-    } else {
-        block.add(";", ());
-        block.add_line();
     }
     block.build()
 }
 
-fn append_type_parameters(
-    signature: &mut SignatureBuilder,
-    type_params: &[crate::spec::where_spec::GenericParamView<'_>],
-) {
-    if type_params.is_empty() {
-        return;
-    }
-    signature.push_literal("<");
-    let mut first = true;
-    for parameter in type_params
-        .iter()
-        .filter(|parameter| parameter.is_lifetime())
-        .chain(
-            type_params
-                .iter()
-                .filter(|parameter| !parameter.is_lifetime()),
-        )
-    {
-        if !first {
-            signature.push_literal(", ");
-        }
-        first = false;
-        signature.push_literal(parameter.name());
-        if !parameter.bounds().is_empty() {
-            signature.push_literal(": ");
-            for (index, bound) in parameter.bounds().iter().enumerate() {
-                if index > 0 {
-                    signature.push_literal(" + ");
-                }
-                signature.push_type(bound);
-            }
-        }
-    }
-    signature.push_literal(">");
-}
-
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Rust, parameter: &ParameterSpec) {
+fn emit_parameter(lang: &Rust, parameter: &ParameterSpec) -> Result<CodeBlock, SigilStitchError> {
+    let mut block = CodeBlock::builder();
     block.add("%L", lang.escape_reserved(parameter.name()));
     if !parameter.param_type().is_empty() {
         block.add(": %T", parameter.param_type().clone());
     }
-}
-
-fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
-    for suffix in function.suffixes() {
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
-    }
-}
-
-fn append_where_constraints(block: &mut CodeBlockBuilder, constraints: &[WhereConstraint]) {
-    if constraints.is_empty() {
-        return;
-    }
-    block.add_line();
-    block.add("where", ());
-    block.add_line();
-    block.add("%>", ());
-    for constraint in constraints {
-        block.add("%T: ", constraint.subject().clone());
-        for (index, bound) in constraint.bounds().iter().enumerate() {
-            if index > 0 {
-                block.add(" + ", ());
-            }
-            block.add("%T", bound.clone());
-        }
-        block.add(",", ());
-        block.add_line();
-    }
-    block.add("%<", ());
+    block.build()
 }
 
 fn emit_preamble(

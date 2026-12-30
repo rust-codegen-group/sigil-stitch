@@ -43,7 +43,7 @@ reviewing a PR. For general Rust rules, see the
   `SoftBreak` presence.** `requires_layout_adapter` in
   [code_renderer.rs](../src/code_renderer.rs) must route any `Choice`,
   `LineSuffix`, `LineSuffixBoundary`, or `Group` with `force_break`,
-  `edge_mode != None`, `group_binding == AdoptDirectChild`,
+  `edge_mode != None`, `group_binding != GroupBinding::Own`,
   `trailing_comma != Never`, `custom_flat_break.is_some()`, or asymmetric
   `flat_* != broken_*` delimiters to `LayoutAdapter`, searching recursively
   through `Nested` and `Sequence`.

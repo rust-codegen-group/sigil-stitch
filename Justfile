@@ -45,6 +45,10 @@ ruff-python:
 oxfmt-typescript:
     scripts/check-oxfmt-typescript.sh
 
+# Check generated Rust against the rustfmt Edition 2024 oracle
+rustfmt-rust:
+    scripts/check-rustfmt-rust.sh
+
 # Verify the exact supported public API delta for the active patch release.
 semver-check:
     cargo test --test compatibility_semver_script

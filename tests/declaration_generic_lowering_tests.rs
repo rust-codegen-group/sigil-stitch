@@ -372,6 +372,7 @@ fn narrow_function_fragment(language: &str, count: usize) -> &'static str {
     match (language, count) {
         ("typescript", 1) => "function work<\n  T,\n>",
         ("typescript", 2) => "function work<\n  T,\n  U,\n>",
+        ("rust", 2) => "fn work<\n    T,\n    U,\n>",
         _ => function_fragment(language, count),
     }
 }

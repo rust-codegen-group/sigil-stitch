@@ -177,6 +177,38 @@ through `src/lang/typescript_layout.rs` without rendering types to strings early
   `interface`/`class` heritage headers wrap structurally to match the pinned
   Oxfmt fixed-point oracle (`just oxfmt-typescript`).
 
+## Rust Declaration and Type Layout
+
+Rust declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/rust_layout.rs` without rendering types to strings early:
+
+- generic argument lists (`HashMap<K, V>`, `Result<T, E>`), tuples (`(A, B)`),
+  generic parameters (`<'a, T: Bound>`), function and callable parameters,
+  positional enum/closed-sum payloads, and newtypes wrap with `IfBroken`
+  trailing commas; single-element tuples (`(T,)`) always retain their required
+  trailing comma, and single-argument leaf generics (`Option<T>`, `Vec<T>`) stay
+  attached while compound single arguments (`Option<HashMap<K, V>>`,
+  `Vec<Option<T>>`) wrap structurally;
+- `+`-separated trait and lifetime bounds (`impl A + B`, `dyn A + B`, generic
+  bounds, and `where` predicates) keep the first bound inline and indent
+  continuation `+ ` bounds by one level via `HangingContinuation`;
+- `type` aliases (`pub type Alias = Target;`) and struct/variant fields
+  (`pub field: Type,`) use a four-tier choice (`Flat`, `AllLinesFlat` breaking
+  after `=` / `:` with a flat RHS, `AdaptiveFirstLine` hugging a compound RHS
+  opening delimiter, and broken indented `Fallback`);
+- `struct`, `enum`, `trait`, `impl`, and `ClosedSum` headers follow Rust 2024
+  `rustfmt` brace and `where` placement (`>\nwhere` when generics stay flat,
+  `> where` when generics wrap, `>\n{` for wrapped non-empty traits, `{}` for
+  empty bodies, and `;` on the final predicate of semicolon-terminated
+  `where` clauses such as newtypes and bodiless trait methods);
+- function parameter lists adopt their return tail so parameters wrap before
+  return types, while empty-parameter functions use Rust 2024's `\n-> Return`
+  break before breaking inside compound return types; and
+- `Rust::render_imports_with_width()` orders crate-local modules as `self` ->
+  `super` -> `crate`, packs multi-item `use mod::{...};` lines with `rustfmt`'s
+  default `Mixed` layout and trailing comma, and terminates import-only files
+  with one newline (`just rustfmt-rust`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

@@ -37,7 +37,9 @@ enum FrameKind {
         group_id: GroupId,
         force_break: bool,
     },
-    Choice,
+    Choice {
+        cascade_from: Option<GroupId>,
+    },
     LineSuffix {
         width_mode: ResolvedSuffixWidth,
         break_policy: SuffixBreakPolicy,
@@ -62,7 +64,7 @@ impl Frame {
     fn is_layout_indent_scope(&self) -> bool {
         matches!(
             self.kind,
-            FrameKind::LayoutGroup | FrameKind::AdoptedTail { .. } | FrameKind::Choice
+            FrameKind::LayoutGroup | FrameKind::AdoptedTail { .. } | FrameKind::Choice { .. }
         )
     }
 
@@ -74,6 +76,14 @@ impl Frame {
     }
 }
 
+struct CandidateRangeSpec<'a> {
+    prefix: &'a str,
+    suffix: &'a str,
+    edge_wrap: CandidateEdgeWrap,
+    trailing_separator: Option<&'a str>,
+    cascade_guard: Option<(GroupId, Option<&'a str>)>,
+}
+
 pub(super) struct LayoutAdapter {
     indent_unit: String,
     indent_unit_width: usize,
@@ -81,6 +91,7 @@ pub(super) struct LayoutAdapter {
     indent_depth: usize,
     non_choice_conditional_indent: u128,
     enable_group_inlining: bool,
+    pending_cascade_group: Option<GroupId>,
     program: LayoutProgram,
     frames: Vec<Frame>,
 }
@@ -94,6 +105,7 @@ impl LayoutAdapter {
             indent_depth: 0,
             non_choice_conditional_indent: 0,
             enable_group_inlining: true,
+            pending_cascade_group: None,
             program: LayoutProgram::new(),
             frames: vec![Frame {
                 ops: Vec::new(),
@@ -368,26 +380,48 @@ impl LayoutAdapter {
         &mut self,
         body_range: OpRange,
         last_trailing_break_index: Option<usize>,
-        prefix: &str,
-        suffix: &str,
-        edge_wrap: CandidateEdgeWrap,
-        trailing_separator: Option<&str>,
+        spec: CandidateRangeSpec<'_>,
     ) -> Result<OpRange, SigilStitchError> {
-        match edge_wrap {
+        let leading_guard_op = match spec.cascade_guard {
+            Some((group, None)) => {
+                let broken = self.program.push_ops([Op::BreakParent]);
+                Some(Op::IfBreak {
+                    group,
+                    broken,
+                    flat: OpRange::EMPTY,
+                })
+            }
+            _ => None,
+        };
+        let suffix_ops = match spec.cascade_guard {
+            Some((group, Some(broken_suffix))) => {
+                self.build_branch_ops(Some(group), false, spec.suffix, broken_suffix)
+            }
+            _ => {
+                let mut ops = Vec::new();
+                self.push_structured_ops_into(&mut ops, spec.suffix);
+                ops
+            }
+        };
+
+        match spec.edge_wrap {
             CandidateEdgeWrap::None => {
                 let mut ops = Vec::new();
-                self.push_structured_ops_into(&mut ops, prefix);
+                if let Some(guard) = leading_guard_op {
+                    ops.push(guard);
+                }
+                self.push_structured_ops_into(&mut ops, spec.prefix);
                 if let Some(range) = self.build_body_call_with_separator(
                     body_range,
                     last_trailing_break_index,
-                    trailing_separator,
+                    spec.trailing_separator,
                 ) {
                     ops.push(Op::Call {
                         range,
                         scope: CallScope::Plain,
                     });
                 }
-                self.push_structured_ops_into(&mut ops, suffix);
+                ops.extend(suffix_ops);
                 Ok(self.program.push_ops(ops))
             }
             CandidateEdgeWrap::HardLineIndented {
@@ -399,12 +433,15 @@ impl LayoutAdapter {
                     .checked_add(extra_indent)
                     .ok_or(RenderError::ContinuationIndentOverflow)?;
                 let mut wrapped_ops = Vec::new();
-                self.push_structured_ops_into(&mut wrapped_ops, prefix);
+                if let Some(guard) = leading_guard_op {
+                    wrapped_ops.push(guard);
+                }
+                self.push_structured_ops_into(&mut wrapped_ops, spec.prefix);
                 wrapped_ops.push(Op::HardLine);
                 if let Some(range) = self.build_body_call_with_separator(
                     body_range,
                     last_trailing_break_index,
-                    trailing_separator,
+                    spec.trailing_separator,
                 ) {
                     wrapped_ops.push(Op::Call {
                         range,
@@ -417,7 +454,7 @@ impl LayoutAdapter {
                 if break_before_suffix {
                     wrapped_ops.push(Op::HardLine);
                 }
-                self.push_structured_ops_into(&mut wrapped_ops, suffix);
+                wrapped_ops.extend(suffix_ops);
                 let wrapped_inner = self.program.push_ops(wrapped_ops);
                 Ok(self.program.push_ops([Op::Call {
                     range: wrapped_inner,
@@ -433,16 +470,20 @@ impl LayoutAdapter {
     fn finish_choice_layout(
         &mut self,
         choice: &ChoiceRecipe,
+        cascade_from: Option<GroupId>,
         frame: Frame,
     ) -> Result<(), SigilStitchError> {
         let body_range = self.program.push_ops(frame.ops);
         let fallback_range = self.compile_candidate_range(
             body_range,
             frame.last_trailing_break_index,
-            &choice.fallback.prefix,
-            &choice.fallback.suffix,
-            choice.fallback.edge_wrap,
-            choice.fallback.trailing_separator.as_deref(),
+            CandidateRangeSpec {
+                prefix: &choice.fallback.prefix,
+                suffix: &choice.fallback.suffix,
+                edge_wrap: choice.fallback.edge_wrap,
+                trailing_separator: choice.fallback.trailing_separator.as_deref(),
+                cascade_guard: None,
+            },
         )?;
 
         // Choices stop upward `propagates_break` propagation (so an inner broken
@@ -470,18 +511,27 @@ impl LayoutAdapter {
         }
 
         let mut candidates = Vec::with_capacity(choice.leading.len() + 1);
-        for candidate in &choice.leading {
+        for (index, candidate) in choice.leading.iter().enumerate() {
+            let cascade_guard = if index == 0 {
+                cascade_from.map(|group| (group, choice.cascade_broken_suffix.as_deref()))
+            } else {
+                None
+            };
             let range = self.compile_candidate_range(
                 body_range,
                 frame.last_trailing_break_index,
-                &candidate.prefix,
-                &candidate.suffix,
-                candidate.edge_wrap,
-                candidate.trailing_separator.as_deref(),
+                CandidateRangeSpec {
+                    prefix: &candidate.prefix,
+                    suffix: &candidate.suffix,
+                    edge_wrap: candidate.edge_wrap,
+                    trailing_separator: candidate.trailing_separator.as_deref(),
+                    cascade_guard,
+                },
             )?;
             let fit = match candidate.fit {
                 LeadingCandidateFit::Flat => CandidateFit::Flat,
                 LeadingCandidateFit::AllLines => CandidateFit::AllLines,
+                LeadingCandidateFit::AllLinesFlat => CandidateFit::AllLinesFlat,
                 LeadingCandidateFit::Adaptive {
                     flat_body_soft_breaks,
                 } => CandidateFit::Adaptive {
@@ -545,6 +595,18 @@ impl LayoutAdapter {
                 frame.ops.push(sep_op);
             }
         }
+    }
+
+    fn take_pending_cascade_ops(&mut self) -> Vec<Op> {
+        let Some(group) = self.pending_cascade_group.take() else {
+            return Vec::new();
+        };
+        let broken = self.program.push_ops([Op::BreakParent]);
+        vec![Op::IfBreak {
+            group,
+            broken,
+            flat: OpRange::EMPTY,
+        }]
     }
 
     fn push_open_conditional_edge(ops: &mut Vec<Op>) {
@@ -654,7 +716,10 @@ impl LayoutAdapter {
             if require_layout_group {
                 frame.kind == FrameKind::LayoutGroup
             } else {
-                matches!(frame.kind, FrameKind::LayoutGroup | FrameKind::Choice)
+                matches!(
+                    frame.kind,
+                    FrameKind::LayoutGroup | FrameKind::Choice { .. }
+                )
             }
         });
         if self.frames.len() <= 1 || !valid_top {
@@ -1082,8 +1147,9 @@ impl RenderAdapter for LayoutAdapter {
                 let custom_flat_break =
                     self.intern_custom_flat_break(group.custom_flat_break.as_deref())?;
                 self.non_choice_conditional_indent += wrapper_indent as u128;
+                let cascade_ops = self.take_pending_cascade_ops();
                 self.frames.push(Frame {
-                    ops: Vec::new(),
+                    ops: cascade_ops,
                     layout: group_layout,
                     break_mode: group.break_mode,
                     custom_flat_break,
@@ -1098,12 +1164,14 @@ impl RenderAdapter for LayoutAdapter {
                 Ok(())
             }
             LayoutRecipe::Choice(choice) => {
+                // Consume immediately so a cascade never leaks into descendants.
+                let cascade_from = self.pending_cascade_group.take();
                 self.frames.push(Frame {
                     ops: Vec::new(),
                     layout: LayoutGroup::ConsistentBreaks,
                     break_mode: choice.body_break_mode,
                     custom_flat_break: None,
-                    kind: FrameKind::Choice,
+                    kind: FrameKind::Choice { cascade_from },
                     force_break: choice.force_fallback,
                     propagates_break: false,
                     has_direct_break_parent: false,
@@ -1123,7 +1191,13 @@ impl RenderAdapter for LayoutAdapter {
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
         let frame = self.pop_layout_frame(false)?;
         match layout.recipe() {
-            LayoutRecipe::Choice(choice) => self.finish_choice_layout(choice, frame),
+            LayoutRecipe::Choice(choice) => {
+                let cascade_from = match frame.kind {
+                    FrameKind::Choice { cascade_from } => cascade_from,
+                    _ => None,
+                };
+                self.finish_choice_layout(choice, cascade_from, frame)
+            }
             LayoutRecipe::Group(group) => self.finish_group_layout(group, frame),
             LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => Ok(()),
         }
@@ -1152,8 +1226,9 @@ impl RenderAdapter for LayoutAdapter {
         let custom_flat_break =
             self.intern_custom_flat_break(inner_group.custom_flat_break.as_deref())?;
         self.non_choice_conditional_indent += wrapper_indent as u128;
+        let cascade_ops = self.take_pending_cascade_ops();
         self.frames.push(Frame {
-            ops: Vec::new(),
+            ops: cascade_ops,
             layout: group_layout,
             break_mode: inner_group.break_mode,
             custom_flat_break,
@@ -1359,6 +1434,28 @@ impl RenderAdapter for LayoutAdapter {
             frame.propagates_break,
         );
         Ok(())
+    }
+
+    fn begin_cascade_source(&mut self) -> usize {
+        self.frames.last().map_or(0, |frame| frame.ops.len())
+    }
+
+    fn arm_cascade_for_next_group(&mut self, source_start: usize) -> Option<usize> {
+        let previous = self.pending_cascade_group.map(|id| id.0);
+        // Inspect only ops emitted by the cascade source itself so an empty or
+        // inlined source can never hijack an earlier sibling Op::Group.
+        self.pending_cascade_group = self.frames.last().and_then(|frame| {
+            let slice = frame.ops.get(source_start..)?;
+            slice.iter().rev().find_map(|op| match op {
+                Op::Group { id, .. } => Some(*id),
+                _ => None,
+            })
+        });
+        previous
+    }
+
+    fn restore_cascade(&mut self, saved: Option<usize>) {
+        self.pending_cascade_group = saved.map(GroupId);
     }
 
     fn begin_line_suffix(

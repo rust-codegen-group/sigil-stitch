@@ -1,5 +1,7 @@
 use super::{LayoutGroup, RenderAdapter, ResolvedSuffixWidth, text_display_width};
-use crate::code_node::{LayoutBlock, LayoutBreakMode, LayoutRecipe, SuffixBreakPolicy};
+use crate::code_node::{
+    CandidateEdgeWrap, LayoutBlock, LayoutBreakMode, LayoutRecipe, SuffixBreakPolicy,
+};
 use crate::error::{
     LayoutInvariantViolation, RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError,
 };
@@ -10,6 +12,7 @@ struct DirectGroup {
     custom_flat_break: Option<String>,
     is_layout: bool,
     body_conditional_indent: usize,
+    choice_edge_wrap: Option<CandidateEdgeWrap>,
 }
 
 struct CapturedSuffix {
@@ -43,6 +46,7 @@ impl<'a> DirectAdapter<'a> {
                 custom_flat_break: None,
                 is_layout: false,
                 body_conditional_indent: 0,
+                choice_edge_wrap: None,
             }],
             pending_suffixes: Vec::new(),
             capturing_suffix: None,
@@ -149,7 +153,7 @@ impl<'a> DirectAdapter<'a> {
         Ok(())
     }
 
-    fn pop_layout_group(&mut self) -> Result<(), SigilStitchError> {
+    fn pop_layout_group(&mut self) -> Result<DirectGroup, SigilStitchError> {
         if self.capturing_suffix.is_some()
             || self.groups.len() <= 1
             || !self.groups.last().is_some_and(|group| group.is_layout)
@@ -160,8 +164,7 @@ impl<'a> DirectAdapter<'a> {
         if group.body_conditional_indent != 0 {
             return Err(RenderError::UnbalancedLayoutIndent { path: Self::PATH }.into());
         }
-        self.groups.pop();
-        Ok(())
+        Ok(self.groups.pop().expect("layout group checked"))
     }
 }
 
@@ -257,11 +260,12 @@ impl RenderAdapter for DirectAdapter<'_> {
     }
 
     fn begin_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
-        let (flat_prefix, break_mode, custom_flat_break) = match layout.recipe() {
+        let (flat_prefix, break_mode, custom_flat_break, choice_edge_wrap) = match layout.recipe() {
             LayoutRecipe::Group(group) => (
                 group.flat_prefix.as_str(),
                 group.break_mode,
                 group.custom_flat_break.clone(),
+                None,
             ),
             LayoutRecipe::Choice(choice) => (
                 choice
@@ -270,23 +274,50 @@ impl RenderAdapter for DirectAdapter<'_> {
                     .map_or(choice.fallback.prefix.as_str(), |c| c.prefix.as_str()),
                 choice.body_break_mode,
                 None,
+                Some(
+                    choice
+                        .leading
+                        .first()
+                        .map_or(choice.fallback.edge_wrap, |c| c.edge_wrap),
+                ),
             ),
             LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {
-                ("", LayoutBreakMode::Space, None)
+                ("", LayoutBreakMode::Space, None, None)
             }
         };
         self.structured_text(flat_prefix)?;
+        if let Some(CandidateEdgeWrap::HardLineIndented { extra_indent, .. }) = choice_edge_wrap {
+            self.hard_break()?;
+            self.indent_depth = self
+                .indent_depth
+                .checked_add(extra_indent)
+                .ok_or(RenderError::IndentOverflow { path: Self::PATH })?;
+        }
         self.groups.push(DirectGroup {
             break_mode,
             custom_flat_break,
             is_layout: true,
             body_conditional_indent: 0,
+            choice_edge_wrap,
         });
         Ok(())
     }
 
     fn end_layout(&mut self, layout: &LayoutBlock) -> Result<(), SigilStitchError> {
-        self.pop_layout_group()?;
+        let popped = self.pop_layout_group()?;
+        if let Some(CandidateEdgeWrap::HardLineIndented {
+            extra_indent,
+            break_before_suffix,
+        }) = popped.choice_edge_wrap
+        {
+            self.indent_depth = self
+                .indent_depth
+                .checked_sub(extra_indent)
+                .ok_or(RenderError::DedentUnderflow { path: Self::PATH })?;
+            if break_before_suffix {
+                self.hard_break()?;
+            }
+        }
         let flat_suffix = match layout.recipe() {
             LayoutRecipe::Group(group) => group.flat_suffix.as_str(),
             LayoutRecipe::Choice(choice) => choice
@@ -316,6 +347,7 @@ impl RenderAdapter for DirectAdapter<'_> {
             custom_flat_break: inner_group.custom_flat_break.clone(),
             is_layout: true,
             body_conditional_indent: 0,
+            choice_edge_wrap: None,
         });
         Ok(())
     }
@@ -352,6 +384,7 @@ impl RenderAdapter for DirectAdapter<'_> {
             custom_flat_break: outer_group.custom_flat_break.clone(),
             is_layout: true,
             body_conditional_indent: 0,
+            choice_edge_wrap: None,
         });
         Ok(())
     }
@@ -363,6 +396,16 @@ impl RenderAdapter for DirectAdapter<'_> {
         self.pop_layout_group()?;
         self.structured_text(&outer_group.flat_suffix)
     }
+
+    fn begin_cascade_source(&mut self) -> usize {
+        0
+    }
+
+    fn arm_cascade_for_next_group(&mut self, _source_start: usize) -> Option<usize> {
+        None
+    }
+
+    fn restore_cascade(&mut self, _saved: Option<usize>) {}
 
     fn begin_line_suffix(
         &mut self,
@@ -436,6 +479,7 @@ impl RenderAdapter for DirectAdapter<'_> {
             custom_flat_break: None,
             is_layout: false,
             body_conditional_indent: 0,
+            choice_edge_wrap: None,
         });
         Ok(())
     }
