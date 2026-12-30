@@ -944,34 +944,25 @@ impl<'a> Engine<'a> {
             }
 
             match candidate.fit {
-                CandidateFit::Flat => {
-                    if self.probe(Some((candidate.range, Mode::Flat, true)), false, None)?
-                        == FitOutcome::Fits
+                CandidateFit::Flat | CandidateFit::AllLines | CandidateFit::AllLinesFlat => {
+                    let (mode, single_line, check_all_lines) = match candidate.fit {
+                        CandidateFit::Flat => (Mode::Flat, true, false),
+                        CandidateFit::AllLines => (Mode::Expanded, false, true),
+                        CandidateFit::AllLinesFlat => (Mode::Flat, true, true),
+                        _ => unreachable!(),
+                    };
+                    if self.probe(
+                        Some((candidate.range, mode, single_line)),
+                        check_all_lines,
+                        None,
+                    )? == FitOutcome::Fits
                     {
                         if !candidate.range.is_empty() {
                             self.cmd_stack.push(Cmd::Range {
                                 start: candidate.range.start(),
                                 end: candidate.range.end(),
-                                mode: Mode::Flat,
-                                single_line: true,
-                                in_suffix: false,
-                                ignore_width: false,
-                            });
-                            self.record_command_depth();
-                        }
-                        return Ok(());
-                    }
-                }
-                CandidateFit::AllLines => {
-                    if self.probe(Some((candidate.range, Mode::Expanded, false)), true, None)?
-                        == FitOutcome::Fits
-                    {
-                        if !candidate.range.is_empty() {
-                            self.cmd_stack.push(Cmd::Range {
-                                start: candidate.range.start(),
-                                end: candidate.range.end(),
-                                mode: Mode::Expanded,
-                                single_line: false,
+                                mode,
+                                single_line,
                                 in_suffix: false,
                                 ignore_width: false,
                             });
@@ -1360,22 +1351,12 @@ impl<'a> Engine<'a> {
                                     body,
                                     force_break,
                                 } => {
-                                    let (child_mode, child_single_line) = if in_candidate {
-                                        if check_all_lines {
-                                            (Mode::Expanded, false)
-                                        } else if force_break {
-                                            (Mode::Expanded, single_line)
-                                        } else {
-                                            (Mode::Flat, single_line)
-                                        }
+                                    let child_mode = if force_break || !single_line {
+                                        Mode::Expanded
                                     } else {
-                                        let child_mode = if force_break || !single_line {
-                                            Mode::Expanded
-                                        } else {
-                                            Mode::Flat
-                                        };
-                                        (child_mode, single_line)
+                                        Mode::Flat
                                     };
+                                    let child_single_line = single_line;
                                     self.set_probe_overlay(id, child_mode)?;
                                     if !body.is_empty() {
                                         if start < end {
@@ -1523,7 +1504,7 @@ impl<'a> Engine<'a> {
                                     if !in_suffix
                                         && self.probe_suffix_head < self.probe_suffixes.len()
                                     {
-                                        if single_line || (in_candidate && !check_all_lines) {
+                                        if !check_all_lines && (single_line || in_candidate) {
                                             return Ok(FitOutcome::Overflow);
                                         }
                                         if start < end {

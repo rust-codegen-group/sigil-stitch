@@ -109,6 +109,10 @@ pub(in crate::code_renderer) enum CandidateFit {
     /// Non-emitting probe in deterministic multi-line mode checking every line
     /// plus same-line suffix on the final line.
     AllLines,
+    /// Non-emitting probe in `(Mode::Flat, single_line: true)` that allows
+    /// explicit hard breaks to advance to subsequent lines and checks every
+    /// line plus the final line's same-line suffix.
+    AllLinesFlat,
     /// Speculative in-place rendering with fail-fast overflow rollback.
     Adaptive { initial_mode: Mode },
     /// Speculative in-place rendering that commits on the first line break

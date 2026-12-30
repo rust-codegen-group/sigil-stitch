@@ -6743,3 +6743,606 @@ fn hanging_continuation_stays_symmetric_across_direct_and_layout_adapters() {
         assert_eq!(direct.finish().unwrap(), expected);
     }
 }
+
+fn assert_optimization_equivalent(lang: &dyn RendererLang, block: &CodeBlock, width: usize) {
+    use super::layout::engine::{EngineOptions, render_with_options};
+
+    let mut results = Vec::new();
+    for enable_group_inlining in [false, true] {
+        let program =
+            compile_layout_program_with_inlining(lang, block, width, enable_group_inlining);
+        for enable_pruning in [false, true] {
+            let (out, stats, _) = render_with_options(
+                &program,
+                lang.indent_unit(),
+                text_display_width(lang.indent_unit()),
+                width,
+                EngineOptions {
+                    enable_pruning,
+                    ..EngineOptions::default()
+                },
+            )
+            .unwrap();
+            results.push((out, stats.rollbacks));
+        }
+    }
+    assert!(
+        results.windows(2).all(|pair| pair[0] == pair[1]),
+        "width={width} results={results:?}"
+    );
+}
+
+#[test]
+fn all_lines_flat_validates_every_line_with_dynamic_groups_and_stays_optimization_invariant() {
+    use super::layout::engine::{EngineOptions, render_with_options};
+    use crate::code_node::{
+        CandidateEdgeWrap, FallbackTemplate, LayoutForceBreak, LeadingCandidateFit,
+        LeadingCandidateTemplate, SuffixBreakPolicy, SuffixWidthMode,
+    };
+    use crate::lang::layout::{
+        LayoutDelimiters, delimited_coupled, line_suffix, line_suffix_boundary, ordered_choice,
+    };
+    use crate::lang::rust::Rust;
+
+    let rust = Rust::new();
+    let imports = ImportGroup::new();
+
+    let inner_map = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("HashMap".to_owned()),
+            CodeNode::Nested(delimited_coupled(
+                LayoutDelimiters::symmetric("<", ">"),
+                LayoutBreakMode::Space,
+                TrailingCommaPolicy::IfBroken,
+                ",",
+                vec![
+                    CodeNode::Literal("VeryLongKeyName".to_owned()),
+                    CodeNode::Literal(",".to_owned()),
+                    CodeNode::SoftBreak,
+                    CodeNode::Literal("VeryLongValueName".to_owned()),
+                ],
+            )),
+        ],
+    };
+
+    let make_alias = |lhs: &str| CodeBlock {
+        nodes: vec![
+            CodeNode::Literal(lhs.to_owned()),
+            CodeNode::Nested(ordered_choice(
+                LayoutBreakMode::Space,
+                LayoutForceBreak::Automatic,
+                vec![
+                    LeadingCandidateTemplate {
+                        fit: LeadingCandidateFit::Flat,
+                        prefix: " = ".to_owned(),
+                        suffix: String::new(),
+                        edge_wrap: CandidateEdgeWrap::None,
+                        trailing_separator: None,
+                    },
+                    LeadingCandidateTemplate {
+                        fit: LeadingCandidateFit::AllLinesFlat,
+                        prefix: " =".to_owned(),
+                        suffix: String::new(),
+                        edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                            extra_indent: 1,
+                            break_before_suffix: false,
+                        },
+                        trailing_separator: None,
+                    },
+                    LeadingCandidateTemplate {
+                        fit: LeadingCandidateFit::AdaptiveFirstLine {
+                            flat_body_soft_breaks: true,
+                        },
+                        prefix: " = ".to_owned(),
+                        suffix: String::new(),
+                        edge_wrap: CandidateEdgeWrap::None,
+                        trailing_separator: None,
+                    },
+                ],
+                FallbackTemplate {
+                    prefix: " =".to_owned(),
+                    suffix: String::new(),
+                    edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                        extra_indent: 1,
+                        break_before_suffix: false,
+                    },
+                    trailing_separator: None,
+                },
+                inner_map.nodes.clone(),
+            )),
+            CodeNode::Literal(";".to_owned()),
+        ],
+    };
+
+    let medium = make_alias("pub type MediumAliasName");
+    let very_long = make_alias("pub type VeryLongAliasNameHere");
+
+    // Width 80: Flat candidate wins.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 80)
+            .render(&medium)
+            .unwrap(),
+        "pub type MediumAliasName = HashMap<VeryLongKeyName, VeryLongValueName>;"
+    );
+    // Width 60: AllLinesFlat wins with zero adaptive rollbacks (dynamic HashMap stays flat!).
+    let program_60 = compile_layout_program_with_inlining(&rust, &medium, 60, true);
+    let (rendered_60, stats_60, _) = render_with_options(
+        &program_60,
+        rust.indent_unit(),
+        text_display_width(rust.indent_unit()),
+        60,
+        EngineOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        rendered_60,
+        "pub type MediumAliasName =\n    HashMap<VeryLongKeyName, VeryLongValueName>;"
+    );
+    assert_eq!(stats_60.rollbacks, 0);
+    assert_eq!(stats_60.adaptive_attempts, 0);
+
+    // Width 40, short LHS: AllLinesFlat overflows line 2, AdaptiveFirstLine hugs `= HashMap<`.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 40)
+            .render(&medium)
+            .unwrap(),
+        "pub type MediumAliasName = HashMap<\n    VeryLongKeyName,\n    VeryLongValueName,\n>;"
+    );
+    // Width 40, long LHS: line 1 `pub type VeryLongAliasNameHere = HashMap<` > 40 -> Fallback.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 40)
+            .render(&very_long)
+            .unwrap(),
+        "pub type VeryLongAliasNameHere =\n    HashMap<\n        VeryLongKeyName,\n        VeryLongValueName,\n    >;"
+    );
+
+    // Optimization equivalence across all 4 (pruning x inlining) combinations.
+    for width in [40, 60, 80] {
+        for block in [&medium, &very_long] {
+            assert_optimization_equivalent(&rust, block, width);
+        }
+    }
+
+    // DirectAdapter parity for AllLinesFlat with CandidateEdgeWrap::None and HardLineIndented.
+    let renderer = CodeRenderer::new(&rust, &imports, 80);
+    for (edge_wrap, expected) in [
+        (CandidateEdgeWrap::None, "head\n    body;"),
+        (
+            CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: false,
+            },
+            "head\n    body;",
+        ),
+        (
+            CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: true,
+            },
+            "head\n    body\n;",
+        ),
+    ] {
+        let prefix = if matches!(edge_wrap, CandidateEdgeWrap::None) {
+            "head\n    "
+        } else {
+            "head"
+        };
+        let choice_block = ordered_choice(
+            LayoutBreakMode::Space,
+            LayoutForceBreak::Automatic,
+            vec![LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::AllLinesFlat,
+                prefix: prefix.to_owned(),
+                suffix: ";".to_owned(),
+                edge_wrap,
+                trailing_separator: None,
+            }],
+            FallbackTemplate {
+                prefix: "fallback".to_owned(),
+                suffix: ";".to_owned(),
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            },
+            vec![CodeNode::Literal("body".to_owned())],
+        );
+        let mut direct = DirectAdapter::new("    ", 80);
+        direct.begin_group(LayoutGroup::IndependentBreaks).unwrap();
+        renderer
+            .walk_nodes(&choice_block.nodes, &mut direct)
+            .unwrap();
+        direct.end_group().unwrap();
+        assert_eq!(direct.finish().unwrap(), expected);
+        assert_eq!(renderer.render(&choice_block).unwrap(), expected);
+    }
+
+    // AllLinesFlat with BreakParent inside body rejects AllLinesFlat and falls back.
+    let with_break_parent = ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Automatic,
+        vec![LeadingCandidateTemplate {
+            fit: LeadingCandidateFit::AllLinesFlat,
+            prefix: "flat:".to_owned(),
+            suffix: String::new(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: false,
+            },
+            trailing_separator: None,
+        }],
+        FallbackTemplate {
+            prefix: "fallback:".to_owned(),
+            suffix: String::new(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: false,
+            },
+            trailing_separator: None,
+        },
+        vec![
+            CodeNode::Literal("item".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::BreakParent,
+                vec![CodeNode::Comment("note".to_owned())],
+            )),
+        ],
+    );
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 80)
+            .render(&with_break_parent)
+            .unwrap(),
+        "fallback:\n    item// note"
+    );
+
+    // AllLinesFlat with pending MeasureWidth suffix flushed at LineSuffixBoundary checks both lines.
+    let with_boundary = ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Automatic,
+        vec![LeadingCandidateTemplate {
+            fit: LeadingCandidateFit::AllLinesFlat,
+            prefix: "ok:".to_owned(),
+            suffix: String::new(),
+            edge_wrap: CandidateEdgeWrap::None,
+            trailing_separator: None,
+        }],
+        FallbackTemplate {
+            prefix: "fb:".to_owned(),
+            suffix: String::new(),
+            edge_wrap: CandidateEdgeWrap::None,
+            trailing_separator: None,
+        },
+        vec![
+            CodeNode::Literal("a".to_owned()),
+            CodeNode::Nested(line_suffix(
+                SuffixWidthMode::MeasureWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::Comment("12345".to_owned())],
+            )),
+            CodeNode::Nested(line_suffix_boundary()),
+            CodeNode::Literal("tail".to_owned()),
+        ],
+    );
+    // `ok:a// 12345` is 12 cols, `tail` is 4 cols -> fits at 12, overflows at 11.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 12)
+            .render(&with_boundary)
+            .unwrap(),
+        "ok:a// 12345\ntail"
+    );
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 11)
+            .render(&with_boundary)
+            .unwrap(),
+        "fb:a// 12345\ntail"
+    );
+}
+
+#[test]
+fn cascade_break_to_tail_forces_tail_only_when_first_group_breaks_and_matches_direct() {
+    use crate::code_node::{GroupBinding, LayoutBlock};
+    use crate::lang::layout::{LayoutDelimiters, delimited_coupled};
+    use crate::lang::rust::Rust;
+
+    let rust = Rust::new();
+    let imports = ImportGroup::new();
+
+    let first = delimited_coupled(
+        LayoutDelimiters::symmetric("<", ">"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ",",
+        vec![
+            CodeNode::Literal("FirstBound".to_owned()),
+            CodeNode::Literal(",".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("SecondBound".to_owned()),
+        ],
+    );
+    let second = delimited_coupled(
+        LayoutDelimiters::symmetric("(", ")"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ",",
+        vec![
+            CodeNode::Literal("x: i32".to_owned()),
+            CodeNode::Literal(",".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("y: i32".to_owned()),
+        ],
+    );
+    let mut combined = first.nodes;
+    combined.extend(second.nodes);
+    let cascaded = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("fn f".to_owned()),
+            CodeNode::Layout(
+                LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", combined)
+                    .with_group_binding(GroupBinding::CascadeBreakToTail),
+            ),
+        ],
+    };
+
+    // Width 80: both stay flat.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 80)
+            .render(&cascaded)
+            .unwrap(),
+        "fn f<FirstBound, SecondBound>(x: i32, y: i32)"
+    );
+    // Width 35: `fn f<FirstBound, SecondBound>(` (30 cols) fits, so only `(x: i32, y: i32)` breaks.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 35)
+            .render(&cascaded)
+            .unwrap(),
+        "fn f<FirstBound, SecondBound>(\n    x: i32,\n    y: i32,\n)"
+    );
+    // Width 25: first group breaks, which cascades into `(x: i32, y: i32)` even though
+    // `>(x: i32, y: i32)` (17 cols) would otherwise fit on the closing line.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 25)
+            .render(&cascaded)
+            .unwrap(),
+        "fn f<\n    FirstBound,\n    SecondBound,\n>(\n    x: i32,\n    y: i32,\n)"
+    );
+
+    // Optimization equivalence across all 4 (pruning x inlining) combinations.
+    for width in [25, 35, 80] {
+        assert_optimization_equivalent(&rust, &cascaded, width);
+    }
+
+    // DirectAdapter walks CascadeBreakToTail flat without error.
+    let renderer = CodeRenderer::new(&rust, &imports, 80);
+    let mut direct = DirectAdapter::new("    ", 80);
+    direct.begin_group(LayoutGroup::IndependentBreaks).unwrap();
+    renderer.walk_nodes(&cascaded.nodes, &mut direct).unwrap();
+    direct.end_group().unwrap();
+    assert_eq!(
+        direct.finish().unwrap(),
+        "fn f<FirstBound, SecondBound>(x: i32, y: i32)"
+    );
+
+    // Non-group first child in CascadeBreakToTail never leaks cascade state to later groups.
+    let non_group_first = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![
+                    CodeNode::Literal("prefix".to_owned()),
+                    CodeNode::Nested(delimited_coupled(
+                        LayoutDelimiters::symmetric("(", ")"),
+                        LayoutBreakMode::Space,
+                        TrailingCommaPolicy::IfBroken,
+                        ",",
+                        vec![CodeNode::Literal("a".to_owned())],
+                    )),
+                ],
+            )
+            .with_group_binding(GroupBinding::CascadeBreakToTail),
+        )],
+    };
+    assert_eq!(renderer.render(&non_group_first).unwrap(), "prefix(a)");
+}
+
+#[test]
+fn cascade_break_to_tail_validates_container_and_scopes_source_and_choice_targets() {
+    use crate::code_node::{
+        CandidateEdgeWrap, ChoiceRecipe, FallbackTemplate, GroupBinding, LayoutBlock,
+        LeadingCandidateFit, LeadingCandidateTemplate,
+    };
+    use crate::lang::layout::{LayoutDelimiters, delimited_coupled};
+    use crate::lang::rust::Rust;
+
+    let rust = Rust::new();
+    let imports = ImportGroup::new();
+
+    // Non-plain CascadeBreakToTail (non-empty prefix, coupled edges, or forced break)
+    // is rejected during layout structure validation.
+    let invalid_prefixed = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "(",
+                ")",
+                "(",
+                ")",
+                vec![CodeNode::Literal("x".to_owned())],
+            )
+            .with_group_binding(GroupBinding::CascadeBreakToTail),
+        )],
+    };
+    assert!(
+        CodeRenderer::new(&rust, &imports, 80)
+            .render(&invalid_prefixed)
+            .is_err()
+    );
+
+    let invalid_forced = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![CodeNode::Literal("x".to_owned())],
+            )
+            .with_force_break(true)
+            .with_group_binding(GroupBinding::CascadeBreakToTail),
+        )],
+    };
+    assert!(
+        CodeRenderer::new(&rust, &imports, 80)
+            .render(&invalid_forced)
+            .is_err()
+    );
+
+    // A preceding broken Op::Group before an empty/inlined `first` inside
+    // CascadeBreakToTail must never arm the cascade onto `second`.
+    let preceding_long = delimited_coupled(
+        LayoutDelimiters::symmetric("[", "]"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::Never,
+        "",
+        vec![
+            CodeNode::Literal("aaa".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("bbb".to_owned()),
+        ],
+    );
+    let empty_first = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", Vec::new());
+    let short_second = delimited_coupled(
+        LayoutDelimiters::symmetric("(", ")"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ",",
+        vec![
+            CodeNode::Literal("x".to_owned()),
+            CodeNode::Literal(",".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("y".to_owned()),
+        ],
+    );
+    let mut cascade_nodes = vec![CodeNode::Layout(empty_first)];
+    cascade_nodes.extend(short_second.nodes);
+    let mut scoped_nodes = preceding_long.nodes;
+    scoped_nodes.push(CodeNode::Newline);
+    scoped_nodes.push(CodeNode::Layout(
+        LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", cascade_nodes)
+            .with_group_binding(GroupBinding::CascadeBreakToTail),
+    ));
+    let scoped_long_block = CodeBlock {
+        nodes: scoped_nodes,
+    };
+    // Width 6 forces `[aaa bbb]` to break (9 > 6) while `(x, y)` (6 <= 6)
+    // must remain flat across both inlining modes.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 6)
+            .render(&scoped_long_block)
+            .unwrap(),
+        "[\n    aaa\n    bbb\n]\n(x, y)"
+    );
+    assert_optimization_equivalent(&rust, &scoped_long_block, 6);
+
+    // When `second` is a Choice containing a descendant Layout(Group) and
+    // `cascade_broken_suffix = Some("\n{")`, a broken `first` switches candidate 0's
+    // suffix without leaking `BreakParent` into the descendant `<T, U>` group.
+    let first_generics = delimited_coupled(
+        LayoutDelimiters::symmetric("impl<", ">"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ",",
+        vec![
+            CodeNode::Literal("FirstVeryLongParam".to_owned()),
+            CodeNode::Literal(",".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("SecondParam".to_owned()),
+        ],
+    );
+    let inner_target_args = delimited_coupled(
+        LayoutDelimiters::symmetric("<", ">"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ",",
+        vec![
+            CodeNode::Literal("T".to_owned()),
+            CodeNode::Literal(",".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("U".to_owned()),
+        ],
+    );
+    let mut target_body = vec![CodeNode::Literal("Pair".to_owned())];
+    target_body.extend(inner_target_args.nodes);
+    let choice_recipe = ChoiceRecipe::new(
+        LayoutBreakMode::Space,
+        false,
+        vec![
+            LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::AllLinesFlat,
+                prefix: " ".to_owned(),
+                suffix: " {".to_owned(),
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            },
+            LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::AllLinesFlat,
+                prefix: String::new(),
+                suffix: "\n{".to_owned(),
+                edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                    extra_indent: 1,
+                    break_before_suffix: false,
+                },
+                trailing_separator: None,
+            },
+        ],
+        FallbackTemplate {
+            prefix: String::new(),
+            suffix: "\n{".to_owned(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: false,
+            },
+            trailing_separator: None,
+        },
+    )
+    .with_cascade_broken_suffix("\n{");
+    let mut impl_nodes = first_generics.nodes;
+    impl_nodes.push(CodeNode::Layout(LayoutBlock::choice(
+        choice_recipe,
+        target_body,
+    )));
+    let impl_block = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", impl_nodes)
+                .with_group_binding(GroupBinding::CascadeBreakToTail),
+        )],
+    };
+
+    // Width 60: single line with `" {"`.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 60)
+            .render(&impl_block)
+            .unwrap(),
+        "impl<FirstVeryLongParam, SecondParam> Pair<T, U> {"
+    );
+    // Width 40: `first` fits (37 <= 40), candidate 0 overflows (50 > 40), candidate 1 puts `Pair<T, U>` on next line.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 40)
+            .render(&impl_block)
+            .unwrap(),
+        "impl<FirstVeryLongParam, SecondParam>\n    Pair<T, U>\n{"
+    );
+    // Width 25: `first` breaks, candidate 0 switches suffix to `"\n{"` while keeping descendant `<T, U>` flat.
+    assert_eq!(
+        CodeRenderer::new(&rust, &imports, 25)
+            .render(&impl_block)
+            .unwrap(),
+        "impl<\n    FirstVeryLongParam,\n    SecondParam,\n> Pair<T, U>\n{"
+    );
+    for width in [25, 40, 60] {
+        assert_optimization_equivalent(&rust, &impl_block, width);
+    }
+}

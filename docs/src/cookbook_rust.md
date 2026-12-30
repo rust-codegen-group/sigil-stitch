@@ -227,3 +227,42 @@ pub data: serde_json::Value
 
 std::collections::HashMap<String, serde_json::Value>
 ```
+
+## Width-aware layout and `rustfmt` compatibility
+
+`FileSpec::render(width)` wraps Rust generic parameters, trait bounds (`+`),
+`where` clauses, function signatures, type aliases, fields, enum/closed-sum
+payloads, and grouped `use` imports to match `rustfmt` (Edition 2024):
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::lang::rust::Rust;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::spec::where_spec::TypeArgument;
+# fn main() -> Result<(), SigilStitchError> {
+let result = TypeName::application(
+    TypeName::primitive("Result"),
+    vec![
+        TypeArgument::Single(TypeName::primitive("VeryLongOkTypeName")),
+        TypeArgument::Single(TypeName::primitive("VeryLongErrorTypeName")),
+    ],
+);
+let func = FunSpec::builder("fetch")
+    .visibility(Visibility::Public)
+    .returns(vec![result])
+    .body(CodeBlock::of("todo!()", ())?)
+    .build()?;
+let file = FileSpec::builder_with("client.rs", Rust::new())
+    .add_import(ImportSpec::named("std::collections", "BTreeMap"))
+    .add_import(ImportSpec::named("std::collections", "HashMap"))
+    .add_import(ImportSpec::named("std::collections", "HashSet"))
+    .add_import(ImportSpec::named("std::collections", "VecDeque"))
+    .add_function(func)
+    .build()?;
+
+let narrow = file.render(60)?;
+assert!(narrow.contains("use std::collections::{\n    BTreeMap, HashMap, HashSet, VecDeque,\n};"));
+assert!(narrow.contains("pub fn fetch()\n-> Result<VeryLongOkTypeName, VeryLongErrorTypeName> {"));
+# Ok(())
+# }
+```

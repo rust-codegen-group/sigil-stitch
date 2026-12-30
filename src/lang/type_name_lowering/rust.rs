@@ -2,43 +2,13 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::rust_layout::{self, TypeArgumentStyle};
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, literal, name, qualified, surround, terminal,
-};
-
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
-}
-
-fn generic_wrap(wrapper: &str, params: Vec<CodeBlock>, open: &str, close: &str) -> CodeBlock {
-    concat([
-        literal(wrapper),
-        delimited_soft(
-            if open.is_empty() && !wrapper.is_empty() {
-                " "
-            } else {
-                open
-            },
-            params,
-            ",",
-            close,
-        ),
-    ])
-}
+use crate::type_name_lowering::structure::{concat, literal, name, qualified, surround, terminal};
 
 fn prefix(prefix: &str, inner: CodeBlock) -> CodeBlock {
     concat([literal(prefix), inner])
-}
-
-fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) -> CodeBlock {
-    surround(open, join(items, separator), close)
 }
 
 fn reference_with_lifetime(inner: CodeBlock, mutable: bool, lifetime: &str) -> CodeBlock {
@@ -62,10 +32,6 @@ fn associated_qualified(base: CodeBlock, qualifier: Option<CodeBlock>, member: &
     }
 }
 
-fn bounds(keyword: &str, values: Vec<CodeBlock>, separator: &str) -> CodeBlock {
-    concat([literal(keyword), join(values, separator)])
-}
-
 fn unsupported(reason: &str) -> SigilStitchError {
     super::unsupported_type_name("rs", reason)
 }
@@ -86,36 +52,49 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             terminal(type_name)
         }
         TypeName::Parameter(value) => literal(value.clone()),
-        TypeName::Array(inner) => generic_wrap("Vec", vec![lower(inner)?], "<", ">"),
+        TypeName::Array(inner) => concat([
+            literal("Vec"),
+            rust_layout::type_arguments(
+                vec![lower(inner)?],
+                rust_layout::single_type_argument_style(inner),
+            ),
+        ]),
         TypeName::ReadonlyArray(_) => {
             Err(unsupported("Rust has no readonly vector type expression"))?
         }
-        TypeName::Application { base, arguments } => generic_delimited(
-            lower(base)?,
-            lower_application_arguments(arguments)?,
-            "<",
-            ">",
-        ),
+        TypeName::Application { base, arguments } => {
+            let style = match arguments.as_slice() {
+                [TypeArgument::Single(single)] => rust_layout::single_type_argument_style(single),
+                _ => TypeArgumentStyle::Delimited,
+            };
+            concat([
+                lower(base)?,
+                rust_layout::type_arguments(lower_application_arguments(arguments)?, style),
+            ])
+        }
         TypeName::Union(_) => Err(unsupported("Rust has no union type expression"))?,
         TypeName::Intersection(_) => Err(unsupported(
             "Rust trait bounds are not standalone intersection types",
         ))?,
         TypeName::Pointer(inner) => prefix("*const ", lower(inner)?),
-        TypeName::Slice(inner) => delimited("&[", vec![lower(inner)?], "", "]"),
+        TypeName::Slice(inner) => surround("&[", lower(inner)?, "]"),
         TypeName::Map { key, value } => concat([
             std_collections("HashMap"),
-            delimited_soft("<", vec![lower(key)?, lower(value)?], ",", ">"),
+            rust_layout::type_arguments(
+                vec![lower(key)?, lower(value)?],
+                TypeArgumentStyle::Delimited,
+            ),
         ]),
-        TypeName::Optional(inner) => generic_wrap("Option", vec![lower(inner)?], "<", ">"),
-        TypeName::Tuple(elements) if elements.len() == 1 => {
-            concat([literal("("), lower(&elements[0])?, literal(",)")])
+        TypeName::Optional(inner) => concat([
+            literal("Option"),
+            rust_layout::type_arguments(
+                vec![lower(inner)?],
+                rust_layout::single_type_argument_style(inner),
+            ),
+        ]),
+        TypeName::Tuple(elements) => {
+            rust_layout::tuple(elements.iter().map(lower).collect::<Result<Vec<_>, _>>()?)
         }
-        TypeName::Tuple(elements) => delimited(
-            "(",
-            elements.iter().map(lower).collect::<Result<_, _>>()?,
-            ", ",
-            ")",
-        ),
         TypeName::Reference {
             inner,
             mutable,
@@ -128,12 +107,10 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Callable {
             parameters,
             returns,
-        } => concat([
-            literal("fn"),
-            delimited("(", lower_callable_parameters(parameters)?, ", ", ")"),
-            literal(" -> "),
+        } => rust_layout::callable(
+            lower_callable_parameters(parameters)?,
             lower_callable_returns(returns)?,
-        ]),
+        ),
         TypeName::AssociatedType {
             base,
             qualifier,
@@ -143,16 +120,14 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             qualifier.as_deref().map(lower).transpose()?,
             member,
         ),
-        TypeName::ImplTrait { bounds: values } => bounds(
-            "impl ",
-            values.iter().map(lower).collect::<Result<_, _>>()?,
-            " + ",
-        ),
-        TypeName::DynTrait { bounds: values } => bounds(
-            "dyn ",
-            values.iter().map(lower).collect::<Result<_, _>>()?,
-            " + ",
-        ),
+        TypeName::ImplTrait { bounds: values } => concat([
+            literal("impl "),
+            rust_layout::trait_bounds(values.iter().map(lower).collect::<Result<Vec<_>, _>>()?),
+        ]),
+        TypeName::DynTrait { bounds: values } => concat([
+            literal("dyn "),
+            rust_layout::trait_bounds(values.iter().map(lower).collect::<Result<Vec<_>, _>>()?),
+        ]),
         TypeName::Wildcard {
             upper_bound: None,
             lower_bound: None,

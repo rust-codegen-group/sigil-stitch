@@ -548,7 +548,7 @@ fn test_rust_bare_crate_super_self_import_grouping_in_file_spec() {
         .render(80)
         .unwrap();
 
-    let expected_header = "use std::collections::HashMap;\n\nuse serde::Serialize;\n\nuse crate::Config;\nuse self::Local;\nuse super::Parent;";
+    let expected_header = "use std::collections::HashMap;\n\nuse serde::Serialize;\n\nuse self::Local;\nuse super::Parent;\nuse crate::Config;";
     assert!(
         output.starts_with(expected_header),
         "expected bare crate/super/self in crate group, got:\n{output}"

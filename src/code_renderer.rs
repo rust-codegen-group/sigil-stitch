@@ -212,6 +212,32 @@ impl<'a> CodeRenderer<'a> {
                             adapter.end_layout(layout)?;
                         }
                     }
+                    LayoutRecipe::Group(group)
+                        if group.group_binding == GroupBinding::CascadeBreakToTail
+                            && LayoutBlock::is_plain_cascade_container(group) =>
+                    {
+                        match layout.nodes() {
+                            [
+                                first @ CodeNode::Layout(_),
+                                second @ CodeNode::Layout(_),
+                                rest @ ..,
+                            ] => {
+                                let source_start = adapter.begin_cascade_source();
+                                self.walk_nodes(std::slice::from_ref(first), adapter)?;
+                                let saved = adapter.arm_cascade_for_next_group(source_start);
+                                let second_result =
+                                    self.walk_nodes(std::slice::from_ref(second), adapter);
+                                adapter.restore_cascade(saved);
+                                second_result?;
+                                if !rest.is_empty() {
+                                    self.walk_nodes(rest, adapter)?;
+                                }
+                            }
+                            nodes => {
+                                self.walk_nodes(nodes, adapter)?;
+                            }
+                        }
+                    }
                     LayoutRecipe::Group(_) | LayoutRecipe::Choice(_) => {
                         adapter.begin_layout(layout)?;
                         if is_hanging_continuation(layout) {
@@ -410,6 +436,9 @@ trait RenderAdapter {
         inner: &LayoutBlock,
     ) -> Result<(), SigilStitchError>;
     fn end_adopted_tail(&mut self, outer: &LayoutBlock) -> Result<(), SigilStitchError>;
+    fn begin_cascade_source(&mut self) -> usize;
+    fn arm_cascade_for_next_group(&mut self, source_start: usize) -> Option<usize>;
+    fn restore_cascade(&mut self, saved: Option<usize>);
     fn begin_line_suffix(
         &mut self,
         width_mode: ResolvedSuffixWidth,
@@ -513,7 +542,7 @@ fn layout_requires_layout_adapter(layout: &LayoutBlock) -> bool {
             group.force_break()
                 || group.trailing_comma != TrailingCommaPolicy::Never
                 || group.edge_mode != GroupEdgeMode::None
-                || group.group_binding == GroupBinding::AdoptDirectChild
+                || group.group_binding != GroupBinding::Own
                 || group.custom_flat_break.is_some()
                 || group.flat_prefix != group.broken_prefix
                 || group.flat_suffix != group.broken_suffix

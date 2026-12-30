@@ -2,13 +2,17 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
+use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::rust::{LifetimeSubjectOutcome, Rust, classify_lifetime_subject};
+use crate::lang::rust_layout::{
+    self, AttachedRhsPrefix, BodyEmptiness, DeclarationHeaderKind, WhereClausePresence,
+    WhereTerminator,
+};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
-use crate::spec::where_spec::WhereConstraint;
 
 use super::common;
 
@@ -148,25 +152,50 @@ fn lower_declaration(
 ) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
     preamble(&mut block, lang, type_)?;
-    let keyword = match type_.kind() {
-        TypeKind::Struct | TypeKind::Class => "struct",
-        TypeKind::Trait | TypeKind::Interface => "trait",
-        TypeKind::Enum => "enum",
+    let (keyword, header_kind, is_empty) = match type_.kind() {
+        TypeKind::Struct | TypeKind::Class => (
+            "struct",
+            DeclarationHeaderKind::StructOrEnum,
+            type_.fields().is_none() && type_.extra_members().is_empty(),
+        ),
+        TypeKind::Trait | TypeKind::Interface => (
+            "trait",
+            DeclarationHeaderKind::Trait,
+            type_.methods().is_empty() && type_.extra_members().is_empty(),
+        ),
+        TypeKind::Enum => (
+            "enum",
+            DeclarationHeaderKind::StructOrEnum,
+            type_.variants().is_none() && type_.extra_members().is_empty(),
+        ),
         TypeKind::TypeAlias | TypeKind::Newtype => unreachable!(),
     };
-    let mut arguments = Vec::new();
-    let parameters = type_parameters(type_, &mut arguments);
+    let emptiness = if is_empty {
+        BodyEmptiness::Empty
+    } else {
+        BodyEmptiness::NonEmpty
+    };
+
     block.add(
-        &format!(
-            "{}{keyword} {}{parameters}",
+        "%L",
+        format!(
+            "{}{keyword} {}",
             lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
             lang.escape_reserved(type_.name())
         ),
-        arguments,
     );
-    append_where_and_open(&mut block, type_.where_constraints());
-    block.add("%>", ());
+    block.add_code(rust_layout::declaration_header_and_where(
+        header_kind,
+        emptiness,
+        &type_.type_params(),
+        type_.where_constraints(),
+    ));
 
+    if is_empty {
+        return block.build();
+    }
+
+    block.add("%>", ());
     match type_.kind() {
         TypeKind::Struct | TypeKind::Class => {
             common::emit_fields(&mut block, lang, type_)?;
@@ -187,17 +216,27 @@ fn lower_declaration(
 
 fn lower_impl(lang: &Rust, type_: &ValidatedType<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
-    let mut arguments = Vec::new();
-    let parameters = type_parameters(type_, &mut arguments);
-    let arguments_for_type = bare_type_parameters(type_);
-    block.add(
-        &format!(
-            "impl{parameters} {}{arguments_for_type}",
-            lang.escape_reserved(type_.name())
-        ),
-        arguments,
-    );
-    append_where_and_open(&mut block, type_.where_constraints());
+    let target_name = lang.escape_reserved(type_.name());
+    let has_where = !type_.where_constraints().is_empty();
+    let where_presence = if has_where {
+        WhereClausePresence::HasWhere
+    } else {
+        WhereClausePresence::None
+    };
+
+    block.add_code(rust_layout::impl_header(
+        &type_.type_params(),
+        &target_name,
+        where_presence,
+    ));
+    if has_where {
+        block.add_code(rust_layout::where_clause_predicates(
+            type_.where_constraints(),
+            WhereTerminator::OpenBrace,
+        ));
+    } else {
+        block.add_line();
+    }
     block.add("%>", ());
     common::emit_properties(&mut block, lang, type_)?;
     if !type_.properties().is_empty() && !type_.methods().is_empty() {
@@ -212,22 +251,29 @@ fn lower_impl(lang: &Rust, type_: &ValidatedType<'_>) -> Result<CodeBlock, Sigil
 fn lower_alias(lang: &Rust, type_: &ValidatedType<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
     preamble(&mut block, lang, type_)?;
-    let mut arguments = Vec::new();
-    let parameters = type_parameters(type_, &mut arguments);
-    arguments.push(Arg::TypeName(
-        type_
-            .target_type()
-            .expect("validated aliases have a target")
-            .clone(),
-    ));
     block.add(
-        &format!(
-            "{}type {}{parameters} = %T;",
+        "%L",
+        format!(
+            "{}type {}",
             lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
             lang.escape_reserved(type_.name())
         ),
-        arguments,
     );
+    let generic_params = rust_layout::ordered_generic_params(&type_.type_params());
+    if !generic_params.is_empty() {
+        block.add_code(rust_layout::generic_parameters(generic_params));
+    }
+    let target = type_
+        .target_type()
+        .expect("validated aliases have a target")
+        .clone();
+    block.add_code(rust_layout::attached_rhs(
+        AttachedRhsPrefix::Equals,
+        CodeBlock {
+            nodes: vec![CodeNode::TypeRef(target)],
+        },
+    ));
+    block.add(";", ());
     block.add_line();
     block.build()
 }
@@ -235,68 +281,34 @@ fn lower_alias(lang: &Rust, type_: &ValidatedType<'_>) -> Result<CodeBlock, Sigi
 fn lower_newtype(lang: &Rust, type_: &ValidatedType<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
     preamble(&mut block, lang, type_)?;
-    let mut arguments = Vec::new();
-    let parameters = type_parameters(type_, &mut arguments);
-    arguments.push(Arg::TypeName(
-        type_
-            .target_type()
-            .expect("validated newtypes have a target")
-            .clone(),
-    ));
     block.add(
-        &format!(
-            "{}struct {}{parameters}(%T)",
+        "%L",
+        format!(
+            "{}struct {}",
             lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
             lang.escape_reserved(type_.name())
         ),
-        arguments,
     );
+    let generic_params = rust_layout::ordered_generic_params(&type_.type_params());
+    if !generic_params.is_empty() {
+        block.add_code(rust_layout::generic_parameters(generic_params));
+    }
+    let target = type_
+        .target_type()
+        .expect("validated newtypes have a target");
+    block.add_code(rust_layout::tuple_payload(std::slice::from_ref(target)));
     if type_.where_constraints().is_empty() {
         block.add(";", ());
         block.add_line();
     } else {
-        append_where_constraints(&mut block, type_.where_constraints());
-        block.add(";", ());
         block.add_line();
+        block.add("where", ());
+        block.add_code(rust_layout::where_clause_predicates(
+            type_.where_constraints(),
+            WhereTerminator::Semicolon,
+        ));
     }
     block.build()
-}
-
-fn type_parameters(type_: &ValidatedType<'_>, arguments: &mut Vec<Arg>) -> String {
-    if type_.type_params().is_empty() {
-        return String::new();
-    }
-    let mut format = String::from("<");
-    let mut first = true;
-    for parameter in type_
-        .type_params()
-        .iter()
-        .filter(|parameter| parameter.is_lifetime())
-        .chain(
-            type_
-                .type_params()
-                .iter()
-                .filter(|parameter| !parameter.is_lifetime()),
-        )
-    {
-        if !first {
-            format.push_str(", ");
-        }
-        first = false;
-        format.push_str(parameter.name());
-        if !parameter.bounds().is_empty() {
-            format.push_str(": ");
-            for (bound_index, bound) in parameter.bounds().iter().enumerate() {
-                if bound_index > 0 {
-                    format.push_str(" + ");
-                }
-                format.push_str("%T");
-                arguments.push(Arg::TypeName(bound.clone()));
-            }
-        }
-    }
-    format.push('>');
-    format
 }
 
 fn preamble(
@@ -308,56 +320,6 @@ fn preamble(
     common::emit_structured_annotations(block, type_, "#[", "]")?;
     common::emit_raw_annotations(block, type_);
     Ok(())
-}
-
-fn append_where_and_open(block: &mut CodeBlockBuilder, constraints: &[WhereConstraint]) {
-    if constraints.is_empty() {
-        block.add(" {", ());
-        block.add_line();
-        return;
-    }
-    append_where_constraints(block, constraints);
-    block.add("{", ());
-    block.add_line();
-}
-
-fn append_where_constraints(block: &mut CodeBlockBuilder, constraints: &[WhereConstraint]) {
-    block.add_line();
-    block.add("where", ());
-    block.add_line();
-    block.add("%>", ());
-    for constraint in constraints {
-        block.add("%T: ", constraint.subject().clone());
-        for (index, bound) in constraint.bounds().iter().enumerate() {
-            if index > 0 {
-                block.add(" + ", ());
-            }
-            block.add("%T", bound.clone());
-        }
-        block.add(",", ());
-        block.add_line();
-    }
-    block.add("%<", ());
-}
-
-fn bare_type_parameters(type_: &ValidatedType<'_>) -> String {
-    if type_.type_params().is_empty() {
-        return String::new();
-    }
-    let names = type_
-        .type_params()
-        .iter()
-        .filter(|parameter| parameter.is_lifetime())
-        .chain(
-            type_
-                .type_params()
-                .iter()
-                .filter(|parameter| !parameter.is_lifetime()),
-        )
-        .map(|parameter| parameter.name())
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("<{names}>")
 }
 
 fn invalid(type_: TypeIntent<'_>, reason: &str) -> SigilStitchError {

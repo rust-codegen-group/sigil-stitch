@@ -193,7 +193,6 @@ fn prefer_inner_choice_with_fit(
 }
 
 /// Build an ordered multi-candidate choice sharing `nodes` across all candidates.
-#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn ordered_choice(
     body_break_mode: LayoutBreakMode,
     fallback_policy: LayoutForceBreak,
@@ -246,6 +245,22 @@ pub(crate) fn line_suffix(
             nodes,
         ))],
     }
+}
+
+/// Join items with `,` followed by a [`CodeNode::SoftBreak`].
+pub(crate) fn comma_separated(items: Vec<CodeBlock>) -> Vec<CodeNode> {
+    let item_count = items.len();
+    let mut nodes = Vec::new();
+    for (index, item) in items.into_iter().enumerate() {
+        if index > 0 {
+            nodes.push(CodeNode::SoftBreak);
+        }
+        nodes.extend(item.nodes);
+        if index + 1 < item_count {
+            nodes.push(CodeNode::Literal(",".to_owned()));
+        }
+    }
+    nodes
 }
 
 /// Build a flush boundary for pending line suffixes.

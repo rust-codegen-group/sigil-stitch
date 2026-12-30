@@ -6,6 +6,7 @@ use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::CodeLang;
 use crate::lang::rust::Rust;
+use crate::lang::rust_layout;
 use crate::spec::enum_variant_spec::ValidatedVariants;
 
 use super::{emit_doc, emit_raw_annotations, emit_structured_annotations};
@@ -21,14 +22,7 @@ pub(crate) fn lower(
         emit_raw_annotations(&mut block, variant);
         block.add("%L", variant.name());
         if !variant.positional_payload().is_empty() {
-            block.add("(", ());
-            for (payload_index, payload) in variant.positional_payload().iter().enumerate() {
-                if payload_index > 0 {
-                    block.add(", ", ());
-                }
-                block.add("%T", payload.clone());
-            }
-            block.add(")", ());
+            block.add_code(rust_layout::tuple_payload(variant.positional_payload()));
         } else if let Some(fields) = variants.record_payload_fields(index) {
             block.add(" {", ());
             block.add_line();

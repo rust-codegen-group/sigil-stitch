@@ -2,9 +2,10 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::CodeBlock;
 use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::rust::{LifetimeSubjectOutcome, Rust, classify_lifetime_subject};
+use crate::lang::rust_layout::{self, BodyEmptiness, DeclarationHeaderKind};
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::{ClosedSumIntent, ValidatedClosedSumCase};
 use crate::spec::modifiers::{DeclarationContext, Visibility};
@@ -272,73 +273,40 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     emit_doc(&mut block, lang, sum.intent());
     emit_annotations(&mut block, sum.intent(), "#[", "]")?;
-    let mut args = Vec::new();
-    let params = type_parameters(&sum, &mut args);
+    let cases: Vec<_> = sum.cases().collect();
+    let is_empty = cases.is_empty();
+    let emptiness = if is_empty {
+        BodyEmptiness::Empty
+    } else {
+        BodyEmptiness::NonEmpty
+    };
+
     block.add(
-        &format!(
-            "{}enum {}{params}",
+        "%L",
+        format!(
+            "{}enum {}",
             lang.render_visibility(sum.visibility(), DeclarationContext::TopLevel),
             lang.escape_reserved(sum.name())
         ),
-        args,
     );
-    if !sum.where_constraints().is_empty() {
-        block.add(" where ", ());
-        for (index, constraint) in sum.where_constraints().iter().enumerate() {
-            if index > 0 {
-                block.add(", ", ());
-            }
-            block.add("%T: ", constraint.subject().clone());
-            for (bound_index, bound) in constraint.bounds().iter().enumerate() {
-                if bound_index > 0 {
-                    block.add(" + ", ());
-                }
-                block.add("%T", bound.clone());
-            }
-        }
+    block.add_code(rust_layout::declaration_header_and_where(
+        DeclarationHeaderKind::StructOrEnum,
+        emptiness,
+        &sum.type_params(),
+        sum.where_constraints(),
+    ));
+
+    if is_empty {
+        return Ok(vec![block.build()?]);
     }
-    block.add(" {", ());
-    block.add_line();
+
     block.add("%>", ());
-    let cases: Vec<_> = sum.cases().collect();
     for case in cases {
         emit_case(&mut block, lang, &case)?;
     }
     block.add("%<}", ());
     block.add_line();
     Ok(vec![block.build()?])
-}
-
-fn type_parameters(sum: &ValidatedClosedSum<'_>, args: &mut Vec<Arg>) -> String {
-    if sum.type_params().is_empty() {
-        return String::new();
-    }
-    let mut text = String::from("<");
-    let mut first = true;
-    for parameter in sum
-        .type_params()
-        .iter()
-        .filter(|p| p.is_lifetime())
-        .chain(sum.type_params().iter().filter(|p| !p.is_lifetime()))
-    {
-        if !first {
-            text.push_str(", ");
-        }
-        first = false;
-        text.push_str(parameter.name());
-        if !parameter.bounds().is_empty() {
-            text.push_str(": ");
-            for (index, bound) in parameter.bounds().iter().enumerate() {
-                if index > 0 {
-                    text.push_str(" + ");
-                }
-                text.push_str("%T");
-                args.push(Arg::TypeName(bound.clone()));
-            }
-        }
-    }
-    text.push('>');
-    text
 }
 
 fn emit_case(
@@ -350,14 +318,7 @@ fn emit_case(
     emit_case_annotations(block, case.intent(), "#[", "]")?;
     block.add("%L", case.name());
     if !case.positional_payload().is_empty() {
-        block.add("(", ());
-        for (index, payload) in case.positional_payload().iter().enumerate() {
-            if index > 0 {
-                block.add(", ", ());
-            }
-            block.add("%T", payload.clone());
-        }
-        block.add(")", ());
+        block.add_code(rust_layout::tuple_payload(case.positional_payload()));
     } else if let Some(fields) = case.record_payload() {
         block.add(" {", ());
         block.add_line();

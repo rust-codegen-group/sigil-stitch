@@ -3,9 +3,11 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::rust::Rust;
+use crate::lang::rust_layout::{self, AttachedRhsPrefix};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -142,8 +144,13 @@ pub(crate) fn lower(
                 lang.render_visibility(field.modifiers().visibility, declaration_context),
             );
         }
-        block.add("%L: ", lang.escape_field_name(field.name()));
-        block.add("%T", field.field_type().clone());
+        block.add("%L", lang.escape_field_name(field.name()));
+        block.add_code(rust_layout::attached_rhs(
+            AttachedRhsPrefix::Colon,
+            CodeBlock {
+                nodes: vec![CodeNode::TypeRef(field.field_type().clone())],
+            },
+        ));
         block.add(",", ());
         block.add_line();
     }

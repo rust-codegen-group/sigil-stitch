@@ -12,7 +12,7 @@ use crate::code_node::{
     CodeNode, CoupledEdgeShape, GroupBinding, LayoutBlock, LayoutBreakMode, TrailingCommaPolicy,
 };
 use crate::lang::layout::{
-    ChoiceSuffixBreak, LayoutDelimiters, coupled_with_shape, delimited_coupled,
+    ChoiceSuffixBreak, LayoutDelimiters, comma_separated, coupled_with_shape, delimited_coupled,
     prefer_inner_choice_first_line,
 };
 use crate::lang::typescript::TypeScript;
@@ -664,21 +664,6 @@ fn heritage_clause(keyword: &str, items: Vec<CodeBlock>) -> CodeBlock {
         },
         comma_separated(items),
     )
-}
-
-fn comma_separated(items: Vec<CodeBlock>) -> Vec<CodeNode> {
-    let item_count = items.len();
-    let mut nodes = Vec::new();
-    for (index, item) in items.into_iter().enumerate() {
-        if index > 0 {
-            nodes.push(CodeNode::SoftBreak);
-        }
-        nodes.extend(item.nodes);
-        if index + 1 < item_count {
-            nodes.push(CodeNode::Literal(",".to_owned()));
-        }
-    }
-    nodes
 }
 
 #[cfg(test)]

@@ -236,6 +236,10 @@ pub(crate) enum GroupBinding {
     /// Adopt a direct child `Layout(Group)` (or single-layer `Nested([Layout(Group)])`)
     /// so it shares this group's `GroupId` without affecting grandchildren.
     AdoptDirectChild,
+    /// When the first direct child `Layout(Group)` breaks, cascade its break
+    /// decision into the immediately following sibling `Layout(Group)` without
+    /// forcing the first group to break when only the tail overflows.
+    CascadeBreakToTail,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -307,6 +311,14 @@ pub(crate) struct ChoiceRecipe {
     pub(crate) body_break_mode: LayoutBreakMode,
     pub(crate) leading: Vec<LeadingCandidateTemplate>,
     pub(crate) fallback: FallbackTemplate,
+    /// Optional suffix override for candidate 0 when an enclosing
+    /// [`GroupBinding::CascadeBreakToTail`] source group broke.
+    ///
+    /// When `None`, a broken cascade source rejects candidate 0 via
+    /// `BreakParent`. When `Some(suffix)`, candidate 0 stays eligible and
+    /// switches its suffix from `leading[0].suffix` to `suffix` via `IfBreak`.
+    #[serde(default)]
+    pub(crate) cascade_broken_suffix: Option<String>,
 }
 
 impl ChoiceRecipe {
@@ -325,7 +337,13 @@ impl ChoiceRecipe {
             body_break_mode,
             leading,
             fallback,
+            cascade_broken_suffix: None,
         }
+    }
+
+    pub(crate) fn with_cascade_broken_suffix(mut self, suffix: impl Into<String>) -> Self {
+        self.cascade_broken_suffix = Some(suffix.into());
+        self
     }
 }
 
@@ -343,6 +361,10 @@ pub(crate) struct LeadingCandidateTemplate {
 pub(crate) enum LeadingCandidateFit {
     Flat,
     AllLines,
+    /// Deterministic multi-line candidate probed and executed in `(Mode::Flat, single_line: true)`:
+    /// inner dynamic groups stay flat while explicit hard breaks advance to subsequent lines that
+    /// are each validated against the target width.
+    AllLinesFlat,
     Adaptive {
         flat_body_soft_breaks: bool,
     },
@@ -682,9 +704,24 @@ impl LayoutBlock {
         }
     }
 
+    pub(crate) fn is_plain_cascade_container(group: &GroupRecipe) -> bool {
+        group.edge_mode == GroupEdgeMode::None
+            && group.flat_prefix.is_empty()
+            && group.flat_suffix.is_empty()
+            && group.broken_prefix.is_empty()
+            && group.broken_suffix.is_empty()
+            && group.trailing_comma == TrailingCommaPolicy::Never
+            && !group.force_break
+    }
+
     pub(crate) fn has_valid_edge_structure(&self) -> bool {
         match &self.recipe {
             LayoutRecipe::Group(group) => {
+                if group.group_binding == GroupBinding::CascadeBreakToTail
+                    && !Self::is_plain_cascade_container(group)
+                {
+                    return false;
+                }
                 if group
                     .custom_flat_break
                     .as_deref()
@@ -747,6 +784,10 @@ impl LayoutBlock {
                         .trailing_separator
                         .as_deref()
                         .is_none_or(str::is_empty)
+                    && choice
+                        .cascade_broken_suffix
+                        .as_deref()
+                        .is_none_or(str::is_empty)
                     && self.nodes.iter().all(node_is_empty)
             }
             LayoutRecipe::LineSuffix(_) => self.nodes.iter().all(node_is_empty),
@@ -787,6 +828,9 @@ impl LayoutBlock {
                 f(&choice.fallback.suffix, "layout fallback suffix");
                 if let Some(sep) = &choice.fallback.trailing_separator {
                     f(sep, "layout fallback trailing separator");
+                }
+                if let Some(suffix) = &choice.cascade_broken_suffix {
+                    f(suffix, "layout cascade broken suffix");
                 }
             }
             LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}

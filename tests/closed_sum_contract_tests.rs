@@ -452,7 +452,7 @@ fn rust_lifetime_constraints_reject_invalid_subjects_and_preserve_valid_bounds()
         .unwrap();
     assert!(
         source.contains(
-            "enum Outcome<'a: 'static, T: Clone + Send> where T: Sync + Sized, 'a: 'static"
+            "enum Outcome<'a: 'static, T: Clone + Send>\nwhere\n    T: Sync + Sized,\n    'a: 'static,\n{"
         ),
         "{source}"
     );

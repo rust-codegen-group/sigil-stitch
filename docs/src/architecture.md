@@ -321,6 +321,20 @@ the default 2-space indent via one conditional indent step; exact non-2-space
 without a dedicated column-align primitive. Opaque `$L`, raw bodies, and
 runtime source remain caller-owned escape hatches.
 
+Rust's private layout planner (`src/lang/rust_layout.rs`) lowers structured
+type expressions (`Option<T>`, `Vec<T>`, `HashMap<K, V>`, tuples, function
+pointers, and `impl`/`dyn` trait bounds), function signatures, `struct`/`enum`/
+`trait`/`impl`/newtype/type-alias headers, `ClosedSum` declarations, fields,
+variants, `where` clauses, and width-aware `use` imports into the same
+`LayoutBlock` carrier and `CodeLang` hooks. Rust follows Rust 2024 `rustfmt`
+policies—including four-tier `=`/`:` RHS wrapping via `AllLinesFlat`, sibling
+generic-to-parameter and `impl`-header break cascading via
+`CascadeBreakToTail`, single-element tuple trailing commas, `self` < `super` <
+`crate` version-sorted `Mixed` import packing, and empty-body formatting—and is
+verified as a fixed point at the selected width by the Edition 2024 `rustfmt`
+oracle (`just rustfmt-rust`). Opaque `$L`, raw bodies, and runtime source
+remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.
@@ -672,8 +686,10 @@ closed with `RenderError::InvalidIndentUnit` otherwise. CodeBlocks without
 exists anywhere in the tree, the same walker lowers the whole tree through
 `src/code_renderer/layout.rs` into a flat arena layout program evaluated
 iteratively with lazy line-start indentation, ordered candidate selection
-(`Flat`, `AllLines`, `Adaptive`, and `Fallback`), group binding (including
-`AdoptDirectChild` for shared delimiter/body break decisions), and deferred
+(`Flat`, `AllLines`, `AllLinesFlat`, `Adaptive`, and `Fallback`), group binding (including
+`AdoptDirectChild` for shared delimiter/body break decisions and
+`CascadeBreakToTail` for cascading a leading sibling group's break into its
+following sibling group or choice), and deferred
 line-end suffixes (`LineSuffix` / `LineSuffixBoundary`) with transaction-safe
 checkpoint rollback. Ordinary groups probe flat width and trailing same-line
 content with overflow-free remaining-width checks; adaptive candidates

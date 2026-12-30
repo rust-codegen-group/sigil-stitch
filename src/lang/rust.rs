@@ -67,6 +67,224 @@ impl Rust {
     pub fn is_usable_field_name(&self, name: &str) -> bool {
         crate::lang::field_lowering::rust::is_usable_field_name(name)
     }
+
+    fn render_import_group(&self, entries: &[&ImportEntry], width: usize, lines: &mut Vec<String>) {
+        // Order `self` < `super` < `crate` with Rust 2024 version sorting.
+        let mut by_module: std::collections::BTreeMap<ModuleSortKey<'_>, Vec<&ImportEntry>> =
+            std::collections::BTreeMap::new();
+        for entry in entries {
+            by_module
+                .entry(ModuleSortKey(entry.module.as_str()))
+                .or_default()
+                .push(entry);
+        }
+        for (ModuleSortKey(module), items) in &by_module {
+            if items.len() == 1 {
+                let entry = items[0];
+                if let Some(alias) = &entry.alias {
+                    lines.push(format!("use {module}::{} as {alias};", entry.name));
+                } else {
+                    lines.push(format!("use {module}::{};", entry.name));
+                }
+            } else {
+                let mut specs: Vec<String> = items
+                    .iter()
+                    .map(|e| {
+                        if let Some(alias) = &e.alias {
+                            format!("{} as {alias}", e.name)
+                        } else {
+                            e.name.clone()
+                        }
+                    })
+                    .collect();
+                specs.sort_by(|left, right| import_spec_cmp(left, right));
+                lines.push(self.format_grouped_import(module, &specs, width));
+            }
+        }
+    }
+
+    fn format_grouped_import(&self, module: &str, specs: &[String], width: usize) -> String {
+        let joined = specs.join(", ");
+        let single_line = format!("use {module}::{{{joined}}};");
+        if crate::code_renderer::text_display_width(&single_line) <= width {
+            return single_line;
+        }
+
+        // First try a single indented line inside `{...}` (rustfmt's Horizontal-in-block
+        // step allows filling up to `width` inclusive when all items fit on one line).
+        let indent_width = crate::code_renderer::text_display_width(&self.indent);
+        let one_indented_width = indent_width
+            .saturating_add(crate::code_renderer::text_display_width(&joined))
+            .saturating_add(1);
+        if one_indented_width <= width {
+            return format!("use {module}::{{\n{}{joined},\n}};", self.indent);
+        }
+
+        // Multi-line `Mixed` packing reserves one trailing column (`< width`) on every line.
+        let mut out = format!("use {module}::{{\n");
+        let mut current = String::new();
+        let mut col = indent_width;
+
+        for spec in specs {
+            let spec_width = crate::code_renderer::text_display_width(spec);
+            let added = if current.is_empty() {
+                spec_width.saturating_add(1)
+            } else {
+                // Leading space + spec + trailing comma.
+                spec_width.saturating_add(2)
+            };
+            let next_col = col.saturating_add(added);
+            if !current.is_empty() && next_col >= width {
+                out.push_str(&self.indent);
+                out.push_str(&current);
+                out.push('\n');
+                current.clear();
+                current.push_str(spec);
+                current.push(',');
+                col = indent_width.saturating_add(spec_width.saturating_add(1));
+            } else {
+                if !current.is_empty() {
+                    current.push(' ');
+                }
+                current.push_str(spec);
+                current.push(',');
+                col = next_col;
+            }
+        }
+        if !current.is_empty() {
+            out.push_str(&self.indent);
+            out.push_str(&current);
+            out.push('\n');
+        }
+        out.push_str("};");
+        out
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ModuleSortOrder {
+    Self_,
+    Super,
+    Crate,
+    Other,
+}
+
+fn module_sort_order(module: &str) -> ModuleSortOrder {
+    if module == "self" || module.starts_with("self::") {
+        ModuleSortOrder::Self_
+    } else if module == "super" || module.starts_with("super::") {
+        ModuleSortOrder::Super
+    } else if module == "crate" || module.starts_with("crate::") {
+        ModuleSortOrder::Crate
+    } else {
+        ModuleSortOrder::Other
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ModuleSortKey<'a>(&'a str);
+
+impl Ord for ModuleSortKey<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        module_sort_order(self.0)
+            .cmp(&module_sort_order(other.0))
+            .then_with(|| {
+                let mut left = self.0.split("::");
+                let mut right = other.0.split("::");
+                loop {
+                    match (left.next(), right.next()) {
+                        (Some(lhs), Some(rhs)) => {
+                            let ord = version_sort_cmp(lhs, rhs);
+                            if ord != std::cmp::Ordering::Equal {
+                                return ord;
+                            }
+                        }
+                        (None, None) => return std::cmp::Ordering::Equal,
+                        (None, Some(_)) => return std::cmp::Ordering::Less,
+                        (Some(_), None) => return std::cmp::Ordering::Greater,
+                    }
+                }
+            })
+    }
+}
+
+impl PartialOrd for ModuleSortKey<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ImportItemOrder {
+    Self_,
+    Super,
+    Named,
+}
+
+fn import_item_order(spec: &str) -> ImportItemOrder {
+    match spec.split_once(" as ").map_or(spec, |(name, _)| name) {
+        "self" => ImportItemOrder::Self_,
+        "super" => ImportItemOrder::Super,
+        _ => ImportItemOrder::Named,
+    }
+}
+
+fn import_spec_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+    import_item_order(left)
+        .cmp(&import_item_order(right))
+        .then_with(|| version_sort_cmp(left, right))
+}
+
+/// Rust 2024 edition version-sort comparator used by `rustfmt` for imports.
+///
+/// Runs of ASCII digits compare numerically (with arbitrary precision) while
+/// non-digit spans compare lexicographically.
+fn version_sort_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+    let lb = left.as_bytes();
+    let rb = right.as_bytes();
+    let (mut li, mut ri) = (0, 0);
+
+    while li < lb.len() && ri < rb.len() {
+        if lb[li].is_ascii_digit() && rb[ri].is_ascii_digit() {
+            let le = lb[li..]
+                .iter()
+                .position(|b| !b.is_ascii_digit())
+                .map_or(lb.len(), |offset| li + offset);
+            let re = rb[ri..]
+                .iter()
+                .position(|b| !b.is_ascii_digit())
+                .map_or(rb.len(), |offset| ri + offset);
+            let l_digits = &lb[li..le];
+            let r_digits = &rb[ri..re];
+            let l_sig = l_digits
+                .iter()
+                .position(|&b| b != b'0')
+                .map_or(&l_digits[l_digits.len()..], |offset| &l_digits[offset..]);
+            let r_sig = r_digits
+                .iter()
+                .position(|&b| b != b'0')
+                .map_or(&r_digits[r_digits.len()..], |offset| &r_digits[offset..]);
+            let ord = l_sig
+                .len()
+                .cmp(&r_sig.len())
+                .then_with(|| l_sig.cmp(r_sig))
+                .then_with(|| l_digits.len().cmp(&r_digits.len()));
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+            li = le;
+            ri = re;
+        } else {
+            let ord = lb[li].cmp(&rb[ri]);
+            if ord != std::cmp::Ordering::Equal {
+                return ord;
+            }
+            li += 1;
+            ri += 1;
+        }
+    }
+
+    (lb.len() - li).cmp(&(rb.len() - ri))
 }
 
 const RUST_RESERVED: &[&str] = &[
@@ -635,6 +853,10 @@ impl CodeLang for Rust {
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {
+        self.render_imports_with_width(imports, usize::MAX)
+    }
+
+    fn render_imports_with_width(&self, imports: &ImportGroup, width: usize) -> String {
         if imports.entries().is_empty() {
             return String::new();
         }
@@ -650,7 +872,7 @@ impl CodeLang for Rust {
             }
         }
 
-        // Group named imports by crate origin: std/core first, then external, then crate::.
+        // Group named imports by crate origin: std/core first, then external, then self/super/crate.
         let mut std_imports: Vec<&ImportEntry> = Vec::new();
         let mut external_imports: Vec<&ImportEntry> = Vec::new();
         let mut crate_imports: Vec<&ImportEntry> = Vec::new();
@@ -678,55 +900,27 @@ impl CodeLang for Rust {
             }
         }
 
-        // Group imports from the same module into `use mod::{A, B}` form.
-        fn render_group(entries: &[&ImportEntry], lines: &mut Vec<String>) {
-            let mut by_module: std::collections::BTreeMap<&str, Vec<&ImportEntry>> =
-                std::collections::BTreeMap::new();
-            for entry in entries {
-                by_module.entry(&entry.module).or_default().push(entry);
-            }
-            for (module, items) in &by_module {
-                if items.len() == 1 {
-                    let entry = items[0];
-                    if let Some(alias) = &entry.alias {
-                        lines.push(format!("use {module}::{} as {alias};", entry.name));
-                    } else {
-                        lines.push(format!("use {module}::{};", entry.name));
-                    }
-                } else {
-                    let mut specs: Vec<String> = items
-                        .iter()
-                        .map(|e| {
-                            if let Some(alias) = &e.alias {
-                                format!("{} as {alias}", e.name)
-                            } else {
-                                e.name.clone()
-                            }
-                        })
-                        .collect();
-                    specs.sort();
-                    lines.push(format!("use {module}::{{{}}};", specs.join(", ")));
-                }
-            }
-        }
-
         if !std_imports.is_empty() {
-            render_group(&std_imports, &mut lines);
+            self.render_import_group(&std_imports, width, &mut lines);
         }
         if !external_imports.is_empty() {
             if !lines.is_empty() {
                 lines.push(String::new());
             }
-            render_group(&external_imports, &mut lines);
+            self.render_import_group(&external_imports, width, &mut lines);
         }
         if !crate_imports.is_empty() {
             if !lines.is_empty() {
                 lines.push(String::new());
             }
-            render_group(&crate_imports, &mut lines);
+            self.render_import_group(&crate_imports, width, &mut lines);
         }
 
         lines.join("\n")
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
@@ -883,7 +1077,7 @@ mod tests {
         ]);
         assert_eq!(
             rs.render_imports(&imports),
-            "use std::fmt;\n\nuse serde::Serialize;\n\nuse crate::Config;\nuse crate::models::User;\nuse self::Local;\nuse super::Parent;"
+            "use std::fmt;\n\nuse serde::Serialize;\n\nuse self::Local;\nuse super::Parent;\nuse crate::Config;\nuse crate::models::User;"
         );
 
         // Bare `use crate;`, `use super;`, `use self;` side-effect imports are invalid Rust.

@@ -1620,7 +1620,8 @@ fn work() {
 }
 ===== rust type zero width=12 =====
 struct Box {
-    value: Value,
+    value:
+        Value,
 }
 ===== rust function zero width=12 =====
 fn work() {
@@ -1635,11 +1636,16 @@ fn work<T>(first: T) -> T {
     body
 }
 ===== rust type one width=12 =====
-struct Box<T> {
-    value: T,
+struct Box<
+    T,
+> {
+    value:
+        T,
 }
 ===== rust function one width=12 =====
-fn work<T>(first: T) -> T {
+fn work<T>(
+    first: T,
+) -> T {
     body
 }
 ===== rust type many width=100 =====
@@ -1651,12 +1657,21 @@ fn work<T, U>(first: T, second: U) -> T {
     body
 }
 ===== rust type many width=12 =====
-struct Box<T, U> {
-    value: T,
+struct Box<
+    T,
+    U,
+> {
+    value:
+        T,
 }
 ===== rust function many width=12 =====
-fn work<T, U>(first: T,
-    second: U) -> T {
+fn work<
+    T,
+    U,
+>(
+    first: T,
+    second: U,
+) -> T {
     body
 }
 ===== rust type bounded width=100 =====
@@ -1668,11 +1683,18 @@ fn work<T: Bound>(first: T) -> T {
     body
 }
 ===== rust type bounded width=12 =====
-struct Box<T: Bound> {
-    value: T,
+struct Box<
+    T: Bound,
+> {
+    value:
+        T,
 }
 ===== rust function bounded width=12 =====
-fn work<T: Bound>(first: T) -> T {
+fn work<
+    T: Bound,
+>(
+    first: T,
+) -> T {
     body
 }
 ===== rust type explicit-constraint width=100 =====
@@ -1683,11 +1705,13 @@ where
     value: T,
 }
 ===== rust type explicit-constraint width=12 =====
-struct Box<T>
-where
+struct Box<
+    T,
+> where
     T: Bound,
 {
-    value: T,
+    value:
+        T,
 }
 ===== rust type context-bound width=100 =====
 ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Rust type declarations do not support Scala-style context bounds" } }
@@ -1698,8 +1722,11 @@ struct Box<'a> {
     value: Value,
 }
 ===== rust type lifetime width=12 =====
-struct Box<'a> {
-    value: Value,
+struct Box<
+    'a,
+> {
+    value:
+        Value,
 }
 ===== rust type higher-kinded width=100 =====
 ERROR: TypeDeclaration { source: UnsupportedTypeDeclarationCapabilities { language: "rs", type_name: "Box", capabilities: [HigherKindedPolymorphism] } }
@@ -1714,7 +1741,9 @@ fn work<'a>(value: Value) -> Value {
     body
 }
 ===== rust function lifetime width=12 =====
-fn work<'a>(value: Value) -> Value {
+fn work<'a>(
+    value: Value,
+) -> Value {
     body
 }
 ===== rust function higher-kinded width=100 =====
@@ -1729,7 +1758,9 @@ where
     body
 }
 ===== rust function explicit-constraint width=12 =====
-fn work<T>(value: T) -> T
+fn work<T>(
+    value: T,
+) -> T
 where
     T: Bound,
 {
@@ -1761,18 +1792,26 @@ where
 use alpha::FirstConstraint;
 use beta::SecondConstraint;
 
-struct Box<T, U>
-where
+struct Box<
+    T,
+    U,
+> where
     T: FirstConstraint,
     U: SecondConstraint,
 {
-    value: T,
+    value:
+        T,
 }
 ===== rust function imported-constraints width=12 =====
 use alpha::FirstConstraint;
 use beta::SecondConstraint;
 
-fn work<T, U>(value: T) -> U
+fn work<
+    T,
+    U,
+>(
+    value: T,
+) -> U
 where
     T: FirstConstraint,
     U: SecondConstraint,
