@@ -2,10 +2,12 @@ use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 
 use super::MacroLang;
 use super::annotate::TokenAnnotation;
-use super::util::is_ident;
+use super::typescript_groups::{AngleGroupMatch, TypeScriptContext};
+use super::util::{group_has_explicit_newline, is_comma, is_ident, strip_trailing_inline_comments};
 use crate::ir::{
     DelimitedLayout, DelimitedLoopLayout, LayoutEdgesPlan, LayoutForceBreak, LayoutPlan,
-    LoopSeparator, SeparatorIntent, SingletonCommaPolicy, TrailingCommaPolicy,
+    LineSuffixBreakPolicy, LineSuffixWidthMode, LoopSeparator, LoopTrailingCommaCap,
+    SeparatorIntent, SingleItemTrailingComma, SingletonCommaPolicy, TrailingCommaPolicy,
 };
 
 /// What kind of token was just emitted (for spacing decisions).
@@ -56,13 +58,22 @@ pub(super) enum ColonSpacing {
 
 /// Spacing/layout policy selected by the macro language.
 ///
-/// The shared parser carries this value by copy. Python grammar context stays
-/// private to the Python variant; another language can add a policy without
-/// adding fields to `SpacingState` or threading a language-specific scope.
+/// The shared parser carries this value by copy. Language-owned grammar context
+/// stays private to each variant so the shared spacing state never grows
+/// language-specific fields.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MacroSpacingPolicy {
     Generic,
     Python(PythonContext),
+    TypeScript(TypeScriptContext),
+}
+
+/// Deferred line-suffix policy selected for an inline `$comment(...)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LineSuffixPlan {
+    pub(super) leading_ws: &'static str,
+    pub(super) width_mode: LineSuffixWidthMode,
+    pub(super) break_policy: LineSuffixBreakPolicy,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -98,8 +109,25 @@ impl MacroSpacingPolicy {
                 layout: false,
                 comprehension_target: false,
             })
+        } else if lang.is_typescript() {
+            Self::TypeScript(TypeScriptContext::statement())
         } else {
             Self::Generic
+        }
+    }
+
+    pub(super) fn for_control_header(lang: MacroLang) -> Self {
+        if lang.is_typescript() {
+            Self::TypeScript(TypeScriptContext::control_header())
+        } else {
+            Self::for_language(lang)
+        }
+    }
+
+    pub(super) fn typescript_context(self) -> Option<TypeScriptContext> {
+        match self {
+            Self::TypeScript(context) => Some(context),
+            _ => None,
         }
     }
 
@@ -110,14 +138,58 @@ impl MacroSpacingPolicy {
                 context.layout = true;
                 Self::Python(context)
             }
+            Self::TypeScript(context) => Self::TypeScript(context.with_layout()),
         }
     }
 
     pub(super) fn classify_loop_separator(self, mut separator: LoopSeparator) -> LoopSeparator {
-        if matches!(self, Self::Python(_)) && is_string_literal(&separator.expr, ", ") {
+        if matches!(self, Self::Python(_) | Self::TypeScript(_))
+            && is_string_literal(&separator.expr, ", ")
+        {
             separator.intent = SeparatorIntent::CommaSpace;
         }
         separator
+    }
+
+    pub(super) fn inline_comment_suffix(self) -> Option<LineSuffixPlan> {
+        match self {
+            Self::Generic => None,
+            Self::Python(context) => Some(LineSuffixPlan {
+                leading_ws: "  ",
+                width_mode: LineSuffixWidthMode::FromCommentLayout,
+                break_policy: if context.layout {
+                    LineSuffixBreakPolicy::BreakParent
+                } else {
+                    LineSuffixBreakPolicy::KeepParent
+                },
+            }),
+            Self::TypeScript(context) => Some(LineSuffixPlan {
+                leading_ws: " ",
+                width_mode: LineSuffixWidthMode::IgnoreWidth,
+                break_policy: if context.in_layout() {
+                    LineSuffixBreakPolicy::BreakParent
+                } else {
+                    LineSuffixBreakPolicy::KeepParent
+                },
+            }),
+        }
+    }
+
+    pub(super) fn match_angle_group(
+        self,
+        tokens: &[TokenTree],
+        annotations: &[TokenAnnotation],
+        open_pos: usize,
+    ) -> Option<(usize, Self, LayoutPlan)> {
+        let Self::TypeScript(context) = self else {
+            return None;
+        };
+        let AngleGroupMatch {
+            close_pos,
+            child_policy,
+            layout,
+        } = context.match_angle_group(tokens, annotations, open_pos)?;
+        Some((close_pos, Self::TypeScript(child_policy), layout))
     }
 
     pub(super) fn python_expression_context(self) -> Option<super::python_expressions::Context> {
@@ -146,6 +218,9 @@ impl MacroSpacingPolicy {
         annotation: TokenAnnotation,
         inner: &[TokenTree],
     ) -> Self {
+        if let Self::TypeScript(parent) = self {
+            return Self::TypeScript(parent.enter_group(tokens, pos, group, annotation, inner));
+        }
         let Self::Python(parent) = self else {
             return Self::Generic;
         };
@@ -203,9 +278,13 @@ impl MacroSpacingPolicy {
     pub(super) fn annotate_punctuation(
         self,
         tokens: &[TokenTree],
+        annotations: &[TokenAnnotation],
         pos: usize,
         annotation: TokenAnnotation,
     ) -> TokenAnnotation {
+        if let Self::TypeScript(context) = self {
+            return context.annotate_punctuation(tokens, annotations, pos, annotation);
+        }
         let Self::Python(context) = self else {
             return annotation;
         };
@@ -274,24 +353,27 @@ impl MacroSpacingPolicy {
     }
 
     pub(super) fn break_after_comma(self) -> bool {
-        matches!(
-            self,
+        match self {
+            Self::Generic => false,
             Self::Python(PythonContext {
                 layout: true,
                 comprehension_target: false,
                 ..
-            })
-        )
+            }) => true,
+            Self::Python(_) => false,
+            Self::TypeScript(context) => context.break_after_comma(),
+        }
     }
 
-    pub(super) fn is_dict_group(self) -> bool {
-        matches!(
-            self,
+    pub(super) fn uses_map_entry_colons(self) -> bool {
+        match self {
             Self::Python(PythonContext {
                 role: PythonGroupRole::Dict,
                 ..
-            })
-        )
+            }) => true,
+            Self::TypeScript(context) => context.is_object_like(),
+            _ => false,
+        }
     }
 
     pub(super) fn break_before_comprehension_clause(
@@ -325,16 +407,21 @@ impl MacroSpacingPolicy {
         self,
         group: &Group,
         inner: &[TokenTree],
+        open: &str,
         close: &str,
     ) -> Option<LayoutPlan> {
+        if let Self::TypeScript(context) = self {
+            return context.layout_spec(group, inner, open, close);
+        }
         let Self::Python(context) = self else {
             return None;
         };
-        if group.delimiter() == Delimiter::None || python_group_has_explicit_newline(group, inner) {
+        if group.delimiter() == Delimiter::None || group_has_explicit_newline(group, inner) {
             return None;
         }
-        let comma_count = inner.iter().filter(|token| is_comma(token)).count();
-        let explicit_comma = inner.last().is_some_and(is_comma);
+        let effective = strip_trailing_inline_comments(inner);
+        let comma_count = effective.iter().filter(|token| is_comma(token)).count();
+        let explicit_comma = effective.last().is_some_and(is_comma);
         let edges = if !inner.is_empty()
             && matches!(
                 context.role,
@@ -377,6 +464,8 @@ impl MacroSpacingPolicy {
                     } else {
                         SingletonCommaPolicy::ForceBroken
                     },
+                    trailing_comma_cap: LoopTrailingCommaCap::Allowed,
+                    single_item_trailing: SingleItemTrailingComma::Never,
                 })
             } else {
                 None
@@ -430,17 +519,6 @@ impl PythonContext {
     }
 }
 
-fn python_group_has_explicit_newline(group: &Group, inner: &[TokenTree]) -> bool {
-    let Some(first) = inner.first() else {
-        return false;
-    };
-    let Some(last) = inner.last() else {
-        return false;
-    };
-    first.span().start().line > group.span().start().line
-        || group.span().end().line > last.span().end().line
-}
-
 fn python_function_parameter_group(tokens: &[TokenTree], pos: usize) -> bool {
     if pos < 2 {
         return false;
@@ -472,10 +550,6 @@ fn python_contains_punct(tokens: &[TokenTree], punctuation: char) -> bool {
     tokens
         .iter()
         .any(|token| matches!(token, TokenTree::Punct(value) if value.as_char() == punctuation))
-}
-
-fn is_comma(token: &TokenTree) -> bool {
-    matches!(token, TokenTree::Punct(p) if p.as_char() == ',')
 }
 
 fn python_control_header_before(tokens: &[TokenTree], pos: usize) -> bool {
@@ -721,7 +795,7 @@ mod tests {
         assert!(
             generic
                 .with_layout()
-                .layout_spec(&group, &[], ")")
+                .layout_spec(&group, &[], "(", ")")
                 .is_none()
         );
     }
@@ -794,12 +868,12 @@ mod tests {
         let python = MacroSpacingPolicy::for_language(MacroLang::Python);
         let ident = tokens("identifier");
         assert_eq!(
-            python.annotate_punctuation(&ident, 0, TokenAnnotation::Normal),
+            python.annotate_punctuation(&ident, &[], 0, TokenAnnotation::Normal),
             TokenAnnotation::Normal
         );
         let from = tokens("from .");
         assert_eq!(
-            python.annotate_punctuation(&from, 1, TokenAnnotation::Normal),
+            python.annotate_punctuation(&from, &[], 1, TokenAnnotation::Normal),
             TokenAnnotation::DotArg
         );
 
@@ -817,7 +891,7 @@ mod tests {
         );
         let equals = tokens("value=1");
         assert_eq!(
-            call_policy.annotate_punctuation(&equals, 1, TokenAnnotation::Normal),
+            call_policy.annotate_punctuation(&equals, &[], 1, TokenAnnotation::Normal),
             TokenAnnotation::AssignAdjacent
         );
 
@@ -843,15 +917,30 @@ mod tests {
             &subscript_inner,
         );
         assert_eq!(
-            subscript_policy.annotate_punctuation(&subscript_inner, 1, TokenAnnotation::Normal),
+            subscript_policy.annotate_punctuation(
+                &subscript_inner,
+                &[],
+                1,
+                TokenAnnotation::Normal
+            ),
             TokenAnnotation::Normal
         );
         assert_eq!(
-            subscript_policy.annotate_punctuation(&subscript_inner, 4, TokenAnnotation::Normal),
+            subscript_policy.annotate_punctuation(
+                &subscript_inner,
+                &[],
+                4,
+                TokenAnnotation::Normal
+            ),
             TokenAnnotation::SliceColon
         );
         assert_eq!(
-            subscript_policy.annotate_punctuation(&subscript_inner, 6, TokenAnnotation::Normal),
+            subscript_policy.annotate_punctuation(
+                &subscript_inner,
+                &[],
+                6,
+                TokenAnnotation::Normal
+            ),
             TokenAnnotation::Normal
         );
     }

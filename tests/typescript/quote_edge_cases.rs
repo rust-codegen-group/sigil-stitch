@@ -20,7 +20,16 @@ fn test_object_literal() {
         const nested = { a: 1, b: { c: 2 } };
     })
     .unwrap();
-    golden::assert_golden("typescript/macro_object_literal.ts", &render(&block));
+    let rendered = render(&block);
+    assert!(
+        rendered.contains("const config = { timeout: 5000, retries: 3 };"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const nested = { a: 1, b: { c: 2 } };"),
+        "{rendered}"
+    );
+    golden::assert_golden("typescript/macro_object_literal.ts", &rendered);
 }
 
 #[test]
@@ -68,7 +77,20 @@ fn test_destructuring() {
         const { data: { users } } = response;
     })
     .unwrap();
-    golden::assert_golden("typescript/quote_destructuring.ts", &render(&block));
+    let rendered = render(&block);
+    assert!(
+        rendered.contains("const { name, age } = person;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const [first, ...rest] = items;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("const { data: { users } } = response;"),
+        "{rendered}"
+    );
+    golden::assert_golden("typescript/quote_destructuring.ts", &rendered);
 }
 
 #[test]

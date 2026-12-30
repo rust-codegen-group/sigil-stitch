@@ -121,6 +121,56 @@ pub(crate) enum LayoutPlan {
     Inline,
     /// A complete delimiter group with an explicit edge policy.
     Delimited(DelimitedLayout),
+    /// A single compound argument hugged by outer delimiters (`createClient({ ... })`).
+    HuggingChoice { open: String, close: String },
+}
+
+impl LayoutPlan {
+    pub(crate) fn owns_open_delimiter(&self) -> bool {
+        match self {
+            Self::Inline => false,
+            Self::Delimited(layout) => {
+                !layout.flat_prefix.is_empty() || !layout.broken_prefix.is_empty()
+            }
+            Self::HuggingChoice { .. } => true,
+        }
+    }
+}
+
+/// Width accounting policy for a macro-emitted deferred line suffix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineSuffixWidthMode {
+    IgnoreWidth,
+    FromCommentLayout,
+}
+
+impl LineSuffixWidthMode {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let value = match self {
+            Self::IgnoreWidth => "IgnoreWidth",
+            Self::FromCommentLayout => "FromCommentLayout",
+        };
+        let ident = proc_macro2::Ident::new(value, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::code_node::SuffixWidthMode::#ident)
+    }
+}
+
+/// Whether a macro-emitted deferred line suffix forces its enclosing group to break.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineSuffixBreakPolicy {
+    KeepParent,
+    BreakParent,
+}
+
+impl LineSuffixBreakPolicy {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let value = match self {
+            Self::KeepParent => "KeepParent",
+            Self::BreakParent => "BreakParent",
+        };
+        let ident = proc_macro2::Ident::new(value, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::code_node::SuffixBreakPolicy::#ident)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +216,13 @@ pub(crate) enum QuoteArg {
         iter: Expr,
     },
     Comment(StringValue),
+    LineSuffixComment {
+        value: StringValue,
+        leading_ws: &'static str,
+        width_mode: LineSuffixWidthMode,
+        break_policy: LineSuffixBreakPolicy,
+    },
+    TypeScriptTypeAliasRhs(Expr),
     ParsedBlock(Vec<Statement>),
     ParsedSplice(Vec<Statement>),
     Layout {
@@ -186,6 +243,8 @@ impl QuoteArg {
             | Self::Code(_)
             | Self::Join { .. }
             | Self::TypeJoin { .. }
+            | Self::LineSuffixComment { .. }
+            | Self::TypeScriptTypeAliasRhs(_)
             | Self::ParsedBlock(_)
             | Self::ParsedSplice(_)
             | Self::Layout { .. } => "%L",
@@ -238,11 +297,30 @@ pub(crate) enum SingletonCommaPolicy {
     ForceBroken,
 }
 
+/// Whether a single-item `$for` loop emits a trailing comma when broken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SingleItemTrailingComma {
+    Never,
+    IfBroken,
+}
+
+/// Whether a delimited `$for` loop may emit trailing commas at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LoopTrailingCommaCap {
+    /// Trailing commas are grammatically forbidden (TypeScript type arguments
+    /// and trailing `...rest` parameters/destructuring).
+    Forbidden,
+    /// Trailing commas follow `single_item_trailing` and explicit `trailing = true`.
+    Allowed,
+}
+
 /// Delimiter mechanics for a complete loop of structured comma-separated items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DelimitedLoopLayout {
     pub(crate) edges: LayoutEdgesPlan,
     pub(crate) singleton_comma: SingletonCommaPolicy,
+    pub(crate) trailing_comma_cap: LoopTrailingCommaCap,
+    pub(crate) single_item_trailing: SingleItemTrailingComma,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

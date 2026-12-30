@@ -5,7 +5,8 @@ use syn::spanned::Spanned;
 use crate::guard_plan::argument_is_fallible;
 use crate::ir::{
     DelimitedLayout, FormattedCode, LayoutEdgesPlan, LayoutForceBreak, LayoutPlan, LoopSeparator,
-    QuoteArg, SeparatorIntent, SingletonCommaPolicy, Statement, StringValue, TrailingCommaPolicy,
+    LoopTrailingCommaCap, QuoteArg, SeparatorIntent, SingleItemTrailingComma, SingletonCommaPolicy,
+    Statement, StringValue, TrailingCommaPolicy,
 };
 
 use super::context::GenerateContext;
@@ -101,6 +102,31 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
             let rendered = render_owned_string(value);
             quote! { ::sigil_stitch::code_block::CommentArg(#rendered) }
         }
+        QuoteArg::LineSuffixComment {
+            value,
+            leading_ws,
+            width_mode,
+            break_policy,
+        } => {
+            let rendered = render_owned_string(value);
+            let leading_ws = Literal::string(leading_ws);
+            let width_mode = width_mode.runtime_value();
+            let break_policy = break_policy.runtime_value();
+            quote! {
+                ::sigil_stitch::code_block::CodeBlock::__sigil_line_suffix(
+                    #leading_ws,
+                    #rendered,
+                    #width_mode,
+                    #break_policy,
+                )
+            }
+        }
+        QuoteArg::TypeScriptTypeAliasRhs(expr) => {
+            let span = Span::call_site().located_at(expr.span());
+            quote_spanned! {span=>
+                ::sigil_stitch::lang::typescript::__sigil_type_alias_rhs(#expr)
+            }
+        }
         QuoteArg::Join { separator, iter } => {
             let items = context.ident("join_items");
             let item = context.ident("join_item");
@@ -170,6 +196,21 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                 );
                 quote! { #block.map(|#layout_block| #wrap) }
             }
+            LayoutPlan::HuggingChoice { open, close } => {
+                let block = generate_formatted_result(code, context);
+                let layout_block = context.ident("layout_block");
+                let open = Literal::string(open);
+                let close = Literal::string(close);
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::code_block::CodeBlock::__sigil_hugging_layout(
+                            #layout_block,
+                            #open,
+                            #close,
+                        )
+                    })
+                }
+            }
         },
     }
 }
@@ -230,6 +271,37 @@ fn generate_delimited_loop(
         },
         SingletonCommaPolicy::ForceBroken => always.clone(),
     };
+    let automatic_if_broken = match plan.single_item_trailing {
+        SingleItemTrailingComma::Never => quote! {
+            if #count > 1 {
+                #if_broken
+            } else {
+                #never
+            }
+        },
+        SingleItemTrailingComma::IfBroken => quote! {
+            if #count >= 1 {
+                #if_broken
+            } else {
+                #never
+            }
+        },
+    };
+    let comma_selection = match plan.trailing_comma_cap {
+        LoopTrailingCommaCap::Forbidden => quote! {
+            {
+                let _ = #request;
+                #never
+            }
+        },
+        LoopTrailingCommaCap::Allowed => quote! {
+            if #request {
+                #requested
+            } else {
+                #automatic_if_broken
+            }
+        },
+    };
     let wrap = generate_layout_call(spec, plan.edges, &children, quote! { #comma });
     Some(quote! {
         {
@@ -256,13 +328,7 @@ fn generate_delimited_loop(
             match #loop_error {
                 ::std::option::Option::Some(#captured) => ::std::result::Result::Err(#captured),
                 ::std::option::Option::None => {
-                    let #comma = if #request {
-                        #requested
-                    } else if #count > 1 {
-                        #if_broken
-                    } else {
-                        #never
-                    };
+                    let #comma = #comma_selection;
                     match #builder.build() {
                         ::std::result::Result::Ok(#built) => {
                             let #children = #built.__sigil_trim_trailing_newline();

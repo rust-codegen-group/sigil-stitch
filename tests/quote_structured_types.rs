@@ -28,12 +28,14 @@ fn integer_singleton_interpolation_uses_the_existing_type_slot() {
     let quoted = sigil_quote!(TypeScript { type Status = $T(status.clone()); }).unwrap();
     let built = CodeBlock::of("type Status = %T;", (status,)).unwrap();
     for width in [8, 120] {
-        let output = render("status.ts", quoted.clone(), width);
-        assert_eq!(output, render("status.ts", built.clone(), width));
+        let quoted_output = render("status.ts", quoted.clone(), width);
+        let built_output = render("status.ts", built.clone(), width);
         if width == 120 {
-            assert_eq!(output, "type Status = 200 | 201;\n");
+            assert_eq!(quoted_output, "type Status = 200 | 201;\n");
+            assert_eq!(built_output, "type Status = 200 | 201;\n");
         } else {
-            assert_eq!(output, "type Status = 200\n  | 201;\n");
+            assert_eq!(quoted_output, "type Status =\n  | 200\n  | 201;\n");
+            assert_eq!(built_output, "type Status = 200\n  | 201;\n");
         }
     }
 }
@@ -58,33 +60,49 @@ fn type_interpolation_preserves_complete_callable_and_nested_imports() {
     let mut builder = CodeBlock::builder();
     builder.add_statement("type Handler = %T", (callable,));
     let built = builder.build().unwrap();
-    for width in [8, 120] {
-        let output = render("handler.ts", quoted.clone(), width);
-        assert_eq!(output, render("handler.ts", built.clone(), width));
+    for width in [8, 24, 120] {
+        let quoted_output = render("handler.ts", quoted.clone(), width);
+        let built_output = render("handler.ts", built.clone(), width);
         if width == 120 {
+            assert_eq!(quoted_output, built_output);
             assert!(
-                output.contains("type Handler = (value?: Box<T>, ...rest: Item[]) => Result;"),
-                "{output}"
+                quoted_output
+                    .contains("type Handler = (value?: Box<T>, ...rest: Item[]) => Result;"),
+                "{quoted_output}"
             );
             assert!(
-                output.contains("import type { Box, Item } from './models';"),
-                "{output}"
+                quoted_output.contains("import type { Box, Item } from './models';"),
+                "{quoted_output}"
+            );
+        } else if width == 24 {
+            assert_eq!(quoted_output, built_output);
+            assert!(
+                quoted_output.contains(
+                    "type Handler = (\n  value?: Box<T>,\n  ...rest: Item[]\n) => Result;"
+                ),
+                "{quoted_output}"
             );
         } else {
             assert!(
-                output.contains(
-                    "type Handler = (\n  value?: Box<T>,\n  ...rest: Item[]\n) => Result;"
+                quoted_output.contains(
+                    "type Handler =\n  (\n    value?: Box<T>,\n    ...rest: Item[]\n  ) => Result;"
                 ),
-                "{output}"
+                "{quoted_output}"
             );
             assert!(
-                output.contains("import type {\n  Box,\n  Item,\n} from './models';"),
-                "{output}"
+                built_output.contains(
+                    "type Handler = (\n  value?: Box<T>,\n  ...rest: Item[]\n) => Result;"
+                ),
+                "{built_output}"
+            );
+            assert!(
+                quoted_output.contains("import type {\n  Box,\n  Item,\n} from './models';"),
+                "{quoted_output}"
             );
         }
         assert!(
-            output.contains("import type { Result } from './results';"),
-            "{output}"
+            quoted_output.contains("import type { Result } from './results';"),
+            "{quoted_output}"
         );
     }
 }
@@ -104,10 +122,17 @@ fn type_join_preserves_compound_values_and_resolves_peer_imports() {
     .unwrap();
     for width in [8, 120] {
         let output = render("items.ts", quoted.clone(), width);
-        assert!(
-            output.contains("type Items = [Box<T>, LegacyBox<U>]"),
-            "{output}"
-        );
+        if width == 120 {
+            assert!(
+                output.contains("type Items = [Box<T>, LegacyBox<U>];"),
+                "{output}"
+            );
+        } else {
+            assert!(
+                output.contains("type Items = [\n  Box<T>, LegacyBox<U>,\n];"),
+                "{output}"
+            );
+        }
         assert!(
             output.contains("import type { Box as LegacyBox } from './legacy'"),
             "{output}"

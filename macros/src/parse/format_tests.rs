@@ -1,5 +1,5 @@
 use super::tokens_to_format;
-use crate::ir::QuoteArg;
+use crate::ir::{FormattedCode, LayoutPlan, QuoteArg};
 use crate::parse::MacroLang;
 use crate::parse::spacing::{python_default_equals, python_keyword_equals};
 use proc_macro2::{TokenStream, TokenTree};
@@ -15,6 +15,8 @@ enum ArgKind {
     Join,
     TypeJoin,
     Comment,
+    LineSuffixComment,
+    TypeScriptTypeAliasRhs,
     ParsedBlock,
     ParsedSplice,
 }
@@ -30,6 +32,8 @@ fn arg_kind(arg: &QuoteArg) -> ArgKind {
         QuoteArg::Join { .. } => ArgKind::Join,
         QuoteArg::TypeJoin { .. } => ArgKind::TypeJoin,
         QuoteArg::Comment(_) => ArgKind::Comment,
+        QuoteArg::LineSuffixComment { .. } => ArgKind::LineSuffixComment,
+        QuoteArg::TypeScriptTypeAliasRhs(_) => ArgKind::TypeScriptTypeAliasRhs,
         QuoteArg::ParsedBlock(_) => ArgKind::ParsedBlock,
         QuoteArg::ParsedSplice(_) => ArgKind::ParsedSplice,
         QuoteArg::Layout { .. } => ArgKind::ParsedSplice,
@@ -50,6 +54,59 @@ fn fmt_lang(src: &str, lang: MacroLang) -> String {
     let tokens: Vec<TokenTree> = ts.into_iter().collect();
     let (format, _args) = tokens_to_format(&tokens, lang).unwrap().into_parts();
     format
+}
+
+fn flatten_layout_format(formatted: &FormattedCode) -> String {
+    let mut out = String::new();
+    let format = formatted.format();
+    let args = formatted.args();
+    let mut arg_index = 0usize;
+    let mut chars = format.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '%'
+            && let Some(&next) = chars.peek()
+        {
+            chars.next();
+            match next {
+                'W' => out.push(' '),
+                'T' | 'N' | 'S' | 'V' | 'L' | 'R' => {
+                    if let Some(QuoteArg::Layout { code, spec }) = args.get(arg_index) {
+                        match spec {
+                            LayoutPlan::Inline => out.push_str(&flatten_layout_format(code)),
+                            LayoutPlan::Delimited(layout) => {
+                                out.push_str(&layout.flat_prefix);
+                                out.push_str(&flatten_layout_format(code));
+                                out.push_str(&layout.flat_suffix);
+                            }
+                            LayoutPlan::HuggingChoice { open, close, .. } => {
+                                out.push_str(open);
+                                out.push_str(&flatten_layout_format(code));
+                                out.push_str(close);
+                            }
+                        }
+                    } else {
+                        out.push('%');
+                        out.push(next);
+                    }
+                    arg_index += 1;
+                }
+                other => {
+                    out.push('%');
+                    out.push(other);
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn fmt_flat_lang(src: &str, lang: MacroLang) -> String {
+    let ts: TokenStream = src.parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let formatted = tokens_to_format(&tokens, lang).unwrap();
+    flatten_layout_format(&formatted)
 }
 
 fn fmt_with_args(src: &str) -> (String, Vec<ArgKind>) {
@@ -478,7 +535,7 @@ fn postfix_question_does_not_switch_following_colon_to_ternary() {
         "function foo(?User $a): string"
     );
     assert_eq!(
-        fmt_lang("function f(x = a ?? b, y: string)", MacroLang::TypeScript),
+        fmt_flat_lang("function f(x = a ?? b, y: string)", MacroLang::TypeScript),
         "function f(x = a ?? b, y: string)"
     );
     assert_eq!(
@@ -497,7 +554,7 @@ fn postfix_decrement_and_generic_arrows_format_cleanly() {
         "Box<fn() -> T>"
     );
     assert_eq!(
-        fmt_lang("Record<string, () => boolean>", MacroLang::TypeScript),
+        fmt_flat_lang("Record<string, () => boolean>", MacroLang::TypeScript),
         "Record<string, () => boolean>"
     );
     assert_eq!(
@@ -505,7 +562,7 @@ fn postfix_decrement_and_generic_arrows_format_cleanly() {
         "EnableIf<N >= 0, int>"
     );
     assert_eq!(
-        fmt_lang("type Foo<T>=Bar<T>", MacroLang::TypeScript),
+        fmt_flat_lang("type Foo<T>=Bar<T>", MacroLang::TypeScript),
         "type Foo<T> = Bar<T>"
     );
     assert_eq!(
@@ -549,7 +606,7 @@ fn postfix_decrement_and_generic_arrows_format_cleanly() {
         "x ? a ??= 1 : b"
     );
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "type X = Box<T extends Foo?Bar<T> : Baz>",
             MacroLang::TypeScript
         ),
@@ -794,7 +851,10 @@ fn postfix_question_adjacent_interpolations_and_suffixes_stay_tight() {
     );
     assert_eq!(fmt_lang("foo()?()", MacroLang::Rust), "foo()?()");
     assert_eq!(fmt_lang("foo()?[0]", MacroLang::Rust), "foo()?[0]");
-    assert_eq!(fmt_lang("x?[0] : y", MacroLang::TypeScript), "x ? [0] : y");
+    assert_eq!(
+        fmt_flat_lang("x?[0] : y", MacroLang::TypeScript),
+        "x ? [0] : y"
+    );
 }
 
 #[test]
@@ -1007,12 +1067,12 @@ fn colon_contexts_path_sep_walrus_for_range_and_nested_ternaries() {
     );
     assert_eq!(fmt_lang("a ? b ?: c : d", MacroLang::Php), "a ? b ?: c : d");
     assert_eq!(
-        fmt_lang("cond ? (x: number) => x : y", MacroLang::TypeScript),
+        fmt_flat_lang("cond ? (x: number) => x : y", MacroLang::TypeScript),
         "cond ? (x: number) => x : y"
     );
     assert_eq!(
-        fmt_lang("cond ? { a: 1 } : { b: 2 }", MacroLang::TypeScript),
-        "cond ? {a: 1} : {b: 2}"
+        fmt_flat_lang("cond ? { a: 1 } : { b: 2 }", MacroLang::TypeScript),
+        "cond ? { a: 1 } : { b: 2 }"
     );
     assert_eq!(
         fmt_lang("cond ? (a ? 1 : 2) : (b ? 3 : 4)", MacroLang::TypeScript),
@@ -1251,7 +1311,14 @@ fn cast_unary_bang_shell_words_swift_try_neg_and_non_ternary_question_boundaries
 fn specifier_group_spacing_preserves_explicit_spaces() {
     // Span-adjacent groups after interpolations stay tight.
     assert_eq!(fmt_lang("$T(http_server){}", MacroLang::Go), "%T{}");
-    assert_eq!(fmt_lang("$T(err)(msg)", MacroLang::TypeScript), "%T(msg)");
+    assert_eq!(
+        fmt_flat_lang("$T(err)(msg)", MacroLang::TypeScript),
+        "%T(msg)"
+    );
+    assert_eq!(
+        fmt_flat_lang("$T(err) (msg)", MacroLang::TypeScript),
+        "%T (msg)"
+    );
     assert_eq!(fmt_lang("$N(name)()", MacroLang::Rust), "%N()");
     assert_eq!(fmt_lang("$T(arr)[0]", MacroLang::TypeScript), "%T[0]");
     assert_eq!(
@@ -1310,11 +1377,11 @@ fn specifier_group_spacing_preserves_explicit_spaces() {
 #[test]
 fn name_and_type_interpolation_generics_formatting() {
     assert_eq!(
-        fmt_lang("function $N(name)<T>(x: T)", MacroLang::TypeScript),
+        fmt_flat_lang("function $N(name)<T>(x: T)", MacroLang::TypeScript),
         "function %N<T>(x: T)"
     );
     assert_eq!(
-        fmt_lang("class $N(name)<$T(t)>", MacroLang::TypeScript),
+        fmt_flat_lang("class $N(name)<$T(t)>", MacroLang::TypeScript),
         "class %N<%T>"
     );
     assert_eq!(
@@ -1323,7 +1390,7 @@ fn name_and_type_interpolation_generics_formatting() {
     );
     assert_eq!(fmt_lang("$T(vec)<$T(elem)>", MacroLang::Rust), "%T<%T>");
     assert_eq!(
-        fmt_lang("$N(a)<$T(b)<C>>", MacroLang::TypeScript),
+        fmt_flat_lang("$N(a)<$T(b)<C>>", MacroLang::TypeScript),
         "%N<%T<C>>"
     );
     assert_eq!(fmt_lang("$L(a)<b", MacroLang::TypeScript), "%L < b");

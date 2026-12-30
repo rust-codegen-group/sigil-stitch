@@ -895,7 +895,7 @@ fn test_generic_close_adjacent_interpolations() {
         type X = A<$T(inner.clone())> & $T(rhs);
     }, "type X = A<unknown> & B;\n");
 
-    assert_quote!(TypeScript, {
+    assert_quote!(TypeScript, width = 100, {
         return new $T(ctor)(response) as $T(wrapper)<$T(inner)>$L(" & ")$T(success);
     }, "return new JSONApiResponse(response) as JSONApiResponse<unknown> & HttpSuccessResponse;\n");
 }
@@ -1088,7 +1088,7 @@ fn test_colon_path_sep_for_range_and_nested_ternaries_end_to_end() {
         const b = x?y?1:2:3;
         const c = cond ? (x: number) => x : y;
         const d = (cond ? { a: 1 } : { b: 2 });
-    }, "const a = x ? y ? 1 : 2 : 3;\nconst b = x ? y ? 1 : 2 : 3;\nconst c = cond ? (x: number) => x : y;\nconst d = (cond ? {a: 1} : {b: 2});\n");
+    }, "const a = x ? y ? 1 : 2 : 3;\nconst b = x ? y ? 1 : 2 : 3;\nconst c = cond ? (x: number) => x : y;\nconst d = (cond ? { a: 1 } : { b: 2 });\n");
 }
 
 #[test]

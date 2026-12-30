@@ -419,6 +419,14 @@ sigil_quote!(TypeScript {
 # }
 ```
 
+In `TypeScript`, recognized object literals, array literals, destructuring
+patterns, calls, parameter lists, and generic lists emit structured layout
+groups that format cleanly across narrow and wide render widths (matching
+`oxfmt 0.85.0` defaults, including `{ timeout: 5000 }` spaces inside object
+braces and single-object call hugging such as `createClient({ ... })`). Mapped
+types, type literals with semicolons, and groups with explicit `$W` markers
+stay conservatively unstructured.
+
 ### Blank Lines: `add_line()`
 
 Blank lines in the macro body insert visual separators:
@@ -488,7 +496,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-**Inline comments** appear after a statement on the same line:
+**Inline comments** appear after a statement or inside a delimited list on the same line:
 
 ```rust
 # extern crate sigil_stitch;
@@ -502,6 +510,35 @@ sigil_quote!(TypeScript {
 # Ok(())
 # }
 ```
+
+In `TypeScript` and `Python`, inline `$comment(...)` emits a deferred line
+suffix (`LineSuffix`), so statement terminators and list separators land before
+the comment without drifting onto the next line:
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::typescript::TypeScript;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let block = sigil_quote!(TypeScript {
+    const result = computeValue(firstArg, secondArg) $comment("kept after semicolon");
+    const config = { host: $S("localhost"), $comment("primary host") port: 8080 };
+})?;
+let rendered = FileSpec::builder_with("comments.ts", TypeScript::new())
+    .add_code(block)
+    .build()?
+    .render(80)?;
+assert!(rendered.contains("computeValue(firstArg, secondArg); // kept after semicolon"));
+assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,"));
+# Ok(())
+# }
+```
+
+Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
+`# A` in Python) to `a,` and break the enclosing list cleanly. Statement-end
+comments in TypeScript do not charge against the preceding code width; in
+Python, `# type: ignore` and `# noqa` pragmas ignore width while ordinary
+inline comments count toward the line width.
 
 #### `@{expr}` interpolation
 

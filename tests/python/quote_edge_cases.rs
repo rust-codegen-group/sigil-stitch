@@ -765,3 +765,60 @@ fn python_decorator_keyword_arguments_omit_spaces_around_equals() {
         "@decorator(\n    first_option\n    if should_use_first\n    else second_option,\n    frozen=True,\n)\nclass Item:\n    pass\n"
     );
 }
+
+#[test]
+fn python_inline_list_and_control_header_comments_use_line_suffix_without_drift() {
+    let block = sigil_quote!(Python {
+        if ready $comment("enter branch") {
+            call_a = f(first_arg, $comment("A") second_arg)
+            call_b = f(first_arg $comment("A"), second_arg)
+            call_last = f(first_arg, second_arg $comment("last"))
+            call_last_comma = f(first_arg, second_arg, $comment("last"))
+        }
+    })
+    .unwrap();
+    assert_eq!(
+        render_width(&block, 88),
+        concat!(
+            "if ready:  # enter branch\n",
+            "    call_a = f(\n",
+            "        first_arg,  # A\n",
+            "        second_arg,\n",
+            "    )\n",
+            "    call_b = f(\n",
+            "        first_arg,  # A\n",
+            "        second_arg,\n",
+            "    )\n",
+            "    call_last = f(\n",
+            "        first_arg,\n",
+            "        second_arg,  # last\n",
+            "    )\n",
+            "    call_last_comma = f(\n",
+            "        first_arg,\n",
+            "        second_arg,  # last\n",
+            "    )\n",
+        )
+    );
+}
+
+#[test]
+fn python_inline_comment_measures_ordinary_comments_and_ignores_pragmas() {
+    let pragma_block = sigil_quote!(Python {
+        result = call(first_arg, second_arg) $comment("noqa: E501")
+    })
+    .unwrap();
+    let ordinary_block = sigil_quote!(Python {
+        result = call(first_arg, second_arg) $comment("ordinary explanatory note")
+    })
+    .unwrap();
+
+    // `result = call(first_arg, second_arg)` is 36 columns.
+    assert_eq!(
+        render_width(&pragma_block, 40),
+        "result = call(first_arg, second_arg)  # noqa: E501\n"
+    );
+    assert_eq!(
+        render_width(&ordinary_block, 40),
+        "result = call(\n    first_arg, second_arg\n)  # ordinary explanatory note\n"
+    );
+}

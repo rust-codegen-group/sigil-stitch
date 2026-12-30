@@ -201,3 +201,44 @@ export abstract class BaseController {
   }
 }
 ```
+
+## Quoted layout and inline comments
+
+`sigil_quote!(TypeScript { ... })` applies width-aware layout to object/array
+literals, calls, parameters, destructuring, and generic lists, hugs single
+object/array call arguments, and keeps inline `$comment(...)` suffixes after
+semicolons and commas:
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::lang::typescript::TypeScript;
+# use sigil_stitch::prelude::*;
+# fn main() -> Result<(), SigilStitchError> {
+let account = TypeName::union(vec![
+    TypeName::primitive("VeryLongUserAccount"),
+    TypeName::primitive("VeryLongAdminAccount"),
+]);
+let block = sigil_quote!(TypeScript {
+    type Account = $T(account);
+    const client = createClient({ host: $S("localhost"), $comment("primary host") port: 8080 }) $comment("configured");
+})?;
+
+let rendered = FileSpec::builder_with("client.ts", TypeScript::new())
+    .add_code(block)
+    .build()?
+    .render(40)?;
+assert_eq!(
+    rendered,
+    concat!(
+        "type Account =\n",
+        "  | VeryLongUserAccount\n",
+        "  | VeryLongAdminAccount;\n",
+        "const client = createClient({\n",
+        "  host: 'localhost', // primary host\n",
+        "  port: 8080,\n",
+        "}); // configured\n",
+    )
+);
+# Ok(())
+# }
+```

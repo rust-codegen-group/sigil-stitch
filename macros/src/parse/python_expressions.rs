@@ -6,7 +6,7 @@ use proc_macro2::{Spacing, TokenTree};
 use super::{
     recovery::combine,
     spacing::{MacroSpacingPolicy, comprehension_for_start},
-    util::is_ident,
+    util::{is_ident, starts_inline_comment, strip_trailing_inline_comments},
 };
 use crate::ir::{
     DelimitedLayout, FormattedCode, LayoutEdgesPlan, LayoutForceBreak, LayoutPlan, NoArgMarker,
@@ -75,18 +75,36 @@ pub(super) fn format_expression(
                 let mut out = FormattedCode::new();
                 let mut errors = None;
                 for (index, argument) in args.iter().enumerate() {
+                    let mut rest = *argument;
                     if index != 0 {
                         out.format_mut().push(',');
-                        if !argument.is_empty() {
+                        // Keep leading inline `$comment(...)` attached to the
+                        // preceding comma before the soft break so it does not
+                        // drift onto the following argument.
+                        let mut comment_end = 0;
+                        while starts_inline_comment(rest, comment_end) {
+                            comment_end += 3;
+                        }
+                        if comment_end > 0 {
+                            match format(&rest[..comment_end]) {
+                                Ok(piece) => out.append(piece),
+                                Err(error) => combine(&mut errors, error),
+                            }
+                            rest = &rest[comment_end..];
+                        }
+                        if !rest.is_empty() {
                             out.push_marker(NoArgMarker::SoftBreak);
                         }
                     }
-                    let result = if let Some(branches) = conditional_branches(argument) {
-                        break_before(argument, &branches, &mut format).map(|child| {
+                    if rest.is_empty() {
+                        continue;
+                    }
+                    let result = if let Some(branches) = conditional_branches(rest) {
+                        break_before(rest, &branches, &mut format).map(|child| {
                             out.push_layout(child, expr_layout(false));
                         })
                     } else {
-                        format(argument).map(|piece| out.append(piece))
+                        format(rest).map(|piece| out.append(piece))
                     };
                     if let Err(error) = result {
                         combine(&mut errors, error);
@@ -140,13 +158,18 @@ fn format_conditional_statement(
     first: &TokenTree,
     format: &mut impl FnMut(&[TokenTree]) -> syn::Result<FormattedCode>,
 ) -> Option<syn::Result<FormattedCode>> {
+    // Keep trailing inline `$comment(...)` outside the conditional expression's
+    // continuation parens so pragmas flush after `)` and stay extractable.
+    let body_tokens = strip_trailing_inline_comments(tokens);
+    let trailing_comments = &tokens[body_tokens.len()..];
+
     // A raise cause is a separate expression outside the exception's parentheses.
     let from = is_ident(first, "raise")
-        .then(|| positions(tokens, &["from"]).into_iter().next())
+        .then(|| positions(body_tokens, &["from"]).into_iter().next())
         .flatten();
     let (statement, cause) = match from {
-        Some(index) => (&tokens[..index], Some(&tokens[index + 1..])),
-        None => (tokens, None),
+        Some(index) => (&body_tokens[..index], Some(&body_tokens[index + 1..])),
+        None => (body_tokens, None),
     };
     let mut breaks = conditional_branches(statement);
     let cause_breaks = cause.and_then(conditional_branches);
@@ -206,6 +229,12 @@ fn format_conditional_statement(
                 append_conditional_operand(&mut out, cause, cause_breaks.as_deref(), format)
             {
                 combine(&mut errors, error);
+            }
+        }
+        if !trailing_comments.is_empty() {
+            match format(trailing_comments) {
+                Ok(comments) => out.append(comments),
+                Err(error) => combine(&mut errors, error),
             }
         }
         match errors {

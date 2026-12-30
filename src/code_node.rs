@@ -381,8 +381,9 @@ pub(crate) struct LineSuffixRecipe {
 }
 
 /// Whether a deferred line suffix forces its enclosing group to break.
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum SuffixBreakPolicy {
+pub enum SuffixBreakPolicy {
     #[default]
     KeepParent,
     BreakParent,
@@ -394,8 +395,9 @@ impl SuffixBreakPolicy {
     }
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) enum SuffixWidthMode {
+pub enum SuffixWidthMode {
     #[default]
     IgnoreWidth,
     MeasureWidth,

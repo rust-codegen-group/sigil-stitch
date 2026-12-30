@@ -99,6 +99,13 @@ impl TypeScript {
     }
 }
 
+/// Build the structured `= Target` right-hand side of a TypeScript type alias
+/// authored inside `sigil_quote!(TypeScript { type Name = $T(ty); })`.
+#[doc(hidden)]
+pub fn __sigil_type_alias_rhs(target_type: crate::type_name::TypeName) -> CodeBlock {
+    crate::lang::typescript_layout::type_alias_rhs(&target_type)
+}
+
 pub(crate) const TS_RESERVED: &[&str] = &[
     // ECMAScript reserved words
     "break",
