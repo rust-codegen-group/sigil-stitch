@@ -9,7 +9,8 @@ use crate::code_block::CodeBlock;
 use crate::code_node::{
     CandidateEdgeWrap, ChoiceRecipe, CodeNode, CoupledEdgeShape, FallbackTemplate, LayoutBlock,
     LayoutBreakMode, LayoutForceBreak, LayoutGroupMode, LeadingCandidateFit,
-    LeadingCandidateTemplate, SuffixBreakPolicy, SuffixWidthMode, TrailingCommaPolicy,
+    LeadingCandidateTemplate, SuffixBreakPolicy, SuffixWidthMode, TabColumnKind, TabRowMode,
+    TrailingCommaPolicy,
 };
 
 /// Flat and broken opening/closing delimiter pair for a layout capsule.
@@ -244,6 +245,36 @@ pub(crate) fn line_suffix(
             break_policy,
             nodes,
         ))],
+    }
+}
+
+/// Build an alignable deferred line-end suffix block whose leading single space
+/// participates in tabular column alignment.
+pub(crate) fn aligned_line_suffix(
+    width_mode: SuffixWidthMode,
+    break_policy: SuffixBreakPolicy,
+    nodes: Vec<CodeNode>,
+) -> CodeBlock {
+    CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::aligned_line_suffix(
+            width_mode,
+            break_policy,
+            nodes,
+        ))],
+    }
+}
+
+/// Build an alignable tabular column break with the given spacing/activation policy.
+pub(crate) fn tab_column(kind: TabColumnKind) -> CodeBlock {
+    CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::tab_column(kind))],
+    }
+}
+
+/// Wrap `nodes` in a scoped tabular alignment row.
+pub(crate) fn tab_row(mode: TabRowMode, nodes: Vec<CodeNode>) -> CodeBlock {
+    CodeBlock {
+        nodes: vec![CodeNode::Layout(LayoutBlock::tab_row(mode, nodes))],
     }
 }
 

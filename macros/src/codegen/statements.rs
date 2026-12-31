@@ -168,6 +168,7 @@ fn generate_statement(
                     if #helper_error.is_none() {
                         #builder.add("%<", ());
                         #builder.add(")", ());
+                        #builder.add_line();
                     }
                 }
             }

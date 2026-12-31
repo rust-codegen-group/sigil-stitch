@@ -6,9 +6,10 @@ mod tests;
 use crate::code_block::CodeBlock;
 use crate::code_node::{
     CodeNode, CoupledEdgeShape, GroupBinding, GroupEdgeMode, LayoutBlock, LayoutGroupMode,
-    LayoutRecipe, SuffixBreakPolicy, SuffixWidthMode, TrailingCommaPolicy,
+    LayoutRecipe, SuffixBreakPolicy, SuffixWidthMode, TabColumnKind, TabRowMode,
+    TrailingCommaPolicy,
 };
-use crate::error::{RenderError, RenderPath, SigilStitchError};
+use crate::error::{RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::{CommentLayout, RendererLang};
 use crate::source_preparation::SourcePreparer;
@@ -179,12 +180,24 @@ impl<'a> CodeRenderer<'a> {
                     LayoutRecipe::LineSuffix(recipe) => {
                         let width_mode =
                             self.resolve_suffix_width(recipe.width_mode, layout.nodes());
-                        adapter.begin_line_suffix(width_mode, recipe.break_policy)?;
+                        adapter.begin_line_suffix(
+                            width_mode,
+                            recipe.break_policy,
+                            recipe.leading_tab_column,
+                        )?;
                         self.walk_nodes(layout.nodes(), adapter)?;
                         adapter.end_line_suffix()?;
                     }
                     LayoutRecipe::LineSuffixBoundary => {
                         adapter.line_suffix_boundary()?;
+                    }
+                    LayoutRecipe::TabColumn { kind } => {
+                        adapter.column_break(*kind)?;
+                    }
+                    LayoutRecipe::TabRow { mode } => {
+                        adapter.begin_tab_row(*mode)?;
+                        self.walk_nodes(layout.nodes(), adapter)?;
+                        adapter.end_tab_row()?;
                     }
                     LayoutRecipe::Group(group)
                         if group.group_binding == GroupBinding::AdoptDirectChild
@@ -443,9 +456,13 @@ trait RenderAdapter {
         &mut self,
         width_mode: ResolvedSuffixWidth,
         break_policy: SuffixBreakPolicy,
+        leading_tab_column: bool,
     ) -> Result<(), SigilStitchError>;
     fn end_line_suffix(&mut self) -> Result<(), SigilStitchError>;
     fn line_suffix_boundary(&mut self) -> Result<(), SigilStitchError>;
+    fn column_break(&mut self, kind: TabColumnKind) -> Result<(), SigilStitchError>;
+    fn begin_tab_row(&mut self, mode: TabRowMode) -> Result<(), SigilStitchError>;
+    fn end_tab_row(&mut self) -> Result<(), SigilStitchError>;
     fn indent(&mut self) -> Result<(), SigilStitchError>;
     fn dedent(&mut self) -> Result<(), SigilStitchError>;
     fn begin_group(&mut self, group: LayoutGroup) -> Result<(), SigilStitchError>;
@@ -537,7 +554,9 @@ fn layout_requires_layout_adapter(layout: &LayoutBlock) -> bool {
     match layout.recipe() {
         LayoutRecipe::Choice(_)
         | LayoutRecipe::LineSuffix(_)
-        | LayoutRecipe::LineSuffixBoundary => true,
+        | LayoutRecipe::LineSuffixBoundary
+        | LayoutRecipe::TabColumn { .. }
+        | LayoutRecipe::TabRow { .. } => true,
         LayoutRecipe::Group(group) => {
             group.force_break()
                 || group.trailing_comma != TrailingCommaPolicy::Never
@@ -549,4 +568,414 @@ fn layout_requires_layout_adapter(layout: &LayoutBlock) -> bool {
                 || requires_layout_adapter(layout.nodes())
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ColumnBreakEntry {
+    byte_offset: usize,
+    row_depth: usize,
+    line_index: usize,
+    optional_spacer: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColumnFlushEdge {
+    BeforeLine(usize),
+    AfterLine(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TabRowFrame {
+    start_line_index: usize,
+    start_byte_offset: usize,
+    breaks_start_idx: usize,
+    mode: TabRowMode,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct TabularCheckpoint {
+    line_index: usize,
+    breaks_len: usize,
+    flushes_len: usize,
+    rows_len: usize,
+}
+
+#[derive(Default)]
+struct TabularState {
+    line_index: usize,
+    column_breaks: Vec<ColumnBreakEntry>,
+    column_flushes: Vec<ColumnFlushEdge>,
+    tab_row_stack: Vec<TabRowFrame>,
+}
+
+impl TabularState {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn on_newline(&mut self) {
+        self.line_index += 1;
+    }
+
+    fn record_break(&mut self, byte_offset: usize, optional_spacer: bool) {
+        self.column_breaks.push(ColumnBreakEntry {
+            byte_offset,
+            row_depth: self.tab_row_stack.len(),
+            line_index: self.line_index,
+            optional_spacer,
+        });
+    }
+
+    fn begin_row(&mut self, mode: TabRowMode, start_byte_offset: usize) {
+        self.tab_row_stack.push(TabRowFrame {
+            start_line_index: self.line_index,
+            start_byte_offset,
+            breaks_start_idx: self.column_breaks.len(),
+            mode,
+        });
+    }
+
+    fn end_row(&mut self, output: &str, path: RenderPath) -> Result<(), SigilStitchError> {
+        let Some(frame) = self.tab_row_stack.pop() else {
+            return Err(RenderError::UnmatchedLayoutEnd { path }.into());
+        };
+        if self.line_index > frame.start_line_index {
+            let row_depth = self.tab_row_stack.len() + 1;
+            let first_line_end = frame
+                .start_byte_offset
+                .saturating_add(output[frame.start_byte_offset..].find('\n').unwrap_or(0));
+
+            let mut write = frame.breaks_start_idx;
+            for read in frame.breaks_start_idx..self.column_breaks.len() {
+                let entry = self.column_breaks[read];
+                let drop_entry = match frame.mode {
+                    TabRowMode::FlushAfterMultiline => {
+                        entry.row_depth == row_depth && entry.line_index > frame.start_line_index
+                    }
+                    TabRowMode::SingleLineOnly => entry.row_depth == row_depth,
+                };
+                if !drop_entry {
+                    self.column_breaks[write] = entry;
+                    write += 1;
+                }
+            }
+            self.column_breaks.truncate(write);
+
+            if frame.mode == TabRowMode::SingleLineOnly {
+                self.column_flushes
+                    .push(ColumnFlushEdge::BeforeLine(frame.start_byte_offset));
+            }
+            self.column_flushes
+                .push(ColumnFlushEdge::AfterLine(first_line_end));
+            // When a multiline row ends immediately after `\n`, isolate it from
+            // the next line via `BeforeLine` without blocking the two following
+            // lines from aligning with each other.
+            if output.ends_with('\n') {
+                self.column_flushes
+                    .push(ColumnFlushEdge::BeforeLine(output.len()));
+            } else {
+                self.column_flushes
+                    .push(ColumnFlushEdge::AfterLine(output.len()));
+            }
+        }
+        Ok(())
+    }
+
+    fn has_unclosed_rows(&self) -> bool {
+        !self.tab_row_stack.is_empty()
+    }
+
+    fn checkpoint(&self) -> TabularCheckpoint {
+        TabularCheckpoint {
+            line_index: self.line_index,
+            breaks_len: self.column_breaks.len(),
+            flushes_len: self.column_flushes.len(),
+            rows_len: self.tab_row_stack.len(),
+        }
+    }
+
+    fn rollback(&mut self, checkpoint: TabularCheckpoint) {
+        self.line_index = checkpoint.line_index;
+        self.column_breaks.truncate(checkpoint.breaks_len);
+        self.column_flushes.truncate(checkpoint.flushes_len);
+        self.tab_row_stack.truncate(checkpoint.rows_len);
+    }
+
+    fn align(
+        self,
+        output: String,
+        indent_unit: &str,
+        path: RenderPath,
+    ) -> Result<String, SigilStitchError> {
+        if self.column_breaks.is_empty() {
+            return Ok(output);
+        }
+
+        #[derive(Clone, Copy)]
+        struct LineBreak {
+            rel: usize,
+            optional_spacer: bool,
+        }
+
+        struct LineSpan {
+            start: usize,
+            content_end: usize,
+            end: usize,
+            indent_level: usize,
+            indent_bytes: usize,
+            breaks: Vec<LineBreak>,
+            flush_before: bool,
+            flush_after: bool,
+        }
+
+        let mut lines = Vec::new();
+        let mut cursor = 0usize;
+        for chunk in output.split_inclusive('\n') {
+            let start = cursor;
+            let end = cursor + chunk.len();
+            let content_end = if chunk.ends_with('\n') { end - 1 } else { end };
+            lines.push(LineSpan {
+                start,
+                content_end,
+                end,
+                indent_level: 0,
+                indent_bytes: 0,
+                breaks: Vec::new(),
+                flush_before: false,
+                flush_after: false,
+            });
+            cursor = end;
+        }
+        if lines.is_empty() {
+            return Ok(output);
+        }
+
+        fn find_line(lines: &[LineSpan], byte_offset: usize) -> Option<usize> {
+            let idx = lines.partition_point(|line| line.start <= byte_offset);
+            idx.checked_sub(1)
+        }
+
+        for entry in &self.column_breaks {
+            let Some(line_idx) = find_line(&lines, entry.byte_offset) else {
+                continue;
+            };
+            let line = &mut lines[line_idx];
+            let valid_offset = if entry.optional_spacer {
+                entry.byte_offset >= line.start && entry.byte_offset <= line.content_end
+            } else {
+                entry.byte_offset >= line.start
+                    && entry.byte_offset < line.content_end
+                    && output.as_bytes()[entry.byte_offset] == b' '
+            };
+            if valid_offset {
+                let rel = entry.byte_offset - line.start;
+                let min_rel = line
+                    .breaks
+                    .last()
+                    .map_or(0, |prev| prev.rel + usize::from(!prev.optional_spacer));
+                if rel >= min_rel {
+                    line.breaks.push(LineBreak {
+                        rel,
+                        optional_spacer: entry.optional_spacer,
+                    });
+                }
+            }
+        }
+
+        for line in &mut lines {
+            let prefix_end = line
+                .breaks
+                .first()
+                .map_or(line.content_end, |first| line.start + first.rel);
+            let indent_level = leading_indent_level(&output[line.start..prefix_end], indent_unit);
+            line.indent_level = indent_level;
+            line.indent_bytes = indent_level * indent_unit.len();
+        }
+
+        for &flush in &self.column_flushes {
+            match flush {
+                ColumnFlushEdge::BeforeLine(offset) => {
+                    if offset < output.len()
+                        && let Some(line_idx) = find_line(&lines, offset)
+                    {
+                        lines[line_idx].flush_before = true;
+                    }
+                }
+                ColumnFlushEdge::AfterLine(offset) => {
+                    if offset == output.len() {
+                        if !output.ends_with('\n')
+                            && let Some(last) = lines.last_mut()
+                        {
+                            last.flush_after = true;
+                        }
+                    } else if let Some(line_idx) = find_line(&lines, offset) {
+                        lines[line_idx].flush_after = true;
+                    }
+                }
+            }
+        }
+
+        let mut extra_spaces: Vec<Vec<usize>> = lines
+            .iter()
+            .map(|line| vec![0usize; line.breaks.len()])
+            .collect();
+        let mut total_extra: usize = 0;
+
+        let mut run_start = 0usize;
+        while run_start < lines.len() {
+            if lines[run_start].breaks.is_empty() {
+                run_start += 1;
+                continue;
+            }
+            let indent_level = lines[run_start].indent_level;
+            let mut run_end = run_start + 1;
+            while run_end < lines.len() {
+                if lines[run_end - 1].flush_after
+                    || lines[run_end].flush_before
+                    || lines[run_end].breaks.is_empty()
+                    || lines[run_end].indent_level != indent_level
+                {
+                    break;
+                }
+                run_end += 1;
+            }
+
+            if run_end - run_start >= 2 {
+                let max_cols = lines[run_start..run_end]
+                    .iter()
+                    .map(|line| line.breaks.len())
+                    .max()
+                    .unwrap_or(0);
+
+                for col in 0..max_cols {
+                    let mut sub_start = run_start;
+                    while sub_start < run_end {
+                        if lines[sub_start].breaks.len() <= col {
+                            sub_start += 1;
+                            continue;
+                        }
+                        let mut sub_end = sub_start + 1;
+                        while sub_end < run_end && lines[sub_end].breaks.len() > col {
+                            sub_end += 1;
+                        }
+
+                        if sub_end - sub_start >= 2 {
+                            let mut max_chars = 0usize;
+                            let mut any_non_optional = false;
+                            let mut widths = Vec::with_capacity(sub_end - sub_start);
+                            for line in &lines[sub_start..sub_end] {
+                                let content = &output[line.start..line.content_end];
+                                let cell_start = if col == 0 {
+                                    line.indent_bytes
+                                } else {
+                                    let prev = line.breaks[col - 1];
+                                    prev.rel + usize::from(!prev.optional_spacer)
+                                };
+                                let brk = line.breaks[col];
+                                any_non_optional |= !brk.optional_spacer;
+                                let cell_end = brk.rel;
+                                let cell_chars = if cell_start <= cell_end {
+                                    content[cell_start..cell_end].chars().count()
+                                } else {
+                                    0
+                                };
+                                max_chars = max_chars.max(cell_chars);
+                                widths.push(cell_chars);
+                            }
+                            let subrun_active = max_chars > 0 || any_non_optional;
+                            for (offset, cell_chars) in widths.into_iter().enumerate() {
+                                let brk = lines[sub_start + offset].breaks[col];
+                                let pad = if brk.optional_spacer {
+                                    if subrun_active {
+                                        (max_chars - cell_chars).checked_add(1).ok_or(
+                                            RenderError::OutputCapacityOverflow {
+                                                path,
+                                                kind: RenderCapacityOverflow::OutputBuffer,
+                                            },
+                                        )?
+                                    } else {
+                                        0
+                                    }
+                                } else {
+                                    max_chars - cell_chars
+                                };
+                                extra_spaces[sub_start + offset][col] = pad;
+                                total_extra = total_extra.checked_add(pad).ok_or(
+                                    RenderError::OutputCapacityOverflow {
+                                        path,
+                                        kind: RenderCapacityOverflow::OutputBuffer,
+                                    },
+                                )?;
+                            }
+                        }
+
+                        sub_start = sub_end;
+                    }
+                }
+            }
+
+            run_start = run_end;
+        }
+
+        if total_extra == 0 {
+            return Ok(output);
+        }
+
+        let final_len =
+            output
+                .len()
+                .checked_add(total_extra)
+                .ok_or(RenderError::OutputCapacityOverflow {
+                    path,
+                    kind: RenderCapacityOverflow::OutputBuffer,
+                })?;
+        let mut aligned = String::new();
+        aligned
+            .try_reserve(final_len)
+            .map_err(|_| RenderError::OutputCapacityOverflow {
+                path,
+                kind: RenderCapacityOverflow::OutputBuffer,
+            })?;
+
+        for (line_idx, line) in lines.iter().enumerate() {
+            let pads = &extra_spaces[line_idx];
+            if pads.iter().all(|&pad| pad == 0) {
+                aligned.push_str(&output[line.start..line.end]);
+                continue;
+            }
+            let mut pos = line.start;
+            for (&brk, &pad) in line.breaks.iter().zip(pads.iter()) {
+                let abs_break = line.start + brk.rel;
+                if brk.optional_spacer {
+                    aligned.push_str(&output[pos..abs_break]);
+                    for _ in 0..pad {
+                        aligned.push(' ');
+                    }
+                    pos = abs_break;
+                } else {
+                    aligned.push_str(&output[pos..=abs_break]);
+                    for _ in 0..pad {
+                        aligned.push(' ');
+                    }
+                    pos = abs_break + 1;
+                }
+            }
+            aligned.push_str(&output[pos..line.end]);
+        }
+
+        Ok(aligned)
+    }
+}
+
+fn leading_indent_level(line: &str, indent_unit: &str) -> usize {
+    if indent_unit.is_empty() {
+        return 0;
+    }
+    let mut rest = line;
+    let mut count = 0usize;
+    while let Some(next) = rest.strip_prefix(indent_unit) {
+        count += 1;
+        rest = next;
+    }
+    count
 }

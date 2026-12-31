@@ -78,6 +78,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: scripts/check-rustfmt-rust.sh
 
+  gofmt-go:
+    name: Gofmt Go compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/check-gofmt-go.sh
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -142,7 +154,7 @@ jobs:
   basics:
     name: Basics
     runs-on: ubuntu-latest
-    needs: [fmt, clippy, doc, semver, examples, ruff-python, oxfmt-javascript, oxfmt-typescript, rustfmt-rust]
+    needs: [fmt, clippy, doc, semver, examples, ruff-python, oxfmt-javascript, oxfmt-typescript, rustfmt-rust, gofmt-go]
     steps:
       - run: exit 0
 

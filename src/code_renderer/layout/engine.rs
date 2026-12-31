@@ -1,4 +1,4 @@
-use super::super::ResolvedSuffixWidth;
+use super::super::{ResolvedSuffixWidth, TabularCheckpoint, TabularState};
 use super::ir::{
     CallScope, CandidateFit, FlatSummary, GroupId, LayoutProgram, Mode, Op, OpRange, StrSlice,
 };
@@ -247,6 +247,7 @@ enum AdaptiveScope {
 struct Checkpoint {
     output_len: usize,
     state: LayoutState,
+    tabular: TabularCheckpoint,
     cmd_stack_len: usize,
     group_mode_log_len: usize,
     line_suffix_head: usize,
@@ -268,6 +269,7 @@ struct Engine<'a> {
     options: EngineOptions,
     output: String,
     state: LayoutState,
+    tabular: TabularState,
     cmd_stack: Vec<Cmd>,
     group_modes: Vec<Option<Mode>>,
     group_mode_log: Vec<(GroupId, Option<Mode>)>,
@@ -306,6 +308,7 @@ impl<'a> Engine<'a> {
             options,
             output: String::new(),
             state: LayoutState::new(),
+            tabular: TabularState::new(),
             cmd_stack: Vec::new(),
             group_modes: vec![None; group_count],
             group_mode_log: Vec::new(),
@@ -413,6 +416,7 @@ impl<'a> Engine<'a> {
                     Cmd::EmitHardLine => {
                         self.reserve_output(1)?;
                         self.output.push('\n');
+                        self.tabular.on_newline();
                         self.state.on_hard_line();
                         self.mark_adaptive_line_break();
                         self.maybe_compact_line_suffixes();
@@ -421,6 +425,7 @@ impl<'a> Engine<'a> {
                         self.state.on_expanded_soft_line()?;
                         self.reserve_output(1)?;
                         self.output.push('\n');
+                        self.tabular.on_newline();
                         self.mark_adaptive_line_break();
                         self.maybe_compact_line_suffixes();
                     }
@@ -516,6 +521,7 @@ impl<'a> Engine<'a> {
                                     }
                                     self.reserve_output(1)?;
                                     self.output.push('\n');
+                                    self.tabular.on_newline();
                                     self.state.on_hard_line();
                                     self.mark_adaptive_line_break();
                                 }
@@ -559,6 +565,7 @@ impl<'a> Engine<'a> {
                                         self.state.on_expanded_soft_line()?;
                                         self.reserve_output(1)?;
                                         self.output.push('\n');
+                                        self.tabular.on_newline();
                                         self.mark_adaptive_line_break();
                                     }
                                 },
@@ -743,6 +750,37 @@ impl<'a> Engine<'a> {
                                         break;
                                     }
                                 }
+                                Op::ColumnBreak { optional_spacer } => {
+                                    if optional_spacer {
+                                        self.tabular.record_break(self.output.len(), true);
+                                    } else {
+                                        let width_mode = if ignore_width {
+                                            ResolvedSuffixWidth::IgnoreWidth
+                                        } else {
+                                            ResolvedSuffixWidth::MeasureWidth
+                                        };
+                                        let overflowed = self.emit_text_render(
+                                            StrSlice::SPACE,
+                                            1,
+                                            true,
+                                            width_mode,
+                                        )?;
+                                        self.tabular.record_break(self.output.len() - 1, false);
+                                        if !ignore_width
+                                            && overflowed
+                                            && self.can_rollback_adaptive()
+                                        {
+                                            self.rollback_adaptive()?;
+                                            break;
+                                        }
+                                    }
+                                }
+                                Op::TabRowBegin { mode: row_mode } => {
+                                    self.tabular.begin_row(row_mode, self.output.len());
+                                }
+                                Op::TabRowEnd => {
+                                    self.tabular.end_row(&self.output, RenderPath::Layout)?;
+                                }
                             }
                         }
                     }
@@ -756,6 +794,10 @@ impl<'a> Engine<'a> {
             break;
         }
 
+        debug_assert!(
+            !self.tabular.has_unclosed_rows(),
+            "validate_program verifies balanced TabRow ranges"
+        );
         self.maybe_compact_line_suffixes();
         Ok(())
     }
@@ -1002,6 +1044,7 @@ impl<'a> Engine<'a> {
                     self.checkpoints.push(Checkpoint {
                         output_len: self.output.len(),
                         state: self.state,
+                        tabular: self.tabular.checkpoint(),
                         cmd_stack_len: self.cmd_stack.len(),
                         group_mode_log_len: self.group_mode_log.len(),
                         line_suffix_head: self.line_suffix_head,
@@ -1079,6 +1122,7 @@ impl<'a> Engine<'a> {
         }
         self.output.truncate(cp.output_len);
         self.state = cp.state;
+        self.tabular.rollback(cp.tabular);
         self.cmd_stack.truncate(cp.cmd_stack_len);
         while self.group_mode_log.len() > cp.group_mode_log_len {
             let (id, previous) = self.group_mode_log.pop().expect("log entry checked");
@@ -1531,6 +1575,22 @@ impl<'a> Engine<'a> {
                                         return Ok(FitOutcome::Overflow);
                                     }
                                 }
+                                Op::ColumnBreak { optional_spacer } => {
+                                    if !optional_spacer {
+                                        if ignore_width {
+                                            state.line_start = LinePosition::MidLine;
+                                        } else if self.probe_text(
+                                            &mut state,
+                                            StrSlice::SPACE,
+                                            1,
+                                            true,
+                                        ) == FitOutcome::Overflow
+                                        {
+                                            return Ok(FitOutcome::Overflow);
+                                        }
+                                    }
+                                }
+                                Op::TabRowBegin { .. } | Op::TabRowEnd => {}
                             }
                         }
                     }
@@ -1674,7 +1734,9 @@ pub(in crate::code_renderer) fn render(
         EngineOptions::default(),
     );
     engine.execute()?;
-    Ok(engine.output)
+    engine
+        .tabular
+        .align(engine.output, indent_unit, RenderPath::Layout)
 }
 
 #[cfg(test)]
@@ -1687,7 +1749,10 @@ pub(in crate::code_renderer) fn render_with_options(
 ) -> Result<(String, LayoutStats, Vec<TraceEvent>), SigilStitchError> {
     let mut engine = Engine::new(program, indent_unit, indent_unit_width, width, options);
     engine.execute()?;
-    Ok((engine.output, engine.stats, engine.trace))
+    let aligned = engine
+        .tabular
+        .align(engine.output, indent_unit, RenderPath::Layout)?;
+    Ok((aligned, engine.stats, engine.trace))
 }
 
 #[cfg(test)]
@@ -1711,5 +1776,8 @@ pub(in crate::code_renderer) fn render_with_initial_epoch_for_test(
         engine.probe_overlay[id.0] = (epoch, mode);
     }
     engine.execute()?;
-    Ok((engine.output, engine.stats))
+    let aligned = engine
+        .tabular
+        .align(engine.output, indent_unit, RenderPath::Layout)?;
+    Ok((aligned, engine.stats))
 }

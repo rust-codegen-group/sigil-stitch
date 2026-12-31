@@ -121,12 +121,17 @@ fn go_nested_callable_results_preserve_import_aliases_and_full_file_layout() {
         );
         let collapsed = output.split_whitespace().collect::<String>();
         assert!(output.contains("BetaValue \"beta\""), "{output}");
+        let expected_suffix = if width == 8 { "," } else { "" };
         assert!(
-            collapsed.contains("fetch()(alpha.Value,BetaValue.Value)"),
+            collapsed.contains(&format!(
+                "fetch()(alpha.Value,BetaValue.Value{expected_suffix})"
+            )),
             "{output}"
         );
         assert!(
-            collapsed.contains("[]func()(alpha.Value,BetaValue.Value)"),
+            collapsed.contains(&format!(
+                "[]func()(alpha.Value,BetaValue.Value{expected_suffix})"
+            )),
             "{output}"
         );
     }
@@ -194,9 +199,10 @@ fn go_complete_files_lower_nested_return_sequences_at_both_widths() {
                     .render(width)
                     .unwrap();
                 let normalized = output.split_whitespace().collect::<String>();
-                let expected = match returns.len() {
-                    0 => "func()",
-                    1 => "func()int",
+                let expected = match (returns.len(), width) {
+                    (0, _) => "func()",
+                    (1, _) => "func()int",
+                    (_, 8) => "func()(int,bool,)",
                     _ => "func()(int,bool)",
                 };
                 assert!(normalized.contains(expected), "{output}");

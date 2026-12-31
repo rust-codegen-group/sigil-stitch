@@ -53,6 +53,10 @@ oxfmt-typescript:
 rustfmt-rust:
     scripts/check-rustfmt-rust.sh
 
+# Check generated Go against the gofmt oracle
+gofmt-go:
+    scripts/check-gofmt-go.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

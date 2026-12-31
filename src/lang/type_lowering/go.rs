@@ -2,13 +2,13 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::go::Go;
+use crate::lang::go_layout::{self, GoTypeParamContext};
 use crate::spec::modifiers::{TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
-use crate::spec::where_spec::{GenericParamView, WhereConstraint};
 use crate::type_name::TypeName;
 
 use super::common;
@@ -123,12 +123,8 @@ pub(crate) fn lower(
         TypeKind::Interface | TypeKind::Trait => "interface",
         TypeKind::Enum | TypeKind::TypeAlias | TypeKind::Newtype => unreachable!(),
     };
-    let mut arguments = Vec::new();
-    let parameters = type_parameters(&type_, &mut arguments);
-    block.add(
-        &format!("type {}{parameters} {kind} {{", type_.name()),
-        arguments,
-    );
+    emit_type_header(&mut block, &type_);
+    block.add(" %L {", kind);
     block.add_line();
     block.add("%>", ());
 
@@ -169,70 +165,28 @@ fn lower_alias(lang: &Go, type_: &ValidatedType<'_>) -> Result<CodeBlock, SigilS
 fn lower_newtype(lang: &Go, type_: &ValidatedType<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
     common::emit_doc(&mut block, lang, type_);
-    let mut arguments = Vec::new();
-    let parameters = type_parameters(type_, &mut arguments);
-    arguments.push(Arg::TypeName(
+    emit_type_header(&mut block, type_);
+    block.add(
+        " %T",
         type_
             .target_type()
             .expect("validated newtypes have a target")
             .clone(),
-    ));
-    block.add(&format!("type {}{parameters} %T", type_.name()), arguments);
+    );
     block.add_line();
     block.build()
 }
 
-fn type_parameters(type_: &ValidatedType<'_>, arguments: &mut Vec<Arg>) -> String {
-    if type_.type_params().is_empty() {
-        return String::new();
+fn emit_type_header(block: &mut CodeBlockBuilder, type_: &ValidatedType<'_>) {
+    block.add("type %L", type_.name().to_string());
+    let parameters = go_layout::lower_type_parameters(
+        &type_.type_params(),
+        type_.where_constraints(),
+        GoTypeParamContext::TypeDecl,
+    );
+    if !parameters.is_empty() {
+        block.add_code(parameters);
     }
-
-    let mut format = String::from("[");
-    for (index, parameter) in type_.type_params().iter().enumerate() {
-        if index > 0 {
-            format.push_str(", ");
-        }
-        format.push_str(parameter.name());
-        format.push(' ');
-        let bounds = parameter_bounds(parameter, type_.where_constraints());
-        match bounds.as_slice() {
-            [] => format.push_str("any"),
-            [bound] => {
-                format.push_str("%T");
-                arguments.push(Arg::TypeName((*bound).clone()));
-            }
-            bounds => {
-                format.push_str("interface { ");
-                for (bound_index, bound) in bounds.iter().enumerate() {
-                    if bound_index > 0 {
-                        format.push_str("; ");
-                    }
-                    format.push_str("%T");
-                    arguments.push(Arg::TypeName((*bound).clone()));
-                }
-                format.push_str(" }");
-            }
-        }
-    }
-    format.push(']');
-    format
-}
-
-fn parameter_bounds<'a>(
-    parameter: &'a GenericParamView<'_>,
-    constraints: &'a [WhereConstraint],
-) -> Vec<&'a TypeName> {
-    let mut bounds = parameter.bounds().iter().collect::<Vec<_>>();
-    for bound in constraints
-        .iter()
-        .filter(|constraint| constraint.parameter_subject_name() == Some(parameter.name()))
-        .flat_map(WhereConstraint::bounds)
-    {
-        if !bounds.contains(&bound) {
-            bounds.push(bound);
-        }
-    }
-    bounds
 }
 
 fn invalid(type_: TypeIntent<'_>, reason: &str) -> SigilStitchError {

@@ -34,9 +34,9 @@ let type_spec = TypeSpec::builder("User", TypeKind::Struct)
 
 ```go
 type User struct {
-    Name string `json:"name" db:"name"`
-    Email string `json:"email" db:"email"`
-    Age int `json:"age,omitempty"`
+	Name  string `json:"name" db:"name"`
+	Email string `json:"email" db:"email"`
+	Age   int    `json:"age,omitempty"`
 }
 ```
 
@@ -188,3 +188,31 @@ const (
 The parser recognizes `const (`, `var (`, `import (`, and `type (` as structural
 blocks in Go, so `$for`, `$if`, `$C_each`, and interpolation markers all
 work inside the parentheses. The body is auto-indented with tabs.
+
+## Width-aware layout and `gofmt` compatibility
+
+Go declarations, type expressions, imports, and `sigil_quote!(Go { ... })`
+structured forms lower into grammar-neutral layout and tabular-alignment
+capsules so rendered Go code matches `gofmt` across narrow and wide widths:
+
+- **Struct fields and tags**: Contiguous fields align their types and tags in
+  columns (measured in Unicode scalar values like `text/tabwriter`), flushing
+  across doc comments, embedded types, and multiline field types.
+- **Composite literals and paren blocks**: Keyed composite literals align values
+  after `:` when expanded (staying compact on a single line), single-argument
+  composite literals hug call parentheses (`foo(Config{...})`), and structured
+  `const`/`var`/`type` paren-block entries align names, types, `=`, and inline
+  `$comment(...)` suffixes.
+- **Generics and signatures**: Single-argument type applications stay attached
+  (`Box[Pair[K, V]]`), multi-argument generics and parameter/return lists wrap
+  with trailing commas, single pointer constraints on type declarations preserve
+  Go's required trailing comma (`type PtrBox[T *int,] struct{}`), and
+  multi-bound constraints render as multiline `interface { ... }` blocks.
+- **Inline comments**: `$comment(...)` lowers to a deferred `LineSuffix` that
+  aligns with neighboring lines in statements, calls, composite literals, type
+  arguments, and paren blocks, while staying single-space separated in function
+  parameter, type parameter, and return lists.
+
+Verify structured Go fixtures against `gofmt` with `just gofmt-go`. Opaque `$L`
+fragments and raw blocks remain caller-owned escape hatches and are never
+reparsed or reformatted.

@@ -33,6 +33,7 @@ pub(super) enum BraceKind {
 pub(super) fn classify(
     prefix_tokens: &[TokenTree],
     group: &proc_macro2::Group,
+    after_tokens: &[TokenTree],
     lang: MacroLang,
 ) -> BraceKind {
     // Rust single-line struct literal expressions (such as a tail `Config { ... }`,
@@ -42,6 +43,17 @@ pub(super) fn classify(
         && !should_be_block_or_multiline(group)
         && !has_statement_marker(group)
         && super::rust_groups::is_rust_literal_brace_prefix(prefix_tokens, group)
+    {
+        return BraceKind::Literal;
+    }
+
+    // Go single-line composite literals (`Config{...}`, `[]int{...}`,
+    // `map[string]int{...}`, `Generic[T, U]{...}`) and empty `struct{}` /
+    // `interface{}` stay part of the statement even without a trailing `;`.
+    if lang.is_go()
+        && !should_be_block_or_multiline(group)
+        && !has_statement_marker(group)
+        && super::go_groups::is_go_literal_brace_prefix(prefix_tokens, group, after_tokens)
     {
         return BraceKind::Literal;
     }

@@ -553,6 +553,33 @@ impl CodeBlock {
         crate::lang::layout::line_suffix(width_mode, break_policy, nodes)
     }
 
+    /// Wrap an inline comment emitted by `sigil_quote!` in a deferred line
+    /// suffix whose leading single space participates in tabular column alignment.
+    #[doc(hidden)]
+    pub fn __sigil_aligned_line_suffix(
+        comment: String,
+        width_mode: crate::code_node::SuffixWidthMode,
+        break_policy: crate::code_node::SuffixBreakPolicy,
+    ) -> Self {
+        crate::lang::layout::aligned_line_suffix(
+            width_mode,
+            break_policy,
+            vec![CodeNode::Comment(comment)],
+        )
+    }
+
+    /// Emit a tabular column break for language-aware macro codegen.
+    #[doc(hidden)]
+    pub fn __sigil_tab_column(kind: crate::code_node::TabColumnKind) -> Self {
+        crate::lang::layout::tab_column(kind)
+    }
+
+    /// Wrap a structured entry emitted by `sigil_quote!` in a tabular alignment row.
+    #[doc(hidden)]
+    pub fn __sigil_tab_row(mode: crate::code_node::TabRowMode, children: Self) -> Self {
+        crate::lang::layout::tab_row(mode, children.nodes)
+    }
+
     #[doc(hidden)]
     #[expect(
         clippy::too_many_arguments,

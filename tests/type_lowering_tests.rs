@@ -629,7 +629,7 @@ fn inline_constraint_languages_preserve_direct_then_explicit_bound_order() {
     for (lang, expected) in [
         (
             &sigil_stitch::lang::go::Go::new() as &dyn CodeLang,
-            "T interface { First; Second }",
+            "T interface {\n\t\tFirst\n\t\tSecond\n\t}",
         ),
         (
             &sigil_stitch::lang::java::Java::new(),

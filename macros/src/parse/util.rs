@@ -3,6 +3,7 @@ use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 use super::annotate::TokenAnnotation;
 use super::recovery::combine;
 use super::rust_interpolation::parse_string_expr;
+use super::spacing::LineSuffixPlan;
 use crate::ir::{FormattedCode, LayoutPlan, LineSuffixBreakPolicy, LineSuffixWidthMode, QuoteArg};
 
 /// Matched target-language `<...>` generic span with its child policy and layout plan.
@@ -98,7 +99,28 @@ pub(super) fn is_only_inline_comments(tokens: &[TokenTree]) -> bool {
 /// accumulating any parse errors into `errors`.
 pub(super) fn push_trailing_inline_comments(
     tokens: &[TokenTree],
+    cursor: usize,
+    out: &mut FormattedCode,
+    errors: &mut Option<syn::Error>,
+) {
+    push_trailing_inline_comments_with_plan(
+        tokens,
+        cursor,
+        LineSuffixPlan {
+            leading_ws: " ",
+            width_mode: LineSuffixWidthMode::IgnoreWidth,
+            break_policy: LineSuffixBreakPolicy::KeepParent,
+            alignable: false,
+        },
+        out,
+        errors,
+    );
+}
+
+pub(super) fn push_trailing_inline_comments_with_plan(
+    tokens: &[TokenTree],
     mut cursor: usize,
+    plan: LineSuffixPlan,
     out: &mut FormattedCode,
     errors: &mut Option<syn::Error>,
 ) {
@@ -107,9 +129,10 @@ pub(super) fn push_trailing_inline_comments(
             match parse_string_expr(comment_group.stream(), "$comment", comment_group.span()) {
                 Ok(value) => out.push_argument(QuoteArg::LineSuffixComment {
                     value,
-                    leading_ws: " ",
-                    width_mode: LineSuffixWidthMode::IgnoreWidth,
-                    break_policy: LineSuffixBreakPolicy::KeepParent,
+                    leading_ws: plan.leading_ws,
+                    width_mode: plan.width_mode,
+                    break_policy: plan.break_policy,
+                    alignable: plan.alignable,
                 }),
                 Err(error) => combine(errors, error),
             }
@@ -139,26 +162,36 @@ pub(super) fn last_comma_item_starts_with(
     predicate(trimmed, last_item_start)
 }
 
-/// Return whether `tokens` is a single `$for(...) { body }` loop whose `body`
-/// satisfies `predicate` at index 0.
-pub(super) fn single_for_loop_body_starts_with(
+/// Return whether `tokens` (ignoring trailing inline comments) is a single
+/// `$for(...) { body }` loop whose `body` satisfies `predicate`.
+pub(super) fn single_for_loop_body_matches(
     tokens: &[TokenTree],
-    predicate: impl FnOnce(&[TokenTree], usize) -> bool,
+    predicate: impl FnOnce(&[TokenTree]) -> bool,
 ) -> bool {
-    if tokens.len() != 4
-        || !matches!(&tokens[0], TokenTree::Punct(p) if p.as_char() == '$')
-        || !is_ident(&tokens[1], "for")
+    let effective = strip_trailing_inline_comments(tokens);
+    if effective.len() != 4
+        || !matches!(&effective[0], TokenTree::Punct(p) if p.as_char() == '$')
+        || !is_ident(&effective[1], "for")
     {
         return false;
     }
-    let TokenTree::Group(body) = &tokens[3] else {
+    let TokenTree::Group(body) = &effective[3] else {
         return false;
     };
     if body.delimiter() != Delimiter::Brace {
         return false;
     }
     let body_tokens: Vec<TokenTree> = body.stream().into_iter().collect();
-    predicate(&body_tokens, 0)
+    predicate(&body_tokens)
+}
+
+/// Return whether `tokens` is a single `$for(...) { body }` loop whose `body`
+/// satisfies `predicate` at index 0.
+pub(super) fn single_for_loop_body_starts_with(
+    tokens: &[TokenTree],
+    predicate: impl FnOnce(&[TokenTree], usize) -> bool,
+) -> bool {
+    single_for_loop_body_matches(tokens, |body_tokens| predicate(body_tokens, 0))
 }
 
 /// Return whether `tokens` is a single `$for(...; separator = ", " ...) { ... }`

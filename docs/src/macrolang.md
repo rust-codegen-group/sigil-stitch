@@ -42,7 +42,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Cpp` | `sigil_quote!(Cpp { ... })` | Postfix `*` pointer, postfix `&` reference |
 | `CSharp` | `sigil_quote!(CSharp { ... })` | Postfix `*` pointer, postfix `?` nullable |
 | `Dart` | `sigil_quote!(Dart { ... })` | Postfix `?` nullable |
-| `Go` | `sigil_quote!(Go { ... })` | `<-` prefix receive, paren blocks |
+| `Go` | `sigil_quote!(Go { ... })` | Structured delimiter/generic/composite-literal groups, call hugging, tabular alignment in literals/paren blocks, tight composite braces, `<-`/`chan<-`, variadics, slice colons, deferred inline `$comment` suffixes |
 | `Haskell` | `sigil_quote!(Haskell { ... })` | `$$` dollar operator spacing |
 | `Java` | `sigil_quote!(Java { ... })` | Angle generics |
 | `JavaScript` | `sigil_quote!(JavaScript { ... })` | Structured delimiter groups, object/array call and single destructured parameter hugging, deferred inline `$comment` suffixes, no angle generics |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-and `Rust` each own their delimiter
+`Rust`, and `Go` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -219,13 +219,56 @@ These share a common `is_shell()` check and enable:
 
 ### Go
 
-- **`<-` prefix receive**: When `-` follows a Joint `<` (not GenericOpen) and is span-adjacent
-  to the next token, it gets `PrefixOp` annotation — suppressing the space to produce `<-ch`.
-  When NOT adjacent (`ch <- 42`), the `-` stays `Normal` and the space is preserved.
-- **Paren-delimited blocks**: `const (`, `var (`, `import (`, and `type (` are detected as
-  structural blocks. The parser recursively processes the body so `$for`, `$if`, and other
-  directives expand inside. The codegen emits `%>` after the header and `%<` before the
-  closing `)` for proper indentation.
+Go macro input (`macros/src/parse/go_groups.rs`) classifies calls, function
+parameter lists, multi-return lists, declaration type parameters, multi-argument
+generic instantiations (`Map[K, V]`), keyed and positional composite literals
+(`Config{Host: "a", Port: 80}`, `[]int{1, 2}`, `map[string]int{"a": 1}`),
+index/slice brackets (`a[1:2:3]`), and `const`/`var`/`type`/`import` paren
+blocks into private layout plans before lowering to `CodeNode::Layout`.
+
+- **Delimiter layout & hugging**: Calls, function parameters, multi-returns,
+  declaration type parameters, multi-argument type instantiations, and
+  positional composite literals wrap consistently with `IfBroken` trailing
+  commas (explicit trailing commas force multiline expansion). Single-argument
+  generic instantiations (`Box[T]`) stay attached to their outer brackets, and
+  single-argument composite literals (`foo(Config{...})`, `foo(&Config{...})`,
+  `foo([]T{...})`, `foo(map[K]V{...})`) hug their enclosing call parentheses
+  when the first line fits.
+- **Tabular alignment**: Keyed composite literals wrap each `key: value` entry
+  in `TabRow(SingleLineOnly)` with `TabColumn(only_when_expanded: true)` after
+  `:` so compact single-line literals keep single spaces while multiline
+  literals align single-line values and flush around multiline values. Structured
+  entries inside `const ( ... )`, `var ( ... )`, and `type ( ... )` paren blocks
+  align names, types, `=`, and inline comments per blank-line-separated
+  paragraph, while opaque `$L(...)` entries remain verbatim.
+- **Go spacing rules**:
+  - **`<-` and `chan<-`**: Prefix receive (`<-ch`, `<-chan int`) and directional
+    send channels (`chan<- int`, `chan<- <-chan int`) keep tight spacing, while
+    binary send (`ch <- 42`) retains surrounding spaces.
+  - **Composite literal braces**: Composite literals (`Config{}`, `pkg.Config{}`,
+    `&Config{}`, `[]T{}`, `[N]T{}`, `[...]T{}`, `map[K]V{}`, `Generic[T, U]{}`)
+    and empty `struct{}` / `interface{}` omit the space before `{` and omit inner
+    brace padding.
+  - **Variadics and slices**: Variadic parameter declarations (`args ...string`)
+    keep a space before `...`, while call spreads (`args...`) and array lengths
+    (`[...]int`) stay tight. Slice colons (`a[1:2]`, `a[:2]`, `a[1:]`, `a[:]`,
+    `a[1:2:3]`) stay tight inside index/slice brackets.
+- **Paren-delimited blocks**: `const (`, `var (`, `import (`, and `type (` are
+  detected as structural blocks (requiring the keyword to be the sole token
+  before `(`), expand `$for`/`$if` directives inside the indented body, and emit
+  a trailing line break after `)`.
+- **Deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to a
+  deferred `LineSuffix` (`IgnoreWidth`; breaks enclosing delimited groups while
+  staying inline on statements). Comments align via a leading `TabColumn` in
+  statements, calls, composite literals, type arguments, and paren blocks, and
+  keep a single leading space in function parameter, type parameter, and return
+  lists to match `gofmt`.
+
+The `gofmt` oracle (`just gofmt-go`) checks structured Go declarations, types,
+imports, composite literals, paren blocks, spacing, and inline comments as fixed
+points across 40, 60, 80, and 100 columns. As with Python, JavaScript,
+TypeScript, and Rust, opaque `$L` content, raw blocks, and unstructured braces
+remain caller-owned escape hatches.
 
 ### Haskell
 

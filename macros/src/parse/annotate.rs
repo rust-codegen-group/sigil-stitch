@@ -63,6 +63,9 @@ pub(super) enum TokenAnnotation {
     ClosurePipeOpen,
     /// Closing `|` of a Rust closure parameter list (`|a, b|`) — suppress space before.
     ClosurePipeClose,
+    /// Suppress space before this punctuation token without changing space after it
+    /// (e.g., `<` of Go send-only channel direction `chan<- int`).
+    TightBefore,
 }
 
 #[rustfmt::skip]
@@ -426,8 +429,18 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         {
                             // Go: `<-ch` is prefix receive — suppress space after
                             // if span-adjacent to next token. `ch <- 42` (send) has
-                            // whitespace after `-`, so it keeps the space.
-                            if lang == MacroLang::Go && i + 1 < tokens.len() {
+                            // whitespace after `-`, and `chan<- int` (where `<` is
+                            // span-adjacent to `chan`) is a send-only channel type,
+                            // so both keep the space after `<-`, whereas
+                            // `<-chan <-chan int` has whitespace before the second
+                            // `<-` and still marks it as prefix receive.
+                            let preceded_by_adjacent_chan = i >= 2
+                                && is_ident(&tokens[i - 2], "chan")
+                                && super::util::is_spans_adjacent(&tokens[i - 2], &tokens[i - 1]);
+                            if lang == MacroLang::Go
+                                && !preceded_by_adjacent_chan
+                                && i + 1 < tokens.len()
+                            {
                                 let dash_end = p.span().end();
                                 let next_start = tokens[i + 1].span().start();
                                 if dash_end.line == next_start.line
@@ -1011,6 +1024,20 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                 // Mark groups that are span-adjacent to the preceding callable token
                 // as CallOpen (function call, array index, or macro invocation).
                 // Non-adjacent groups or groups after operators/keywords get default spacing.
+                // Go composite literals and empty `struct{}` / `interface{}` always attach `{`.
+                if lang == MacroLang::Go
+                    && g.delimiter() == Delimiter::Brace
+                    && super::go_groups::is_tight_go_brace(
+                        super::go_groups::GoContext::statement(),
+                        tokens,
+                        i,
+                        g,
+                    )
+                {
+                    annotations[i] = TokenAnnotation::CallOpen;
+                    i += 1;
+                    continue;
+                }
                 let prev_is_callable = if g.delimiter() == Delimiter::Brace {
                     annotations[i - 1] == TokenAnnotation::MacroBang
                 } else {

@@ -107,18 +107,35 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
             leading_ws,
             width_mode,
             break_policy,
+            alignable,
         } => {
             let rendered = render_owned_string(value);
-            let leading_ws = Literal::string(leading_ws);
             let width_mode = width_mode.runtime_value();
             let break_policy = break_policy.runtime_value();
+            if *alignable {
+                quote! {
+                    ::sigil_stitch::code_block::CodeBlock::__sigil_aligned_line_suffix(
+                        #rendered,
+                        #width_mode,
+                        #break_policy,
+                    )
+                }
+            } else {
+                let leading_ws = Literal::string(leading_ws);
+                quote! {
+                    ::sigil_stitch::code_block::CodeBlock::__sigil_line_suffix(
+                        #leading_ws,
+                        #rendered,
+                        #width_mode,
+                        #break_policy,
+                    )
+                }
+            }
+        }
+        QuoteArg::TabColumn { kind } => {
+            let kind = kind.runtime_value();
             quote! {
-                ::sigil_stitch::code_block::CodeBlock::__sigil_line_suffix(
-                    #leading_ws,
-                    #rendered,
-                    #width_mode,
-                    #break_policy,
-                )
+                ::sigil_stitch::code_block::CodeBlock::__sigil_tab_column(#kind)
             }
         }
         QuoteArg::TypeScriptTypeAliasRhs(expr) => {
@@ -176,7 +193,11 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                 if let Some(block) = generate_delimited_loop(code, layout, context) {
                     return block;
                 }
-                let block = generate_formatted_result(code, context);
+                let block = if code.args().iter().any(is_inline_soft_break_splice) {
+                    generate_delimited_mixed_result(code, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
                 let layout_block = context.ident("layout_block");
                 // An unclassified splice (or an inline `$for` with an explicit
                 // `trailing` clause or forbidden trailing-comma cap) may supply
@@ -233,6 +254,19 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                 let block = generate_formatted_result(code, context);
                 quote! {
                     #block.map(::sigil_stitch::lang::rust::__sigil_attached_equals_rhs)
+                }
+            }
+            LayoutPlan::TabRow { mode } => {
+                let block = generate_formatted_result(code, context);
+                let layout_block = context.ident("layout_block");
+                let mode = mode.runtime_value();
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::code_block::CodeBlock::__sigil_tab_row(
+                            #mode,
+                            #layout_block,
+                        )
+                    })
                 }
             }
         },
@@ -409,6 +443,164 @@ fn generate_layout_call(
                 broken_suffix: #broken_suffix,
             },
         )
+    }
+}
+
+fn is_inline_soft_break_splice(arg: &QuoteArg) -> bool {
+    matches!(
+        arg,
+        QuoteArg::ParsedSplice(statements)
+            if matches!(
+                statements.as_slice(),
+                [Statement::InlineFor {
+                    separator: Some(LoopSeparator {
+                        intent: SeparatorIntent::CommaSpace {
+                            inline_soft_break: true,
+                            ..
+                        },
+                        ..
+                    }),
+                    ..
+                }]
+            )
+    )
+}
+
+/// Build a delimited layout body directly onto one `CodeBlockBuilder` when the
+/// body mixes static items with an inline `CommaSpace { inline_soft_break: true }`
+/// `$for` loop, so the loop's `,%W` soft breaks participate in the enclosing
+/// `Consistent` group rather than being isolated inside `CodeNode::Nested`.
+fn generate_delimited_mixed_result(
+    formatted: &FormattedCode,
+    context: &mut GenerateContext,
+) -> TokenStream {
+    let builder = context.ident("mixed_builder");
+    let helper_error = context.ident("mixed_helper_error");
+    let captured = context.ident("mixed_build_error");
+    let mut stmts: Vec<TokenStream> = Vec::new();
+
+    let format_str = formatted.format();
+    let args = formatted.args();
+    let bytes = format_str.as_bytes();
+    let mut chunk_start = 0usize;
+    let mut pos = 0usize;
+    let mut arg_index = 0usize;
+    let mut pending_fmt = String::new();
+    let mut pending_args: Vec<&QuoteArg> = Vec::new();
+
+    let flush_pending = |pending_fmt: &mut String,
+                         pending_args: &mut Vec<&QuoteArg>,
+                         stmts: &mut Vec<TokenStream>,
+                         context: &mut GenerateContext| {
+        if pending_fmt.is_empty() && pending_args.is_empty() {
+            return;
+        }
+        let lit = Literal::string(pending_fmt);
+        let call = generate_slice_call(pending_args, context, &helper_error, |args_tuple| {
+            quote! { #builder.add(#lit, #args_tuple); }
+        });
+        stmts.push(call);
+        pending_fmt.clear();
+        pending_args.clear();
+    };
+
+    while pos < bytes.len() {
+        if bytes[pos] == b'%' && pos + 1 < bytes.len() {
+            let next = bytes[pos + 1];
+            if matches!(next, b'T' | b'N' | b'S' | b'V' | b'L' | b'R') {
+                pending_fmt.push_str(&format_str[chunk_start..pos]);
+                let arg = &args[arg_index];
+                arg_index += 1;
+                if let QuoteArg::ParsedSplice(statements) = arg
+                    && is_inline_soft_break_splice(arg)
+                {
+                    flush_pending(&mut pending_fmt, &mut pending_args, &mut stmts, context);
+                    stmts.push(generate_sequence(
+                        statements,
+                        context,
+                        &builder,
+                        &helper_error,
+                    ));
+                } else {
+                    pending_fmt.push('%');
+                    pending_fmt.push(char::from(next));
+                    pending_args.push(arg);
+                }
+                pos += 2;
+                chunk_start = pos;
+                continue;
+            }
+            // Skip `%%`, `%W`, `%>`, `%<`, `%[`, `%]`.
+            pos += 2;
+            continue;
+        }
+        pos += 1;
+    }
+    pending_fmt.push_str(&format_str[chunk_start..]);
+    flush_pending(&mut pending_fmt, &mut pending_args, &mut stmts, context);
+
+    quote! {
+        {
+            let mut #builder = ::sigil_stitch::code_block::CodeBlock::builder();
+            let mut #helper_error: ::std::option::Option<::sigil_stitch::error::SigilStitchError> =
+                ::std::option::Option::None;
+            #(#stmts)*
+            match #helper_error {
+                ::std::option::Option::Some(#captured) => ::std::result::Result::Err(#captured),
+                ::std::option::Option::None => #builder.build(),
+            }
+        }
+    }
+}
+
+fn generate_slice_call(
+    args: &[&QuoteArg],
+    context: &mut GenerateContext,
+    helper_error: &Ident,
+    emit: impl FnOnce(TokenStream) -> TokenStream,
+) -> TokenStream {
+    if !args.iter().any(|arg| argument_is_fallible(arg)) {
+        let values = args.iter().map(|arg| generate_arg(arg, context));
+        let tuple = if args.is_empty() {
+            quote! { () }
+        } else {
+            quote! { (#(#values,)*) }
+        };
+        let call = emit(tuple);
+        return quote! {
+            if #helper_error.is_none() {
+                #call
+            }
+        };
+    }
+
+    let idents: Vec<Ident> = args.iter().map(|_| context.ident("mixed_arg")).collect();
+    let tuple = tuple_from_idents(&idents);
+    let mut lowered = emit(tuple);
+    for (arg, ident) in args.iter().zip(idents.iter()).rev() {
+        let value = generate_arg(arg, context);
+        if argument_is_fallible(arg) {
+            let captured = context.ident("mixed_arg_error");
+            lowered = quote! {
+                match #value {
+                    ::std::result::Result::Ok(#ident) => { #lowered }
+                    ::std::result::Result::Err(#captured) => {
+                        #helper_error = ::std::option::Option::Some(#captured);
+                    }
+                }
+            };
+        } else {
+            lowered = quote! {
+                match #value {
+                    #ident => { #lowered }
+                }
+            };
+        }
+    }
+    quote! {
+        if #helper_error.is_none() {
+            #lowered
+        }
     }
 }
 

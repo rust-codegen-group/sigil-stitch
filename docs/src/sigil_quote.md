@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, and `Python`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, and `Go`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -538,9 +538,12 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 `# A` in Python) to `a,` and break the enclosing list cleanly. Statement-end
-comments in TypeScript do not charge against the preceding code width; in
-Python, `# type: ignore` and `# noqa` pragmas ignore width while ordinary
-inline comments count toward the line width.
+comments in JavaScript, TypeScript, Rust, and Go do not charge against the
+preceding code width; in Go, inline comments align in columns across adjacent
+statements, calls, composite literals, type arguments, and paren-block entries
+while staying single-space separated in function/type-parameter/return lists; in
+Python, `# type: ignore` and `# noqa` pragmas ignore width while ordinary inline
+comments count toward the line width.
 
 #### `@{expr}` interpolation
 
@@ -1609,10 +1612,11 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, and Rust structured groups and inline comments
+## JavaScript, TypeScript, Rust, and Go structured groups and inline comments
 
-`sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`, and
-`sigil_quote!(Rust { ... })` follow the same language-owned macro policy seam:
+`sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
+`sigil_quote!(Rust { ... })`, and `sigil_quote!(Go { ... })` follow the same
+language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
   `#private` and `*gen` methods), object/array literals, destructuring patterns,
@@ -1633,6 +1637,13 @@ the language-neutral layout carrier.
   for `let`/`const`/`static`/`type`, tight closure pipes (`|a: i32, b: i32| -> i32 { a + b }`),
   and deferred inline `$comment(...)` suffixes are verified against the Edition
   2024 `rustfmt` oracle (`just rustfmt-rust`).
+- **Go**: Delimited calls, function parameters, multi-returns, declaration type
+  parameters, multi-argument generic instantiations, single-argument composite
+  literal call hugging, keyed and positional composite literals (with tabular
+  value alignment when expanded), `const`/`var`/`type` paren-block column
+  alignment, tight composite braces/`chan<-`/slices/variadics, and deferred
+  inline `$comment(...)` suffixes are verified against `gofmt`
+  (`just gofmt-go`).
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

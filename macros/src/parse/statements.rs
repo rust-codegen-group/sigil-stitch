@@ -149,7 +149,7 @@ pub(super) fn parse_one_statement(
             // languages (Lua, Ruby, Elixir) use `{` for table/hash literals
             // and can only detect control flow from surrounding keywords.
             // Delegated to `brace_classifier` for the heuristic logic.
-            match brace_classifier::classify(&collected, g, lang) {
+            match brace_classifier::classify(&collected, g, &tokens[pos + 1..], lang) {
                 BraceKind::Literal => {
                     collected.push(tt.clone());
                     prev_end_line = Some(tt.span().end().line);
@@ -262,12 +262,17 @@ fn parse_control_flow(
     policy: MacroSpacingPolicy,
 ) -> Result<(Statement, usize), syn::Error> {
     let statement_policy = StatementPolicy::for_language(lang);
-    let header_policy = MacroSpacingPolicy::for_control_header(lang);
+    let header_policy = policy.for_control_header(lang);
     let normalized_condition = statement_policy.normalize_control_header(condition_tokens);
     let condition = tokens_to_format_with_policy(&normalized_condition, lang, header_policy)?;
     let intent = classify_branch(&normalized_condition, lang);
     let body_tokens: Vec<TokenTree> = first_brace.stream().into_iter().collect();
-    let body = parse_body(&body_tokens, lang, policy)?;
+    let body_policy = if lang.is_go() {
+        MacroSpacingPolicy::for_language(lang)
+    } else {
+        policy
+    };
+    let body = parse_body(&body_tokens, lang, body_policy)?;
 
     let mut branches = vec![Branch {
         condition,
@@ -303,7 +308,7 @@ fn parse_control_flow(
                     && g.delimiter() == Delimiter::Brace
                 {
                     let body_toks: Vec<TokenTree> = g.stream().into_iter().collect();
-                    let body = parse_body(&body_toks, lang, policy)?;
+                    let body = parse_body(&body_toks, lang, body_policy)?;
 
                     let normalized_condition_tokens = statement_policy
                         .normalize_branch_condition(&else_condition_tokens, is_elif_like);
@@ -780,33 +785,48 @@ fn handle_expression_brace_with_markers(
 /// Check whether the collected prefix tokens and language indicate a
 /// paren-delimited declaration block (Go: `const`, `var`, `import`, `type`).
 fn is_paren_block_start(collected: &[TokenTree], lang: MacroLang) -> bool {
-    if lang != MacroLang::Go {
+    if lang != MacroLang::Go || collected.len() != 1 {
         return false;
     }
-    collected.last().is_some_and(|tt| {
-        let s = tt.to_string();
-        matches!(s.as_str(), "const" | "var" | "import" | "type")
-    })
+    matches!(
+        &collected[0],
+        TokenTree::Ident(id)
+            if matches!(id.to_string().as_str(), "const" | "var" | "import" | "type")
+    )
 }
 
 /// Parse a parenthesized declaration block.
 ///
 /// Formats the header tokens (e.g., `"const"`) as `"const ("`, then recursively
-/// parses the body inside the paren group.
+/// parses the body inside the paren group with a Go `ParenDeclBlock` policy so
+/// structured `const` / `var` / `type` entries align across columns.
 fn parse_paren_block(
     header_tokens: &[TokenTree],
     paren_group: &proc_macro2::Group,
-    _paren_pos: usize,
+    paren_pos: usize,
     lang: MacroLang,
-    policy: MacroSpacingPolicy,
+    _policy: MacroSpacingPolicy,
 ) -> Result<(Statement, usize), syn::Error> {
     let mut header = tokens_to_format(header_tokens, lang)?;
     header.format_mut().push_str(" (");
 
+    let keyword = header_tokens
+        .first()
+        .map(ToString::to_string)
+        .unwrap_or_default();
     let body_tokens: Vec<TokenTree> = paren_group.stream().into_iter().collect();
-    let body = parse_body(&body_tokens, lang, policy)?;
+    let body_policy = match keyword.as_str() {
+        "const" | "var" => MacroSpacingPolicy::Go(super::go_groups::GoContext::paren_decl_block(
+            super::go_groups::GoParenDeclKind::Value,
+        )),
+        "type" => MacroSpacingPolicy::Go(super::go_groups::GoContext::paren_decl_block(
+            super::go_groups::GoParenDeclKind::Type,
+        )),
+        _ => MacroSpacingPolicy::for_language(lang),
+    };
+    let body = parse_body(&body_tokens, lang, body_policy)?;
 
-    Ok((Statement::ParenBlock { header, body }, _paren_pos + 1))
+    Ok((Statement::ParenBlock { header, body }, paren_pos + 1))
 }
 
 #[cfg(test)]

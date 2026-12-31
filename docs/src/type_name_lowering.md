@@ -209,6 +209,33 @@ through `src/lang/rust_layout.rs` without rendering types to strings early:
   default `Mixed` layout and trailing comma, and terminates import-only files
   with one newline (`just rustfmt-rust`).
 
+## Go Declaration and Type Layout
+
+Go declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/go_layout.rs` without rendering types to strings early:
+
+- single-argument generic type applications (`Box[T]`, `Box[Pair[K, V]]`) stay
+  attached to their outer `[` and `]` delimiters, while multi-argument
+  applications (`Pair[K, V]`) wrap consistently with `IfBroken` trailing commas
+  so `gofmt` never rewrites single-argument brackets;
+- type parameter lists wrap consistently with `IfBroken` trailing commas; a
+  single type parameter constrained by a pointer type on a type declaration
+  retains Go's disambiguating trailing comma (`type Box[T *int,] struct{}`) so
+  Go 1.18+ does not parse it as an array type, while function declarations and
+  multi-parameter lists omit the inline comma; multi-bound constraints render as
+  multiline `interface { ... }` blocks;
+- function, method, interface-method, and callable parameter lists adopt their
+  return tail and wrap with `IfBroken` trailing commas before multi-return lists
+  (`(Result, error)`) wrap, single returns stay unparenthesized, and empty
+  function bodies render `{\n}` without an extra blank line;
+- struct fields emit grammar-neutral `TabRow(FlushAfterMultiline)` and
+  `TabColumn` recipes so contiguous field names, types, and struct tags align in
+  Unicode scalar columns (`str::chars().count()`, matching `text/tabwriter`)
+  while resetting cleanly across embedded types, doc comments, and multiline
+  field types; and
+- grouped imports respect the adapter's configured indent unit and import-only
+  files omit trailing blank lines (`just gofmt-go`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

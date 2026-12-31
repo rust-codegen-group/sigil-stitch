@@ -11,7 +11,7 @@ use super::{LayoutGroup, RenderAdapter, ResolvedSuffixWidth, text_display_width}
 use crate::code_node::{
     CandidateEdgeWrap, ChoiceRecipe, CoupledEdgeShape, GroupEdgeMode, GroupRecipe, LayoutBlock,
     LayoutBreakMode, LayoutGroupMode, LayoutRecipe, LeadingCandidateFit, SuffixBreakPolicy,
-    TrailingCommaPolicy,
+    TabColumnKind, TabRowMode, TrailingCommaPolicy,
 };
 use crate::error::{LayoutInvariantViolation, RenderError, RenderPath, SigilStitchError};
 use crate::lang::CommentLayout;
@@ -43,6 +43,7 @@ enum FrameKind {
     LineSuffix {
         width_mode: ResolvedSuffixWidth,
         break_policy: SuffixBreakPolicy,
+        leading_tab_column: bool,
     },
 }
 
@@ -58,6 +59,7 @@ struct Frame {
     wrapper_conditional_indent: usize,
     body_conditional_indent: usize,
     last_trailing_break_index: Option<usize>,
+    reserved_group_id: Option<GroupId>,
 }
 
 impl Frame {
@@ -119,6 +121,7 @@ impl LayoutAdapter {
                 wrapper_conditional_indent: 0,
                 body_conditional_indent: 0,
                 last_trailing_break_index: None,
+                reserved_group_id: None,
             }],
         }
     }
@@ -473,6 +476,7 @@ impl LayoutAdapter {
         cascade_from: Option<GroupId>,
         frame: Frame,
     ) -> Result<(), SigilStitchError> {
+        let choice_group_id = frame.reserved_group_id;
         let body_range = self.program.push_ops(frame.ops);
         let fallback_range = self.compile_candidate_range(
             body_range,
@@ -490,7 +494,7 @@ impl LayoutAdapter {
         // group with a trailing comment still allows an enclosing hugging choice
         // to keep its outer delimiters compact if it fits).
         if choice.force_fallback {
-            let id = self.program.reserve_group();
+            let id = choice_group_id.unwrap_or_else(|| self.program.reserve_group());
             match choice.fallback.edge_wrap {
                 CandidateEdgeWrap::HardLineIndented { .. } => {
                     self.program.finalize_forced_multiline_group(id);
@@ -517,7 +521,7 @@ impl LayoutAdapter {
             } else {
                 None
             };
-            let range = self.compile_candidate_range(
+            let raw_range = self.compile_candidate_range(
                 body_range,
                 frame.last_trailing_break_index,
                 CandidateRangeSpec {
@@ -551,8 +555,36 @@ impl LayoutAdapter {
                     },
                 },
             };
+            let range = if let Some(id) = choice_group_id {
+                let force_break = matches!(
+                    candidate.fit,
+                    LeadingCandidateFit::AllLines
+                        | LeadingCandidateFit::Adaptive {
+                            flat_body_soft_breaks: false
+                        }
+                        | LeadingCandidateFit::AdaptiveFirstLine {
+                            flat_body_soft_breaks: false
+                        }
+                );
+                self.program.push_ops([Op::Group {
+                    id,
+                    body: raw_range,
+                    force_break,
+                }])
+            } else {
+                raw_range
+            };
             candidates.push(Candidate { range, fit });
         }
+        let fallback_range = if let Some(id) = choice_group_id {
+            self.program.push_ops([Op::Group {
+                id,
+                body: fallback_range,
+                force_break: true,
+            }])
+        } else {
+            fallback_range
+        };
         candidates.push(Candidate {
             range: fallback_range,
             fit: CandidateFit::Fallback,
@@ -756,7 +788,9 @@ impl LayoutAdapter {
                 let inner_needs_if_break = !inner_force_break
                     && group.trailing_comma == TrailingCommaPolicy::IfBroken
                     && !group.trailing_separator().is_empty();
-                let inner_reserved_id = inner_needs_if_break.then(|| self.program.reserve_group());
+                let inner_reserved_id = frame
+                    .reserved_group_id
+                    .or_else(|| inner_needs_if_break.then(|| self.program.reserve_group()));
                 self.insert_trailing_separator(
                     &mut frame,
                     inner_reserved_id,
@@ -831,7 +865,9 @@ impl LayoutAdapter {
                         || !leading_prefix.is_empty()
                         || (group.trailing_comma == TrailingCommaPolicy::IfBroken
                             && !group.trailing_separator().is_empty()));
-                let reserved_group_id = needs_if_break.then(|| self.program.reserve_group());
+                let reserved_group_id = frame
+                    .reserved_group_id
+                    .or_else(|| needs_if_break.then(|| self.program.reserve_group()));
                 let combined = self.assemble_coupled_group_ops(
                     group,
                     Some(shape),
@@ -854,7 +890,9 @@ impl LayoutAdapter {
                         || group.flat_suffix != group.broken_suffix
                         || (group.trailing_comma == TrailingCommaPolicy::IfBroken
                             && !group.trailing_separator().is_empty()));
-                let reserved_group_id = needs_if_break.then(|| self.program.reserve_group());
+                let reserved_group_id = frame
+                    .reserved_group_id
+                    .or_else(|| needs_if_break.then(|| self.program.reserve_group()));
                 self.insert_trailing_separator(
                     &mut frame,
                     reserved_group_id,
@@ -958,6 +996,9 @@ fn is_inlineable_op(op: Op) -> bool {
         Op::Text { .. }
             | Op::EnsureIndent
             | Op::HardLine
+            | Op::ColumnBreak { .. }
+            | Op::TabRowBegin { .. }
+            | Op::TabRowEnd
             | Op::IndentDelta {
                 conditional: false,
                 ..
@@ -1128,6 +1169,7 @@ impl RenderAdapter for LayoutAdapter {
             wrapper_conditional_indent: 0,
             body_conditional_indent: 0,
             last_trailing_break_index: None,
+            reserved_group_id: None,
         });
         Ok(())
     }
@@ -1160,6 +1202,7 @@ impl RenderAdapter for LayoutAdapter {
                     wrapper_conditional_indent: wrapper_indent,
                     body_conditional_indent: 0,
                     last_trailing_break_index: None,
+                    reserved_group_id: None,
                 });
                 Ok(())
             }
@@ -1178,11 +1221,18 @@ impl RenderAdapter for LayoutAdapter {
                     wrapper_conditional_indent: 0,
                     body_conditional_indent: 0,
                     last_trailing_break_index: None,
+                    reserved_group_id: None,
                 });
                 Ok(())
             }
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {
-                debug_assert!(false, "LineSuffix/Boundary handled by dedicated methods");
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. }
+            | LayoutRecipe::TabRow { .. } => {
+                debug_assert!(
+                    false,
+                    "LineSuffix/Boundary/Tab recipes handled by dedicated methods"
+                );
                 Ok(())
             }
         }
@@ -1199,7 +1249,10 @@ impl RenderAdapter for LayoutAdapter {
                 self.finish_choice_layout(choice, cascade_from, frame)
             }
             LayoutRecipe::Group(group) => self.finish_group_layout(group, frame),
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => Ok(()),
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. }
+            | LayoutRecipe::TabRow { .. } => Ok(()),
         }
     }
 
@@ -1239,6 +1292,7 @@ impl RenderAdapter for LayoutAdapter {
             wrapper_conditional_indent: wrapper_indent,
             body_conditional_indent: 0,
             last_trailing_break_index: None,
+            reserved_group_id: None,
         });
         Ok(())
     }
@@ -1289,7 +1343,9 @@ impl RenderAdapter for LayoutAdapter {
                 || !inner_leading.is_empty()
                 || (effective_trailing_policy == TrailingCommaPolicy::IfBroken
                     && !effective_trailing_sep.is_empty()));
-        let reserved_group_id = needs_if_break.then(|| self.program.reserve_group());
+        let reserved_group_id = frame
+            .reserved_group_id
+            .or_else(|| needs_if_break.then(|| self.program.reserve_group()));
         self.insert_trailing_separator(
             &mut frame,
             reserved_group_id,
@@ -1370,7 +1426,9 @@ impl RenderAdapter for LayoutAdapter {
         let has_direct_break_parent = frame.has_direct_break_parent;
         let force_break =
             outer_group.force_break() || inner_group.force_break() || propagates_break;
-        let group_id = self.program.reserve_group();
+        let group_id = frame
+            .reserved_group_id
+            .unwrap_or_else(|| self.program.reserve_group());
         let inner_shape = match &inner_group.edge_mode {
             GroupEdgeMode::Coupled(shape) => Some(shape),
             GroupEdgeMode::None | GroupEdgeMode::SeparateInner => None,
@@ -1404,6 +1462,7 @@ impl RenderAdapter for LayoutAdapter {
             wrapper_conditional_indent: 0,
             body_conditional_indent: 0,
             last_trailing_break_index: None,
+            reserved_group_id: None,
         });
         Ok(())
     }
@@ -1462,6 +1521,7 @@ impl RenderAdapter for LayoutAdapter {
         &mut self,
         width_mode: ResolvedSuffixWidth,
         break_policy: SuffixBreakPolicy,
+        leading_tab_column: bool,
     ) -> Result<(), SigilStitchError> {
         self.clear_trailing_break();
         self.frames.push(Frame {
@@ -1472,6 +1532,7 @@ impl RenderAdapter for LayoutAdapter {
             kind: FrameKind::LineSuffix {
                 width_mode,
                 break_policy,
+                leading_tab_column,
             },
             force_break: false,
             propagates_break: false,
@@ -1479,6 +1540,7 @@ impl RenderAdapter for LayoutAdapter {
             wrapper_conditional_indent: 0,
             body_conditional_indent: 0,
             last_trailing_break_index: None,
+            reserved_group_id: None,
         });
         Ok(())
     }
@@ -1487,12 +1549,22 @@ impl RenderAdapter for LayoutAdapter {
         let Some(FrameKind::LineSuffix {
             width_mode,
             break_policy,
+            leading_tab_column,
         }) = self.frames.last().map(|frame| frame.kind)
         else {
             return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
         };
-        let frame = self.frames.pop().expect("line suffix frame checked");
-        if !frame.ops.is_empty() {
+        let mut frame = self.frames.pop().expect("line suffix frame checked");
+        let has_content = frame.ops.iter().any(|op| !matches!(op, Op::EnsureIndent));
+        if has_content {
+            if leading_tab_column {
+                frame.ops.insert(
+                    0,
+                    Op::ColumnBreak {
+                        optional_spacer: false,
+                    },
+                );
+            }
             let range = self.program.push_ops(frame.ops);
             self.emit_op(Op::LineSuffix { range, width_mode }, true);
         }
@@ -1508,6 +1580,113 @@ impl RenderAdapter for LayoutAdapter {
 
     fn line_suffix_boundary(&mut self) -> Result<(), SigilStitchError> {
         self.emit_op(Op::LineSuffixBoundary, true);
+        Ok(())
+    }
+
+    fn column_break(&mut self, kind: TabColumnKind) -> Result<(), SigilStitchError> {
+        if matches!(
+            self.frames.last().map(|frame| frame.kind),
+            Some(FrameKind::LineSuffix { .. })
+        ) {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
+            }
+            .into());
+        }
+        match kind {
+            TabColumnKind::Space => {
+                self.emit_op(
+                    Op::ColumnBreak {
+                        optional_spacer: false,
+                    },
+                    true,
+                );
+                return Ok(());
+            }
+            TabColumnKind::OptionalSpacer => {
+                self.emit_op(
+                    Op::ColumnBreak {
+                        optional_spacer: true,
+                    },
+                    true,
+                );
+                return Ok(());
+            }
+            TabColumnKind::SpaceWhenExpanded => {}
+        }
+        // Bind `SpaceWhenExpanded` to the nearest enclosing layout container
+        // (`LayoutGroup`, `AdoptedTail`, or `Choice`) via `Op::IfBreak` so
+        // items wrapped in `CodeNode::Nested` align consistently regardless of
+        // group inlining and never skip across a `Choice` into an unrelated outer group.
+        let enclosing_group = self
+            .frames
+            .iter_mut()
+            .rev()
+            .find_map(|frame| match frame.kind {
+                FrameKind::LayoutGroup | FrameKind::Choice { .. } => {
+                    let id = *frame
+                        .reserved_group_id
+                        .get_or_insert_with(|| self.program.reserve_group());
+                    Some(id)
+                }
+                FrameKind::AdoptedTail { group_id, .. } => Some(group_id),
+                FrameKind::Group | FrameKind::LineSuffix { .. } => None,
+            });
+        let Some(group) = enclosing_group else {
+            self.emit_op(
+                Op::Text {
+                    text: StrSlice::SPACE,
+                    width: 1,
+                    indent_at_line_start: true,
+                },
+                true,
+            );
+            return Ok(());
+        };
+        let broken = self.program.push_ops([Op::ColumnBreak {
+            optional_spacer: false,
+        }]);
+        let flat = self.program.push_ops([Op::Text {
+            text: StrSlice::SPACE,
+            width: 1,
+            indent_at_line_start: true,
+        }]);
+        self.emit_op(
+            Op::IfBreak {
+                group,
+                broken,
+                flat,
+            },
+            true,
+        );
+        Ok(())
+    }
+
+    fn begin_tab_row(&mut self, mode: TabRowMode) -> Result<(), SigilStitchError> {
+        if matches!(
+            self.frames.last().map(|frame| frame.kind),
+            Some(FrameKind::LineSuffix { .. })
+        ) {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
+            }
+            .into());
+        }
+        self.emit_op(Op::TabRowBegin { mode }, true);
+        Ok(())
+    }
+
+    fn end_tab_row(&mut self) -> Result<(), SigilStitchError> {
+        if matches!(
+            self.frames.last().map(|frame| frame.kind),
+            Some(FrameKind::LineSuffix { .. })
+        ) {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
+            }
+            .into());
+        }
+        self.emit_op(Op::TabRowEnd, true);
         Ok(())
     }
 

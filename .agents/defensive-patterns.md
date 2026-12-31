@@ -22,10 +22,13 @@ reviewing a PR. For general Rust rules, see the
   angle-generic languages, postfix `?` (Rust), prefix nullable `?` (PHP/OCaml),
   postfix `*`/`&`, shell/OCaml colons, Rust closure pipes (`|...|` vs `||`,
   `|=`, bitwise `a | b`, and match OR patterns `| A | B =>`), Rust struct
-  literals vs control-flow braces, role-bound trailing-comma caps (`..defaults`
-  and non-`vec!` macros in Rust; type arguments and `...rest` in ECMAScript),
-  and non-brace control-flow chains such as Ruby `elsif` in
+  literals vs control-flow braces, Go composite literals vs control-flow braces,
+  `chan<-` / `<-chan`, slice colons, variadic `...`, and `ParenBlock` alignment,
+  role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
+  type arguments and `...rest` in ECMAScript), and non-brace control-flow chains
+  such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
+  [go_groups.rs](../macros/src/parse/go_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
   [ecmascript_groups.rs](../macros/src/parse/ecmascript_groups.rs), and
   [statements.rs](../macros/src/parse/statements.rs).
@@ -48,15 +51,16 @@ reviewing a PR. For general Rust rules, see the
 - **Route every non-trivial `LayoutBlock` to `LayoutAdapter` regardless of
   `SoftBreak` presence.** `requires_layout_adapter` in
   [code_renderer.rs](../src/code_renderer.rs) must route any `Choice`,
-  `LineSuffix`, `LineSuffixBoundary`, or `Group` with `force_break`,
-  `edge_mode != None`, `group_binding != GroupBinding::Own`,
-  `trailing_comma != Never`, `custom_flat_break.is_some()`, or asymmetric
-  `flat_* != broken_*` delimiters to `LayoutAdapter`, searching recursively
-  through `Nested` and `Sequence`.
+  `LineSuffix`, `LineSuffixBoundary`, `TabColumn`, `TabRow`, or
+  `Group` with `force_break`, `edge_mode != None`,
+  `group_binding != GroupBinding::Own`, `trailing_comma != Never`,
+  `custom_flat_break.is_some()`, or asymmetric `flat_* != broken_*` delimiters
+  to `LayoutAdapter`, searching recursively through `Nested` and `Sequence`.
 - **Keep direct and layout adapter invariants symmetric.** Scope layout-local
   `conditional_indent` separately from block indentation, verify matched
-  group/layout nesting, propagate errors from `finish()`, and keep
-  `structured_text` (re-indents newlines) distinct from `opaque_text`
+  group/layout and `TabRow` nesting, save and restore tabular break/flush/row
+  state on adaptive checkpoint rollback, propagate errors from `finish()`, and
+  keep `structured_text` (re-indents newlines) distinct from `opaque_text`
   (preserves multiline string/verbatim interiors). Cover both adapters across
   all 20 built-in languages in
   [renderer_parity_tests.rs](../tests/renderer_parity_tests.rs).

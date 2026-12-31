@@ -2,20 +2,10 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::go_layout;
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, literal, qualified, surround, terminal,
-};
-
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
-}
+use crate::type_name_lowering::structure::{concat, join, literal, qualified, surround, terminal};
 
 fn prefix(prefix: &str, inner: CodeBlock) -> CodeBlock {
     concat([literal(prefix), inner])
@@ -43,12 +33,10 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Parameter(value) => literal(value.clone()),
         TypeName::Array(inner) => prefix("[]", lower(inner)?),
         TypeName::ReadonlyArray(_) => Err(unsupported("Go has no readonly slice type expression"))?,
-        TypeName::Application { base, arguments } => generic_delimited(
+        TypeName::Application { base, arguments } => concat([
             lower(base)?,
-            lower_application_arguments(arguments)?,
-            "[",
-            "]",
-        ),
+            go_layout::type_arguments(lower_application_arguments(arguments)?),
+        ]),
         TypeName::Union(_) => Err(unsupported(
             "Go unions are constraint terms, not standalone type expressions",
         ))?,
@@ -69,11 +57,10 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Callable {
             parameters,
             returns,
-        } => concat([
-            literal("func"),
-            delimited("(", lower_callable_parameters(parameters)?, ", ", ")"),
-            lower_callable_returns(returns)?,
-        ]),
+        } => go_layout::callable(
+            lower_callable_parameters(parameters)?,
+            returns.iter().map(lower).collect::<Result<Vec<_>, _>>()?,
+        ),
         TypeName::AssociatedType { .. } => {
             Err(unsupported("Go has no associated-type expression"))?
         }
@@ -100,22 +87,6 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
 
 #[cfg(test)]
 assert_string_literal_rejection!("go", "Go has no string singleton type expression");
-
-fn lower_callable_returns(returns: &[TypeName]) -> Result<CodeBlock, SigilStitchError> {
-    match returns {
-        [] => Ok(literal("")),
-        [return_type] => Ok(concat([literal(" "), lower(return_type)?])),
-        returns => Ok(concat([
-            literal(" "),
-            delimited_soft(
-                "(",
-                returns.iter().map(lower).collect::<Result<_, _>>()?,
-                ",",
-                ")",
-            ),
-        ])),
-    }
-}
 
 fn lower_application_arguments(
     arguments: &[TypeArgument],

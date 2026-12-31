@@ -3,11 +3,11 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, SourcePreparationError};
-use crate::lang::function_lowering::{
-    SignatureBuilder, tupled_parameter_list, type_params_with_inline_constraints,
-};
+use crate::lang::function_lowering::{SignatureBuilder, type_params_with_inline_constraints};
 use crate::lang::go::Go;
+use crate::lang::go_layout::{self, GoSignatureTail, GoTypeParamContext};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::modifiers::DeclarationContext;
@@ -60,95 +60,60 @@ pub(crate) fn lower(
         signature.push_literal(") ");
     }
     signature.push_literal(function.name());
+
     let type_params = type_params_with_inline_constraints(function, lang.file_extension())?;
-    append_type_parameters(&mut signature, type_params.as_ref());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
-    append_suffixes(&mut signature, function);
-    if let Some(returns) = function.returns()
-        && !returns.is_empty()
-    {
-        signature.push_literal(" ");
-        if returns.len() > 1 {
-            signature.push_literal("(");
-        }
-        for (index, return_type) in returns.iter().enumerate() {
-            if index > 0 {
-                signature.push_literal(", ");
-            }
-            signature.push_type(return_type);
-        }
-        if returns.len() > 1 {
-            signature.push_literal(")");
-        }
+    let type_param_block =
+        go_layout::lower_type_parameters(&type_params, &[], GoTypeParamContext::FuncDecl);
+    if !type_param_block.is_empty() {
+        signature.push_nodes(type_param_block.nodes);
     }
 
-    if let Some(body) = function.body() {
-        signature.push_literal(" {");
-        signature.append_to(&mut block);
-        block.add_line();
-        block.add("%>", ());
-        block.add_code(body.clone());
-        if !body.ends_with_newline_or_block_close() {
-            block.add_line();
-        }
-        block.add("%<}", ());
-        block.add_line();
+    let params: Vec<CodeBlock> = function
+        .parameters()
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect();
+    let returns: Vec<CodeBlock> = function
+        .returns()
+        .unwrap_or(&[])
+        .iter()
+        .map(|return_type| CodeBlock {
+            nodes: vec![CodeNode::TypeRef(return_type.clone())],
+        })
+        .collect();
+    let tail = if function.body().is_some() {
+        GoSignatureTail::OpenBrace
     } else {
-        signature.append_to(&mut block);
+        GoSignatureTail::None
+    };
+    signature.push_nodes(
+        go_layout::parameters_with_tail(params, function.suffixes(), returns, tail).nodes,
+    );
+    signature.append_to(&mut block);
+    block.add_line();
+
+    if let Some(body) = function.body() {
+        if !body.is_empty() {
+            block.add("%>", ());
+            block.add_code(body.clone());
+            if !body.ends_with_newline_or_block_close() {
+                block.add_line();
+            }
+            block.add("%<", ());
+        }
+        block.add("}", ());
         block.add_line();
     }
     block.build()
 }
 
-fn append_type_parameters(
-    signature: &mut SignatureBuilder,
-    type_params: &[crate::spec::where_spec::GenericParamView<'_>],
-) {
-    if type_params.is_empty() {
-        return;
-    }
-    signature.push_literal("[");
-    for (index, parameter) in type_params.iter().enumerate() {
-        if index > 0 {
-            signature.push_literal(", ");
-        }
-        signature.push_literal(parameter.name());
-        signature.push_literal(" ");
-        match parameter.bounds() {
-            [] => signature.push_literal("any"),
-            [bound] => signature.push_type(bound),
-            bounds => {
-                signature.push_literal("interface { ");
-                for (bound_index, bound) in bounds.iter().enumerate() {
-                    if bound_index > 0 {
-                        signature.push_literal("; ");
-                    }
-                    signature.push_type(bound);
-                }
-                signature.push_literal(" }");
-            }
-        }
-    }
-    signature.push_literal("]");
-}
-
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Go, parameter: &ParameterSpec) {
-    block.add("%L", lang.escape_reserved(parameter.name()));
+fn lower_parameter(lang: &Go, parameter: &ParameterSpec) -> CodeBlock {
+    let mut nodes = vec![CodeNode::Literal(lang.escape_reserved(parameter.name()))];
     if !parameter.param_type().is_empty() {
-        block.add(" %T", parameter.param_type().clone());
+        nodes.push(CodeNode::Literal(" ".to_owned()));
+        nodes.push(CodeNode::TypeRef(parameter.param_type().clone()));
     }
-}
-
-fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
-    for suffix in function.suffixes() {
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
-    }
+    CodeBlock { nodes }
 }
 
 fn emit_preamble(block: &mut CodeBlockBuilder, lang: &Go, function: ValidatedFunction<'_>) {

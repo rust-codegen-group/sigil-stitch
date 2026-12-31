@@ -195,6 +195,31 @@ pub enum TrailingCommaPolicy {
     /// Emit the comma and force the group onto its broken path.
     Always,
 }
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TabRowMode {
+    /// Keep column breaks recorded on the row's first line, drop breaks owned by
+    /// this row on subsequent lines, and flush alignment after the row ends.
+    FlushAfterMultiline,
+    /// When the row spans multiple lines, drop all breaks owned by this row and
+    /// flush alignment both before and after the row.
+    SingleLineOnly,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum TabColumnKind {
+    /// Emit one space and always record a tabular column break.
+    Space,
+    /// Emit one space and record a tabular column break only when the enclosing
+    /// layout container is expanded.
+    SpaceWhenExpanded,
+    /// Emit zero bytes by default and expand to column padding (at least one
+    /// space) only when another row in the same contiguous column sub-run has
+    /// active content in this column.
+    OptionalSpacer,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum LayoutRecipe {
     /// Ordinary, coupled-edge, or separate-edge layout group.
@@ -206,6 +231,10 @@ pub(crate) enum LayoutRecipe {
     LineSuffix(LineSuffixRecipe),
     /// Flush boundary for pending line suffixes (`nodes` must be empty).
     LineSuffixBoundary,
+    /// Alignable tabular column break (`nodes` must be empty).
+    TabColumn { kind: TabColumnKind },
+    /// Scoped tabular alignment row with balanced direct `Indent`/`Dedent`.
+    TabRow { mode: TabRowMode },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -400,6 +429,8 @@ pub(crate) struct LineSuffixRecipe {
     pub(crate) width_mode: SuffixWidthMode,
     #[serde(default)]
     pub(crate) break_policy: SuffixBreakPolicy,
+    #[serde(default)]
+    pub(crate) leading_tab_column: bool,
 }
 
 /// Whether a deferred line suffix forces its enclosing group to break.
@@ -548,6 +579,22 @@ impl LayoutBlock {
             recipe: LayoutRecipe::LineSuffix(LineSuffixRecipe {
                 width_mode,
                 break_policy,
+                leading_tab_column: false,
+            }),
+            nodes,
+        }
+    }
+
+    pub(crate) fn aligned_line_suffix(
+        width_mode: SuffixWidthMode,
+        break_policy: SuffixBreakPolicy,
+        nodes: Vec<CodeNode>,
+    ) -> Self {
+        Self {
+            recipe: LayoutRecipe::LineSuffix(LineSuffixRecipe {
+                width_mode,
+                break_policy,
+                leading_tab_column: true,
             }),
             nodes,
         }
@@ -557,6 +604,20 @@ impl LayoutBlock {
         Self {
             recipe: LayoutRecipe::LineSuffixBoundary,
             nodes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn tab_column(kind: TabColumnKind) -> Self {
+        Self {
+            recipe: LayoutRecipe::TabColumn { kind },
+            nodes: Vec::new(),
+        }
+    }
+
+    pub(crate) fn tab_row(mode: TabRowMode, nodes: Vec<CodeNode>) -> Self {
+        Self {
+            recipe: LayoutRecipe::TabRow { mode },
+            nodes,
         }
     }
 
@@ -599,7 +660,10 @@ impl LayoutBlock {
                     choice.force_fallback = true;
                 }
             }
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. }
+            | LayoutRecipe::TabRow { .. } => {}
         }
         self
     }
@@ -622,7 +686,10 @@ impl LayoutBlock {
                     choice.force_fallback = true;
                 }
             }
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. }
+            | LayoutRecipe::TabRow { .. } => {}
         }
         self
     }
@@ -631,7 +698,10 @@ impl LayoutBlock {
         match &mut self.recipe {
             LayoutRecipe::Group(group) => group.force_break |= force_break,
             LayoutRecipe::Choice(choice) => choice.force_fallback |= force_break,
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. }
+            | LayoutRecipe::TabRow { .. } => {}
         }
         self
     }
@@ -699,8 +769,10 @@ impl LayoutBlock {
                 group.edge_mode,
                 GroupEdgeMode::Coupled(_) | GroupEdgeMode::SeparateInner
             ),
-            LayoutRecipe::Choice(_) => true,
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => false,
+            LayoutRecipe::Choice(_) | LayoutRecipe::TabRow { .. } => true,
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. } => false,
         }
     }
 
@@ -738,7 +810,10 @@ impl LayoutBlock {
                 !choice.leading.is_empty() && has_balanced_direct_indent(&self.nodes)
             }
             LayoutRecipe::LineSuffix(_) => is_valid_line_suffix_body(&self.nodes),
-            LayoutRecipe::LineSuffixBoundary => self.nodes.is_empty(),
+            LayoutRecipe::LineSuffixBoundary | LayoutRecipe::TabColumn { .. } => {
+                self.nodes.is_empty()
+            }
+            LayoutRecipe::TabRow { .. } => has_balanced_direct_indent(&self.nodes),
         }
     }
 
@@ -750,7 +825,7 @@ impl LayoutBlock {
                     && group.flat_suffix.is_empty()
                     && group.broken_suffix.is_empty()
                     && group.trailing_comma == TrailingCommaPolicy::Never
-        )
+        ) || matches!(&self.recipe, LayoutRecipe::TabRow { .. })
     }
 
     pub(crate) fn is_empty_with(&self, node_is_empty: impl Fn(&CodeNode) -> bool) -> bool {
@@ -790,9 +865,11 @@ impl LayoutBlock {
                         .is_none_or(str::is_empty)
                     && self.nodes.iter().all(node_is_empty)
             }
-            LayoutRecipe::LineSuffix(_) => self.nodes.iter().all(node_is_empty),
-            // A boundary flushes pending line suffixes and must not be dropped as empty.
-            LayoutRecipe::LineSuffixBoundary => false,
+            LayoutRecipe::LineSuffix(_) | LayoutRecipe::TabRow { .. } => {
+                self.nodes.iter().all(node_is_empty)
+            }
+            // Boundaries and column breaks carry layout semantics and must not be dropped as empty.
+            LayoutRecipe::LineSuffixBoundary | LayoutRecipe::TabColumn { .. } => false,
         }
     }
 
@@ -833,7 +910,10 @@ impl LayoutBlock {
                     f(suffix, "layout cascade broken suffix");
                 }
             }
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {}
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. }
+            | LayoutRecipe::TabRow { .. } => {}
         }
     }
 
