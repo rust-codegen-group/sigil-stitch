@@ -49,7 +49,7 @@ oxfmt-typescript:
 rustfmt-rust:
     scripts/check-rustfmt-rust.sh
 
-# Verify the exact supported public API delta for the active patch release.
+# Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script
     scripts/check-semver.sh

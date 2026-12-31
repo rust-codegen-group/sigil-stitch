@@ -4,7 +4,7 @@ set -euo pipefail
 readonly EXPECTED_VERSION="cargo-semver-checks 0.50.0"
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-readonly DEFAULT_ALLOWLIST="${REPO_ROOT}/tests/compatibility/semver-0.7.8-allowlist.txt"
+readonly DEFAULT_ALLOWLIST="${REPO_ROOT}/tests/compatibility/semver-0.7.9-allowlist.txt"
 
 die() {
   echo "semver-check: $*" >&2
@@ -16,6 +16,29 @@ parse_output() {
   local output_file="$2"
 
   awk '
+    BEGIN {
+      ident = "[A-Za-z_][A-Za-z0-9_]*"
+      qpath = ident "(::" ident ")*"
+      qual_path = ident "(::" ident ")+"
+      loc = "([A-Za-z]:(\\/|\\\\))?([^[:space:]:[:cntrl:]\\/\\\\]|[^[:space:]:[:cntrl:]][^:[:cntrl:]]*[^[:space:]:[:cntrl:]\\/\\\\]):[1-9][0-9]*"
+      re_method_of_trait = "^method " ident " of trait " qpath ", previously in file " loc "$"
+      re_method_in_trait = "^method " ident " in trait " qual_path " in " loc "$"
+      re_field_struct_priv = "^field " qpath "\\." ident " in " loc "$"
+      re_field_of_struct = "^field " ident " of struct " qpath ", previously in file " loc "$"
+      re_field_of_variant_in = "^field " ident " of variant " qpath " in " loc "$"
+      re_field_of_variant_prev = "^field " ident " of variant " qpath ", previously in file " loc "$"
+      re_variant_discriminant = "^variant " qpath " -?[0-9]+ -> -?[0-9]+ in " loc "$"
+      re_variant_prev = "^variant " qpath ", previously in file " loc "$"
+      re_enum_in = "^enum " qpath " in " loc "$"
+      re_enum_prev = "^enum " qpath ", previously in file " loc "$"
+      re_struct_prev = "^struct " qpath ", previously in file " loc "$"
+      re_mod_prev = "^mod " qpath ", previously in file " loc "$"
+      re_function_in = "^function " qpath " in " loc "$"
+      re_function_prev = "^function " qpath ", previously in file " loc "$"
+      re_item_prev = "^" qpath ", previously in file " loc "$"
+      re_item_now = "^" qpath " now "
+    }
+
     function close_failure() {
       if (failure_active && failure_records == 0) {
         print "malformed failure block for lint " lint > "/dev/stderr"
@@ -59,22 +82,26 @@ parse_output() {
       sub(/^  /, "", record)
       item = ""
 
-      if (record ~ /^method [A-Za-z_][A-Za-z0-9_]* of trait [A-Za-z_][A-Za-z0-9_]*,/) {
+      if (record ~ re_method_of_trait || record ~ re_field_of_struct || record ~ re_field_of_variant_prev) {
         split(record, fields, /[ ,]+/)
         item = fields[5] "::" fields[2]
-      } else if (record ~ /^method [A-Za-z_][A-Za-z0-9_]* in trait [A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+ in ([A-Za-z]:(\/|\\))?([^[:space:]:[:cntrl:]\/\\]|[^[:space:]:[:cntrl:]][^:[:cntrl:]]*[^[:space:]:[:cntrl:]\/\\]):[1-9][0-9]*$/) {
+      } else if (record ~ re_method_in_trait || record ~ re_field_of_variant_in) {
         split(record, fields, /[ ]+/)
         item = fields[5] "::" fields[2]
-      } else if (record ~ /^enum [A-Za-z_][A-Za-z0-9_]* in /) {
+      } else if (record ~ re_field_struct_priv) {
         split(record, fields, /[ ]+/)
         item = fields[2]
-      } else if (record ~ /^function [A-Za-z_][A-Za-z0-9_]* /) {
+        sub(/\./, "::", item)
+      } else if (record ~ re_variant_discriminant || record ~ re_enum_in || record ~ re_function_in) {
         split(record, fields, /[ ]+/)
         item = fields[2]
-      } else if (record ~ /^[A-Za-z_][A-Za-z0-9_:]*, previously in file /) {
+      } else if (record ~ re_variant_prev || record ~ re_enum_prev || record ~ re_struct_prev || record ~ re_mod_prev || record ~ re_function_prev) {
+        split(record, fields, /[ ,]+/)
+        item = fields[2]
+      } else if (record ~ re_item_prev) {
         item = record
         sub(/,.*/, "", item)
-      } else if (record ~ /^[A-Za-z_][A-Za-z0-9_:]* now /) {
+      } else if (record ~ re_item_now) {
         split(record, fields, /[ ]+/)
         item = fields[1]
       } else {
@@ -226,12 +253,14 @@ semver_output="${run_dir}/cargo-semver-checks.txt"
 set +e
 (
   cd "${REPO_ROOT}"
-  # Check the 0.7.8 to 0.7.9 patch boundary explicitly. The release type
-  # keeps cargo-semver-checks from interpreting this 0.x patch as a major line.
+  # Check the 0.7.9 to 0.8.0 breaking release line explicitly. Passing
+  # --release-type minor runs every major and minor compatibility lint against
+  # tag 0.7.9 so only the audited 0.8.0 breaking delta in
+  # semver-0.7.9-allowlist.txt is accepted.
   cargo semver-checks check-release \
     --workspace \
-    --baseline-rev 0.7.8 \
-    --release-type patch \
+    --baseline-rev 0.7.9 \
+    --release-type minor \
     --color never
 ) > "${semver_output}" 2>&1
 semver_exit=$?
