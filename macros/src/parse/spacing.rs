@@ -2,8 +2,8 @@ use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 
 use super::MacroLang;
 use super::annotate::TokenAnnotation;
+use super::ecmascript_groups::{EcmaScriptContext, EcmaScriptDialect};
 use super::rust_groups::RustContext;
-use super::typescript_groups::TypeScriptContext;
 use super::util::{
     AngleGroupMatch, group_has_explicit_newline, is_comma, is_ident, strip_trailing_inline_comments,
 };
@@ -68,7 +68,7 @@ pub(super) enum ColonSpacing {
 pub(super) enum MacroSpacingPolicy {
     Generic,
     Python(PythonContext),
-    TypeScript(TypeScriptContext),
+    EcmaScript(EcmaScriptContext),
     Rust(RustContext),
 }
 
@@ -114,7 +114,9 @@ impl MacroSpacingPolicy {
                 comprehension_target: false,
             })
         } else if lang.is_typescript() {
-            Self::TypeScript(TypeScriptContext::statement())
+            Self::EcmaScript(EcmaScriptContext::statement(EcmaScriptDialect::TypeScript))
+        } else if lang.is_javascript() {
+            Self::EcmaScript(EcmaScriptContext::statement(EcmaScriptDialect::JavaScript))
         } else if lang.is_rust() {
             Self::Rust(RustContext::statement())
         } else {
@@ -124,7 +126,13 @@ impl MacroSpacingPolicy {
 
     pub(super) fn for_control_header(lang: MacroLang) -> Self {
         if lang.is_typescript() {
-            Self::TypeScript(TypeScriptContext::control_header())
+            Self::EcmaScript(EcmaScriptContext::control_header(
+                EcmaScriptDialect::TypeScript,
+            ))
+        } else if lang.is_javascript() {
+            Self::EcmaScript(EcmaScriptContext::control_header(
+                EcmaScriptDialect::JavaScript,
+            ))
         } else if lang.is_rust() {
             Self::Rust(RustContext::control_header())
         } else {
@@ -139,7 +147,7 @@ impl MacroSpacingPolicy {
                 context.layout = true;
                 Self::Python(context)
             }
-            Self::TypeScript(context) => Self::TypeScript(context.with_layout()),
+            Self::EcmaScript(context) => Self::EcmaScript(context.with_layout()),
             Self::Rust(context) => Self::Rust(context.with_layout()),
         }
     }
@@ -160,7 +168,7 @@ impl MacroSpacingPolicy {
 
     fn loop_trailing_comma_cap(self, body_tokens: &[TokenTree]) -> LoopTrailingCommaCap {
         match self {
-            Self::TypeScript(context) => context.loop_trailing_comma_cap(body_tokens),
+            Self::EcmaScript(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::Generic | Self::Python(_) => LoopTrailingCommaCap::Allowed,
         }
@@ -178,7 +186,7 @@ impl MacroSpacingPolicy {
                     LineSuffixBreakPolicy::KeepParent
                 },
             }),
-            Self::TypeScript(context) => Some(trailing_space_comment_suffix(context.in_layout())),
+            Self::EcmaScript(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Rust(context) => Some(trailing_space_comment_suffix(context.in_layout())),
         }
     }
@@ -190,13 +198,13 @@ impl MacroSpacingPolicy {
         open_pos: usize,
     ) -> Option<(usize, Self, LayoutPlan)> {
         match self {
-            Self::TypeScript(context) => {
+            Self::EcmaScript(context) => {
                 let AngleGroupMatch {
                     close_pos,
                     child_policy,
                     layout,
                 } = context.match_angle_group(tokens, annotations, open_pos)?;
-                Some((close_pos, Self::TypeScript(child_policy), layout))
+                Some((close_pos, Self::EcmaScript(child_policy), layout))
             }
             Self::Rust(context) => {
                 let AngleGroupMatch {
@@ -237,8 +245,8 @@ impl MacroSpacingPolicy {
         inner: &[TokenTree],
     ) -> Self {
         let parent = match self {
-            Self::TypeScript(parent) => {
-                return Self::TypeScript(parent.enter_group(tokens, pos, group, annotation, inner));
+            Self::EcmaScript(parent) => {
+                return Self::EcmaScript(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Rust(parent) => {
                 return Self::Rust(parent.enter_group(tokens, pos, group, annotation, inner));
@@ -305,7 +313,7 @@ impl MacroSpacingPolicy {
         annotation: TokenAnnotation,
     ) -> TokenAnnotation {
         let context = match self {
-            Self::TypeScript(context) => {
+            Self::EcmaScript(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Rust(context) => {
@@ -387,7 +395,7 @@ impl MacroSpacingPolicy {
                 ..
             }) => true,
             Self::Python(_) => false,
-            Self::TypeScript(context) => context.break_after_comma(),
+            Self::EcmaScript(context) => context.break_after_comma(),
             Self::Rust(context) => context.break_after_comma(),
         }
     }
@@ -398,7 +406,7 @@ impl MacroSpacingPolicy {
                 role: PythonGroupRole::Dict,
                 ..
             }) => true,
-            Self::TypeScript(context) => context.is_object_like(),
+            Self::EcmaScript(context) => context.is_object_like(),
             Self::Rust(context) => context.is_struct_like(),
             _ => false,
         }
@@ -452,7 +460,7 @@ impl MacroSpacingPolicy {
         close: &str,
     ) -> Option<LayoutPlan> {
         let context = match self {
-            Self::TypeScript(context) => return context.layout_spec(group, inner, open, close),
+            Self::EcmaScript(context) => return context.layout_spec(group, inner, open, close),
             Self::Rust(context) => return context.layout_spec(group, inner, open, close),
             Self::Python(context) => context,
             Self::Generic => return None,

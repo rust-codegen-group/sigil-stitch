@@ -136,10 +136,10 @@ AST nodes, deferred line-end suffixes (`LineSuffix` with configurable width and
 parent-break policy), and explicit suffix flush boundaries (`LineSuffixBoundary`).
 Continuation scopes are interpreted only while the Layout group is active, so
 flat output remains unindented and nested groups do not inherit a leaked
-continuation depth. Python, TypeScript, and Rust lower their private
-declaration, type, macro group, and inline-comment policies into this carrier
-and validate structured output against the pinned Ruff, Oxfmt, and Rustfmt
-Edition 2024 fixed-point oracles;
+continuation depth. Python, JavaScript, TypeScript, and Rust lower their
+private declaration, type, macro group, and inline-comment policies into this
+carrier and validate structured output against the pinned Ruff, Oxfmt, and
+Rustfmt Edition 2024 fixed-point oracles;
 other targets continue using their existing `Nested`, `Sequence`, and
 `SoftBreak` semantics. `TrailingCommaPolicy` records whether a comma is never emitted,
 emitted only on a broken path, or requires a broken path. Target-local comment

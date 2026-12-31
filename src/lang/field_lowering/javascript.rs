@@ -6,6 +6,7 @@ use crate::code_block::CodeBlock;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::javascript::JavaScript;
+use crate::lang::javascript_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -122,9 +123,12 @@ pub(crate) fn lower(
         }
         block.add("%L", lang.escape_field_name(field.name()));
         if let Some(initializer) = field.initializer() {
-            block.add(" = %L", initializer.clone());
+            block.push_nodes(javascript_layout::field_initializer(initializer.clone()).nodes);
         }
-        block.add(";", ());
+        let statement_end = lang.render_statement_end()?;
+        if !statement_end.is_empty() {
+            block.add("%L", statement_end);
+        }
         block.add_line();
     }
     block.build()

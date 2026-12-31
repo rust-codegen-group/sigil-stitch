@@ -183,9 +183,10 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
   `just book-test` (`cargo test --locked --manifest-path docs/Cargo.toml --doc`),
   keeping [docs/book_tests.rs](../docs/book_tests.rs) aligned with
   [docs/src/SUMMARY.md](../docs/src/SUMMARY.md).
-- **Keep UI, Python, TypeScript, Rust, and semver gates green.** Update `trybuild` fixtures under
+- **Keep UI, Python, JavaScript, TypeScript, Rust, and semver gates green.** Update `trybuild` fixtures under
   `tests/ui/` for macro or deprecation diagnostics, verify Python formatting
-  changes with `just ruff-python`, verify TypeScript formatting changes with
+  changes with `just ruff-python`, verify JavaScript formatting changes with
+  `just oxfmt-javascript`, verify TypeScript formatting changes with
   `just oxfmt-typescript`, verify Rust formatting changes with
   `just rustfmt-rust`, and verify public API changes against
   `just semver-check`.
@@ -202,6 +203,7 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
 | Patch semver compatibility (`0.7.x`) | `just semver-check` |
 | Ordinary runnable examples | `just example-smoke` |
 | Python syntax and Ruff compatibility | `just ruff-python` |
+| JavaScript Oxfmt compatibility | `just oxfmt-javascript` |
 | TypeScript Oxfmt compatibility | `just oxfmt-typescript` |
 | Rust Rustfmt compatibility | `just rustfmt-rust` |
 | Minimum supported Rust version (`1.88.0`) | `cargo check --workspace` on Rust 1.88.0 |

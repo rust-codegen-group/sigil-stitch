@@ -23,11 +23,11 @@ reviewing a PR. For general Rust rules, see the
   postfix `*`/`&`, shell/OCaml colons, Rust closure pipes (`|...|` vs `||`,
   `|=`, bitwise `a | b`, and match OR patterns `| A | B =>`), Rust struct
   literals vs control-flow braces, role-bound trailing-comma caps (`..defaults`
-  and non-`vec!` macros in Rust; type arguments and `...rest` in TypeScript),
+  and non-`vec!` macros in Rust; type arguments and `...rest` in ECMAScript),
   and non-brace control-flow chains such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
-  [typescript_groups.rs](../macros/src/parse/typescript_groups.rs), and
+  [ecmascript_groups.rs](../macros/src/parse/ecmascript_groups.rs), and
   [statements.rs](../macros/src/parse/statements.rs).
 - **Never wrap generated macro bodies or `$for` loops in IIFE closures.**
   [arguments.rs](../macros/src/codegen/arguments.rs) lowers delimited groups

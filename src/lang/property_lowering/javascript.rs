@@ -3,10 +3,12 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::ecmascript::{Syntax, has_key, text_key};
 use crate::lang::javascript::JavaScript;
+use crate::lang::javascript_layout::{self, RestParameterTail};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
@@ -120,13 +122,11 @@ pub(crate) fn lower(
             emit_preamble(&mut block, lang, property)?;
         }
         emit_prefix(&mut block, property);
-        block.add(
-            "set %L(%L)",
-            (
-                lang.escape_field_name(property.name()),
-                lang.escape_reserved(setter.param_name()),
-            ),
-        );
+        block.add("set %L", lang.escape_field_name(property.name()));
+        let param = CodeBlock {
+            nodes: vec![CodeNode::Literal(lang.escape_reserved(setter.param_name()))],
+        };
+        block.push_nodes(javascript_layout::parameters(vec![param], RestParameterTail::None).nodes);
         emit_body(&mut block, setter.body());
         blocks.push(block.build()?);
     }

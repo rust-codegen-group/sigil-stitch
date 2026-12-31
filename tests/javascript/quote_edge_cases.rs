@@ -23,7 +23,24 @@ fn test_arrow_function() {
         };
     })
     .unwrap();
-    golden::assert_golden("javascript/quote_arrow_function.js", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("const greet = (name) => {\n  return 'Hello, ' + name;\n};\n"),
+        "{output}"
+    );
+    golden::assert_golden("javascript/quote_arrow_function.js", &output);
+
+    let no_semi = FileSpec::builder_with("test.js", JavaScript::new().with_semicolons(false))
+        .add_code(block)
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+    assert!(
+        no_semi.contains("const greet = (name) => {\n  return 'Hello, ' + name\n}\n"),
+        "{no_semi}"
+    );
+    assert!(!no_semi.contains(';'), "{no_semi}");
 }
 
 #[test]
@@ -33,7 +50,13 @@ fn test_destructuring() {
         const [first, ...rest] = items;
     })
     .unwrap();
-    golden::assert_golden("javascript/quote_destructuring.js", &render(&block));
+    let output = render(&block);
+    assert!(output.contains("const { name, age } = user;\n"), "{output}");
+    assert!(
+        output.contains("const [first, ...rest] = items;\n"),
+        "{output}"
+    );
+    golden::assert_golden("javascript/quote_destructuring.js", &output);
 }
 
 #[test]
@@ -56,7 +79,16 @@ fn test_spread_operator() {
         const combined = [...arr1, ...arr2];
     })
     .unwrap();
-    golden::assert_golden("javascript/quote_spread.js", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("const merged = { ...defaults, ...overrides };\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("const combined = [...arr1, ...arr2];\n"),
+        "{output}"
+    );
+    golden::assert_golden("javascript/quote_spread.js", &output);
 }
 
 #[test]

@@ -68,6 +68,17 @@ pub(crate) fn lower(
         format.push_str(" extends %T");
         arguments.push(Arg::TypeName(base.clone()));
     }
+    let is_empty = type_.variants().is_none()
+        && type_.fields().is_none()
+        && type_.properties().is_empty()
+        && type_.methods().is_empty()
+        && type_.extra_members().is_empty();
+    if is_empty {
+        format.push_str(" {}");
+        block.add(&format, arguments);
+        block.add_line();
+        return Ok(vec![block.build()?]);
+    }
     format.push_str(" {");
     block.add(&format, arguments);
     block.add_line();

@@ -368,6 +368,81 @@ fn non_go_paren_block_is_literal() {
     }
 }
 
+#[test]
+fn ecmascript_expression_blocks_preserve_trailing_semicolon_only_for_expressions() {
+    for (lang, src, expected) in [
+        (
+            MacroLang::JavaScript,
+            "export default (name) => { return name; };",
+            true,
+        ),
+        (
+            MacroLang::JavaScript,
+            "export default async (name) => { return name; };",
+            true,
+        ),
+        (MacroLang::JavaScript, "(name) => { return name; };", true),
+        (MacroLang::JavaScript, "x => { return x; };", true),
+        (MacroLang::JavaScript, "throw () => { return err; };", true),
+        (
+            MacroLang::JavaScript,
+            "const greet = (name) => { return name; };",
+            true,
+        ),
+        (
+            MacroLang::JavaScript,
+            "const fnExpr = function (name) { return name; };",
+            true,
+        ),
+        (
+            MacroLang::JavaScript,
+            "return (name) => { return name; };",
+            true,
+        ),
+        (
+            MacroLang::JavaScript,
+            "yield function () { return 1; };",
+            true,
+        ),
+        (
+            MacroLang::JavaScript,
+            "function greet(name = 1) { return name; };",
+            false,
+        ),
+        (
+            MacroLang::JavaScript,
+            "export class Foo { count = 0; bar() { return 1; } };",
+            false,
+        ),
+        (MacroLang::JavaScript, "if (ok) { run(); };", false),
+        (MacroLang::JavaScript, "outer: { break outer; }", false),
+        (
+            MacroLang::TypeScript,
+            "const greet = (name: string): string => { return name; };",
+            true,
+        ),
+        (
+            MacroLang::TypeScript,
+            "interface Foo<T = string> { value: T; };",
+            false,
+        ),
+        (
+            MacroLang::TypeScript,
+            "map<T = string>(x: T) { return x; };",
+            false,
+        ),
+    ] {
+        let stmt = parse_stmt_lang(src, lang);
+        let Statement::ControlFlow {
+            trailing_semicolon, ..
+        } = stmt
+        else {
+            panic!("expected ControlFlow for {src}, got {:?}", stmt_kind(&stmt));
+        };
+        assert_eq!(trailing_semicolon, expected, "{src}");
+    }
+}
+
 fn stmt_kind(s: &Statement) -> &'static str {
     match s {
         Statement::Terminated(_) => "Statement",
