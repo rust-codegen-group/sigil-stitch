@@ -118,13 +118,14 @@ content and structure are not a portable cross-language program.
 ### Layout capsule
 
 The parser lowers its choices through a closed macro-owned `LayoutPlan` (`Inline`,
-`Delimited`, or `HuggingChoice`) rather than passing independent layout booleans
-through codegen. Macro plans and inline `$comment` suffixes lower through hidden
-grammar-neutral `CodeBlock` helpers (`__sigil_layout_with_options`,
-`__sigil_hugging_layout`, `__sigil_line_suffix`), while quoted TypeScript
-`type Name = $T(ty);` aliases reuse the target-owned hidden helper
-`lang::typescript::__sigil_type_alias_rhs` so the shared renderer never sees
-parser-owned language roles or separator expressions.
+`Delimited`, `HuggingChoice`, or `RustAttachedEqualsRhs`) rather than passing
+independent layout booleans through codegen. Macro plans and inline `$comment`
+suffixes lower through hidden grammar-neutral `CodeBlock` helpers
+(`__sigil_layout_with_options`, `__sigil_hugging_layout`, `__sigil_line_suffix`),
+while quoted TypeScript `type Name = $T(ty);` aliases reuse
+`lang::typescript::__sigil_type_alias_rhs` and quoted Rust `let`/`const`/`static`/`type`
+right-hand sides reuse `lang::rust::__sigil_attached_equals_rhs` so the shared
+renderer never sees parser-owned language roles or separator expressions.
 
 `CodeNode::Layout(LayoutBlock)` is the shared structured carrier for a target-owned
 declarative fit/break recipe. Its private `LayoutRecipe` covers consistent or
@@ -136,9 +137,9 @@ parent-break policy), and explicit suffix flush boundaries (`LineSuffixBoundary`
 Continuation scopes are interpreted only while the Layout group is active, so
 flat output remains unindented and nested groups do not inherit a leaked
 continuation depth. Python, TypeScript, and Rust lower their private
-declaration and type policies (plus Python and TypeScript macro group and
-inline-comment policies) into this carrier and validate structured output
-against the pinned Ruff, Oxfmt, and Rustfmt Edition 2024 fixed-point oracles;
+declaration, type, macro group, and inline-comment policies into this carrier
+and validate structured output against the pinned Ruff, Oxfmt, and Rustfmt
+Edition 2024 fixed-point oracles;
 other targets continue using their existing `Nested`, `Sequence`, and
 `SoftBreak` semantics. `TrailingCommaPolicy` records whether a comma is never emitted,
 emitted only on a broken path, or requires a broken path. Target-local comment

@@ -11,6 +11,7 @@ mod intent;
 mod lang;
 mod python_expressions;
 mod recovery;
+mod rust_groups;
 mod rust_interpolation;
 mod spacing;
 mod statement_policy;

@@ -178,12 +178,30 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                 }
                 let block = generate_formatted_result(code, context);
                 let layout_block = context.ident("layout_block");
-                // An unclassified splice may already supply its own terminal separator.
-                let trailing_comma = if code
-                    .args()
-                    .iter()
-                    .any(|arg| matches!(arg, QuoteArg::ParsedSplice(_)))
-                {
+                // An unclassified splice (or an inline `$for` with an explicit
+                // `trailing` clause or forbidden trailing-comma cap) may supply
+                // or forbid its own terminal separator. Keep the enclosing
+                // group's `trailing_comma` when every splice is an allowed
+                // comma-separated `$for` without an explicit `trailing` clause.
+                let has_unclassified_or_forbidden_splice =
+                    code.args().iter().any(|arg| match arg {
+                        QuoteArg::ParsedSplice(statements) => !matches!(
+                            statements.as_slice(),
+                            [Statement::InlineFor {
+                                separator: Some(LoopSeparator {
+                                    intent: SeparatorIntent::CommaSpace {
+                                        inline_soft_break: true,
+                                        trailing_comma_cap: LoopTrailingCommaCap::Allowed,
+                                    },
+                                    trailing: None,
+                                    ..
+                                }),
+                                ..
+                            }]
+                        ),
+                        _ => false,
+                    });
+                let trailing_comma = if has_unclassified_or_forbidden_splice {
                     TrailingCommaPolicy::Never
                 } else {
                     layout.trailing_comma
@@ -211,6 +229,12 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     })
                 }
             }
+            LayoutPlan::RustAttachedEqualsRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::rust::__sigil_attached_equals_rhs)
+                }
+            }
         },
     }
 }
@@ -233,7 +257,7 @@ fn generate_delimited_loop(
             iter_expr,
             separator:
                 Some(LoopSeparator {
-                    intent: SeparatorIntent::CommaSpace,
+                    intent: SeparatorIntent::CommaSpace { .. },
                     trailing,
                     ..
                 }),

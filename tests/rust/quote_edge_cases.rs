@@ -71,7 +71,16 @@ fn test_closure() {
         let result: Vec<i32> = items.iter().map(|x| x * 2).collect();
     })
     .unwrap();
-    golden::assert_golden("rust/quote_closure.rs", &render(&block));
+    let rendered = render(&block);
+    assert!(
+        rendered.contains("let add = |a: i32, b: i32| -> i32 { a + b };"),
+        "expected tight closure pipes and padded brace body, got:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("items.iter().map(|x| x * 2).collect();"),
+        "expected tight single-param closure pipes, got:\n{rendered}"
+    );
+    golden::assert_golden("rust/quote_closure.rs", &rendered);
 }
 
 #[test]

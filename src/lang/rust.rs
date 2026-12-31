@@ -161,6 +161,13 @@ impl Rust {
     }
 }
 
+/// Build the structured `= rhs` layout of a Rust `type`, `let`, `const`, or
+/// `static` statement authored inside `sigil_quote!(Rust { ... })`.
+#[doc(hidden)]
+pub fn __sigil_attached_equals_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::rust_layout::attached_rhs(crate::lang::rust_layout::AttachedRhsPrefix::Equals, rhs)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum ModuleSortOrder {
     Self_,

@@ -994,3 +994,152 @@ fn imports_and_indent_variants_are_rustfmt_fixed_points() {
         assert_rustfmt_file(&with_items, &lang, &[60, 80, 100]);
     }
 }
+
+#[test]
+#[ignore = "requires rustfmt (Edition 2024); run scripts/check-rustfmt-rust.sh"]
+fn quoted_rust_groups_hugging_macros_generics_and_closures_are_rustfmt_fixed_points() {
+    let lang = Rust::new();
+    let map_ty = TypeName::map(
+        TypeName::primitive("VeryLongKeyName"),
+        TypeName::primitive("VeryLongValueName"),
+    );
+    let args = ["first_arg.clone()", "second_arg.clone()"];
+    let fields = [
+        ("very_long_host_name", "localhost"),
+        ("very_long_port_number", "8080"),
+        ("very_long_region_name", "us-east-1"),
+    ];
+    let items = ["very_long_first_item", "very_long_second_item"];
+
+    let single_elem = ["only_tuple_item"];
+    let body = sigil_quote!(Rust {
+        call(first_arg.clone(), second_arg.clone());
+        create_client(Config { very_long_host_name: "localhost", very_long_port_number: 8080, very_long_region_name: "us-east-1" });
+        create_client(env, Config { very_long_host_name: "localhost", very_long_port_number: 8080, very_long_region_name: "us-east-1" });
+        create_client([very_long_first_item, very_long_second_item]);
+        create_client(vec![very_long_first_item, very_long_second_item]);
+        create_client(std::vec![very_long_first_item, very_long_second_item]);
+        let items = vec![very_long_first_item, very_long_second_item];
+        let std_items = std::vec![very_long_first_item, very_long_second_item];
+        let zeros = vec![0; 10];
+        let msg = format!("{}: {}", very_long_first_arg, very_long_second_arg);
+        assert_eq!(very_long_left_expression, very_long_right_expression);
+        let pt = Pt { x: 1 };
+        let cfg = Config { very_long_host_name: "localhost", very_long_port_number: 8080, very_long_region_name: "us-east-1" };
+        let updated = Config { very_long_host_name: "localhost", very_long_port_number: 8080, ..very_long_default_config };
+        let variant = MyEnum::<T>::StructVariant { very_long_host_name: "localhost", very_long_port_number: 8080, very_long_region_name: "us-east-1" };
+        let Config { host, port, .. } = cfg;
+        let pair = (very_long_first_item, very_long_second_item);
+        let single = (very_long_single_tuple_element,);
+        let single_loop = ($for(x in &single_elem; separator = ", ", trailing = single_elem.len() == 1) { $L(*x) });
+        let pair_loop = ($for(x in &items; separator = ", ", trailing = items.len() == 1) { $L(*x) });
+        let arr = [very_long_first_element, very_long_second_element];
+        let single_arr = [only_element];
+        let matrix = [0; 16];
+        let sized = std::mem::size_of::<VeryLongFirstType, VeryLongSecondType>();
+        let parsed = parse::<VeryLongSingleTypeName>(input);
+        let very_long_variable_name = VeryLongTypeName::new();
+        let sum = |a: i32, b: i32| a + b;
+        let mapped = items.map(|x| x * 2);
+        let empty = || 42;
+        let curried_empty = || |x| x;
+        let moved = move |x: i32| x + 1;
+        let hrtb = for<'a> |x: &'a str| x;
+        let flags = FLAG_A | FLAG_B;
+        let cond = first_flag || second_flag;
+        let ok = Alpha < Beta && Gamma > Delta;
+        let matched = matches!(val, Some(1) | Some(2));
+        call($for(a in &args; separator = ", ") { $L(*a) });
+        call(first, $for(a in &args; separator = ", ") { $L(*a) });
+        let built = vec![$for(item in &items; separator = ", ") { $L(*item) }];
+        let formatted = format!($S("{}: {}"), $for(item in &items; separator = ", ", trailing = true) { $L(*item) });
+        let dynamic_cfg = Config { $for((k, v) in &fields; separator = ", ") { $N(*k): $S(*v) } };
+        Config { very_long_host_name: "localhost", very_long_port_number: 8080, very_long_region_name: "us-east-1" }
+    })
+    .unwrap();
+
+    let quoted_alias = sigil_quote!(Rust {
+        pub type QuotedAlias = $T(map_ty);
+        pub type Bytes = &'static [SliceElement];
+        pub type DynBox = Box<dyn VeryLongTraitName>;
+        pub type ImplOpt = Option<impl VeryLongTraitName>;
+    })
+    .unwrap();
+
+    let demo = FunSpec::builder("demo")
+        .visibility(Visibility::Public)
+        .returns(vec![TypeName::primitive("Config")])
+        .body(body)
+        .build()
+        .unwrap();
+
+    let file = FileSpec::builder_with("quoted_rust.rs", lang.clone())
+        .add_code(quoted_alias)
+        .add_function(demo)
+        .build()
+        .unwrap();
+
+    assert_rustfmt_file(&file, &lang, &[40, 80, 100]);
+
+    // Verify exact `quote_closure.rs` expressions as rustfmt fixed points at standard widths.
+    let closures_body = sigil_quote!(Rust {
+        let add = |a: i32, b: i32| -> i32 { a + b };
+        let result: Vec<i32> = items.iter().map(|x| x * 2).collect();
+    })
+    .unwrap();
+    let closures_file = FileSpec::builder_with("quoted_closures.rs", lang.clone())
+        .add_function(
+            FunSpec::builder("closures")
+                .visibility(Visibility::Public)
+                .body(closures_body)
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap();
+    assert_rustfmt_file(&closures_file, &lang, &[80, 100]);
+}
+
+#[test]
+#[ignore = "requires rustfmt (Edition 2024); run scripts/check-rustfmt-rust.sh"]
+fn quoted_rust_inline_comments_are_rustfmt_fixed_points() {
+    let map_ty = TypeName::map(
+        TypeName::primitive("VeryLongKeyName"),
+        TypeName::primitive("VeryLongValueName"),
+    );
+
+    for lang in [
+        Rust::new(),
+        Rust::new().with_indent("  "),
+        Rust::new().with_indent("\t"),
+    ] {
+        let alias = sigil_quote!(Rust {
+            pub type CommentedAlias = $T(map_ty.clone()) $comment("trailing alias note");
+        })
+        .unwrap();
+
+        let body = sigil_quote!(Rust {
+            let x = call(first_arg, second_arg) $comment("trailing comment beyond width limit");
+            let y = call(first_arg, $comment("first comment") second_arg);
+            let z = call(first_arg $comment("first comment"), second_arg);
+            let cfg = Config { host: "localhost", $comment("host comment") port: 8080 };
+            let items = vec![first_item, $comment("first item") second_item];
+            let msg = format!("{}: {}", first_arg, $comment("first arg") second_arg);
+        })
+        .unwrap();
+
+        let demo = FunSpec::builder("commented")
+            .visibility(Visibility::Public)
+            .body(body)
+            .build()
+            .unwrap();
+
+        let file = FileSpec::builder_with("quoted_comments.rs", lang.clone())
+            .add_code(alias)
+            .add_function(demo)
+            .build()
+            .unwrap();
+
+        assert_rustfmt_file(&file, &lang, &[40, 60, 80, 100]);
+    }
+}

@@ -123,6 +123,8 @@ pub(crate) enum LayoutPlan {
     Delimited(DelimitedLayout),
     /// A single compound argument hugged by outer delimiters (`createClient({ ... })`).
     HuggingChoice { open: String, close: String },
+    /// A Rust `= rhs` binding/alias right-hand side lowered through `rust_layout::attached_rhs`.
+    RustAttachedEqualsRhs,
 }
 
 impl LayoutPlan {
@@ -132,7 +134,7 @@ impl LayoutPlan {
             Self::Delimited(layout) => {
                 !layout.flat_prefix.is_empty() || !layout.broken_prefix.is_empty()
             }
-            Self::HuggingChoice { .. } => true,
+            Self::HuggingChoice { .. } | Self::RustAttachedEqualsRhs => true,
         }
     }
 }
@@ -326,7 +328,10 @@ pub(crate) struct DelimitedLoopLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SeparatorIntent {
     Verbatim,
-    CommaSpace,
+    CommaSpace {
+        inline_soft_break: bool,
+        trailing_comma_cap: LoopTrailingCommaCap,
+    },
 }
 
 pub(crate) struct LoopSeparator {

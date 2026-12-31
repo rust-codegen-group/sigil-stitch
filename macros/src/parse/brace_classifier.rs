@@ -35,6 +35,17 @@ pub(super) fn classify(
     group: &proc_macro2::Group,
     lang: MacroLang,
 ) -> BraceKind {
+    // Rust single-line struct literal expressions (such as a tail `Config { ... }`,
+    // `Self { ... }`, `return Config { ... }`, or `Some(x) => Config { ... }`)
+    // without semicolons or statement markers stay part of the expression.
+    if lang.is_rust()
+        && !should_be_block_or_multiline(group)
+        && !has_statement_marker(group)
+        && super::rust_groups::is_rust_literal_brace_prefix(prefix_tokens, group)
+    {
+        return BraceKind::Literal;
+    }
+
     if looks_like_control_flow_header(prefix_tokens, lang) {
         // Don't intercept `$if(cond) { ... }` or `$for(pat in expr) { ... }`
         // — these are inline meta directives, not target-language control flow.

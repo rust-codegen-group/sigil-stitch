@@ -31,17 +31,25 @@ pub(super) fn tokens_to_format_with_policy(
     lang: MacroLang,
     policy: MacroSpacingPolicy,
 ) -> syn::Result<FormattedCode> {
-    if let Some(result) =
-        super::typescript_groups::format_type_alias_statement(tokens, policy, |lhs| {
-            format_regular_tokens(lhs, lang, policy)
-        })
-    {
-        return result;
-    }
-    super::python_expressions::format_expression(tokens, policy, |fragment| {
-        format_regular_tokens(fragment, lang, policy)
-    })
-    .unwrap_or_else(|| format_regular_tokens(tokens, lang, policy))
+    let special = match policy {
+        MacroSpacingPolicy::TypeScript(context) => {
+            super::typescript_groups::format_type_alias_statement(tokens, context, |lhs| {
+                format_regular_tokens(lhs, lang, policy)
+            })
+        }
+        MacroSpacingPolicy::Rust(context) => super::rust_groups::format_attached_equals_statement(
+            tokens,
+            context,
+            |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
+        ),
+        MacroSpacingPolicy::Python(_) => {
+            super::python_expressions::format_expression(tokens, policy, |fragment| {
+                format_regular_tokens(fragment, lang, policy)
+            })
+        }
+        MacroSpacingPolicy::Generic => None,
+    };
+    special.unwrap_or_else(|| format_regular_tokens(tokens, lang, policy))
 }
 
 fn format_regular_tokens(
@@ -240,7 +248,9 @@ fn tokens_to_format_inner(
                     (Ok((pat, iter_expr, separator)), Ok(body)) => (
                         pat,
                         iter_expr,
-                        separator.map(|separator| policy.classify_loop_separator(separator)),
+                        separator.map(|separator| {
+                            policy.classify_loop_separator(separator, &parts.body_tokens)
+                        }),
                         body,
                     ),
                     (header, body) => {
@@ -634,12 +644,14 @@ fn tokens_to_format_inner(
                     && let Some((close_pos, child_policy, layout_spec)) =
                         policy.match_angle_group(tokens, annotations, pos)
                 {
-                    maybe_space(
-                        formatted.format_mut(),
-                        state,
-                        PrevTokenKind::Punct('<', Spacing::Alone),
-                        annotation,
-                    );
+                    if !is_rust_for_binder_angle(lang, tokens, pos, annotation) {
+                        maybe_space(
+                            formatted.format_mut(),
+                            state,
+                            PrevTokenKind::Punct('<', Spacing::Alone),
+                            annotation,
+                        );
+                    }
                     let angle_inner = &tokens[pos + 1..close_pos];
                     match tokens_to_format_with_policy_and_layout(angle_inner, lang, child_policy) {
                         Ok(inner_formatted) => formatted.push_layout(inner_formatted, layout_spec),
@@ -705,13 +717,15 @@ fn tokens_to_format_inner(
                     None
                 };
 
-                maybe_space_with_colon(
-                    formatted.format_mut(),
-                    state,
-                    new_kind,
-                    annotation,
-                    local_colon,
-                );
+                if !is_rust_for_binder_angle(lang, tokens, pos, annotation) {
+                    maybe_space_with_colon(
+                        formatted.format_mut(),
+                        state,
+                        new_kind,
+                        annotation,
+                        local_colon,
+                    );
+                }
                 if ch == '%' {
                     formatted.format_mut().push_str("%%");
                 } else {
@@ -785,7 +799,11 @@ fn tokens_to_format_inner(
                         }
                         TokenAnnotation::PrefixOp
                         | TokenAnnotation::SymbolColon
-                        | TokenAnnotation::SliceColon => PrevTokenKind::PrefixOp(ch),
+                        | TokenAnnotation::SliceColon
+                        | TokenAnnotation::ClosurePipeOpen => PrevTokenKind::PrefixOp(ch),
+                        TokenAnnotation::ClosurePipeClose => {
+                            PrevTokenKind::Punct('|', Spacing::Alone)
+                        }
                         TokenAnnotation::NullablePrefix => PrevTokenKind::PrefixOp('?'),
                         TokenAnnotation::DashFlag => PrevTokenKind::PrefixOp(ch),
                         TokenAnnotation::ArrowOp
@@ -898,7 +916,11 @@ fn tokens_to_format_inner(
                     pos += 1;
                     continue;
                 }
+                let pad_inline_braces = group_policy.pads_inline_braces(tokens, pos, g, &inner);
                 formatted.format_mut().push_str(open);
+                if pad_inline_braces {
+                    formatted.format_mut().push(' ');
+                }
                 // For parenthesized groups: if the first inner token is on a
                 // different line from `(`, emit a newline so content starts on
                 // a new line. This matches Go's paren-block behavior.
@@ -942,7 +964,7 @@ fn tokens_to_format_inner(
 
                 state.colon_ctx = saved_ctx;
                 state.ternary_depth = saved_ternary_depth;
-                if add_bracket_spaces {
+                if add_bracket_spaces || pad_inline_braces {
                     formatted.format_mut().push(' ');
                 }
                 formatted.format_mut().push_str(close);
@@ -963,6 +985,19 @@ fn tokens_to_format_inner(
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+fn is_rust_for_binder_angle(
+    lang: MacroLang,
+    tokens: &[TokenTree],
+    pos: usize,
+    annotation: TokenAnnotation,
+) -> bool {
+    lang.is_rust()
+        && annotation == TokenAnnotation::GenericOpen
+        && pos > 0
+        && is_ident(&tokens[pos - 1], "for")
+        && super::util::is_spans_adjacent(&tokens[pos - 1], &tokens[pos])
 }
 
 fn prev_after_group_close(
