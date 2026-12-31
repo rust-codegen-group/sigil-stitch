@@ -412,6 +412,47 @@ fn every_builtin_preserves_nested_coupled_layout_custom_indentation() {
         );
     }
 }
+
+#[test]
+fn every_builtin_preserves_tabular_alignment_across_default_tab_and_custom_indents() {
+    use sigil_stitch::code_node::{TabColumnKind, TabRowMode};
+
+    let make_row = |name: &str, ty: Option<&str>, rhs: &str| {
+        let mut row = CodeBlock::builder();
+        row.add("%L", name);
+        row.add_code(CodeBlock::__sigil_tab_column(TabColumnKind::Space));
+        if let Some(ty) = ty {
+            row.add("%L", ty);
+            row.add_code(CodeBlock::__sigil_tab_column(TabColumnKind::Space));
+        } else {
+            row.add_code(CodeBlock::__sigil_tab_column(TabColumnKind::OptionalSpacer));
+        }
+        row.add("= %L", rhs);
+        CodeBlock::__sigil_tab_row(TabRowMode::FlushAfterMultiline, row.build().unwrap())
+    };
+
+    let mut block = CodeBlock::builder();
+    block.add("%>", ());
+    block.add_code(make_row("a", None, "1"));
+    block.add_line();
+    block.add_code(make_row("longName", Some("int"), "2"));
+    block.add_line();
+    block.add("%<", ());
+    let block = block.build().unwrap();
+
+    for descriptor in languages_registry::BUILT_IN_LANGUAGES {
+        for (label, language) in [
+            ("default", descriptor.adapter()),
+            ("tab", descriptor.adapter_with_indent("\t")),
+            ("custom", descriptor.adapter_with_indent("--->")),
+        ] {
+            let indent = language.indent_unit();
+            let expected = format!("{indent}a            = 1\n{indent}longName int = 2\n");
+            let rendered = block.render_standalone(language.as_ref(), 80).unwrap();
+            assert_eq!(rendered, expected, "{label} {}", descriptor.id);
+        }
+    }
+}
 #[derive(Debug)]
 struct CompleteExternalRenderer;
 

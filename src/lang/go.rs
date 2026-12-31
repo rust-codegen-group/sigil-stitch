@@ -898,13 +898,13 @@ impl CodeLang for Go {
             let mut lines = Vec::new();
             lines.push("import (".to_string());
             for entry in &std_packages {
-                lines.push(format!("\t{}", render_go_import(entry)));
+                lines.push(format!("{}{}", self.indent, render_go_import(entry)));
             }
             if has_both_groups {
                 lines.push(String::new());
             }
             for entry in &ext_packages {
-                lines.push(format!("\t{}", render_go_import(entry)));
+                lines.push(format!("{}{}", self.indent, render_go_import(entry)));
             }
             lines.push(")".to_string());
             lines.join("\n")
@@ -923,6 +923,10 @@ impl CodeLang for Go {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
     }
 
     fn render_visibility(&self, _vis: Visibility, _ctx: DeclarationContext) -> &str {

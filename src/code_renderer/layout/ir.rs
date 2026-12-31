@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 
 use super::super::ResolvedSuffixWidth;
-use crate::error::{LayoutInvariantViolation, RenderError, SigilStitchError};
+use crate::code_node::TabRowMode;
+use crate::error::{
+    LayoutInvariantViolation, RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::code_renderer) enum Mode {
@@ -177,6 +180,16 @@ pub(in crate::code_renderer) enum Op {
     /// Explicitly forbid flat single-line evaluation for enclosing groups and
     /// flat adaptive candidates.
     BreakParent,
+    /// Tabular column break (1-space mandatory or 0-byte optional spacer).
+    ColumnBreak {
+        optional_spacer: bool,
+    },
+    /// Open a scoped tabular alignment row.
+    TabRowBegin {
+        mode: TabRowMode,
+    },
+    /// Close the innermost tabular alignment row.
+    TabRowEnd,
 }
 
 #[derive(Debug)]
@@ -342,7 +355,11 @@ impl LayoutProgram {
             .ops
             .iter()
             .any(|op| matches!(op, Op::LineSuffix { .. }));
-        if has_calls || has_suffixes {
+        let has_tab_rows = self
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::TabRowBegin { .. } | Op::TabRowEnd));
+        if has_calls || has_suffixes || has_tab_rows {
             self.validate_graph_and_suffixes()?;
         }
         self.validate_all_lines_candidates()?;
@@ -436,11 +453,15 @@ impl LayoutProgram {
                     stack.push(Frame::Exit { range, in_suffix });
 
                     debug_assert!(range.end() <= self.ops.len());
+                    let mut tab_row_depth: usize = 0;
                     for (offset, op) in self.ops[range.start..range.end()].iter().enumerate() {
                         let op_index = range.start + offset;
                         if in_suffix {
                             match *op {
-                                Op::Text { .. } | Op::EnsureIndent | Op::HardLine => {}
+                                Op::Text { .. }
+                                | Op::EnsureIndent
+                                | Op::HardLine
+                                | Op::ColumnBreak { .. } => {}
                                 Op::Call {
                                     range: target,
                                     scope: CallScope::Plain,
@@ -462,7 +483,9 @@ impl LayoutProgram {
                                 }
                                 | Op::LineSuffix { .. }
                                 | Op::LineSuffixBoundary
-                                | Op::BreakParent => {
+                                | Op::BreakParent
+                                | Op::TabRowBegin { .. }
+                                | Op::TabRowEnd => {
                                     return Err(RenderError::InternalLayoutInvariant {
                                         violation:
                                             LayoutInvariantViolation::DisallowedLineSuffixOp {
@@ -519,14 +542,38 @@ impl LayoutProgram {
                                     in_suffix: true,
                                 });
                             }
+                            Op::TabRowBegin { .. } => {
+                                tab_row_depth = tab_row_depth.checked_add(1).ok_or(
+                                    RenderError::OutputCapacityOverflow {
+                                        path: RenderPath::Layout,
+                                        kind: RenderCapacityOverflow::OutputBuffer,
+                                    },
+                                )?;
+                            }
+                            Op::TabRowEnd => {
+                                let Some(next) = tab_row_depth.checked_sub(1) else {
+                                    return Err(RenderError::UnmatchedLayoutEnd {
+                                        path: RenderPath::Layout,
+                                    }
+                                    .into());
+                                };
+                                tab_row_depth = next;
+                            }
                             Op::Text { .. }
                             | Op::EnsureIndent
                             | Op::HardLine
                             | Op::SoftLine { .. }
                             | Op::IndentDelta { .. }
                             | Op::LineSuffixBoundary
-                            | Op::BreakParent => {}
+                            | Op::BreakParent
+                            | Op::ColumnBreak { .. } => {}
                         }
+                    }
+                    if tab_row_depth != 0 {
+                        return Err(RenderError::UnclosedGroup {
+                            path: RenderPath::Layout,
+                        }
+                        .into());
                     }
                 }
             }
@@ -555,6 +602,9 @@ impl LayoutProgram {
                     | Op::EnsureIndent
                     | Op::HardLine
                     | Op::LineSuffix { .. }
+                    | Op::ColumnBreak { .. }
+                    | Op::TabRowBegin { .. }
+                    | Op::TabRowEnd
                     | Op::IndentDelta {
                         conditional: false, ..
                     } => {}
@@ -707,7 +757,10 @@ impl LayoutProgram {
                             | Op::SoftLine { .. }
                             | Op::IndentDelta { .. }
                             | Op::LineSuffixBoundary
-                            | Op::BreakParent => {}
+                            | Op::BreakParent
+                            | Op::ColumnBreak { .. }
+                            | Op::TabRowBegin { .. }
+                            | Op::TabRowEnd => {}
                         }
                     }
                 }
@@ -749,7 +802,16 @@ fn compute_group_summary(
                 Op::Text { width, .. } => {
                     total = total.saturating_add(width);
                 }
-                Op::EnsureIndent | Op::IndentDelta { .. } | Op::LineSuffixBoundary => {}
+                Op::ColumnBreak { optional_spacer } => {
+                    if !optional_spacer {
+                        total = total.saturating_add(1);
+                    }
+                }
+                Op::EnsureIndent
+                | Op::IndentDelta { .. }
+                | Op::LineSuffixBoundary
+                | Op::TabRowBegin { .. }
+                | Op::TabRowEnd => {}
                 Op::HardLine | Op::BreakParent => return FlatSummary::Impossible,
                 Op::SoftLine { flat_width, .. } => {
                     if expanded_self {

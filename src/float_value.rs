@@ -82,9 +82,13 @@ fn contains_source_content(nodes: &[CodeNode]) -> bool {
         CodeNode::Nested(block) => contains_source_content(&block.nodes),
         CodeNode::Layout(layout) => match layout.recipe() {
             crate::code_node::LayoutRecipe::LineSuffix(_)
-            | crate::code_node::LayoutRecipe::LineSuffixBoundary => false,
+            | crate::code_node::LayoutRecipe::LineSuffixBoundary
+            | crate::code_node::LayoutRecipe::TabColumn { .. } => false,
             crate::code_node::LayoutRecipe::Group(_)
-            | crate::code_node::LayoutRecipe::Choice(_) => contains_source_content(layout.nodes()),
+            | crate::code_node::LayoutRecipe::Choice(_)
+            | crate::code_node::LayoutRecipe::TabRow { .. } => {
+                contains_source_content(layout.nodes())
+            }
         },
         CodeNode::Sequence(children) => contains_source_content(children),
         CodeNode::SoftBreak

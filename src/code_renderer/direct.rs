@@ -1,6 +1,7 @@
-use super::{LayoutGroup, RenderAdapter, ResolvedSuffixWidth, text_display_width};
+use super::{LayoutGroup, RenderAdapter, ResolvedSuffixWidth, TabularState, text_display_width};
 use crate::code_node::{
     CandidateEdgeWrap, LayoutBlock, LayoutBreakMode, LayoutRecipe, SuffixBreakPolicy,
+    TabColumnKind, TabRowMode,
 };
 use crate::error::{
     LayoutInvariantViolation, RenderCapacityOverflow, RenderError, RenderPath, SigilStitchError,
@@ -18,6 +19,7 @@ struct DirectGroup {
 struct CapturedSuffix {
     text: String,
     width_mode: ResolvedSuffixWidth,
+    leading_tab_column: bool,
 }
 
 pub(super) struct DirectAdapter<'a> {
@@ -30,6 +32,7 @@ pub(super) struct DirectAdapter<'a> {
     groups: Vec<DirectGroup>,
     pending_suffixes: Vec<CapturedSuffix>,
     capturing_suffix: Option<CapturedSuffix>,
+    tabular: TabularState,
 }
 
 impl<'a> DirectAdapter<'a> {
@@ -50,6 +53,7 @@ impl<'a> DirectAdapter<'a> {
             }],
             pending_suffixes: Vec::new(),
             capturing_suffix: None,
+            tabular: TabularState::new(),
         }
     }
 
@@ -76,11 +80,15 @@ impl<'a> DirectAdapter<'a> {
     }
 
     pub(super) fn finish(mut self) -> Result<String, SigilStitchError> {
-        if self.capturing_suffix.is_some() || self.groups.len() != 1 {
+        if self.capturing_suffix.is_some()
+            || self.groups.len() != 1
+            || self.tabular.has_unclosed_rows()
+        {
             return Err(RenderError::UnclosedGroup { path: Self::PATH }.into());
         }
         self.flush_pending_suffixes()?;
-        Ok(self.output)
+        self.tabular
+            .align(self.output, self.indent_unit, Self::PATH)
     }
 
     fn reserve_output(&mut self, additional: usize) -> Result<(), SigilStitchError> {
@@ -103,7 +111,34 @@ impl<'a> DirectAdapter<'a> {
                 ResolvedSuffixWidth::IgnoreWidth => CommentLayout::WidthOpaque,
                 ResolvedSuffixWidth::MeasureWidth => CommentLayout::WidthAware,
             };
+            if suffix.leading_tab_column {
+                self.write_column_break_direct(TabColumnKind::Space, layout)?;
+            }
             self.write_comment_direct(&suffix.text, layout)?;
+        }
+        Ok(())
+    }
+
+    fn write_column_break_direct(
+        &mut self,
+        kind: TabColumnKind,
+        layout: CommentLayout,
+    ) -> Result<(), SigilStitchError> {
+        if kind == TabColumnKind::OptionalSpacer {
+            self.tabular.record_break(self.output.len(), true);
+            return Ok(());
+        }
+        self.ensure_indent()?;
+        match layout {
+            CommentLayout::WidthAware => self.raw_text(" ")?,
+            CommentLayout::WidthOpaque => {
+                self.reserve_output(1)?;
+                self.output.push(' ');
+                self.at_line_start = false;
+            }
+        }
+        if kind == TabColumnKind::Space {
+            self.tabular.record_break(self.output.len() - 1, false);
         }
         Ok(())
     }
@@ -150,6 +185,7 @@ impl<'a> DirectAdapter<'a> {
         self.output.push('\n');
         self.current_column = 0;
         self.at_line_start = true;
+        self.tabular.on_newline();
         Ok(())
     }
 
@@ -281,9 +317,10 @@ impl RenderAdapter for DirectAdapter<'_> {
                         .map_or(choice.fallback.edge_wrap, |c| c.edge_wrap),
                 ),
             ),
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => {
-                ("", LayoutBreakMode::Space, None, None)
-            }
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. }
+            | LayoutRecipe::TabRow { .. } => ("", LayoutBreakMode::Space, None, None),
         };
         self.structured_text(flat_prefix)?;
         if let Some(CandidateEdgeWrap::HardLineIndented { extra_indent, .. }) = choice_edge_wrap {
@@ -324,7 +361,10 @@ impl RenderAdapter for DirectAdapter<'_> {
                 .leading
                 .first()
                 .map_or(choice.fallback.suffix.as_str(), |c| c.suffix.as_str()),
-            LayoutRecipe::LineSuffix(_) | LayoutRecipe::LineSuffixBoundary => "",
+            LayoutRecipe::LineSuffix(_)
+            | LayoutRecipe::LineSuffixBoundary
+            | LayoutRecipe::TabColumn { .. }
+            | LayoutRecipe::TabRow { .. } => "",
         };
         self.structured_text(flat_suffix)
     }
@@ -411,6 +451,7 @@ impl RenderAdapter for DirectAdapter<'_> {
         &mut self,
         width_mode: ResolvedSuffixWidth,
         _break_policy: SuffixBreakPolicy,
+        leading_tab_column: bool,
     ) -> Result<(), SigilStitchError> {
         if self.capturing_suffix.is_some() {
             return Err(RenderError::InternalLayoutInvariant {
@@ -421,6 +462,7 @@ impl RenderAdapter for DirectAdapter<'_> {
         self.capturing_suffix = Some(CapturedSuffix {
             text: String::new(),
             width_mode,
+            leading_tab_column,
         });
         Ok(())
     }
@@ -441,6 +483,37 @@ impl RenderAdapter for DirectAdapter<'_> {
             self.emit_hard_break_now()?;
         }
         Ok(())
+    }
+
+    fn column_break(&mut self, kind: TabColumnKind) -> Result<(), SigilStitchError> {
+        if self.capturing_suffix.is_some() {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
+            }
+            .into());
+        }
+        self.write_column_break_direct(kind, CommentLayout::WidthAware)
+    }
+
+    fn begin_tab_row(&mut self, mode: TabRowMode) -> Result<(), SigilStitchError> {
+        if self.capturing_suffix.is_some() {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
+            }
+            .into());
+        }
+        self.tabular.begin_row(mode, self.output.len());
+        Ok(())
+    }
+
+    fn end_tab_row(&mut self) -> Result<(), SigilStitchError> {
+        if self.capturing_suffix.is_some() {
+            return Err(RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
+            }
+            .into());
+        }
+        self.tabular.end_row(&self.output, Self::PATH)
     }
 
     fn indent(&mut self) -> Result<(), SigilStitchError> {

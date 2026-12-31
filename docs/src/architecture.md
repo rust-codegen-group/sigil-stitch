@@ -287,7 +287,7 @@ Lowering](type_name_lowering.md) for the complete contract.
 
 ## Structured Source Container: CodeBlock
 
-A `CodeBlock` stores `nodes: Vec<CodeNode>` — a tree of self-contained nodes (`Literal`, `TypeRef`, `FloatValue`, `NameRef`, `StringLit`, `Comment`, `Nested`, `Sequence`, and `Layout`, etc.). Format strings are parsed at build time and immediately converted to `CodeNode` nodes. Each node is self-contained: `TypeRef(TypeName)` carries its type reference directly, `FloatValue` carries its exact format and bits, and control-flow nodes carry a language-neutral `BlockIntent` (`BlockOpenIntent`, `BlockCloseIntent`, `BranchCloseIntent`) with no per-language rendering policy. `CodeNode::Layout(LayoutBlock)` is the declarative structured carrier for target-owned layout recipes (`Group`, `Choice`, `LineSuffix`, and `LineSuffixBoundary`): it keeps flat/broken prefixes and suffixes, edge/item break and group-binding policies, conditional trailing separators, ordered multi-candidate choices, and deferred line-end suffixes without synthetic edge nodes or a target AST. Grammar-neutral capsule builders live in `src/lang/layout.rs`, while target-specific delimiter and wrapping rules stay in per-language modules.
+A `CodeBlock` stores `nodes: Vec<CodeNode>` — a tree of self-contained nodes (`Literal`, `TypeRef`, `FloatValue`, `NameRef`, `StringLit`, `Comment`, `Nested`, `Sequence`, and `Layout`, etc.). Format strings are parsed at build time and immediately converted to `CodeNode` nodes. Each node is self-contained: `TypeRef(TypeName)` carries its type reference directly, `FloatValue` carries its exact format and bits, and control-flow nodes carry a language-neutral `BlockIntent` (`BlockOpenIntent`, `BlockCloseIntent`, `BranchCloseIntent`) with no per-language rendering policy. `CodeNode::Layout(LayoutBlock)` is the declarative structured carrier for target-owned layout recipes (`Group`, `Choice`, `LineSuffix`, `LineSuffixBoundary`, `TabColumn`, and `TabRow`): it keeps flat/broken prefixes and suffixes, edge/item break and group-binding policies, conditional trailing separators, ordered multi-candidate choices, deferred line-end suffixes, and grammar-neutral tabular column alignment without synthetic edge nodes or a target AST. Grammar-neutral capsule builders live in `src/lang/layout.rs`, while target-specific delimiter and wrapping rules stay in per-language modules.
 
 Python's private layout planner lowers delimiter roles, comprehension clauses,
 precedence-sensitive control headers, and declaration spacing into this carrier.
@@ -345,6 +345,19 @@ generic-to-parameter and `impl`-header break cascading via
 verified as a fixed point at the selected width by the Edition 2024 `rustfmt`
 oracle (`just rustfmt-rust`). Opaque `$L`, raw bodies, and runtime source
 remain caller-owned escape hatches.
+
+Go's private layout planner (`src/lang/go_layout.rs`) lowers structured type
+expressions (keeping single-argument `[T]` attached while wrapping multi-argument
+`[K, V]` and `func(...) (...)` callables), declaration type parameters (preserving
+the required trailing comma on single pointer constraints such as
+`type Box[T *int,] struct{}` and multiline multi-bound `interface { ... }`
+constraints), function/method/interface signatures, empty bodies, and struct
+fields with aligned types and tags into the same `LayoutBlock` carrier and
+grammar-neutral tabular alignment recipes (`TabRow`, `TabColumn`, and alignable
+`LineSuffix`). Structured Go declarations, types, imports,
+composite literals, `const`/`var`/`type` paren blocks, and inline comments are
+verified as a fixed point across widths by the `gofmt` oracle (`just gofmt-go`).
+Opaque `$L`, raw bodies, and runtime source remain caller-owned escape hatches.
 
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
@@ -678,7 +691,7 @@ not rewrite the tree or lower another type root:
 | `VerbatimStr(s)` | Call `lang.render_verbatim_string()` |
 | `InlineLiteral(s)` | Emit raw literal |
 | `Nested(block)` | Recursively render the inner CodeBlock |
-| `Layout(block)` | Interpret a declarative layout recipe (`Group`, `Choice`, `LineSuffix`, or `LineSuffixBoundary`) over its structured children |
+| `Layout(block)` | Interpret a declarative layout recipe (`Group`, `Choice`, `LineSuffix`, `LineSuffixBoundary`, `TabColumn`, or `TabRow`) over its structured children |
 | `Comment(s)` | Emit with `lang.line_comment_prefix()` |
 | `SoftBreak` | Width-aware layout break point |
 | `Indent` / `Dedent` | Adjust indent level |
@@ -702,7 +715,12 @@ iteratively with lazy line-start indentation, ordered candidate selection
 `CascadeBreakToTail` for cascading a leading sibling group's break into its
 following sibling group or choice), and deferred
 line-end suffixes (`LineSuffix` / `LineSuffixBoundary`) with transaction-safe
-checkpoint rollback. Ordinary groups probe flat width and trailing same-line
+checkpoint rollback, and optional post-pass tabular column alignment
+(`TabColumn` / `TabRow` and alignable `LineSuffix`). Tabular
+alignment measures cells in Unicode scalar values (`str::chars().count()`,
+matching Go's `text/tabwriter`), groups contiguous same-indent rows without
+flushes, aligns per-column vertical sub-runs, and skips all work in O(1) when
+no column breaks were emitted. Ordinary groups probe flat width and trailing same-line
 content with overflow-free remaining-width checks; adaptive candidates
 speculatively render directly into the output buffer with fail-fast overflow
 rollback and a deterministic reservation-based rollback budget. `Nested`,

@@ -6,11 +6,12 @@ use crate::code_block::CodeBlock;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::go::Go;
+use crate::lang::go_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
-use super::{collect_escaped_name_collisions, collect_invalid_identifiers, emit_doc};
+use super::{collect_escaped_name_collisions, collect_invalid_identifiers};
 
 const CAPABILITIES: &[FieldCapability] =
     &[FieldCapability::ExplicitType, FieldCapability::Attributes];
@@ -115,13 +116,12 @@ pub(crate) fn collect_validation_errors(
 pub(crate) fn lower(lang: &Go, fields: ValidatedFields<'_>) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
     for field in fields.fields() {
-        emit_doc(&mut block, lang, field);
-        block.add("%L ", lang.escape_field_name(field.name()));
-        block.add("%T", field.field_type().clone());
-        if let Some(tag) = field.tag() {
-            block.add(" `%L`", tag.to_string());
-        }
-        block.add_line();
+        super::emit_doc(&mut block, lang, field);
+        block.add_code(go_layout::struct_field(
+            lang.escape_field_name(field.name()),
+            field.field_type().clone(),
+            field.tag(),
+        ));
     }
     block.build()
 }

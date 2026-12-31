@@ -5597,6 +5597,7 @@ fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
         .begin_line_suffix(
             ResolvedSuffixWidth::MeasureWidth,
             SuffixBreakPolicy::KeepParent,
+            false,
         )
         .unwrap();
     // Nested begin_line_suffix and closing outer group/layout while capturing fail closed.
@@ -5604,6 +5605,7 @@ fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
         direct.begin_line_suffix(
             ResolvedSuffixWidth::IgnoreWidth,
             SuffixBreakPolicy::KeepParent,
+            false,
         ),
         Err(RenderError::InternalLayoutInvariant {
             violation: LayoutInvariantViolation::DisallowedLineSuffixOp { op_index: 0 },
@@ -5630,6 +5632,7 @@ fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
         .begin_line_suffix(
             ResolvedSuffixWidth::IgnoreWidth,
             SuffixBreakPolicy::KeepParent,
+            false,
         )
         .unwrap();
     direct.raw_text(" // eof").unwrap();
@@ -5647,6 +5650,7 @@ fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
         .begin_line_suffix(
             ResolvedSuffixWidth::IgnoreWidth,
             SuffixBreakPolicy::KeepParent,
+            false,
         )
         .unwrap();
     direct_multiline_comment.raw_text(" // suf").unwrap();
@@ -5669,6 +5673,7 @@ fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
         .begin_line_suffix(
             ResolvedSuffixWidth::IgnoreWidth,
             SuffixBreakPolicy::KeepParent,
+            false,
         )
         .unwrap();
     direct_hb.raw_text(" // hb").unwrap();
@@ -5684,6 +5689,7 @@ fn line_suffix_transactions_eof_multiline_boundary_and_break_parent() {
         .begin_line_suffix(
             ResolvedSuffixWidth::IgnoreWidth,
             SuffixBreakPolicy::KeepParent,
+            false,
         )
         .unwrap();
     assert_eq!(
@@ -7345,4 +7351,608 @@ fn cascade_break_to_tail_validates_container_and_scopes_source_and_choice_target
     for width in [25, 40, 60] {
         assert_optimization_equivalent(&rust, &impl_block, width);
     }
+}
+
+#[test]
+fn tabular_alignment_covers_columns_subruns_unicode_flushes_rows_and_direct_parity() {
+    use crate::code_node::{
+        CandidateEdgeWrap, ChoiceRecipe, FallbackTemplate, LayoutBlock, LeadingCandidateFit,
+        LeadingCandidateTemplate, SuffixBreakPolicy, SuffixWidthMode, TabColumnKind, TabRowMode,
+    };
+    use crate::lang::go::Go;
+    use crate::lang::layout::{
+        ChoiceSuffixBreak, LayoutDelimiters, aligned_line_suffix, delimited_coupled,
+        prefer_inner_choice_first_line, tab_column, tab_row,
+    };
+
+    let go = Go::new();
+    let imports = ImportGroup::new();
+    let renderer = CodeRenderer::new(&go, &imports, 80);
+
+    // 1. Multi-column sub-runs + Unicode scalar width + blank-line reset + OptionalSpacer.
+    let make_row = |name: &str, ty: &str, tag: Option<&str>| -> CodeNode {
+        let mut nodes = vec![CodeNode::Literal(name.to_owned())];
+        nodes.extend(tab_column(TabColumnKind::Space).nodes);
+        nodes.push(CodeNode::Literal(ty.to_owned()));
+        if let Some(tag) = tag {
+            nodes.extend(tab_column(TabColumnKind::Space).nodes);
+            nodes.push(CodeNode::Literal(tag.to_owned()));
+        }
+        CodeNode::Nested(tab_row(TabRowMode::FlushAfterMultiline, nodes))
+    };
+
+    let table_block = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            make_row("αβ", "int", Some("`json:\"a\"`")),
+            CodeNode::Newline,
+            make_row("abcd", "string", None),
+            CodeNode::Newline,
+            make_row("中文", "bool", Some("`json:\"z\"`")),
+            CodeNode::Newline,
+            make_row("Longer", "int64", Some("`json:\"l\"`")),
+            CodeNode::Newline,
+            CodeNode::Newline,
+            make_row("X", "int", None),
+            CodeNode::Newline,
+            make_row("Y", "int", None),
+            CodeNode::Newline,
+            CodeNode::Dedent,
+        ],
+    };
+
+    let expected_table = concat!(
+        "\tαβ     int `json:\"a\"`\n",
+        "\tabcd   string\n",
+        "\t中文     bool  `json:\"z\"`\n",
+        "\tLonger int64 `json:\"l\"`\n",
+        "\n",
+        "\tX int\n",
+        "\tY int\n",
+    );
+    assert_eq!(renderer.render(&table_block).unwrap(), expected_table);
+    assert_optimization_equivalent(&go, &table_block, 80);
+
+    // DirectAdapter parity on the exact same tree.
+    let mut direct = DirectAdapter::new("\t", 80);
+    direct.begin_group(LayoutGroup::IndependentBreaks).unwrap();
+    renderer
+        .walk_nodes(&table_block.nodes, &mut direct)
+        .unwrap();
+    direct.end_group().unwrap();
+    assert_eq!(direct.finish().unwrap(), expected_table);
+
+    // 1b. TabColumnKind::OptionalSpacer: 0 spaces when every cell in sub-run is
+    // empty, `max_chars - cell_chars + 1` spaces when any row in sub-run has a
+    // non-empty column (matching Go `text/tabwriter`).
+    let make_untyped_assign = |name: &str, rhs: &str| -> CodeNode {
+        let mut nodes = vec![CodeNode::Literal(name.to_owned())];
+        nodes.extend(tab_column(TabColumnKind::Space).nodes);
+        nodes.extend(tab_column(TabColumnKind::OptionalSpacer).nodes);
+        nodes.push(CodeNode::Literal(format!("= {rhs}")));
+        CodeNode::Nested(tab_row(TabRowMode::FlushAfterMultiline, nodes))
+    };
+    let make_typed_assign = |name: &str, ty: &str, rhs: &str| -> CodeNode {
+        let mut nodes = vec![CodeNode::Literal(name.to_owned())];
+        nodes.extend(tab_column(TabColumnKind::Space).nodes);
+        nodes.push(CodeNode::Literal(ty.to_owned()));
+        nodes.extend(tab_column(TabColumnKind::Space).nodes);
+        nodes.push(CodeNode::Literal(format!("= {rhs}")));
+        CodeNode::Nested(tab_row(TabRowMode::FlushAfterMultiline, nodes))
+    };
+    let opt_spacer_block = CodeBlock {
+        nodes: vec![
+            make_untyped_assign("a", "1"),
+            CodeNode::Newline,
+            make_untyped_assign("longName", "2"),
+            CodeNode::Newline,
+            CodeNode::Literal("// separator".to_owned()),
+            CodeNode::Newline,
+            make_untyped_assign("a", "1"),
+            CodeNode::Newline,
+            make_typed_assign("b", "int", "2"),
+            CodeNode::Newline,
+        ],
+    };
+    let expected_opt = concat!(
+        "a        = 1\n",
+        "longName = 2\n",
+        "// separator\n",
+        "a     = 1\n",
+        "b int = 2\n",
+    );
+    assert_eq!(renderer.render(&opt_spacer_block).unwrap(), expected_opt);
+    assert_optimization_equivalent(&go, &opt_spacer_block, 80);
+    let mut direct_opt = DirectAdapter::new("\t", 80);
+    direct_opt
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    renderer
+        .walk_nodes(&opt_spacer_block.nodes, &mut direct_opt)
+        .unwrap();
+    direct_opt.end_group().unwrap();
+    assert_eq!(direct_opt.finish().unwrap(), expected_opt);
+
+    // 2. TabColumnKind::SpaceWhenExpanded + TabRowMode::SingleLineOnly + nested TabRow + adaptive rollback.
+    let make_kv = |key: &str, val: CodeBlock| -> CodeBlock {
+        let mut nodes = vec![CodeNode::Literal(format!("{key}:"))];
+        nodes.extend(tab_column(TabColumnKind::SpaceWhenExpanded).nodes);
+        nodes.extend(val.nodes);
+        tab_row(TabRowMode::SingleLineOnly, nodes)
+    };
+    let inner_nested = delimited_coupled(
+        LayoutDelimiters::symmetric("Nested{", "}"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ",",
+        crate::lang::layout::comma_separated(vec![
+            make_kv("X", CodeBlock::of("1", ()).unwrap()),
+            make_kv("LongInner", CodeBlock::of("2", ()).unwrap()),
+        ]),
+    );
+    let outer_cfg = delimited_coupled(
+        LayoutDelimiters::symmetric("Config{", "}"),
+        LayoutBreakMode::Space,
+        TrailingCommaPolicy::IfBroken,
+        ",",
+        crate::lang::layout::comma_separated(vec![
+            make_kv("Host", CodeBlock::of("\"a\"", ()).unwrap()),
+            make_kv("LongKey", inner_nested),
+            make_kv("Port", CodeBlock::of("80", ()).unwrap()),
+        ]),
+    );
+    let hugged = prefer_inner_choice_first_line(
+        LayoutDelimiters::symmetric("call(", ")"),
+        ChoiceSuffixBreak::NewLine,
+        Some(","),
+        LayoutBreakMode::Space,
+        outer_cfg.nodes,
+    );
+
+    let wide = CodeRenderer::new(&go, &imports, 120)
+        .render(&hugged)
+        .unwrap();
+    assert_eq!(
+        wide,
+        "call(Config{Host: \"a\", LongKey: Nested{X: 1, LongInner: 2}, Port: 80})"
+    );
+    let medium = CodeRenderer::new(&go, &imports, 45)
+        .render(&hugged)
+        .unwrap();
+    assert_eq!(
+        medium,
+        concat!(
+            "call(Config{\n",
+            "\tHost:    \"a\",\n",
+            "\tLongKey: Nested{X: 1, LongInner: 2},\n",
+            "\tPort:    80,\n",
+            "})",
+        )
+    );
+    let narrow = CodeRenderer::new(&go, &imports, 10)
+        .render(&hugged)
+        .unwrap();
+    assert_eq!(
+        narrow,
+        concat!(
+            "call(\n",
+            "\tConfig{\n",
+            "\t\tHost: \"a\",\n",
+            "\t\tLongKey: Nested{\n",
+            "\t\t\tX:         1,\n",
+            "\t\t\tLongInner: 2,\n",
+            "\t\t},\n",
+            "\t\tPort: 80,\n",
+            "\t},\n",
+            ")",
+        )
+    );
+    for width in [10, 45, 120] {
+        assert_optimization_equivalent(&go, &hugged, width);
+    }
+
+    // 2b. Multiline TabRow ending immediately after `\n` isolates from the next
+    // row via `BeforeLine` without blocking the two following rows from aligning.
+    let multiline_trailing_nl = CodeBlock {
+        nodes: vec![
+            CodeNode::Nested(tab_row(
+                TabRowMode::FlushAfterMultiline,
+                vec![
+                    CodeNode::Literal("LongHeader".to_owned()),
+                    CodeNode::Nested(tab_column(TabColumnKind::Space)),
+                    CodeNode::Literal("Pair[".to_owned()),
+                    CodeNode::Newline,
+                    CodeNode::Literal("]".to_owned()),
+                    CodeNode::Newline,
+                ],
+            )),
+            make_row("A", "int", None),
+            CodeNode::Newline,
+            make_row("Longer", "string", None),
+            CodeNode::Newline,
+        ],
+    };
+    let expected_after_nl = "LongHeader Pair[\n]\nA      int\nLonger string\n";
+    assert_eq!(
+        renderer.render(&multiline_trailing_nl).unwrap(),
+        expected_after_nl
+    );
+    let mut direct_nl = DirectAdapter::new("\t", 80);
+    direct_nl
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    renderer
+        .walk_nodes(&multiline_trailing_nl.nodes, &mut direct_nl)
+        .unwrap();
+    direct_nl.end_group().unwrap();
+    assert_eq!(direct_nl.finish().unwrap(), expected_after_nl);
+
+    // 2c. TabColumnKind::SpaceWhenExpanded directly inside Choice follows that
+    // choice candidate's mode without leaking to an unrelated enclosing LayoutGroup.
+    let choice_body = vec![
+        CodeNode::Literal("a:".to_owned()),
+        CodeNode::Nested(tab_column(TabColumnKind::SpaceWhenExpanded)),
+        CodeNode::Literal("1,".to_owned()),
+        CodeNode::SoftBreak,
+        CodeNode::Literal("longer:".to_owned()),
+        CodeNode::Nested(tab_column(TabColumnKind::SpaceWhenExpanded)),
+        CodeNode::Literal("2".to_owned()),
+    ];
+    let choice_block = LayoutBlock::choice(
+        ChoiceRecipe::new(
+            LayoutBreakMode::Space,
+            false,
+            vec![LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::Flat,
+                prefix: "{".to_owned(),
+                suffix: "}".to_owned(),
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            }],
+            FallbackTemplate {
+                prefix: "{".to_owned(),
+                suffix: "}".to_owned(),
+                edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                    extra_indent: 1,
+                    break_before_suffix: true,
+                },
+                trailing_separator: None,
+            },
+        ),
+        choice_body,
+    );
+    // Wrap the choice in a forced-broken outer LayoutGroup so any accidental
+    // skipping past `Choice` would falsely align the flat candidate!
+    let outer_forced = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "(",
+        ")",
+        "(",
+        ")",
+        vec![CodeNode::Layout(choice_block)],
+    )
+    .with_coupled_edges()
+    .with_force_break(true);
+    let choice_wrapped = CodeBlock {
+        nodes: vec![CodeNode::Layout(outer_forced)],
+    };
+    assert_eq!(
+        CodeRenderer::new(&go, &imports, 80)
+            .render(&choice_wrapped)
+            .unwrap(),
+        "(\n\t{a: 1, longer: 2}\n)"
+    );
+    assert_eq!(
+        CodeRenderer::new(&go, &imports, 12)
+            .render(&choice_wrapped)
+            .unwrap(),
+        "(\n\t{\n\t\ta:      1,\n\t\tlonger: 2\n\t}\n)"
+    );
+    for width in [12, 80] {
+        assert_optimization_equivalent(&go, &choice_wrapped, width);
+    }
+
+    // 3. Aligned LineSuffix parity across DirectAdapter and LayoutAdapter,
+    // including empty-text `StatementBegin`-only suffix (must emit no stray space).
+    let aligned_comments = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("x := 1".to_owned()),
+            CodeNode::Nested(aligned_line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::Comment("short".to_owned())],
+            )),
+            CodeNode::Newline,
+            CodeNode::Literal("veryLong := 2".to_owned()),
+            CodeNode::Nested(aligned_line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::Comment("long".to_owned())],
+            )),
+            CodeNode::Newline,
+            CodeNode::Literal("bare := 3".to_owned()),
+            CodeNode::Nested(aligned_line_suffix(
+                SuffixWidthMode::IgnoreWidth,
+                SuffixBreakPolicy::KeepParent,
+                vec![CodeNode::StatementBegin],
+            )),
+            CodeNode::Newline,
+        ],
+    };
+    let expected_comments = "x := 1        // short\nveryLong := 2 // long\nbare := 3\n";
+    assert_eq!(
+        renderer.render(&aligned_comments).unwrap(),
+        expected_comments
+    );
+    assert_optimization_equivalent(&go, &aligned_comments, 80);
+
+    let mut direct_comments = DirectAdapter::new("\t", 80);
+    direct_comments
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    renderer
+        .walk_nodes(&aligned_comments.nodes, &mut direct_comments)
+        .unwrap();
+    direct_comments.end_group().unwrap();
+    assert_eq!(direct_comments.finish().unwrap(), expected_comments);
+
+    // 4. Fail-closed invariants on LayoutProgram IR, DirectAdapter, LayoutAdapter,
+    // and end-to-end CodeRenderer::render() after `nodes_mut()` mutation.
+    use super::layout::engine::render as render_ir;
+    use super::layout::ir::{LayoutProgram, Op};
+
+    let mut unclosed_row = LayoutProgram::new();
+    unclosed_row.root = unclosed_row.push_ops([Op::TabRowBegin {
+        mode: TabRowMode::SingleLineOnly,
+    }]);
+    assert_eq!(
+        render_ir(&unclosed_row, "\t", 1, 80),
+        Err(RenderError::UnclosedGroup {
+            path: RenderPath::Layout,
+        }
+        .into())
+    );
+
+    let mut unmatched_row = LayoutProgram::new();
+    unmatched_row.root = unmatched_row.push_ops([Op::TabRowEnd]);
+    assert_eq!(
+        render_ir(&unmatched_row, "\t", 1, 80),
+        Err(RenderError::UnmatchedLayoutEnd {
+            path: RenderPath::Layout,
+        }
+        .into())
+    );
+
+    let mut bad_suffix = LayoutProgram::new();
+    let suffix_body = bad_suffix.push_ops([Op::TabRowBegin {
+        mode: TabRowMode::SingleLineOnly,
+    }]);
+    bad_suffix.root = bad_suffix.push_ops([Op::LineSuffix {
+        range: suffix_body,
+        width_mode: ResolvedSuffixWidth::IgnoreWidth,
+    }]);
+    assert!(matches!(
+        render_ir(&bad_suffix, "\t", 1, 80),
+        Err(SigilStitchError::Render {
+            source: RenderError::InternalLayoutInvariant {
+                violation: LayoutInvariantViolation::DisallowedLineSuffixOp { .. },
+            }
+        })
+    ));
+
+    let mut direct_err = DirectAdapter::new("\t", 80);
+    assert_eq!(
+        direct_err.end_tab_row(),
+        Err(RenderError::UnmatchedLayoutEnd {
+            path: RenderPath::Direct,
+        }
+        .into())
+    );
+    direct_err
+        .begin_tab_row(TabRowMode::SingleLineOnly)
+        .unwrap();
+    assert_eq!(
+        direct_err.finish(),
+        Err(RenderError::UnclosedGroup {
+            path: RenderPath::Direct,
+        }
+        .into())
+    );
+
+    // End-to-end CodeRenderer::render() rejects mutated malformed TabColumn and TabRow.
+    let mut mutated_col = CodeBlock::__sigil_tab_column(TabColumnKind::Space);
+    if let CodeNode::Layout(layout) = &mut mutated_col.nodes_mut()[0] {
+        layout.nodes_mut().push(CodeNode::Literal("x".to_owned()));
+        assert!(!layout.has_valid_edge_structure());
+    }
+    assert!(renderer.render(&mutated_col).is_err());
+
+    let mut mutated_row =
+        CodeBlock::__sigil_tab_row(TabRowMode::SingleLineOnly, CodeBlock::of("x", ()).unwrap());
+    if let CodeNode::Layout(layout) = &mut mutated_row.nodes_mut()[0] {
+        layout.nodes_mut().push(CodeNode::Indent);
+        assert!(!layout.has_valid_edge_structure());
+        assert!(layout.requires_balanced_body_indent());
+    }
+    assert!(renderer.render(&mutated_row).is_err());
+
+    // DirectAdapter and LayoutAdapter both eagerly reject tab ops inside LineSuffix.
+    let mut direct_suffix = DirectAdapter::new("\t", 80);
+    direct_suffix
+        .begin_line_suffix(
+            ResolvedSuffixWidth::IgnoreWidth,
+            SuffixBreakPolicy::KeepParent,
+            false,
+        )
+        .unwrap();
+    for res in [
+        direct_suffix.column_break(TabColumnKind::Space),
+        direct_suffix.begin_tab_row(TabRowMode::SingleLineOnly),
+        direct_suffix.end_tab_row(),
+    ] {
+        assert!(matches!(
+            res,
+            Err(SigilStitchError::Render {
+                source: RenderError::InternalLayoutInvariant {
+                    violation: LayoutInvariantViolation::DisallowedLineSuffixOp { .. },
+                }
+            })
+        ));
+    }
+
+    let mut layout_suffix = LayoutAdapter::new("\t", 80);
+    layout_suffix
+        .begin_line_suffix(
+            ResolvedSuffixWidth::IgnoreWidth,
+            SuffixBreakPolicy::KeepParent,
+            false,
+        )
+        .unwrap();
+    for res in [
+        layout_suffix.column_break(TabColumnKind::Space),
+        layout_suffix.begin_tab_row(TabRowMode::SingleLineOnly),
+        layout_suffix.end_tab_row(),
+    ] {
+        assert!(matches!(
+            res,
+            Err(SigilStitchError::Render {
+                source: RenderError::InternalLayoutInvariant {
+                    violation: LayoutInvariantViolation::DisallowedLineSuffixOp { .. },
+                }
+            })
+        ));
+    }
+
+    // Empty indent_unit and trailing-newline-free final row.
+    let no_trailing_nl = CodeBlock {
+        nodes: vec![
+            make_row("a", "1", None),
+            CodeNode::Newline,
+            make_row("long", "2", None),
+        ],
+    };
+    let mut direct_empty_indent = DirectAdapter::new("", 80);
+    direct_empty_indent
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    renderer
+        .walk_nodes(&no_trailing_nl.nodes, &mut direct_empty_indent)
+        .unwrap();
+    direct_empty_indent.end_group().unwrap();
+    assert_eq!(direct_empty_indent.finish().unwrap(), "a    1\nlong 2");
+
+    // `SpaceWhenExpanded` outside any LayoutGroup emits a plain single space.
+    let standalone_conditional = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("a:".to_owned()),
+            CodeNode::Nested(tab_column(TabColumnKind::SpaceWhenExpanded)),
+            CodeNode::Literal("1".to_owned()),
+            CodeNode::Newline,
+            CodeNode::Literal("longer:".to_owned()),
+            CodeNode::Nested(tab_column(TabColumnKind::SpaceWhenExpanded)),
+            CodeNode::Literal("2".to_owned()),
+        ],
+    };
+    assert_eq!(
+        renderer.render(&standalone_conditional).unwrap(),
+        "a: 1\nlonger: 2"
+    );
+    let mut direct_cond = DirectAdapter::new("\t", 80);
+    direct_cond
+        .begin_group(LayoutGroup::IndependentBreaks)
+        .unwrap();
+    renderer
+        .walk_nodes(&standalone_conditional.nodes, &mut direct_cond)
+        .unwrap();
+    direct_cond.end_group().unwrap();
+    assert_eq!(direct_cond.finish().unwrap(), "a: 1\nlonger: 2");
+
+    // `SpaceWhenExpanded` inside an AdoptedTail binds to the adopted group id.
+    let adopted_head = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "(",
+        ")",
+        "(",
+        ")",
+        vec![
+            CodeNode::Literal("first_arg,".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("second_arg".to_owned()),
+        ],
+    )
+    .with_coupled_edges();
+    let adopted_outer = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "",
+        "",
+        vec![
+            CodeNode::Layout(adopted_head),
+            CodeNode::Newline,
+            CodeNode::Literal("a:".to_owned()),
+            CodeNode::Nested(tab_column(TabColumnKind::SpaceWhenExpanded)),
+            CodeNode::Literal("1".to_owned()),
+            CodeNode::Newline,
+            CodeNode::Literal("longer:".to_owned()),
+            CodeNode::Nested(tab_column(TabColumnKind::SpaceWhenExpanded)),
+            CodeNode::Literal("2".to_owned()),
+        ],
+    )
+    .with_group_binding(GroupBinding::AdoptDirectChild);
+    let adopted_block = CodeBlock {
+        nodes: vec![CodeNode::Layout(adopted_outer)],
+    };
+    assert_eq!(
+        CodeRenderer::new(&go, &imports, 12)
+            .render(&adopted_block)
+            .unwrap(),
+        "(\n\tfirst_arg,\n\tsecond_arg\n)\na:      1\nlonger: 2"
+    );
+
+    // ColumnBreak overflow inside an Adaptive candidate triggers clean rollback.
+    let col_overflow = prefer_inner_choice_first_line(
+        LayoutDelimiters::symmetric("f(", ")"),
+        ChoiceSuffixBreak::NewLine,
+        None,
+        LayoutBreakMode::Space,
+        vec![
+            CodeNode::Literal("abcd".to_owned()),
+            CodeNode::Nested(tab_column(TabColumnKind::Space)),
+            CodeNode::Literal("x".to_owned()),
+        ],
+    );
+    // `f(abcd` is width 6; the TabColumn space brings it to 7 -> rolls back at width 6!
+    assert_eq!(
+        CodeRenderer::new(&go, &imports, 6)
+            .render(&col_overflow)
+            .unwrap(),
+        "f(\n\tabcd x\n)"
+    );
+
+    // Empty output with only an OptionalSpacer column break renders cleanly as "".
+    let empty_optional_spacer = CodeBlock {
+        nodes: vec![CodeNode::Nested(tab_column(TabColumnKind::OptionalSpacer))],
+    };
+    assert_eq!(renderer.render(&empty_optional_spacer).unwrap(), "");
+
+    // Multiline FlushAfterMultiline TabRow ending at EOF without a trailing `\n`.
+    let eof_multiline_row = CodeBlock {
+        nodes: vec![CodeNode::Nested(tab_row(
+            TabRowMode::FlushAfterMultiline,
+            vec![
+                CodeNode::Literal("a".to_owned()),
+                CodeNode::Nested(tab_column(TabColumnKind::Space)),
+                CodeNode::Literal("1\n2".to_owned()),
+            ],
+        ))],
+    };
+    assert_eq!(renderer.render(&eof_multiline_row).unwrap(), "a 1\n2");
+
+    // LayoutBlock delimiter modifiers are benign no-ops on TabRow and TabColumn recipes.
+    let noop_tab_row = LayoutBlock::tab_row(TabRowMode::SingleLineOnly, Vec::new())
+        .with_trailing_comma(TrailingCommaPolicy::IfBroken)
+        .with_trailing_separator(TrailingCommaPolicy::IfBroken, ",")
+        .with_force_break(true);
+    assert!(noop_tab_row.has_valid_edge_structure());
 }

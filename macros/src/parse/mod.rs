@@ -8,6 +8,7 @@ mod brace_classifier;
 mod directives;
 mod ecmascript_groups;
 mod format;
+mod go_groups;
 mod intent;
 mod lang;
 mod python_expressions;

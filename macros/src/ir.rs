@@ -125,12 +125,52 @@ pub(crate) enum LayoutPlan {
     HuggingChoice { open: String, close: String },
     /// A Rust `= rhs` binding/alias right-hand side lowered through `rust_layout::attached_rhs`.
     RustAttachedEqualsRhs,
+    /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
+    TabRow { mode: TabRowModePlan },
+}
+
+/// Tabular row multiline handling policy emitted by language-aware macro parsing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabRowModePlan {
+    FlushAfterMultiline,
+    SingleLineOnly,
+}
+
+impl TabRowModePlan {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let value = match self {
+            Self::FlushAfterMultiline => "FlushAfterMultiline",
+            Self::SingleLineOnly => "SingleLineOnly",
+        };
+        let ident = proc_macro2::Ident::new(value, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::code_node::TabRowMode::#ident)
+    }
+}
+
+/// Tabular column-break policy emitted by language-aware macro parsing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabColumnKindPlan {
+    Space,
+    SpaceWhenExpanded,
+    OptionalSpacer,
+}
+
+impl TabColumnKindPlan {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let value = match self {
+            Self::Space => "Space",
+            Self::SpaceWhenExpanded => "SpaceWhenExpanded",
+            Self::OptionalSpacer => "OptionalSpacer",
+        };
+        let ident = proc_macro2::Ident::new(value, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::code_node::TabColumnKind::#ident)
+    }
 }
 
 impl LayoutPlan {
     pub(crate) fn owns_open_delimiter(&self) -> bool {
         match self {
-            Self::Inline => false,
+            Self::Inline | Self::TabRow { .. } => false,
             Self::Delimited(layout) => {
                 !layout.flat_prefix.is_empty() || !layout.broken_prefix.is_empty()
             }
@@ -223,6 +263,10 @@ pub(crate) enum QuoteArg {
         leading_ws: &'static str,
         width_mode: LineSuffixWidthMode,
         break_policy: LineSuffixBreakPolicy,
+        alignable: bool,
+    },
+    TabColumn {
+        kind: TabColumnKindPlan,
     },
     TypeScriptTypeAliasRhs(Expr),
     ParsedBlock(Vec<Statement>),
@@ -246,6 +290,7 @@ impl QuoteArg {
             | Self::Join { .. }
             | Self::TypeJoin { .. }
             | Self::LineSuffixComment { .. }
+            | Self::TabColumn { .. }
             | Self::TypeScriptTypeAliasRhs(_)
             | Self::ParsedBlock(_)
             | Self::ParsedSplice(_)

@@ -378,11 +378,13 @@ pub(crate) fn validate_lowered_block(
                         layout.recipe(),
                         crate::code_node::LayoutRecipe::LineSuffix(_)
                             | crate::code_node::LayoutRecipe::LineSuffixBoundary
+                            | crate::code_node::LayoutRecipe::TabColumn { .. }
+                            | crate::code_node::LayoutRecipe::TabRow { .. }
                     ) {
                         return Err(invalid(
                             language,
                             &node_path,
-                            "line suffix layout is not valid inside one type expression",
+                            "line suffix or tabular alignment layout is not valid inside one type expression",
                         ));
                     }
                     if layout.nodes().is_empty() {

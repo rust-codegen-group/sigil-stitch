@@ -1,5 +1,5 @@
 use super::tokens_to_format;
-use crate::ir::{FormattedCode, LayoutPlan, QuoteArg};
+use crate::ir::{FormattedCode, LayoutPlan, QuoteArg, TabColumnKindPlan, TabRowModePlan};
 use crate::parse::MacroLang;
 use crate::parse::spacing::{python_default_equals, python_keyword_equals};
 use proc_macro2::{TokenStream, TokenTree};
@@ -33,6 +33,7 @@ fn arg_kind(arg: &QuoteArg) -> ArgKind {
         QuoteArg::TypeJoin { .. } => ArgKind::TypeJoin,
         QuoteArg::Comment(_) => ArgKind::Comment,
         QuoteArg::LineSuffixComment { .. } => ArgKind::LineSuffixComment,
+        QuoteArg::TabColumn { .. } => ArgKind::ParsedSplice,
         QuoteArg::TypeScriptTypeAliasRhs(_) => ArgKind::TypeScriptTypeAliasRhs,
         QuoteArg::ParsedBlock(_) => ArgKind::ParsedBlock,
         QuoteArg::ParsedSplice(_) => ArgKind::ParsedSplice,
@@ -87,6 +88,13 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                                 out.push_str(" = ");
                                 out.push_str(&flatten_layout_format(code));
                             }
+                            LayoutPlan::TabRow { .. } => {
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                        }
+                    } else if let Some(QuoteArg::TabColumn { kind }) = args.get(arg_index) {
+                        if *kind != TabColumnKindPlan::OptionalSpacer {
+                            out.push(' ');
                         }
                     } else {
                         out.push('%');
@@ -1511,7 +1519,7 @@ fn group_close_compact_operators_and_tight_followers() {
         ("[3]*int", "[3]*int"),
         ("[][3]*int", "[][3]*int"),
         ("var m [2][3]*int", "var m [2][3]*int"),
-        ("x:=[2][3]*int{}", "x := [2][3]*int {}"),
+        ("x:=[2][3]*int{}", "x := [2][3]*int{}"),
         ("map[string]*T", "map[string]*T"),
         ("map[string]*$T(t)", "map[string]*%T"),
         ("map[string][3]*int", "map[string][3]*int"),
@@ -1519,8 +1527,8 @@ fn group_close_compact_operators_and_tight_followers() {
         ("map[string]<-chan T", "map[string]<-chan T"),
         ("[3]<-chan int", "[3]<-chan int"),
         ("[]<-chan $T(t)", "[]<-chan %T"),
-        ("[]byte{}", "[]byte {}"),
-        ("struct{}{}", "struct {}{}"),
+        ("[]byte{}", "[]byte{}"),
+        ("struct{}{}", "struct{}{}"),
         ("arr[0]*2", "arr[0] * 2"),
         ("arr[0]*b", "arr[0] * b"),
         ("arr[0][1]*b", "arr[0][1] * b"),
@@ -1642,4 +1650,165 @@ fn postfix_inc_dec_interpolation_and_binary_concat_formatting() {
             "{lang:?}"
         );
     }
+}
+
+#[test]
+fn go_structured_groups_and_tab_row_plans() {
+    assert!(
+        !LayoutPlan::TabRow {
+            mode: TabRowModePlan::SingleLineOnly
+        }
+        .owns_open_delimiter()
+    );
+    assert!(
+        !LayoutPlan::TabRow {
+            mode: TabRowModePlan::FlushAfterMultiline
+        }
+        .owns_open_delimiter()
+    );
+
+    assert_eq!(fmt_flat_lang("chan<- int", MacroLang::Go), "chan<- int");
+    assert_eq!(
+        fmt_flat_lang("chan<- <-chan int", MacroLang::Go),
+        "chan<- <-chan int"
+    );
+    assert_eq!(
+        fmt_flat_lang("<-chan <-chan int", MacroLang::Go),
+        "<-chan <-chan int"
+    );
+    assert_eq!(fmt_flat_lang("a[1:2:3]", MacroLang::Go), "a[1:2:3]");
+    assert_eq!(
+        fmt_flat_lang("func f(args ...string)", MacroLang::Go),
+        "func f(args ...string)"
+    );
+    assert_eq!(
+        fmt_flat_lang("call(args...)", MacroLang::Go),
+        "call(args...)"
+    );
+    assert_eq!(
+        fmt_flat_lang("Config{Host: \"a\", Port: 80}", MacroLang::Go),
+        "Config{Host: \"a\", Port: 80}"
+    );
+    assert_eq!(
+        fmt_flat_lang("type Box[T *int,] struct{}", MacroLang::Go),
+        "type Box[T *int,] struct{}"
+    );
+    assert_eq!(
+        fmt_flat_lang("ok := x == Config{A: 1}", MacroLang::Go),
+        "ok := x == Config{A: 1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("fns := []func() int{nil}", MacroLang::Go),
+        "fns := []func() int{nil}"
+    );
+}
+
+#[test]
+fn go_keyed_literal_and_paren_block_accumulate_errors() {
+    let keyed_tokens: Vec<TokenTree> = "Config{$L(let): $N(struct), $L(enum)}"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let keyed_err = match tokens_to_format(&keyed_tokens, MacroLang::Go) {
+        Ok(_) => panic!("expected errors inside Go keyed composite literal"),
+        Err(err) => err,
+    };
+    let keyed_errors: Vec<String> = keyed_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(keyed_errors.len(), 3, "{keyed_errors:?}");
+    assert!(keyed_errors[0].contains("invalid $L expression"));
+    assert!(keyed_errors[1].contains("invalid $N expression"));
+    assert!(keyed_errors[2].contains("invalid $L expression"));
+
+    for (src, expected_count) in [
+        ("Go { type (\n $N(struct) $T(let)\n) }", 2),
+        ("Go { const (\n $N(struct) = $L(let)\n) }", 2),
+        ("Go { var (\n $N(struct) $T(let) = $L(enum)\n) }", 3),
+        ("Go { var (\n $N(struct) $T(let)\n) }", 2),
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        let err = match super::super::parse_input(input) {
+            Ok(_) => panic!("expected accumulated errors for {src}"),
+            Err(err) => err,
+        };
+        let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+        assert_eq!(messages.len(), expected_count, "for {src}: {messages:?}");
+    }
+}
+
+#[test]
+fn go_group_classification_and_literal_boundaries() {
+    // Paren block fallbacks (explicit $W or bare name without RHS/type) still parse cleanly.
+    for src in [
+        "Go { const (\n $W a = 1\n OnlyName\n) }",
+        "Go { type (\n OnlyName\n) }",
+        "Go { if eq := Config{A: 1} == Config{A: 2}; eq && x == Config{A: 3} || ok {\n x := 1\n} }",
+        "Go { if neq := Config{A: 1} != Config{A: 2}; neq {\n x := 1\n} }",
+        "Go { if x == Config{A: 1} + 1 {\n x := 1\n} }",
+        "Go { if (ready) {\n run()\n} }",
+        "Go { func (r *Recv) Run(a int) (int) {\n return a\n} }",
+        "Go { f := func() int {\n return 1\n} }",
+        "Go { cfg := Config{Host: \"a\", $if(flag) { Port: 80, }} }",
+        "Go { cfg := Config{Host: \"a\", $if(flag) { Port: 80, } $else_if(other) { Port: 81, } $else { Port: 82, }} }",
+        "Go { type I interface {\n Do(x $T(ty))\n Alt(arr[0], a int)\n} }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse Go input: {src}"
+        );
+    }
+
+    // Inline token formatting edge cases covering non-composite braces, variadics,
+    // interface method guards, and pointer type-param checks.
+    assert_eq!(fmt_flat_lang("Do(x) + 1", MacroLang::Go), "Do(x) + 1");
+    assert_eq!(
+        fmt_flat_lang("call(a..., b)", MacroLang::Go),
+        "call(a..., b)"
+    );
+    assert_eq!(fmt_flat_lang("args...", MacroLang::Go), "args...");
+    assert_eq!(
+        fmt_flat_lang("x := Generic[T]{}", MacroLang::Go),
+        "x := Generic[T]{}"
+    );
+    assert_eq!(
+        fmt_flat_lang("x := arr[0]int{}", MacroLang::Go),
+        "x := arr[0]int {}"
+    );
+    assert_eq!(fmt_flat_lang("x := *ptr{}", MacroLang::Go), "x := *ptr {}");
+    assert_eq!(
+        fmt_flat_lang("x := a <= Config{}", MacroLang::Go),
+        "x := a <= Config {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("type Box[T any, U any,] struct{}", MacroLang::Go),
+        "type Box[T any, U any,] struct{}"
+    );
+    assert_eq!(
+        fmt_flat_lang("type Box[$L(x),] struct{}", MacroLang::Go),
+        "type Box[%L,] struct{}"
+    );
+    assert_eq!(
+        fmt_flat_lang("Config{Host: \"a\", $L(raw)}", MacroLang::Go),
+        "Config{Host: \"a\", %L}"
+    );
+    // Malformed / non-matching `$if` tails inside keyed literals fall back safely
+    // (still valid syntax when followed by normal tokens or tested as non-directive).
+    assert_eq!(
+        fmt_flat_lang("x := struct{}{}", MacroLang::Go),
+        "x := struct{}{}"
+    );
+    assert_eq!(
+        fmt_flat_lang("x := []func() int{nil}", MacroLang::Go),
+        "x := []func() int{nil}"
+    );
+    assert_eq!(
+        fmt_flat_lang("x := func() int{return 1}", MacroLang::Go),
+        "x := func() int {return 1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("x := (1 + 2){}", MacroLang::Go),
+        "x := (1 + 2){}"
+    );
+    assert_eq!(fmt_flat_lang("x := a{} + b", MacroLang::Go), "x := a{} + b");
 }

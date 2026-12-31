@@ -56,6 +56,7 @@ mod dart_function_lowering;
 pub(crate) mod field_lowering;
 mod function_lowering;
 mod go_function_lowering;
+mod go_layout;
 mod haskell_function_lowering;
 mod import_validation;
 mod java_function_lowering;

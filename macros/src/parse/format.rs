@@ -42,6 +42,11 @@ pub(super) fn tokens_to_format_with_policy(
             context,
             |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
         ),
+        MacroSpacingPolicy::Go(context) => {
+            super::go_groups::format_special(tokens, context, |fragment, fragment_policy| {
+                format_regular_tokens(fragment, lang, fragment_policy)
+            })
+        }
         MacroSpacingPolicy::Python(_) => {
             super::python_expressions::format_expression(tokens, policy, |fragment| {
                 format_regular_tokens(fragment, lang, policy)
@@ -544,6 +549,7 @@ fn tokens_to_format_inner(
                                     leading_ws: plan.leading_ws,
                                     width_mode: plan.width_mode,
                                     break_policy: plan.break_policy,
+                                    alignable: plan.alignable,
                                 }
                             } else {
                                 QuoteArg::Comment(value)
@@ -871,6 +877,7 @@ fn tokens_to_format_inner(
                 let adjacent_to_prev_specifier = prev_specifier_end.is_some_and(|(line, col)| {
                     group_start.line == line && group_start.column == col
                 });
+                let annotation = policy.annotate_group(tokens, pos, g, annotation);
                 let new_kind = PrevTokenKind::GroupOpen;
                 if !(adjacent_to_prev_specifier
                     && matches!(

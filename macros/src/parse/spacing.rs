@@ -3,6 +3,7 @@ use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 use super::MacroLang;
 use super::annotate::TokenAnnotation;
 use super::ecmascript_groups::{EcmaScriptContext, EcmaScriptDialect};
+use super::go_groups::GoContext;
 use super::rust_groups::RustContext;
 use super::util::{
     AngleGroupMatch, group_has_explicit_newline, is_comma, is_ident, strip_trailing_inline_comments,
@@ -70,6 +71,7 @@ pub(super) enum MacroSpacingPolicy {
     Python(PythonContext),
     EcmaScript(EcmaScriptContext),
     Rust(RustContext),
+    Go(GoContext),
 }
 
 /// Deferred line-suffix policy selected for an inline `$comment(...)`.
@@ -78,6 +80,7 @@ pub(super) struct LineSuffixPlan {
     pub(super) leading_ws: &'static str,
     pub(super) width_mode: LineSuffixWidthMode,
     pub(super) break_policy: LineSuffixBreakPolicy,
+    pub(super) alignable: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -119,12 +122,17 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(EcmaScriptContext::statement(EcmaScriptDialect::JavaScript))
         } else if lang.is_rust() {
             Self::Rust(RustContext::statement())
+        } else if lang.is_go() {
+            Self::Go(GoContext::statement())
         } else {
             Self::Generic
         }
     }
 
-    pub(super) fn for_control_header(lang: MacroLang) -> Self {
+    pub(super) fn for_control_header(self, lang: MacroLang) -> Self {
+        if let Self::Go(context) = self {
+            return Self::Go(context.for_control_header());
+        }
         if lang.is_typescript() {
             Self::EcmaScript(EcmaScriptContext::control_header(
                 EcmaScriptDialect::TypeScript,
@@ -149,6 +157,7 @@ impl MacroSpacingPolicy {
             }
             Self::EcmaScript(context) => Self::EcmaScript(context.with_layout()),
             Self::Rust(context) => Self::Rust(context.with_layout()),
+            Self::Go(context) => Self::Go(context.with_layout()),
         }
     }
 
@@ -159,7 +168,7 @@ impl MacroSpacingPolicy {
     ) -> LoopSeparator {
         if self.break_after_comma() && is_string_literal(&separator.expr, ", ") {
             separator.intent = SeparatorIntent::CommaSpace {
-                inline_soft_break: matches!(self, Self::Rust(_)),
+                inline_soft_break: matches!(self, Self::Rust(_) | Self::Go(_)),
                 trailing_comma_cap: self.loop_trailing_comma_cap(body_tokens),
             };
         }
@@ -170,7 +179,7 @@ impl MacroSpacingPolicy {
         match self {
             Self::EcmaScript(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
-            Self::Generic | Self::Python(_) => LoopTrailingCommaCap::Allowed,
+            Self::Generic | Self::Python(_) | Self::Go(_) => LoopTrailingCommaCap::Allowed,
         }
     }
 
@@ -185,9 +194,11 @@ impl MacroSpacingPolicy {
                 } else {
                     LineSuffixBreakPolicy::KeepParent
                 },
+                alignable: false,
             }),
             Self::EcmaScript(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Rust(context) => Some(trailing_space_comment_suffix(context.in_layout())),
+            Self::Go(context) => Some(context.inline_comment_suffix()),
         }
     }
 
@@ -236,6 +247,24 @@ impl MacroSpacingPolicy {
         })
     }
 
+    pub(super) fn annotate_group(
+        self,
+        tokens: &[TokenTree],
+        pos: usize,
+        group: &Group,
+        annotation: TokenAnnotation,
+    ) -> TokenAnnotation {
+        match self {
+            Self::Go(context)
+                if group.delimiter() == Delimiter::Brace
+                    && super::go_groups::is_tight_go_brace(context, tokens, pos, group) =>
+            {
+                TokenAnnotation::CallOpen
+            }
+            _ => annotation,
+        }
+    }
+
     pub(super) fn enter_group(
         self,
         tokens: &[TokenTree],
@@ -250,6 +279,9 @@ impl MacroSpacingPolicy {
             }
             Self::Rust(parent) => {
                 return Self::Rust(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::Go(parent) => {
+                return Self::Go(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Python(parent) => parent,
             Self::Generic => return Self::Generic,
@@ -317,6 +349,9 @@ impl MacroSpacingPolicy {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Rust(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
+            Self::Go(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Python(context) => context,
@@ -397,6 +432,7 @@ impl MacroSpacingPolicy {
             Self::Python(_) => false,
             Self::EcmaScript(context) => context.break_after_comma(),
             Self::Rust(context) => context.break_after_comma(),
+            Self::Go(context) => context.break_after_comma(),
         }
     }
 
@@ -408,6 +444,7 @@ impl MacroSpacingPolicy {
             }) => true,
             Self::EcmaScript(context) => context.is_object_like(),
             Self::Rust(context) => context.is_struct_like(),
+            Self::Go(context) => context.is_keyed_literal(),
             _ => false,
         }
     }
@@ -462,6 +499,7 @@ impl MacroSpacingPolicy {
         let context = match self {
             Self::EcmaScript(context) => return context.layout_spec(group, inner, open, close),
             Self::Rust(context) => return context.layout_spec(group, inner, open, close),
+            Self::Go(context) => return context.layout_spec(group, inner, open, close),
             Self::Python(context) => context,
             Self::Generic => return None,
         };
@@ -536,6 +574,7 @@ const fn trailing_space_comment_suffix(in_layout: bool) -> LineSuffixPlan {
         } else {
             LineSuffixBreakPolicy::KeepParent
         },
+        alignable: false,
     }
 }
 
@@ -753,6 +792,7 @@ pub(super) fn maybe_space_with_colon(
         TokenAnnotation::MacroBang
         | TokenAnnotation::GenericClose
         | TokenAnnotation::ClosurePipeClose
+        | TokenAnnotation::TightBefore
         | TokenAnnotation::SafeCallQ
         | TokenAnnotation::PostfixIncDec
         | TokenAnnotation::PostfixStar

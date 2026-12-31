@@ -598,11 +598,17 @@ func work[T any](first T) T {
 	body
 }
 ===== go type one width=12 =====
-type Box[T any] struct {
+type Box[
+	T any,
+] struct {
 	value T
 }
 ===== go function one width=12 =====
-func work[T any](first T) T {
+func work[
+	T any,
+](
+	first T,
+) T {
 	body
 }
 ===== go type many width=100 =====
@@ -614,12 +620,20 @@ func work[T any, U any](first T, second U) T {
 	body
 }
 ===== go type many width=12 =====
-type Box[T any, U any] struct {
+type Box[
+	T any,
+	U any,
+] struct {
 	value T
 }
 ===== go function many width=12 =====
-func work[T any, U any](first T,
-	second U) T {
+func work[
+	T any,
+	U any,
+](
+	first T,
+	second U,
+) T {
 	body
 }
 ===== go type bounded width=100 =====
@@ -631,11 +645,17 @@ func work[T Bound](first T) T {
 	body
 }
 ===== go type bounded width=12 =====
-type Box[T Bound] struct {
+type Box[
+	T Bound,
+] struct {
 	value T
 }
 ===== go function bounded width=12 =====
-func work[T Bound](first T) T {
+func work[
+	T Bound,
+](
+	first T,
+) T {
 	body
 }
 ===== go type explicit-constraint width=100 =====
@@ -643,7 +663,9 @@ type Box[T Bound] struct {
 	value T
 }
 ===== go type explicit-constraint width=12 =====
-type Box[T Bound] struct {
+type Box[
+	T Bound,
+] struct {
 	value T
 }
 ===== go type context-bound width=100 =====
@@ -675,7 +697,11 @@ func work[T Bound](value T) T {
 	body
 }
 ===== go function explicit-constraint width=12 =====
-func work[T Bound](value T) T {
+func work[
+	T Bound,
+](
+	value T,
+) T {
 	body
 }
 ===== go type imported-constraints width=100 =====
@@ -702,7 +728,10 @@ import (
 	"beta"
 )
 
-type Box[T alpha.FirstConstraint, U beta.SecondConstraint] struct {
+type Box[
+	T alpha.FirstConstraint,
+	U beta.SecondConstraint,
+] struct {
 	value T
 }
 ===== go function imported-constraints width=12 =====
@@ -711,7 +740,12 @@ import (
 	"beta"
 )
 
-func work[T alpha.FirstConstraint, U beta.SecondConstraint](value T) U {
+func work[
+	T alpha.FirstConstraint,
+	U beta.SecondConstraint,
+](
+	value T,
+) U {
 	body
 }
 ===== haskell type zero width=100 =====
