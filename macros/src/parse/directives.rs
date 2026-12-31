@@ -46,7 +46,8 @@ pub(super) fn parse_for_components(
             parts.next_pos,
             pat,
             iter_expr,
-            separator.map(|separator| policy.classify_loop_separator(separator)),
+            separator
+                .map(|separator| policy.classify_loop_separator(separator, &parts.body_tokens)),
             body,
         )),
         (header, body) => {

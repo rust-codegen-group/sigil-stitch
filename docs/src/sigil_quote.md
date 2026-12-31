@@ -1607,6 +1607,27 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
+## TypeScript and Rust structured groups and inline comments
+
+`sigil_quote!(TypeScript { ... })` and `sigil_quote!(Rust { ... })` follow the
+same language-owned macro policy seam:
+
+- **TypeScript**: Delimited calls, parameters, generics, object/array literals,
+  destructuring patterns, single-argument object/array call hugging,
+  `type Name = $T(ty);` right-hand sides, and deferred inline `$comment(...)`
+  suffixes are verified against the pinned Oxfmt 0.85.0 oracle
+  (`just oxfmt-typescript`).
+- **Rust**: Delimited calls, function parameters, generics and turbofish, struct
+  literals and patterns, arrays, tuples (including single-element `(only,)`),
+  `vec![...]`, non-`vec!` macros (`format!(...)` without trailing commas),
+  single-argument struct/array/`vec!` call hugging, four-tier `=` right-hand sides
+  for `let`/`const`/`static`/`type`, tight closure pipes (`|a: i32, b: i32| -> i32 { a + b }`),
+  and deferred inline `$comment(...)` suffixes are verified against the Edition
+  2024 `rustfmt` oracle (`just rustfmt-rust`).
+
+See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
+classification rules and conservative boundaries.
+
 ## Multi-Language Support
 
 The same syntax works with any language type:

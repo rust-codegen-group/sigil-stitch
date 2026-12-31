@@ -9,16 +9,20 @@ use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 
 use super::annotate::TokenAnnotation;
 use super::recovery::combine;
-use super::rust_interpolation::{parse_expr, parse_string_expr};
-use super::spacing::MacroSpacingPolicy;
+use super::rust_interpolation::parse_expr;
 use super::util::{
-    group_has_explicit_newline, is_comma, is_ident, is_js_var_decl_keyword,
-    is_only_inline_comments, is_single_equals, strip_trailing_inline_comments,
+    AngleGroupMatch, angle_group_has_explicit_newline, consume_ident_or_name_interp,
+    consume_ident_or_name_interp_backwards, contains_explicit_soft_break, contains_semicolon,
+    ends_with_fat_arrow, find_matching_generic_close, find_matching_generic_open,
+    group_has_explicit_newline, is_comma, is_fat_arrow_at, is_ident, is_js_var_decl_keyword,
+    is_only_inline_comments, is_single_equals, is_spans_adjacent, last_comma_item_starts_with,
+    push_trailing_inline_comments, single_for_loop_body_starts_with, skip_balanced_angles,
+    skip_balanced_angles_backwards, strip_trailing_inline_comments,
 };
 use crate::ir::{
     DelimitedLayout, DelimitedLoopLayout, FormattedCode, LayoutEdgesPlan, LayoutForceBreak,
-    LayoutPlan, LineSuffixBreakPolicy, LineSuffixWidthMode, LoopTrailingCommaCap, QuoteArg,
-    SingleItemTrailingComma, SingletonCommaPolicy, TrailingCommaPolicy,
+    LayoutPlan, LoopTrailingCommaCap, QuoteArg, SingleItemTrailingComma, SingletonCommaPolicy,
+    TrailingCommaPolicy,
 };
 
 /// Active TypeScript syntactic context threaded through `MacroSpacingPolicy`.
@@ -46,13 +50,6 @@ enum TypeScriptGroupRole {
     /// Conservative fallback for brace groups that are not provably object
     /// literals or destructuring patterns (type literals, mapped types, block bodies).
     UnstructuredBrace,
-}
-
-/// Matched TypeScript `<...>` generic span with its child policy and layout plan.
-pub(super) struct AngleGroupMatch {
-    pub(super) close_pos: usize,
-    pub(super) child_policy: TypeScriptContext,
-    pub(super) layout: LayoutPlan,
 }
 
 /// Matched `[export] [declare] type Name[<...>] = $T(expr) [$comment(...)]*` statement.
@@ -103,6 +100,16 @@ impl TypeScriptContext {
 
     pub(super) const fn break_after_comma(self) -> bool {
         self.layout && self.role.has_comma_items()
+    }
+
+    pub(super) fn loop_trailing_comma_cap(self, body_tokens: &[TokenTree]) -> LoopTrailingCommaCap {
+        if matches!(self.role, TypeScriptGroupRole::TypeArguments)
+            || (self.role.forbids_trailing_comma_after_rest() && is_spread_start(body_tokens, 0))
+        {
+            LoopTrailingCommaCap::Forbidden
+        } else {
+            LoopTrailingCommaCap::Allowed
+        }
     }
 
     pub(super) fn enter_group(
@@ -251,7 +258,7 @@ impl TypeScriptContext {
         tokens: &[TokenTree],
         annotations: &[TokenAnnotation],
         open_pos: usize,
-    ) -> Option<AngleGroupMatch> {
+    ) -> Option<AngleGroupMatch<Self>> {
         if !is_valid_ts_generic_open(tokens, annotations, open_pos) {
             return None;
         }
@@ -376,10 +383,9 @@ impl TypeScriptContext {
 /// statement so its right-hand side reuses TypeScript's structured type-alias layout.
 pub(super) fn format_type_alias_statement(
     tokens: &[TokenTree],
-    policy: MacroSpacingPolicy,
+    context: TypeScriptContext,
     mut format_lhs: impl FnMut(&[TokenTree]) -> syn::Result<FormattedCode>,
 ) -> Option<syn::Result<FormattedCode>> {
-    let context = policy.typescript_context()?;
     let matched = context.match_type_alias_rhs(tokens)?;
     Some({
         let mut errors = None;
@@ -394,21 +400,7 @@ pub(super) fn format_type_alias_statement(
             Ok(expr) => out.push_argument(QuoteArg::TypeScriptTypeAliasRhs(expr)),
             Err(error) => combine(&mut errors, error),
         }
-        let mut cursor = matched.trailing_start;
-        while cursor + 2 < tokens.len() {
-            if let TokenTree::Group(comment_group) = &tokens[cursor + 2] {
-                match parse_string_expr(comment_group.stream(), "$comment", comment_group.span()) {
-                    Ok(value) => out.push_argument(QuoteArg::LineSuffixComment {
-                        value,
-                        leading_ws: " ",
-                        width_mode: LineSuffixWidthMode::IgnoreWidth,
-                        break_policy: LineSuffixBreakPolicy::KeepParent,
-                    }),
-                    Err(error) => combine(&mut errors, error),
-                }
-            }
-            cursor += 3;
-        }
+        push_trailing_inline_comments(tokens, matched.trailing_start, &mut out, &mut errors);
         match errors {
             Some(error) => Err(error),
             None => Ok(out),
@@ -922,54 +914,10 @@ fn is_valid_ts_generic_open(
     let Some(close_pos) = find_matching_generic_close(annotations, open_pos) else {
         return false;
     };
-    let prev = &tokens[open_pos - 1];
-    let prev_end = prev.span().end();
-    let lt_start = tokens[open_pos].span().start();
-    let is_adjacent = prev_end.line == lt_start.line && prev_end.column == lt_start.column;
-    if !is_adjacent {
+    if !is_spans_adjacent(&tokens[open_pos - 1], &tokens[open_pos]) {
         return false;
     }
     !contains_non_generic_operator(&tokens[open_pos + 1..close_pos])
-}
-
-fn find_matching_generic_close(annotations: &[TokenAnnotation], open_pos: usize) -> Option<usize> {
-    if annotations.get(open_pos) != Some(&TokenAnnotation::GenericOpen) {
-        return None;
-    }
-    let mut depth = 0usize;
-    for (index, &annotation) in annotations.iter().enumerate().skip(open_pos) {
-        match annotation {
-            TokenAnnotation::GenericOpen => depth += 1,
-            TokenAnnotation::GenericClose => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn find_matching_generic_open(annotations: &[TokenAnnotation], close_pos: usize) -> Option<usize> {
-    if annotations.get(close_pos) != Some(&TokenAnnotation::GenericClose) {
-        return None;
-    }
-    let mut depth = 0usize;
-    for index in (0..=close_pos).rev() {
-        match annotations[index] {
-            TokenAnnotation::GenericClose => depth += 1,
-            TokenAnnotation::GenericOpen => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-    }
-    None
 }
 
 fn contains_non_generic_operator(tokens: &[TokenTree]) -> bool {
@@ -1003,37 +951,11 @@ fn contains_non_generic_operator(tokens: &[TokenTree]) -> bool {
 }
 
 fn ends_with_rest_element(tokens: &[TokenTree]) -> bool {
-    let trimmed = if tokens.last().is_some_and(is_comma) {
-        &tokens[..tokens.len() - 1]
-    } else {
-        tokens
-    };
-    if trimmed.is_empty() {
-        return false;
-    }
-    let last_item_start = trimmed
-        .iter()
-        .rposition(is_comma)
-        .map_or(0, |comma| comma + 1);
-    is_spread_start(trimmed, last_item_start)
+    last_comma_item_starts_with(tokens, is_spread_start)
 }
 
 fn loop_body_starts_with_rest(tokens: &[TokenTree]) -> bool {
-    // Pattern: `$`, `for`, `(...)`, `{ ... }`
-    if tokens.len() != 4
-        || !matches!(&tokens[0], TokenTree::Punct(p) if p.as_char() == '$')
-        || !is_ident(&tokens[1], "for")
-    {
-        return false;
-    }
-    let TokenTree::Group(body) = &tokens[3] else {
-        return false;
-    };
-    if body.delimiter() != Delimiter::Brace {
-        return false;
-    }
-    let body_tokens: Vec<TokenTree> = body.stream().into_iter().collect();
-    is_spread_start(&body_tokens, 0)
+    single_for_loop_body_starts_with(tokens, is_spread_start)
 }
 
 fn is_spread_start(tokens: &[TokenTree], pos: usize) -> bool {
@@ -1049,28 +971,6 @@ fn is_spread_start(tokens: &[TokenTree], pos: usize) -> bool {
             && b.spacing() == Spacing::Joint
             && c.as_char() == '.'
     )
-}
-
-fn angle_group_has_explicit_newline(
-    tokens: &[TokenTree],
-    open_pos: usize,
-    close_pos: usize,
-) -> bool {
-    let inner = &tokens[open_pos + 1..close_pos];
-    let Some(first) = inner.first() else {
-        return false;
-    };
-    let Some(last) = inner.last() else {
-        return false;
-    };
-    first.span().start().line > tokens[open_pos].span().start().line
-        || tokens[close_pos].span().end().line > last.span().end().line
-}
-
-fn contains_explicit_soft_break(tokens: &[TokenTree]) -> bool {
-    tokens.windows(2).any(|pair| {
-        matches!(&pair[0], TokenTree::Punct(p) if p.as_char() == '$') && is_ident(&pair[1], "W")
-    })
 }
 
 fn has_matching_ternary_question(prefix: &[TokenTree]) -> bool {
@@ -1098,12 +998,6 @@ fn has_matching_ternary_question(prefix: &[TokenTree]) -> bool {
         }
     }
     depth > 0
-}
-
-fn contains_semicolon(tokens: &[TokenTree]) -> bool {
-    tokens
-        .iter()
-        .any(|token| matches!(token, TokenTree::Punct(p) if p.as_char() == ';'))
 }
 
 fn starts_with_statement_keyword(tokens: &[TokenTree]) -> bool {
@@ -1156,88 +1050,6 @@ fn starts_with_type_alias_header(tokens: &[TokenTree]) -> bool {
         index += 1;
     }
     tokens.get(index).is_some_and(|t| is_ident(t, "type"))
-}
-
-fn is_fat_arrow_at(tokens: &[TokenTree], pos: usize) -> bool {
-    matches!(
-        (tokens.get(pos), tokens.get(pos + 1)),
-        (Some(TokenTree::Punct(eq)), Some(TokenTree::Punct(gt)))
-            if eq.as_char() == '=' && eq.spacing() == Spacing::Joint && gt.as_char() == '>'
-    )
-}
-
-fn ends_with_fat_arrow(prefix: &[TokenTree]) -> bool {
-    prefix.len() >= 2 && is_fat_arrow_at(prefix, prefix.len() - 2)
-}
-
-fn consume_ident_or_name_interp(tokens: &[TokenTree], start: usize) -> Option<usize> {
-    if matches!(tokens.get(start), Some(TokenTree::Ident(_))) {
-        return Some(start + 1);
-    }
-    if matches!(tokens.get(start), Some(TokenTree::Punct(p)) if p.as_char() == '$')
-        && tokens.get(start + 1).is_some_and(|t| is_ident(t, "N"))
-        && matches!(
-            tokens.get(start + 2),
-            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-        )
-    {
-        return Some(start + 3);
-    }
-    None
-}
-
-fn consume_ident_or_name_interp_backwards(tokens: &[TokenTree], end: usize) -> Option<usize> {
-    if end > 0 && matches!(&tokens[end - 1], TokenTree::Ident(_)) {
-        return Some(end - 1);
-    }
-    if end >= 3
-        && matches!(&tokens[end - 1], TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis)
-        && is_ident(&tokens[end - 2], "N")
-        && matches!(&tokens[end - 3], TokenTree::Punct(p) if p.as_char() == '$')
-    {
-        return Some(end - 3);
-    }
-    None
-}
-
-fn skip_balanced_angles(tokens: &[TokenTree], open_pos: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for (index, token) in tokens.iter().enumerate().skip(open_pos) {
-        if let TokenTree::Punct(p) = token {
-            if p.as_char() == '<' {
-                depth += 1;
-            } else if p.as_char() == '>' {
-                if index > 0 && is_fat_arrow_at(tokens, index - 1) {
-                    continue;
-                }
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(index + 1);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn skip_balanced_angles_backwards(tokens: &[TokenTree], close_pos: usize) -> Option<usize> {
-    let mut depth = 0usize;
-    for index in (0..=close_pos).rev() {
-        if let TokenTree::Punct(p) = &tokens[index] {
-            if p.as_char() == '>' {
-                if index > 0 && is_fat_arrow_at(tokens, index - 1) {
-                    continue;
-                }
-                depth += 1;
-            } else if p.as_char() == '<' {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-        }
-    }
-    None
 }
 
 #[cfg(test)]

@@ -59,6 +59,10 @@ pub(super) enum TokenAnnotation {
     SlashSep,
     /// `.` used as standalone argument in shell (e.g. `find .`), not member access.
     DotArg,
+    /// Opening `|` of a Rust closure parameter list (`|a, b|`) — suppress space after.
+    ClosurePipeOpen,
+    /// Closing `|` of a Rust closure parameter list (`|a, b|`) — suppress space before.
+    ClosurePipeClose,
 }
 
 #[rustfmt::skip]

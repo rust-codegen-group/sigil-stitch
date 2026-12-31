@@ -83,6 +83,10 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                                 out.push_str(&flatten_layout_format(code));
                                 out.push_str(close);
                             }
+                            LayoutPlan::RustAttachedEqualsRhs => {
+                                out.push_str(" = ");
+                                out.push_str(&flatten_layout_format(code));
+                            }
                         }
                     } else {
                         out.push('%');
@@ -539,7 +543,7 @@ fn postfix_question_does_not_switch_following_colon_to_ternary() {
         "function f(x = a ?? b, y: string)"
     );
     assert_eq!(
-        fmt_lang("fn foo<T: ?Sized, U: Clone>()", MacroLang::Rust),
+        fmt_flat_lang("fn foo<T: ?Sized, U: Clone>()", MacroLang::Rust),
         "fn foo<T: ? Sized, U: Clone>()"
     );
 }
@@ -566,7 +570,7 @@ fn postfix_decrement_and_generic_arrows_format_cleanly() {
         "type Foo<T> = Bar<T>"
     );
     assert_eq!(
-        fmt_lang("let x: Map<K, Vec<V>>=m", MacroLang::Rust),
+        fmt_flat_lang("let x: Map<K, Vec<V>>=m", MacroLang::Rust),
         "let x: Map<K, Vec<V>> = m"
     );
     assert_eq!(
@@ -990,7 +994,7 @@ fn unary_and_postfix_bang_spacing_across_languages() {
         "macro_rules! foo {}"
     );
     assert_eq!(fmt_lang("println!()", MacroLang::Rust), "println!()");
-    assert_eq!(fmt_lang("vec![1, 2]", MacroLang::Rust), "vec![1, 2]");
+    assert_eq!(fmt_flat_lang("vec![1, 2]", MacroLang::Rust), "vec![1, 2]");
     assert_eq!(fmt_lang("println!{}", MacroLang::Rust), "println!{}");
     assert_eq!(fmt_lang("println! {}", MacroLang::Rust), "println! {}");
     assert_eq!(
@@ -1337,8 +1341,8 @@ fn specifier_group_spacing_preserves_explicit_spaces() {
         "if %L [ -f foo ]"
     );
     assert_eq!(
-        fmt_lang("let u = $T(user) { id: 1 };", MacroLang::Rust),
-        "let u = %T {id: 1};"
+        fmt_flat_lang("let u = $T(user) { id: 1 };", MacroLang::Rust),
+        "let u = %T { id: 1 };"
     );
     assert_eq!(
         fmt_lang("let y = $N(f) (a + b)", MacroLang::Haskell),
@@ -1361,8 +1365,8 @@ fn specifier_group_spacing_preserves_explicit_spaces() {
     );
     assert_eq!(fmt_lang("$if(cond) { $N(x) } ()", MacroLang::Rust), "%L ()");
     assert_eq!(
-        fmt_lang("$T(user)$+ { id: 1 }", MacroLang::Rust),
-        "%T {id: 1}"
+        fmt_flat_lang("$T(user)$+ { id: 1 }", MacroLang::Rust),
+        "%T { id: 1 }"
     );
     // Python layout groups also honor adjacency vs explicit space after interpolations.
     assert_eq!(fmt_lang("$T(callable)(a, b)", MacroLang::Python), "%T(%L");
@@ -1370,8 +1374,8 @@ fn specifier_group_spacing_preserves_explicit_spaces() {
     assert_eq!(fmt_lang("$N(f)(a, b)", MacroLang::Python), "%N(%L");
     assert_eq!(fmt_lang("$N(f) (a, b)", MacroLang::Python), "%N (%L");
     // `$>(x)` keeps tight CallOpen after span-adjacent `>`, while `$> (x)` preserves the space.
-    assert_eq!(fmt_lang("$>(x)", MacroLang::Rust), "%>(x)");
-    assert_eq!(fmt_lang("$> (x)", MacroLang::Rust), "%> (x)");
+    assert_eq!(fmt_flat_lang("$>(x)", MacroLang::Rust), "%>(x)");
+    assert_eq!(fmt_flat_lang("$> (x)", MacroLang::Rust), "%> (x)");
 }
 
 #[test]
@@ -1385,7 +1389,7 @@ fn name_and_type_interpolation_generics_formatting() {
         "class %N<%T>"
     );
     assert_eq!(
-        fmt_lang("fn $N(name)<T>(x: T)", MacroLang::Rust),
+        fmt_flat_lang("fn $N(name)<T>(x: T)", MacroLang::Rust),
         "fn %N<T>(x: T)"
     );
     assert_eq!(fmt_lang("$T(vec)<$T(elem)>", MacroLang::Rust), "%T<%T>");

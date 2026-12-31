@@ -567,3 +567,458 @@ fn rust_edge_cases_cover_where_no_return_empty_traits_unit_and_pointer_generics(
         "{rendered_40}"
     );
 }
+
+#[test]
+fn rust_quote_layout_covers_calls_macros_structs_tuples_arrays_generics_and_hugging() {
+    let lang = Rust::new();
+    let map_ty = TypeName::map(
+        TypeName::primitive("VeryLongKeyName"),
+        TypeName::primitive("VeryLongValueName"),
+    );
+    let args = ["very_long_first_arg", "very_long_second_arg"];
+
+    let block = sigil_quote!(Rust {
+        pub type QuotedAlias = $T(map_ty);
+        fn demo() {
+            create_client(Config { very_long_host_name: "localhost", very_long_port_number: 8080 });
+            create_client([very_long_first_item, very_long_second_item]);
+            create_client(vec![very_long_first_item, very_long_second_item]);
+            let items = vec![very_long_first_item, very_long_second_item];
+            let zeros = vec![0; 10];
+            let msg = format!("{}: {}", very_long_first_arg, very_long_second_arg);
+            let updated = Config { very_long_host_name: "localhost", ..default_config };
+            let Config { host, port }: Config = cfg;
+            let single = (very_long_single_tuple_element,);
+            let sized = std::mem::size_of::<VeryLongFirstType, VeryLongSecondType>();
+            let parsed = parse::<VeryLongSingleTypeName>(input);
+            let ok = Alpha < Beta && Gamma > Delta;
+            let manual = call($W very_long_first_arg, $W very_long_second_arg);
+            let looped_vec = vec![$for(a in &args; separator = ", ") { $L(*a) }];
+            let looped_fmt = format!($S("{}: {}"), $for(a in &args; separator = ", ") { $L(*a) });
+            Config { very_long_host_name: "localhost", very_long_port_number: 8080 }
+        }
+    })
+    .unwrap();
+
+    let file = FileSpec::builder_with("quoted.rs", lang)
+        .add_code(block)
+        .build()
+        .unwrap();
+
+    let rendered_40 = file.render(40).unwrap();
+    assert!(
+        rendered_40.contains(
+            "pub type QuotedAlias = HashMap<\n    VeryLongKeyName,\n    VeryLongValueName,\n>;"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    create_client(Config {\n        very_long_host_name: \"localhost\",\n        very_long_port_number: 8080,\n    });"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    create_client([\n        very_long_first_item,\n        very_long_second_item,\n    ]);"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    create_client(vec![\n        very_long_first_item,\n        very_long_second_item,\n    ]);"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let items = vec![\n        very_long_first_item,\n        very_long_second_item,\n    ];"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let zeros = vec![0; 10];"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let msg = format!(\n        \"{}: {}\",\n        very_long_first_arg,\n        very_long_second_arg\n    );"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let updated = Config {\n        very_long_host_name: \"localhost\",\n        ..default_config\n    };"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let Config { host, port }: Config =\n        cfg;"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let single = (\n        very_long_single_tuple_element,\n    );"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let sized = std::mem::size_of::<\n        VeryLongFirstType,\n        VeryLongSecondType,\n    >();"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40
+            .contains("    let parsed = parse::<\n        VeryLongSingleTypeName,\n    >(input);"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("Alpha < Beta && Gamma > Delta;"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let looped_vec = vec![\n        very_long_first_arg,\n        very_long_second_arg,\n    ];"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let looped_fmt = format!(\n        \"{}: {}\",\n        very_long_first_arg,\n        very_long_second_arg\n    );"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    Config {\n        very_long_host_name: \"localhost\",\n        very_long_port_number: 8080,\n    }\n}"
+        ),
+        "{rendered_40}"
+    );
+
+    // At width 80, single-element tuple stays inline with its required trailing comma,
+    // and manual `$W` keeps its explicit soft-break behavior without auto trailing comma.
+    let rendered_80 = file.render(80).unwrap();
+    assert!(
+        rendered_80.contains("    let single = (very_long_single_tuple_element,);"),
+        "{rendered_80}"
+    );
+    assert!(
+        rendered_80.contains("    let manual = call( very_long_first_arg, very_long_second_arg);"),
+        "{rendered_80}"
+    );
+}
+
+#[test]
+fn rust_quote_inline_comments_place_separators_before_suffixes_and_break_enclosing_groups() {
+    let lang = Rust::new();
+    let map_ty = TypeName::map(
+        TypeName::primitive("VeryLongKeyName"),
+        TypeName::primitive("VeryLongValueName"),
+    );
+
+    let after_comma = sigil_quote!(Rust {
+        call(first_arg, $comment("first") second_arg);
+    })
+    .unwrap();
+    let before_comma = sigil_quote!(Rust {
+        call(first_arg $comment("first"), second_arg);
+    })
+    .unwrap();
+    let rendered_after = after_comma.render_standalone(&lang, 80).unwrap();
+    let rendered_before = before_comma.render_standalone(&lang, 80).unwrap();
+    assert_eq!(rendered_after, rendered_before);
+    assert_eq!(
+        rendered_after,
+        "call(\n    first_arg, // first\n    second_arg,\n);\n"
+    );
+
+    // Statement-level trailing comment ignores width and lands after `;`.
+    let stmt = sigil_quote!(Rust {
+        pub type Alias = $T(map_ty) $comment("very long trailing comment beyond width limit");
+        let cfg = Config { host: "localhost", port: 8080 } $comment("struct note");
+        let x = call(a, b) $comment("trailing comment well beyond forty columns");
+        if ready {
+            run();
+        } else $comment("fallback") {
+            stop();
+        }
+    })
+    .unwrap();
+    let rendered_stmt = FileSpec::builder_with("comments.rs", lang)
+        .add_code(stmt)
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+    assert!(
+        rendered_stmt.contains(
+            "pub type Alias = HashMap<VeryLongKeyName, VeryLongValueName>; // very long trailing comment beyond width limit"
+        ),
+        "{rendered_stmt}"
+    );
+    assert!(
+        rendered_stmt
+            .contains("let cfg = Config { host: \"localhost\", port: 8080 }; // struct note"),
+        "{rendered_stmt}"
+    );
+    assert!(
+        rendered_stmt.contains("let x = call(a, b); // trailing comment well beyond forty columns"),
+        "{rendered_stmt}"
+    );
+    assert!(
+        rendered_stmt.contains("} else { // fallback"),
+        "{rendered_stmt}"
+    );
+}
+
+#[test]
+fn rust_quote_closures_and_inline_braces_preserve_operators_and_match_arms() {
+    let lang = Rust::new();
+    let param = "item";
+    let block = sigil_quote!(Rust {
+        use std::collections::{BTreeMap, HashMap};
+        let add = |a: i32, b: i32| -> i32 { a + b };
+        let doubled: Vec<i32> = items.iter().map(|x| x * 2).collect();
+        let moved = move |x: i32| x + 1;
+        let empty = || 42;
+        let curried = |x| |y| x + y;
+        let interp = |$N(param)| $N(param) + 1;
+        let flags = FLAG_A | FLAG_B | FLAG_C;
+        let cond = first_flag || second_flag;
+        let empty_cfg = Config {};
+        match value {
+            Some(1) | Some(2) => run(),
+            | Some(3) | Some(4) => other(),
+            _ => unreachable!(),
+        }
+    })
+    .unwrap();
+
+    let rendered = block.render_standalone(&lang, 100).unwrap();
+    assert!(
+        rendered.contains("use std::collections::{BTreeMap, HashMap};"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("let add = |a: i32, b: i32| -> i32 { a + b };"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("items.iter().map(|x| x * 2).collect();"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("let moved = move |x: i32| x + 1;"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("let empty = || 42;"), "{rendered}");
+    assert!(
+        rendered.contains("let curried = |x| |y| x + y;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("let interp = |item| item + 1;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("let flags = FLAG_A | FLAG_B | FLAG_C;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("let cond = first_flag || second_flag;"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("let empty_cfg = Config {};"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("Some(1) | Some(2) => run(),"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("| Some(3) | Some(4) => other(),"),
+        "{rendered}"
+    );
+}
+
+#[test]
+fn rust_quote_edge_cases_cover_multi_arg_slices_control_flow_patterns_attributes_and_mixed_loops() {
+    let lang = Rust::new();
+    let single_elem = ["only_tuple_item"];
+    let items = ["very_long_first_item", "very_long_second_item"];
+
+    let block = sigil_quote!(Rust {
+        pub type Bytes = &'static [VeryLongSliceElementTypeName];
+        pub type BoxedBytes = Box<[VeryLongSliceElementTypeName]>;
+        pub type DynBox = Box<dyn VeryLongTraitName>;
+        pub type ImplOpt = Option<impl VeryLongTraitName>;
+        #[allow(very_long_lint_one, very_long_lint_two)]
+        #[cfg(all(feature = "very_long_a", feature = "very_long_b"))]
+        fn edge_cases() {
+            create_client(env, Config { very_long_host_name: "localhost", very_long_port_number: 8080 });
+            create_client(std::vec![very_long_first_item, very_long_second_item]);
+            let std_items = std::vec![very_long_first_item, very_long_second_item];
+            let single_arr = [very_long_single_array_element];
+            let flag_expr = if a == FLAG { very_long_expression_name } else { 0 };
+            let neg_expr = if !READY { very_long_call_name() } else { 0 };
+            let variant = MyEnum::<T>::StructVariant { very_long_host_name: "localhost", very_long_port_number: 8080 };
+            let single_tup = ($for(x in &single_elem; separator = ", ", trailing = single_elem.len() == 1) { $L(*x) });
+            let pair_tup = ($for(x in &items; separator = ", ", trailing = items.len() == 1) { $L(*x) });
+            call(very_long_first_arg, $for(a in &items; separator = ", ") { $L(*a) });
+            let capped_fmt = format!($S("{}: {}"), $for(a in &items; separator = ", ", trailing = true) { $L(*a) });
+            let curried_empty = || |x| x;
+            let moved_curried_empty = move || |x| x;
+            let hrtb = for<'a> |x: &'a str| x;
+            let is_matched = matches!(value, | Some(1) | Some(2));
+            let manual_cfg = Config { $W host: "localhost" };
+            match value {
+                | Config { host, port } => run(),
+                Foo { a } | Bar { a } => other(),
+                _ => unreachable!(),
+            }
+            MyEnum::<T>::StructVariant { very_long_host_name: "localhost", very_long_port_number: 8080 }
+        }
+    })
+    .unwrap();
+
+    let file = FileSpec::builder_with("edge_quote.rs", lang)
+        .add_code(block)
+        .build()
+        .unwrap();
+
+    let rendered_30 = file.render(30).unwrap();
+    assert!(
+        rendered_30.contains("pub type Bytes =\n    &'static [VeryLongSliceElementTypeName];"),
+        "{rendered_30}"
+    );
+    assert!(
+        rendered_30.contains("pub type BoxedBytes = Box<\n    [VeryLongSliceElementTypeName],\n>;"),
+        "{rendered_30}"
+    );
+    assert!(
+        rendered_30.contains("pub type DynBox = Box<\n    dyn VeryLongTraitName,\n>;"),
+        "{rendered_30}"
+    );
+    assert!(
+        rendered_30.contains("pub type ImplOpt = Option<\n    impl VeryLongTraitName,\n>;"),
+        "{rendered_30}"
+    );
+
+    let rendered_40 = file.render(40).unwrap();
+    assert!(
+        rendered_40.contains("#[allow(very_long_lint_one, very_long_lint_two)]"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("#[cfg(all(feature = \"very_long_a\", feature = \"very_long_b\"))]"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    create_client(\n        env,\n        Config {\n            very_long_host_name: \"localhost\",\n            very_long_port_number: 8080,\n        },\n    );"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    create_client(std::vec![\n        very_long_first_item,\n        very_long_second_item\n    ]);"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let std_items = std::vec![\n        very_long_first_item,\n        very_long_second_item\n    ];"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let single_arr =\n        [very_long_single_array_element];"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let flag_expr = if a == FLAG {\n        very_long_expression_name\n    } else {\n        0\n    };"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let neg_expr = if !READY {\n        very_long_call_name()\n    } else {\n        0\n    };"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let variant =\n        MyEnum::<T>::StructVariant {\n            very_long_host_name: \"localhost\",\n            very_long_port_number: 8080,\n        };"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let single_tup = (only_tuple_item,);"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let pair_tup = (\n        very_long_first_item,\n        very_long_second_item,\n    );"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    call(\n        very_long_first_arg,\n        very_long_first_item,\n        very_long_second_item,\n    );"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let capped_fmt = format!(\n        \"{}: {}\",\n        very_long_first_item,\n        very_long_second_item\n    );"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let curried_empty = || |x| x;"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let moved_curried_empty = move || |x| x;"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let hrtb = for<'a> |x: &'a str| x;"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    let is_matched = matches!(\n        value,\n        | Some(1) | Some(2)\n    );"
+        ),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains("    let manual_cfg =\n        Config { host: \"localhost\"};"),
+        "{rendered_40}"
+    );
+    assert!(
+        rendered_40.contains(
+            "    MyEnum::<T>::StructVariant {\n        very_long_host_name: \"localhost\",\n        very_long_port_number: 8080,\n    }\n}"
+        ),
+        "{rendered_40}"
+    );
+
+    let rendered_60 = file.render(60).unwrap();
+    assert!(
+        rendered_60.contains("        | Config { host, port } => run(),"),
+        "{rendered_60}"
+    );
+    assert!(
+        rendered_60.contains("        Foo { a } | Bar { a } => other(),"),
+        "{rendered_60}"
+    );
+    assert!(
+        rendered_60.contains("    let is_matched = matches!(value, | Some(1) | Some(2));"),
+        "{rendered_60}"
+    );
+    assert!(
+        rendered_60.contains("    let manual_cfg = Config { host: \"localhost\"};"),
+        "{rendered_60}"
+    );
+}

@@ -10,7 +10,7 @@ use super::recovery::{LineBoundary, Recovered, line_boundary};
 use super::rust_interpolation::{parse_expr, parse_string_expr};
 use super::spacing::MacroSpacingPolicy;
 use super::statement_policy::StatementPolicy;
-use super::util::{is_ident, is_only_inline_comments, is_semicolon};
+use super::util::{is_ident, is_only_inline_comments, is_semicolon, skip_inline_comments};
 use crate::ir::{Branch, BranchIntent, QuoteArg, Statement};
 
 pub(super) fn parse_one_statement(
@@ -97,8 +97,9 @@ pub(super) fn parse_one_statement(
             // UNLESS the preceding tokens indicate control flow AND the
             // body looks like a multi-statement block.
             let next = pos + 1;
-            if next < tokens.len()
-                && is_semicolon(&tokens[next])
+            let next_after_comments = skip_inline_comments(tokens, next);
+            if next_after_comments < tokens.len()
+                && is_semicolon(&tokens[next_after_comments])
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g))
             {
@@ -106,16 +107,18 @@ pub(super) fn parse_one_statement(
                 // must be recursively parsed so $C_each/$for/$if are recognized.
                 // Fall through to the classify() path instead of inlining.
                 if brace_classifier::has_statement_marker(g) {
-                    // Expression brace with statement markers:
-                    // e.g., `return { $C_each(items); };`
-                    // Recursively parse the body and inline as %L + ParsedBlock.
-                    // The `;` at pos+1 is the statement terminator (consumed below
-                    // by the normal semicolon path — we skip it via pos+2).
-                    let formatted =
-                        handle_expression_brace_with_markers(&collected, g, lang, policy)?;
-                    return Ok((Statement::Terminated(formatted), pos + 2));
+                    if next_after_comments == next {
+                        // Expression brace with statement markers:
+                        // e.g., `return { $C_each(items); };`
+                        // Recursively parse the body and inline as %L + ParsedBlock.
+                        // The `;` at pos+1 is the statement terminator (consumed below
+                        // by the normal semicolon path — we skip it via pos+2).
+                        let formatted =
+                            handle_expression_brace_with_markers(&collected, g, lang, policy)?;
+                        return Ok((Statement::Terminated(formatted), pos + 2));
+                    }
                 } else {
-                    // Part of a statement: `const x = { ... };`
+                    // Part of a statement: `const x = { ... };` or `let c = Cfg { ... } $comment("...");`
                     collected.push(tt.clone());
                     prev_end_line = Some(tt.span().end().line);
                     pos += 1;
@@ -159,11 +162,13 @@ pub(super) fn parse_one_statement(
             // Control flow detected (if/for/while/function/class).
             let (stmt, mut next_pos) =
                 parse_control_flow(tokens, &collected, g, pos, lang, policy)?;
-            // Expression-level control flow (e.g., `match` in PHP/Rust)
+            // Expression-level control flow (e.g., `match` in PHP/Rust, or a
+            // Rust value-producing `let x = if ... { ... } else { ... };`)
             // should emit a trailing `;` when one is present in the source.
             let is_expression_cf = collected
                 .iter()
-                .any(|tt| is_ident(tt, "match") || is_ident(tt, "switch"));
+                .any(|tt| is_ident(tt, "match") || is_ident(tt, "switch"))
+                || (lang.is_rust() && is_rust_expression_control_flow(&collected));
             let trailing_semicolon =
                 is_expression_cf && next_pos < tokens.len() && is_semicolon(&tokens[next_pos]);
             // Always consume trailing `;` — it's a DSL statement terminator,
@@ -552,6 +557,34 @@ fn try_parse_meta_let(
         },
         start + 4,
     )))
+}
+
+/// Return whether `collected` introduces a value-producing Rust control-flow
+/// statement (such as `let x = if ...`, `const X = if ...`, `return if ...`,
+/// or `x = if ...`) whose trailing `;` is target-language syntax.
+fn is_rust_expression_control_flow(collected: &[TokenTree]) -> bool {
+    if collected
+        .first()
+        .is_some_and(|tt| is_ident(tt, "let") || is_ident(tt, "return"))
+    {
+        return true;
+    }
+    for (index, token) in collected.iter().enumerate() {
+        if super::util::is_single_equals(collected, index) {
+            return true;
+        }
+        if matches!(
+            token,
+            TokenTree::Ident(id)
+                if matches!(
+                    id.to_string().as_str(),
+                    "if" | "while" | "for" | "loop" | "match" | "unsafe" | "async"
+                )
+        ) {
+            return false;
+        }
+    }
+    false
 }
 
 /// Strip a trailing `$+` continuation marker from collected tokens.

@@ -52,7 +52,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Php` | `sigil_quote!(Php { ... })` | Prefix `?` nullable |
 | `Python` | `sigil_quote!(Python { ... })` | Structured delimiter groups, contextual keyword/default `=` spacing, deferred inline `$comment` suffixes, relative-import dot argument |
 | `Ruby` | `sigil_quote!(Ruby { ... })` | Symbol colon, inheritance angle |
-| `Rust` | `sigil_quote!(Rust { ... })` | Angle generics, postfix `?` try operator |
+| `Rust` | `sigil_quote!(Rust { ... })` | Structured delimiter/generic/turbofish groups, struct/array/`vec!` call hugging, four-tier `=` RHS wrapping, closure pipe and inline-brace spacing, deferred inline `$comment` suffixes, postfix `?` try operator |
 | `Scala` | `sigil_quote!(Scala { ... })` | No angle generics |
 | `Swift` | `sigil_quote!(Swift { ... })` | Postfix `?` nullable |
 | `TypeScript` | `sigil_quote!(TypeScript { ... })` | Structured delimiter/generic groups, object/array call hugging, deferred inline `$comment` suffixes, postfix `?` nullable |
@@ -94,7 +94,7 @@ retain spaces, and a dot immediately following `from` is a relative-import argum
 the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
-`MacroSpacingPolicy` snapshot: `Python` and `TypeScript` each own their delimiter
+`MacroSpacingPolicy` snapshot: `Python`, `TypeScript`, and `Rust` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -138,6 +138,51 @@ declarations, types, imports, quoted groups, and inline comments as fixed points
 40, 80, and 100 columns. As with Python and Ruff, this does not make sigil-stitch a
 general TypeScript formatter: `$L` content, raw blocks, and unstructured braces are
 never reparsed or reformatted.
+
+### Rust structured groups, closures, and inline comments
+
+Rust macro input (`macros/src/parse/rust_groups.rs`) classifies calls, function
+parameter lists, generic parameters and type arguments (`<T, U>`, turbofish
+`::<A, B>`), struct literals (`Config { host: "localhost", port: 8080 }`), struct
+destructuring patterns (`let Config { host, port } = cfg;`), arrays (`[a, b]`),
+tuples (`(a, b)` and single-element `(only,)`), `vec![...]`, and other macro
+invocations (`format!(...)`, `println!(...)`, `assert_eq!(...)`, `my_macro![...]`)
+into private layout plans before lowering to `CodeNode::Layout`.
+
+- **Role-bound trailing commas**: Calls, function parameters, generics/turbofish,
+  struct literals and patterns without `..`, arrays, tuples, and `vec![...]` emit
+  `IfBroken` trailing commas (including single-item wrapped lists and `$for` loops).
+  Single-element tuples `(only,)` keep their required trailing comma inline without
+  forcing a break. Struct update syntax (`..defaults`), struct rest patterns (`..`),
+  and non-`vec!` macro invocations (`format!(...)`, `my_macro![...]`) clamp trailing
+  commas to `Never` (including inside `$for` loops). Repeat expressions (`[0; N]`,
+  `vec![0; N]`), attributes (`#[...]`), indexing (`arr[i]`), brace macros, and
+  `use mod::{A, B}` groups stay unstructured.
+- **Single-argument hugging**: Single non-empty struct literal, array literal, or
+  `vec![...]` call arguments (`create_client(Config { ... })`, `create_client([ ... ])`,
+  `create_client(vec![ ... ])`) hug outer parentheses when the first line fits within
+  width and roll back to an indented wrapped form otherwise.
+- **Four-tier `=` right-hand sides**: Top-level `let`, `const`, `static`, and `type`
+  statements (including `pub type Alias = $T(ty);`) lower their `= rhs` expression
+  through `rust_layout::attached_rhs` (`Flat` -> `AllLinesFlat` -> `AdaptiveFirstLine`
+  -> indented wrapped fallback), excluding `let ... else`, closures, control-flow
+  blocks, and bare `$C(...)`/`$L(...)` splices.
+- **Closure pipes and inline braces**: Single `|` tokens forming Rust closure
+  parameter lists (`|a: i32, b: i32|`, `move |x|`, curried `|x| |y|`) suppress inner
+  pipe spaces without affecting `||`, `|=`, bitwise OR `a | b`, or match OR patterns
+  (`Some(1) | Some(2) =>`, `| Some(3) | Some(4) =>`). Single-line non-empty Rust brace
+  expressions (`{ a + b }`) receive `{ ... }` inner padding while empty `{}` and
+  `use mod::{A, B}` remain tight.
+- **Deferred inline `$comment(...)`**: Inline `$comment(...)` in `Rust` lowers to a
+  `LineSuffix` (`" "`, `IgnoreWidth`), placing `;`, `,`, and `)` before the comment
+  and forcing enclosing delimited groups to break while keeping statement-level
+  trailing comments on the line.
+
+The Edition 2024 `rustfmt` oracle (`just rustfmt-rust`) checks structured Rust
+declarations, types, imports, quoted groups, closures, and inline comments as fixed
+points across 40, 60, 80, and 100 columns and 4-space, 2-space, and tab indentation.
+As with Python and TypeScript, `$L` content, raw blocks, and unstructured braces
+remain caller-owned escape hatches.
 
 ### Shell Languages (Bash, Zsh)
 

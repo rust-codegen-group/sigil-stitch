@@ -2,8 +2,11 @@ use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 
 use super::MacroLang;
 use super::annotate::TokenAnnotation;
-use super::typescript_groups::{AngleGroupMatch, TypeScriptContext};
-use super::util::{group_has_explicit_newline, is_comma, is_ident, strip_trailing_inline_comments};
+use super::rust_groups::RustContext;
+use super::typescript_groups::TypeScriptContext;
+use super::util::{
+    AngleGroupMatch, group_has_explicit_newline, is_comma, is_ident, strip_trailing_inline_comments,
+};
 use crate::ir::{
     DelimitedLayout, DelimitedLoopLayout, LayoutEdgesPlan, LayoutForceBreak, LayoutPlan,
     LineSuffixBreakPolicy, LineSuffixWidthMode, LoopSeparator, LoopTrailingCommaCap,
@@ -66,6 +69,7 @@ pub(super) enum MacroSpacingPolicy {
     Generic,
     Python(PythonContext),
     TypeScript(TypeScriptContext),
+    Rust(RustContext),
 }
 
 /// Deferred line-suffix policy selected for an inline `$comment(...)`.
@@ -111,6 +115,8 @@ impl MacroSpacingPolicy {
             })
         } else if lang.is_typescript() {
             Self::TypeScript(TypeScriptContext::statement())
+        } else if lang.is_rust() {
+            Self::Rust(RustContext::statement())
         } else {
             Self::Generic
         }
@@ -119,15 +125,10 @@ impl MacroSpacingPolicy {
     pub(super) fn for_control_header(lang: MacroLang) -> Self {
         if lang.is_typescript() {
             Self::TypeScript(TypeScriptContext::control_header())
+        } else if lang.is_rust() {
+            Self::Rust(RustContext::control_header())
         } else {
             Self::for_language(lang)
-        }
-    }
-
-    pub(super) fn typescript_context(self) -> Option<TypeScriptContext> {
-        match self {
-            Self::TypeScript(context) => Some(context),
-            _ => None,
         }
     }
 
@@ -139,16 +140,30 @@ impl MacroSpacingPolicy {
                 Self::Python(context)
             }
             Self::TypeScript(context) => Self::TypeScript(context.with_layout()),
+            Self::Rust(context) => Self::Rust(context.with_layout()),
         }
     }
 
-    pub(super) fn classify_loop_separator(self, mut separator: LoopSeparator) -> LoopSeparator {
-        if matches!(self, Self::Python(_) | Self::TypeScript(_))
-            && is_string_literal(&separator.expr, ", ")
-        {
-            separator.intent = SeparatorIntent::CommaSpace;
+    pub(super) fn classify_loop_separator(
+        self,
+        mut separator: LoopSeparator,
+        body_tokens: &[TokenTree],
+    ) -> LoopSeparator {
+        if self.break_after_comma() && is_string_literal(&separator.expr, ", ") {
+            separator.intent = SeparatorIntent::CommaSpace {
+                inline_soft_break: matches!(self, Self::Rust(_)),
+                trailing_comma_cap: self.loop_trailing_comma_cap(body_tokens),
+            };
         }
         separator
+    }
+
+    fn loop_trailing_comma_cap(self, body_tokens: &[TokenTree]) -> LoopTrailingCommaCap {
+        match self {
+            Self::TypeScript(context) => context.loop_trailing_comma_cap(body_tokens),
+            Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
+            Self::Generic | Self::Python(_) => LoopTrailingCommaCap::Allowed,
+        }
     }
 
     pub(super) fn inline_comment_suffix(self) -> Option<LineSuffixPlan> {
@@ -163,15 +178,8 @@ impl MacroSpacingPolicy {
                     LineSuffixBreakPolicy::KeepParent
                 },
             }),
-            Self::TypeScript(context) => Some(LineSuffixPlan {
-                leading_ws: " ",
-                width_mode: LineSuffixWidthMode::IgnoreWidth,
-                break_policy: if context.in_layout() {
-                    LineSuffixBreakPolicy::BreakParent
-                } else {
-                    LineSuffixBreakPolicy::KeepParent
-                },
-            }),
+            Self::TypeScript(context) => Some(trailing_space_comment_suffix(context.in_layout())),
+            Self::Rust(context) => Some(trailing_space_comment_suffix(context.in_layout())),
         }
     }
 
@@ -181,15 +189,25 @@ impl MacroSpacingPolicy {
         annotations: &[TokenAnnotation],
         open_pos: usize,
     ) -> Option<(usize, Self, LayoutPlan)> {
-        let Self::TypeScript(context) = self else {
-            return None;
-        };
-        let AngleGroupMatch {
-            close_pos,
-            child_policy,
-            layout,
-        } = context.match_angle_group(tokens, annotations, open_pos)?;
-        Some((close_pos, Self::TypeScript(child_policy), layout))
+        match self {
+            Self::TypeScript(context) => {
+                let AngleGroupMatch {
+                    close_pos,
+                    child_policy,
+                    layout,
+                } = context.match_angle_group(tokens, annotations, open_pos)?;
+                Some((close_pos, Self::TypeScript(child_policy), layout))
+            }
+            Self::Rust(context) => {
+                let AngleGroupMatch {
+                    close_pos,
+                    child_policy,
+                    layout,
+                } = context.match_angle_group(tokens, annotations, open_pos)?;
+                Some((close_pos, Self::Rust(child_policy), layout))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn python_expression_context(self) -> Option<super::python_expressions::Context> {
@@ -218,11 +236,15 @@ impl MacroSpacingPolicy {
         annotation: TokenAnnotation,
         inner: &[TokenTree],
     ) -> Self {
-        if let Self::TypeScript(parent) = self {
-            return Self::TypeScript(parent.enter_group(tokens, pos, group, annotation, inner));
-        }
-        let Self::Python(parent) = self else {
-            return Self::Generic;
+        let parent = match self {
+            Self::TypeScript(parent) => {
+                return Self::TypeScript(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::Rust(parent) => {
+                return Self::Rust(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::Python(parent) => parent,
+            Self::Generic => return Self::Generic,
         };
         let role = if group.delimiter() == Delimiter::None {
             PythonGroupRole::Parenthesized
@@ -282,11 +304,15 @@ impl MacroSpacingPolicy {
         pos: usize,
         annotation: TokenAnnotation,
     ) -> TokenAnnotation {
-        if let Self::TypeScript(context) = self {
-            return context.annotate_punctuation(tokens, annotations, pos, annotation);
-        }
-        let Self::Python(context) = self else {
-            return annotation;
+        let context = match self {
+            Self::TypeScript(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
+            Self::Rust(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
+            Self::Python(context) => context,
+            Self::Generic => return annotation,
         };
         let Some(TokenTree::Punct(punctuation)) = tokens.get(pos) else {
             return annotation;
@@ -362,6 +388,7 @@ impl MacroSpacingPolicy {
             }) => true,
             Self::Python(_) => false,
             Self::TypeScript(context) => context.break_after_comma(),
+            Self::Rust(context) => context.break_after_comma(),
         }
     }
 
@@ -372,6 +399,20 @@ impl MacroSpacingPolicy {
                 ..
             }) => true,
             Self::TypeScript(context) => context.is_object_like(),
+            Self::Rust(context) => context.is_struct_like(),
+            _ => false,
+        }
+    }
+
+    pub(super) fn pads_inline_braces(
+        self,
+        tokens: &[TokenTree],
+        pos: usize,
+        group: &Group,
+        inner: &[TokenTree],
+    ) -> bool {
+        match self {
+            Self::Rust(context) => context.pads_inline_braces(tokens, pos, group, inner),
             _ => false,
         }
     }
@@ -410,11 +451,11 @@ impl MacroSpacingPolicy {
         open: &str,
         close: &str,
     ) -> Option<LayoutPlan> {
-        if let Self::TypeScript(context) = self {
-            return context.layout_spec(group, inner, open, close);
-        }
-        let Self::Python(context) = self else {
-            return None;
+        let context = match self {
+            Self::TypeScript(context) => return context.layout_spec(group, inner, open, close),
+            Self::Rust(context) => return context.layout_spec(group, inner, open, close),
+            Self::Python(context) => context,
+            Self::Generic => return None,
         };
         if group.delimiter() == Delimiter::None || group_has_explicit_newline(group, inner) {
             return None;
@@ -475,6 +516,18 @@ impl MacroSpacingPolicy {
             broken_prefix: String::new(),
             broken_suffix: close.to_string(),
         }))
+    }
+}
+
+const fn trailing_space_comment_suffix(in_layout: bool) -> LineSuffixPlan {
+    LineSuffixPlan {
+        leading_ws: " ",
+        width_mode: LineSuffixWidthMode::IgnoreWidth,
+        break_policy: if in_layout {
+            LineSuffixBreakPolicy::BreakParent
+        } else {
+            LineSuffixBreakPolicy::KeepParent
+        },
     }
 }
 
@@ -691,6 +744,7 @@ pub(super) fn maybe_space_with_colon(
     match annotation {
         TokenAnnotation::MacroBang
         | TokenAnnotation::GenericClose
+        | TokenAnnotation::ClosurePipeClose
         | TokenAnnotation::SafeCallQ
         | TokenAnnotation::PostfixIncDec
         | TokenAnnotation::PostfixStar

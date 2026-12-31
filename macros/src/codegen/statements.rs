@@ -2,7 +2,10 @@ use proc_macro2::{Ident, TokenStream};
 use quote::quote;
 
 use crate::guard_plan::statement_is_fallible;
-use crate::ir::{Branch, ConditionalBranch, FormattedCode, LoopSeparator, MetaIf, Statement};
+use crate::ir::{
+    Branch, ConditionalBranch, FormattedCode, LoopSeparator, LoopTrailingCommaCap, MetaIf,
+    SeparatorIntent, Statement,
+};
 
 use super::arguments::{generate_call, render_owned_string};
 use super::context::GenerateContext;
@@ -368,11 +371,30 @@ fn generate_inline_for(
             .trailing
             .as_ref()
             .map_or_else(|| quote! { false }, |expr| quote! { #expr });
-        let add_separator = quote! {
-            #builder.add(
-                "%L",
-                ::std::string::ToString::to_string(&(#separator_expr)),
-            );
+        let (add_separator, add_trailing) = match separator.intent {
+            SeparatorIntent::CommaSpace {
+                inline_soft_break: true,
+                trailing_comma_cap,
+            } => {
+                let add_trailing = match trailing_comma_cap {
+                    LoopTrailingCommaCap::Allowed => quote! { #builder.add(",", ()); },
+                    LoopTrailingCommaCap::Forbidden => TokenStream::new(),
+                };
+                (quote! { #builder.add(",%W", ()); }, add_trailing)
+            }
+            SeparatorIntent::Verbatim
+            | SeparatorIntent::CommaSpace {
+                inline_soft_break: false,
+                ..
+            } => {
+                let sep = quote! {
+                    #builder.add(
+                        "%L",
+                        ::std::string::ToString::to_string(&(#separator_expr)),
+                    );
+                };
+                (sep.clone(), sep)
+            }
         };
         quote! {
             let mut #emitted = false;
@@ -387,7 +409,7 @@ fn generate_inline_for(
                 }
             }
             if #helper_error.is_none() && #emitted && (#trailing) {
-                #add_separator
+                #add_trailing
             }
         }
     } else {

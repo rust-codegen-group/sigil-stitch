@@ -1,5 +1,17 @@
 use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 
+use super::annotate::TokenAnnotation;
+use super::recovery::combine;
+use super::rust_interpolation::parse_string_expr;
+use crate::ir::{FormattedCode, LayoutPlan, LineSuffixBreakPolicy, LineSuffixWidthMode, QuoteArg};
+
+/// Matched target-language `<...>` generic span with its child policy and layout plan.
+pub(super) struct AngleGroupMatch<C> {
+    pub(super) close_pos: usize,
+    pub(super) child_policy: C,
+    pub(super) layout: LayoutPlan,
+}
+
 pub(super) fn is_semicolon(tt: &TokenTree) -> bool {
     matches!(tt, TokenTree::Punct(p) if p.as_char() == ';')
 }
@@ -27,6 +39,32 @@ pub(super) fn group_has_explicit_newline(group: &Group, inner: &[TokenTree]) -> 
         || group.span().end().line > last.span().end().line
 }
 
+pub(super) fn angle_group_has_explicit_newline(
+    tokens: &[TokenTree],
+    open_pos: usize,
+    close_pos: usize,
+) -> bool {
+    let inner = &tokens[open_pos + 1..close_pos];
+    let Some(first) = inner.first() else {
+        return false;
+    };
+    let Some(last) = inner.last() else {
+        return false;
+    };
+    first.span().start().line > tokens[open_pos].span().start().line
+        || tokens[close_pos].span().end().line > last.span().end().line
+}
+
+pub(super) fn contains_explicit_soft_break(tokens: &[TokenTree]) -> bool {
+    tokens.windows(2).any(|pair| {
+        matches!(&pair[0], TokenTree::Punct(p) if p.as_char() == '$') && is_ident(&pair[1], "W")
+    })
+}
+
+pub(super) fn contains_semicolon(tokens: &[TokenTree]) -> bool {
+    tokens.iter().any(is_semicolon)
+}
+
 /// Return whether `tokens[pos..]` starts with an inline `$comment(...)` marker.
 pub(super) fn starts_inline_comment(tokens: &[TokenTree], pos: usize) -> bool {
     matches!(tokens.get(pos), Some(TokenTree::Punct(p)) if p.as_char() == '$')
@@ -35,6 +73,13 @@ pub(super) fn starts_inline_comment(tokens: &[TokenTree], pos: usize) -> bool {
             tokens.get(pos + 2),
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
         )
+}
+
+pub(super) fn skip_inline_comments(tokens: &[TokenTree], mut pos: usize) -> usize {
+    while pos < tokens.len() && starts_inline_comment(tokens, pos) {
+        pos += 3;
+    }
+    pos
 }
 
 pub(super) fn strip_trailing_inline_comments(tokens: &[TokenTree]) -> &[TokenTree] {
@@ -46,15 +91,123 @@ pub(super) fn strip_trailing_inline_comments(tokens: &[TokenTree]) -> &[TokenTre
 }
 
 pub(super) fn is_only_inline_comments(tokens: &[TokenTree]) -> bool {
-    let mut index = 0;
-    while index < tokens.len() {
-        if starts_inline_comment(tokens, index) {
-            index += 3;
-        } else {
-            return false;
+    skip_inline_comments(tokens, 0) == tokens.len()
+}
+
+/// Append trailing inline `$comment(...)` tokens as deferred line-suffix comments,
+/// accumulating any parse errors into `errors`.
+pub(super) fn push_trailing_inline_comments(
+    tokens: &[TokenTree],
+    mut cursor: usize,
+    out: &mut FormattedCode,
+    errors: &mut Option<syn::Error>,
+) {
+    while cursor + 2 < tokens.len() && starts_inline_comment(tokens, cursor) {
+        if let TokenTree::Group(comment_group) = &tokens[cursor + 2] {
+            match parse_string_expr(comment_group.stream(), "$comment", comment_group.span()) {
+                Ok(value) => out.push_argument(QuoteArg::LineSuffixComment {
+                    value,
+                    leading_ws: " ",
+                    width_mode: LineSuffixWidthMode::IgnoreWidth,
+                    break_policy: LineSuffixBreakPolicy::KeepParent,
+                }),
+                Err(error) => combine(errors, error),
+            }
         }
+        cursor += 3;
     }
-    true
+}
+
+/// Return whether the last comma-separated item in `tokens` starts at an offset
+/// satisfying `predicate`.
+pub(super) fn last_comma_item_starts_with(
+    tokens: &[TokenTree],
+    predicate: impl FnOnce(&[TokenTree], usize) -> bool,
+) -> bool {
+    let trimmed = if tokens.last().is_some_and(is_comma) {
+        &tokens[..tokens.len() - 1]
+    } else {
+        tokens
+    };
+    if trimmed.is_empty() {
+        return false;
+    }
+    let last_item_start = trimmed
+        .iter()
+        .rposition(is_comma)
+        .map_or(0, |comma| comma + 1);
+    predicate(trimmed, last_item_start)
+}
+
+/// Return whether `tokens` is a single `$for(...) { body }` loop whose `body`
+/// satisfies `predicate` at index 0.
+pub(super) fn single_for_loop_body_starts_with(
+    tokens: &[TokenTree],
+    predicate: impl FnOnce(&[TokenTree], usize) -> bool,
+) -> bool {
+    if tokens.len() != 4
+        || !matches!(&tokens[0], TokenTree::Punct(p) if p.as_char() == '$')
+        || !is_ident(&tokens[1], "for")
+    {
+        return false;
+    }
+    let TokenTree::Group(body) = &tokens[3] else {
+        return false;
+    };
+    if body.delimiter() != Delimiter::Brace {
+        return false;
+    }
+    let body_tokens: Vec<TokenTree> = body.stream().into_iter().collect();
+    predicate(&body_tokens, 0)
+}
+
+/// Return whether `tokens` is a single `$for(...; separator = ", " ...) { ... }`
+/// inline loop (ignoring trailing inline comments).
+pub(super) fn is_single_comma_for_loop(tokens: &[TokenTree]) -> bool {
+    let effective = strip_trailing_inline_comments(tokens);
+    if effective.len() != 4
+        || !matches!(&effective[0], TokenTree::Punct(p) if p.as_char() == '$')
+        || !is_ident(&effective[1], "for")
+    {
+        return false;
+    }
+    let TokenTree::Group(header) = &effective[2] else {
+        return false;
+    };
+    let TokenTree::Group(body) = &effective[3] else {
+        return false;
+    };
+    if header.delimiter() != Delimiter::Parenthesis || body.delimiter() != Delimiter::Brace {
+        return false;
+    }
+    let header_tokens: Vec<TokenTree> = header.stream().into_iter().collect();
+    header_tokens.windows(3).any(|window| {
+        is_ident(&window[0], "separator")
+            && matches!(&window[1], TokenTree::Punct(p) if p.as_char() == '=')
+            && matches!(&window[2], TokenTree::Literal(lit) if lit.to_string() == "\", \"")
+    })
+}
+
+pub(super) fn is_fat_arrow_at(tokens: &[TokenTree], pos: usize) -> bool {
+    matches!(
+        (tokens.get(pos), tokens.get(pos + 1)),
+        (Some(TokenTree::Punct(eq)), Some(TokenTree::Punct(gt)))
+            if eq.as_char() == '=' && eq.spacing() == Spacing::Joint && gt.as_char() == '>'
+    )
+}
+
+pub(super) fn ends_with_fat_arrow(prefix: &[TokenTree]) -> bool {
+    prefix.len() >= 2 && is_fat_arrow_at(prefix, prefix.len() - 2)
+}
+
+fn is_arrow_gt_at(tokens: &[TokenTree], index: usize) -> bool {
+    index > 0
+        && (is_fat_arrow_at(tokens, index - 1)
+            || matches!(
+                &tokens[index - 1],
+                TokenTree::Punct(dash)
+                    if dash.as_char() == '-' && dash.spacing() == Spacing::Joint
+            ))
 }
 
 /// Return whether `tokens[pos]` is a standalone assignment `=` (not `==`, `!=`,
@@ -85,4 +238,132 @@ pub(super) fn is_single_equals(tokens: &[TokenTree], pos: usize) -> bool {
         return false;
     }
     true
+}
+
+pub(super) fn find_matching_generic_close(
+    annotations: &[TokenAnnotation],
+    open_pos: usize,
+) -> Option<usize> {
+    if annotations.get(open_pos) != Some(&TokenAnnotation::GenericOpen) {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (index, &annotation) in annotations.iter().enumerate().skip(open_pos) {
+        match annotation {
+            TokenAnnotation::GenericOpen => depth += 1,
+            TokenAnnotation::GenericClose => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub(super) fn find_matching_generic_open(
+    annotations: &[TokenAnnotation],
+    close_pos: usize,
+) -> Option<usize> {
+    if annotations.get(close_pos) != Some(&TokenAnnotation::GenericClose) {
+        return None;
+    }
+    let mut depth = 0usize;
+    for index in (0..=close_pos).rev() {
+        match annotations[index] {
+            TokenAnnotation::GenericClose => depth += 1,
+            TokenAnnotation::GenericOpen => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub(super) fn consume_ident_or_name_interp(tokens: &[TokenTree], start: usize) -> Option<usize> {
+    if matches!(tokens.get(start), Some(TokenTree::Ident(_))) {
+        return Some(start + 1);
+    }
+    if matches!(tokens.get(start), Some(TokenTree::Punct(p)) if p.as_char() == '$')
+        && tokens.get(start + 1).is_some_and(|t| is_ident(t, "N"))
+        && matches!(
+            tokens.get(start + 2),
+            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
+        )
+    {
+        return Some(start + 3);
+    }
+    None
+}
+
+pub(super) fn consume_ident_or_name_interp_backwards(
+    tokens: &[TokenTree],
+    end: usize,
+) -> Option<usize> {
+    if end > 0 && matches!(&tokens[end - 1], TokenTree::Ident(_)) {
+        return Some(end - 1);
+    }
+    if end >= 3
+        && matches!(&tokens[end - 1], TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis)
+        && is_ident(&tokens[end - 2], "N")
+        && matches!(&tokens[end - 3], TokenTree::Punct(p) if p.as_char() == '$')
+    {
+        return Some(end - 3);
+    }
+    None
+}
+
+pub(super) fn skip_balanced_angles(tokens: &[TokenTree], open_pos: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(open_pos) {
+        if let TokenTree::Punct(p) = token {
+            if p.as_char() == '<' {
+                depth += 1;
+            } else if p.as_char() == '>' {
+                if is_arrow_gt_at(tokens, index) {
+                    continue;
+                }
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn skip_balanced_angles_backwards(
+    tokens: &[TokenTree],
+    close_pos: usize,
+) -> Option<usize> {
+    let mut depth = 0usize;
+    for index in (0..=close_pos).rev() {
+        if let TokenTree::Punct(p) = &tokens[index] {
+            if p.as_char() == '>' {
+                if is_arrow_gt_at(tokens, index) {
+                    continue;
+                }
+                depth += 1;
+            } else if p.as_char() == '<' {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(super) fn is_spans_adjacent(left: &TokenTree, right: &TokenTree) -> bool {
+    let left_end = left.span().end();
+    let right_start = right.span().start();
+    left_end.line == right_start.line && left_end.column == right_start.column
 }

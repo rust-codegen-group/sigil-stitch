@@ -1217,7 +1217,7 @@ fn quote_specifier_group_explicit_space_preservation() {
     let user = TypeName::primitive("User");
     assert_quote!(Rust, {
         let u = $T(user) { id: 1 };
-    }, "let u = User {id: 1};\n");
+    }, "let u = User { id: 1 };\n");
 
     let srv = TypeName::primitive("Server");
     assert_quote!(Go, {

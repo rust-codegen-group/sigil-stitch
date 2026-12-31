@@ -266,3 +266,10 @@ assert!(narrow.contains("pub fn fetch()\n-> Result<VeryLongOkTypeName, VeryLongE
 # Ok(())
 # }
 ```
+
+`sigil_quote!(Rust { ... })` applies matching Edition 2024 wrapping for calls,
+struct literals and patterns, arrays, tuples, `vec![...]`, generics/turbofish,
+single-argument call hugging, `let`/`const`/`static`/`type` `=` right-hand sides,
+tight closure spacing (`|a: i32, b: i32| -> i32 { a + b }`), and deferred inline
+`$comment(...)` suffixes (while keeping `..defaults` and non-`vec!` macro calls
+free of trailing commas). Verify structured Rust fixtures with `just rustfmt-rust`.

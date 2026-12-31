@@ -1,7 +1,7 @@
 use proc_macro2::{Delimiter, Spacing, TokenTree};
 
 use super::MacroLang;
-use super::util::{is_js_var_decl_keyword, is_semicolon, is_single_equals};
+use super::util::{is_ident, is_js_var_decl_keyword, is_semicolon, is_single_equals};
 
 /// Statement-level target role retained until body separators are decided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,18 +81,25 @@ impl StatementPolicy {
         strip_parenthesized_condition(tokens, self.lang).unwrap_or_else(|| tokens.to_vec())
     }
 
-    /// Recognize TypeScript typed destructuring patterns such as
-    /// `const { name, age }: Props = person;` so the `{ ... }` pattern stays
+    /// Recognize typed destructuring patterns such as TypeScript
+    /// `const { name, age }: Props = person;` or Rust
+    /// `let Config { host, port }: Config = cfg;` so the `{ ... }` pattern stays
     /// part of the statement instead of starting a control-flow block.
     pub(super) fn is_typed_destructuring_brace(
         &self,
         collected: &[TokenTree],
         after_brace: &[TokenTree],
     ) -> bool {
-        if !self.lang.is_typescript() {
-            return false;
-        }
-        if !collected.last().is_some_and(is_js_var_decl_keyword) {
+        let valid_prefix = if self.lang.is_typescript() {
+            collected.last().is_some_and(is_js_var_decl_keyword)
+        } else if self.lang.is_rust() {
+            collected
+                .first()
+                .is_some_and(|token| is_ident(token, "let"))
+        } else {
+            false
+        };
+        if !valid_prefix {
             return false;
         }
         if !matches!(after_brace.first(), Some(TokenTree::Punct(p)) if p.as_char() == ':') {
