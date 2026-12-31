@@ -60,6 +60,7 @@ mod haskell_function_lowering;
 mod import_validation;
 mod java_function_lowering;
 mod javascript_function_lowering;
+mod javascript_layout;
 mod kotlin_function_lowering;
 pub(crate) mod layout;
 mod lua_function_lowering;

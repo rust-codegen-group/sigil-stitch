@@ -304,6 +304,17 @@ that sigil-stitch itself lowers remains inside the fixed-point contract.
 `CodeLang` also owns the file-level separator and trailing-blank-line policy so
 Python can match Ruff without changing other language defaults.
 
+JavaScript's private layout planner (`src/lang/javascript_layout.rs`) lowers
+parameter lists (with `...rest` trailing-comma suppression), class-field and
+static-enum initializers, setter parameters, single-line empty class bodies,
+and width-aware named imports (`render_imports_with_width` and
+`import_only_file_suffix() == ""`) into the same `LayoutBlock` carrier and
+`CodeLang` hooks while honoring `semicolons`, quote style, and `indent`.
+JavaScript structured declarations, imports, quoted groups, and inline comments
+are checked as a fixed point at the selected width by the pinned Oxfmt oracle
+(`just oxfmt-javascript`). Opaque `$L`, raw bodies, and runtime source remain
+caller-owned escape hatches.
+
 TypeScript's private layout planner (`src/lang/typescript_layout.rs`) lowers
 structured type expressions, declaration headers, type parameter lists,
 parameter lists, structural objects, union and intersection alignment, and

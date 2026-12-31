@@ -1000,15 +1000,13 @@ class Bounds {
     }
 }
 ===== javascript type zero width=100 =====
-class Box {
-}
+class Box {}
 ===== javascript function zero width=100 =====
 function work() {
   body
 }
 ===== javascript type zero width=12 =====
-class Box {
-}
+class Box {}
 ===== javascript function zero width=12 =====
 function work() {
   body

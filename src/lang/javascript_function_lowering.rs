@@ -5,10 +5,9 @@
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::SigilStitchError;
 use crate::lang::capability::FunctionForm;
-use crate::lang::function_lowering::{
-    SignatureBuilder, inline_default_value, tupled_parameter_list,
-};
+use crate::lang::function_lowering::{SignatureBuilder, inline_default_value};
 use crate::lang::javascript::JavaScript;
+use crate::lang::javascript_layout::{self, RestParameterTail};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::modifiers::DeclarationContext;
@@ -38,12 +37,21 @@ pub(crate) fn lower(
         signature.push_literal("function ");
     }
     signature.push_literal(function.name());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
+    let rest = if function
+        .parameters()
+        .last()
+        .is_some_and(ParameterSpec::is_variadic)
+    {
+        RestParameterTail::TrailingRest
+    } else {
+        RestParameterTail::None
+    };
+    let parameter_items = function
+        .parameters()
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect::<Result<Vec<_>, _>>()?;
+    signature.push_nodes(javascript_layout::parameters(parameter_items, rest).nodes);
     append_suffixes(&mut signature, function);
     signature.push_literal(" {");
     signature.append_to(&mut block);
@@ -64,7 +72,11 @@ pub(crate) fn lower(
     block.build()
 }
 
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &JavaScript, parameter: &ParameterSpec) {
+fn lower_parameter(
+    lang: &JavaScript,
+    parameter: &ParameterSpec,
+) -> Result<CodeBlock, SigilStitchError> {
+    let mut block = CodeBlock::builder();
     if parameter.is_variadic() {
         block.add("...", ());
     }
@@ -72,6 +84,7 @@ fn emit_parameter(block: &mut CodeBlockBuilder, lang: &JavaScript, parameter: &P
     if let Some(default) = parameter.default_value() {
         block.add(" = %L", inline_default_value(default));
     }
+    block.build()
 }
 
 fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {

@@ -162,13 +162,15 @@ pub(super) fn parse_one_statement(
             // Control flow detected (if/for/while/function/class).
             let (stmt, mut next_pos) =
                 parse_control_flow(tokens, &collected, g, pos, lang, policy)?;
-            // Expression-level control flow (e.g., `match` in PHP/Rust, or a
-            // Rust value-producing `let x = if ... { ... } else { ... };`)
-            // should emit a trailing `;` when one is present in the source.
+            // Expression-level control flow (e.g., `match` in PHP/Rust, a Rust
+            // value-producing `let x = if ... { ... };`, or an ECMAScript arrow /
+            // function expression `const greet = (name) => { ... };`) should
+            // emit a trailing statement terminator when `;` is present in source.
             let is_expression_cf = collected
                 .iter()
                 .any(|tt| is_ident(tt, "match") || is_ident(tt, "switch"))
-                || (lang.is_rust() && is_rust_expression_control_flow(&collected));
+                || (lang.is_rust() && is_rust_expression_control_flow(&collected))
+                || (lang.is_ecmascript() && is_ecmascript_expression_control_flow(&collected));
             let trailing_semicolon =
                 is_expression_cf && next_pos < tokens.len() && is_semicolon(&tokens[next_pos]);
             // Always consume trailing `;` — it's a DSL statement terminator,
@@ -583,6 +585,58 @@ fn is_rust_expression_control_flow(collected: &[TokenTree]) -> bool {
         ) {
             return false;
         }
+    }
+    false
+}
+
+/// Return whether `collected` introduces an ECMAScript expression-level block
+/// statement (such as `const greet = (name) => { ... };`,
+/// `export default (name) => { ... };`, `(name) => { ... };`,
+/// `const fn = function(...) { ... };`, or `return () => { ... };`) whose
+/// trailing `;` is target-language syntax.
+fn is_ecmascript_expression_control_flow(collected: &[TokenTree]) -> bool {
+    if super::util::ends_with_fat_arrow(super::util::strip_trailing_inline_comments(collected)) {
+        return true;
+    }
+    if collected.first().is_some_and(|tt| {
+        is_ident(tt, "return")
+            || is_ident(tt, "yield")
+            || is_ident(tt, "await")
+            || is_ident(tt, "throw")
+    }) {
+        return true;
+    }
+    let mut index = 0;
+    while index < collected.len() {
+        // Skip balanced `<...>` type parameter lists (e.g., TS `map<T = string>(x: T)`).
+        if matches!(&collected[index], TokenTree::Punct(p) if p.as_char() == '<')
+            && let Some(after_angles) = super::util::skip_balanced_angles(collected, index)
+        {
+            index = after_angles;
+            continue;
+        }
+        if super::util::is_single_equals(collected, index) {
+            return true;
+        }
+        if matches!(
+            &collected[index],
+            TokenTree::Ident(id)
+                if matches!(
+                    id.to_string().as_str(),
+                    "if" | "for"
+                        | "while"
+                        | "switch"
+                        | "try"
+                        | "function"
+                        | "class"
+                        | "interface"
+                        | "enum"
+                        | "namespace"
+                )
+        ) {
+            return false;
+        }
+        index += 1;
     }
     false
 }

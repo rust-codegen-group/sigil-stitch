@@ -6,6 +6,7 @@
 mod annotate;
 mod brace_classifier;
 mod directives;
+mod ecmascript_groups;
 mod format;
 mod intent;
 mod lang;
@@ -17,7 +18,6 @@ mod spacing;
 mod statement_policy;
 mod statements;
 mod stmt_rewrite;
-mod typescript_groups;
 mod util;
 
 pub(crate) use crate::ir::ParsedInput;

@@ -117,6 +117,32 @@ impl JavaScript {
         self.extension = s.to_string();
         self
     }
+
+    fn format_named_import(
+        &self,
+        names: &[String],
+        module: &str,
+        semi: &str,
+        width: usize,
+    ) -> String {
+        let module_literal = self.render_string_literal(module);
+        let single_line = format!(
+            "import {{ {} }} from {module_literal}{semi}",
+            names.join(", ")
+        );
+        if names.len() <= 1 || crate::code_renderer::text_display_width(&single_line) <= width {
+            return single_line;
+        }
+
+        let mut out = String::from("import {\n");
+        for name in names {
+            out.push_str(&self.indent);
+            out.push_str(name);
+            out.push_str(",\n");
+        }
+        out.push_str(&format!("}} from {module_literal}{semi}"));
+        out
+    }
 }
 
 #[rustfmt::skip]
@@ -491,6 +517,10 @@ impl CodeLang for JavaScript {
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {
+        self.render_imports_with_width(imports, usize::MAX)
+    }
+
+    fn render_imports_with_width(&self, imports: &ImportGroup, width: usize) -> String {
         let mut lines = Vec::new();
         let semi = if self.semicolons { ";" } else { "" };
 
@@ -534,15 +564,15 @@ impl CodeLang for JavaScript {
             names.sort();
 
             if !names.is_empty() {
-                lines.push(format!(
-                    "import {{ {} }} from {}{semi}",
-                    names.join(", "),
-                    self.render_string_literal(module),
-                ));
+                lines.push(self.format_named_import(&names, module, semi, width));
             }
         }
 
         lines.join("\n")
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
@@ -895,5 +925,57 @@ mod tests {
             js.render_imports(&wildcard),
             "import * as MyPkg from '@scope/my-pkg';"
         );
+    }
+
+    #[test]
+    fn render_imports_with_width_wraps_multi_name_and_keeps_single_name_flat() {
+        let single_long = ImportGroup::from(vec![ImportEntry {
+            module: "./very/long/configuration/module/path".into(),
+            name: "VeryLongConfigurationObject".into(),
+            alias: None,
+            is_type_only: false,
+            is_side_effect: false,
+            is_wildcard: false,
+        }]);
+        assert_eq!(
+            JavaScript::new().render_imports_with_width(&single_long, 40),
+            "import { VeryLongConfigurationObject } from './very/long/configuration/module/path';"
+        );
+
+        let multi = ImportGroup::from(vec![
+            ImportEntry {
+                module: "./http".into(),
+                name: "requestHandler".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "./http".into(),
+                name: "responseParser".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+        ]);
+        assert_eq!(
+            JavaScript::new().render_imports_with_width(&multi, 80),
+            "import { requestHandler, responseParser } from './http';"
+        );
+        assert_eq!(
+            JavaScript::new().render_imports_with_width(&multi, 40),
+            "import {\n  requestHandler,\n  responseParser,\n} from './http';"
+        );
+        assert_eq!(
+            JavaScript::new()
+                .with_double_quotes()
+                .with_indent("    ")
+                .with_semicolons(false)
+                .render_imports_with_width(&multi, 40),
+            "import {\n    requestHandler,\n    responseParser,\n} from \"./http\""
+        );
+        assert_eq!(JavaScript::new().import_only_file_suffix(), "");
     }
 }

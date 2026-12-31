@@ -32,8 +32,8 @@ pub(super) fn tokens_to_format_with_policy(
     policy: MacroSpacingPolicy,
 ) -> syn::Result<FormattedCode> {
     let special = match policy {
-        MacroSpacingPolicy::TypeScript(context) => {
-            super::typescript_groups::format_type_alias_statement(tokens, context, |lhs| {
+        MacroSpacingPolicy::EcmaScript(context) => {
+            super::ecmascript_groups::format_type_alias_statement(tokens, context, |lhs| {
                 format_regular_tokens(lhs, lang, policy)
             })
         }

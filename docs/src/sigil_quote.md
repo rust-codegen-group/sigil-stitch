@@ -419,13 +419,15 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `TypeScript`, recognized object literals, array literals, destructuring
-patterns, calls, parameter lists, and generic lists emit structured layout
-groups that format cleanly across narrow and wide render widths (matching
-`oxfmt 0.85.0` defaults, including `{ timeout: 5000 }` spaces inside object
-braces and single-object call hugging such as `createClient({ ... })`). Mapped
-types, type literals with semicolons, and groups with explicit `$W` markers
-stay conservatively unstructured.
+In `JavaScript` and `TypeScript`, recognized object literals, array literals,
+destructuring patterns, calls, parameter lists, and (in TypeScript) generic
+lists emit structured layout groups that format cleanly across narrow and wide
+render widths (matching `oxfmt 0.85.0` defaults, including `{ timeout: 5000 }`
+spaces inside object braces, single-object call hugging such as
+`createClient({ ... })`, and single destructured parameter hugging such as
+`function connect({ host, port })`). Mapped types, type literals with
+semicolons, and groups with explicit `$W` markers stay conservatively
+unstructured.
 
 ### Blank Lines: `add_line()`
 
@@ -511,9 +513,9 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `TypeScript` and `Python`, inline `$comment(...)` emits a deferred line
-suffix (`LineSuffix`), so statement terminators and list separators land before
-the comment without drifting onto the next line:
+In `JavaScript`, `TypeScript`, and `Python`, inline `$comment(...)` emits a
+deferred line suffix (`LineSuffix`), so statement terminators and list
+separators land before the comment without drifting onto the next line:
 
 ```rust
 # extern crate sigil_stitch;
@@ -1607,11 +1609,18 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## TypeScript and Rust structured groups and inline comments
+## JavaScript, TypeScript, and Rust structured groups and inline comments
 
-`sigil_quote!(TypeScript { ... })` and `sigil_quote!(Rust { ... })` follow the
-same language-owned macro policy seam:
+`sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`, and
+`sigil_quote!(Rust { ... })` follow the same language-owned macro policy seam:
 
+- **JavaScript**: Delimited calls, function/method/arrow parameters (including
+  `#private` and `*gen` methods), object/array literals, destructuring patterns,
+  single-argument object/array call hugging (`Object.freeze({ ... })`,
+  `createClient({ ... })`), single destructured parameter hugging,
+  expression-block trailing semicolons, and deferred inline `$comment(...)`
+  suffixes are verified against the pinned Oxfmt 0.85.0 oracle
+  (`just oxfmt-javascript`), with all TypeScript-only syntax strictly gated off.
 - **TypeScript**: Delimited calls, parameters, generics, object/array literals,
   destructuring patterns, single-argument object/array call hugging,
   `type Name = $T(ty);` right-hand sides, and deferred inline `$comment(...)`

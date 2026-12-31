@@ -45,7 +45,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Go` | `sigil_quote!(Go { ... })` | `<-` prefix receive, paren blocks |
 | `Haskell` | `sigil_quote!(Haskell { ... })` | `$$` dollar operator spacing |
 | `Java` | `sigil_quote!(Java { ... })` | Angle generics |
-| `JavaScript` | `sigil_quote!(JavaScript { ... })` | No angle generics |
+| `JavaScript` | `sigil_quote!(JavaScript { ... })` | Structured delimiter groups, object/array call and single destructured parameter hugging, deferred inline `$comment` suffixes, no angle generics |
 | `Kotlin` | `sigil_quote!(Kotlin { ... })` | Postfix `?` nullable |
 | `Lua` | `sigil_quote!(Lua { ... })` | No angle generics |
 | `OCaml` | `sigil_quote!(OCaml { ... })` | Space before `:`, prefix `?` nullable |
@@ -94,50 +94,70 @@ retain spaces, and a dot immediately following `from` is a relative-import argum
 the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
-`MacroSpacingPolicy` snapshot: `Python`, `TypeScript`, and `Rust` each own their delimiter
+`MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
+and `Rust` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
 scope field to the shared spacing state.
 
-### TypeScript structured groups and inline comments
+### JavaScript and TypeScript structured groups and inline comments
 
-TypeScript macro input classifies calls, function/method/arrow parameter lists,
+JavaScript and TypeScript macro input share `macros/src/parse/ecmascript_groups.rs`
+with explicit dialect gating (`EcmaScriptDialect::{JavaScript, TypeScript}`).
+Both classify calls, function/method/arrow parameter lists (including `#private`
+and `*gen` class methods), object literals (`{ host: 'localhost', port: 8080 }`,
+including keyword property keys such as `{ type: 'click', id: 1 }`), array
+literals, and object/array destructuring patterns into private layout plans
+before lowering to `CodeNode::Layout`. TypeScript additionally classifies
 generic type parameters (`<T, U>`), generic type arguments (`Record<K, V>`),
-object literals (`{ host: 'localhost', port: 8080 }`), array literals, and
-object/array destructuring patterns into private layout plans before lowering to
-`CodeNode::Layout`.
+typed destructuring, optional computed keys, and top-level `type Name = $T(ty);`
+aliases; all TypeScript-only syntax stays disabled in `JavaScript` so binary
+comparisons (`Alpha < Beta && Gamma > Delta`) and `in`-operator arrays
+(`[key in obj, other in obj]`) remain ordinary expressions.
 
 - **Role-bound trailing commas**: Object/array literals, calls (including spread
-  arguments `call(a, ...rest)`), type parameters, and non-rest parameters/destructuring
-  emit `IfBroken` trailing commas. Generic type arguments and parameter/destructuring
-  lists ending in `...rest` clamp trailing commas to `Never` (including inside `$for`
-  loops, preventing `TS1013` and invalid `<K, V,>` syntax).
-- **Single-argument hugging**: Single non-empty object or array literal call arguments
-  (`createClient({ ... })`, `createClient([ ... ])`) keep outer parentheses hugged
-  to the body when the first line fits within width and roll back to an indented
-  wrapped form when the first line overflows.
+  arguments `call(a, ...rest)`), TypeScript type parameters, and non-rest
+  parameters/destructuring emit `IfBroken` trailing commas. TypeScript generic
+  type arguments and parameter/destructuring lists ending in `...rest` clamp
+  trailing commas to `Never` (including inside `$for` loops, preventing
+  `TS1013` and invalid `<K, V,>` syntax).
+- **Single-argument and destructured-parameter hugging**: Single non-empty
+  object or array literal call arguments (`createClient({ ... })`,
+  `createClient([ ... ])`, `Object.freeze({ ... })`) keep outer parentheses
+  hugged to the body when the first line fits within width and roll back to an
+  indented wrapped form when the first line overflows. Single non-empty
+  destructured function/arrow parameters (`function connect({ a, b })`,
+  `const f = ({ a, ...rest }) => a`) keep outer parentheses hugged while the
+  inner destructuring layout wraps fields; defaulted or typed parameters wrap
+  normally.
+- **Expression-block semicolons**: Arrow and function expressions with a
+  trailing semicolon (`const greet = (name) => { ... };`,
+  `const fn = function (x) { ... };`) emit `StatementEnd`, honoring both
+  semicolon-on and semicolon-off configurations.
 - **Conservative boundaries**: Brace groups that are not provably object literals or
-  destructuring patterns (mapped types `{ readonly [K in keyof T]: T[K]; }`, semicolon
-  type literals, arrow/control block bodies), computed/mapped key brackets, comparison
-  expressions (`a < b && c > d`, `Alpha < Beta && Gamma > Delta`), and groups carrying
-  manual `$W` wrap points stay conservatively unstructured.
-- **Type aliases with `$T(...)`**: Top-level `[export] [declare] type Name[<...>] = $T(ty);`
+  destructuring patterns (TypeScript mapped types `{ readonly [K in keyof T]: T[K]; }`,
+  semicolon type literals, arrow/control block bodies), computed/mapped key brackets,
+  comparison expressions (`a < b && c > d`, `Alpha < Beta && Gamma > Delta`), and
+  groups carrying manual `$W` wrap points stay conservatively unstructured.
+- **TypeScript type aliases with `$T(...)`**: Top-level `[export] [declare] type Name[<...>] = $T(ty);`
   statements use the same structured `type_alias_rhs` layout as `TypeSpec::TypeAlias`
   so union and compound right-hand sides wrap identically.
-- **Deferred inline `$comment(...)`**: In both `TypeScript` and `Python`, inline
+- **Deferred inline `$comment(...)`**: In `JavaScript`, `TypeScript`, and `Python`, inline
   `$comment(...)` lowers to a `LineSuffix` so separators (`;`, `,`, `)`) land before
   the comment without drifting onto the next item (`f(a, $comment("A") b)` and
   `f(a $comment("A"), b)` render identically). Comments inside delimited groups break
   their enclosing group; statement-level comments stay on the line when code fits
-  (TypeScript ignores trailing comment width; Python delegates to `comment_layout()` so
-  `# type: ignore` / `# noqa` pragmas ignore width while ordinary comments measure width).
+  (JavaScript and TypeScript ignore trailing comment width; Python delegates to
+  `comment_layout()` so `# type: ignore` / `# noqa` pragmas ignore width while
+  ordinary comments measure width).
 
-The pinned Oxfmt 0.85.0 oracle (`just oxfmt-typescript`) checks structured TypeScript
-declarations, types, imports, quoted groups, and inline comments as fixed points at
-40, 80, and 100 columns. As with Python and Ruff, this does not make sigil-stitch a
-general TypeScript formatter: `$L` content, raw blocks, and unstructured braces are
-never reparsed or reformatted.
+The pinned Oxfmt 0.85.0 oracle checks structured JavaScript (`just oxfmt-javascript`)
+and TypeScript (`just oxfmt-typescript`) declarations, types, imports, quoted groups,
+and inline comments as fixed points across configured widths and formatting options.
+As with Python and Ruff, this does not make sigil-stitch a general JavaScript or
+TypeScript formatter: `$L` content, raw blocks, and unstructured braces are never
+reparsed or reformatted.
 
 ### Rust structured groups, closures, and inline comments
 

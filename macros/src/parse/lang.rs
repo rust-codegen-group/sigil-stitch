@@ -61,8 +61,16 @@ impl MacroLang {
         matches!(self, Self::Python)
     }
 
+    pub(crate) fn is_javascript(self) -> bool {
+        matches!(self, Self::JavaScript)
+    }
+
     pub(crate) fn is_typescript(self) -> bool {
         matches!(self, Self::TypeScript)
+    }
+
+    pub(crate) fn is_ecmascript(self) -> bool {
+        matches!(self, Self::JavaScript | Self::TypeScript)
     }
 
     pub(crate) fn is_rust(self) -> bool {

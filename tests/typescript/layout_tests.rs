@@ -805,3 +805,46 @@ fn quoted_typescript_edge_cases_preserve_braces_comparisons_rest_and_comments() 
         "{rendered}"
     );
 }
+
+#[test]
+fn quoted_typescript_default_type_params_commented_type_key_and_export_default_arrow() {
+    let block = sigil_quote!(TypeScript {
+        interface Foo<T = string> {
+            value: T;
+        };
+        class Box {
+            map<T = string>(x: T) {
+                return x;
+            };
+        }
+        const ev = { type $comment("kind") };
+        export default (name: string): string => {
+            return name;
+        };
+    })
+    .unwrap();
+
+    let rendered = FileSpec::builder_with("ts_regressions.ts", TypeScript::new())
+        .add_code(block)
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+
+    assert!(
+        rendered.contains("interface Foo<T = string> {\n  value: T;\n}\n"),
+        "interface with default type parameter must not emit trailing semicolon:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("  map<T = string>(x: T) {\n    return x;\n  }\n"),
+        "generic method with default type parameter must not emit trailing semicolon:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("const ev = {\n  type, // kind\n};\n"),
+        "`{{ type $comment(\"kind\") }}` must stay an ObjectLiteral in TypeScript:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("export default (name: string): string => {\n  return name;\n};\n"),
+        "export default arrow expression must preserve StatementEnd:\n{rendered}"
+    );
+}

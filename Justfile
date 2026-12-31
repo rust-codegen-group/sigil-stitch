@@ -41,6 +41,10 @@ check: fmt-check lint test
 ruff-python:
     scripts/check-ruff-python.sh
 
+# Check generated JavaScript against the pinned Oxfmt oracle
+oxfmt-javascript:
+    scripts/check-oxfmt-javascript.sh
+
 # Check generated TypeScript against the pinned Oxfmt oracle
 oxfmt-typescript:
     scripts/check-oxfmt-typescript.sh

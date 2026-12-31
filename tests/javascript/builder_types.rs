@@ -223,7 +223,29 @@ fn test_enum() {
         .unwrap();
     let output = file.render(80).unwrap();
 
-    assert!(output.contains("static Up = 'UP'"));
-    assert!(!output.contains("\n  Up = 'UP'"));
+    assert!(output.contains("static Up = 'UP';"), "{output}");
+    assert!(!output.contains("\n  Up = 'UP'"), "{output}");
     golden::assert_golden("javascript/enum.js", &output);
+
+    let no_semi = FileSpec::builder_with("direction.js", JavaScript::new().with_semicolons(false))
+        .add_type(
+            TypeSpec::builder("Direction", TypeKind::Enum)
+                .visibility(Visibility::Public)
+                .add_variant(
+                    EnumVariantSpec::builder("Up")
+                        .discriminant(CodeBlock::of("'UP'", ()).unwrap())
+                        .build()
+                        .unwrap(),
+                )
+                .add_variant(EnumVariantSpec::new("Down").unwrap())
+                .build()
+                .unwrap(),
+        )
+        .build()
+        .unwrap()
+        .render(80)
+        .unwrap();
+    assert!(no_semi.contains("  static Up = 'UP'\n"), "{no_semi}");
+    assert!(no_semi.contains("  static Down = 'Down'\n"), "{no_semi}");
+    assert!(!no_semi.contains(';'), "{no_semi}");
 }
