@@ -239,3 +239,130 @@ fn trait_method_marked_deprecated_malformed_record_fails_closed() {
         );
     }
 }
+
+#[test]
+fn breaking_release_record_formats_match_and_fail_closed() {
+    let valid_out = TempFileGuard(std::env::temp_dir().join(format!(
+        "sigil_stitch_semver_08_valid_{}.out",
+        std::process::id()
+    )));
+    let valid_allowlist = TempFileGuard(std::env::temp_dir().join(format!(
+        "sigil_stitch_semver_08_valid_{}.allowlist",
+        std::process::id()
+    )));
+    let out_content = concat!(
+        "    Checking sigil-stitch v0.7.9 -> v0.7.9 (assume minor change)\n\n",
+        "--- failure constructible_struct_adds_private_field: struct no longer constructible ---\n\n",
+        "Failed in:\n",
+        "  field TypeScript.quote in /tmp/repo/src/lang/typescript.rs:18\n\n",
+        "--- failure enum_missing: pub enum removed or renamed ---\n\n",
+        "Failed in:\n",
+        "  enum sigil_stitch::lang::config::QuoteStyle, previously in file /tmp/repo/src/lang/config.rs:29\n\n",
+        "--- failure enum_no_repr_variant_discriminant_changed: discriminant changed ---\n\n",
+        "Failed in:\n",
+        "  variant SigilStitchError::EmptyName 1 -> 0 in /tmp/repo/src/error.rs:127\n\n",
+        "--- failure enum_struct_variant_field_added: field added ---\n\n",
+        "Failed in:\n",
+        "  field operation of variant SigilStitchError::Io in /tmp/repo/src/error.rs:187\n\n",
+        "--- failure enum_struct_variant_field_missing: field removed ---\n\n",
+        "Failed in:\n",
+        "  field context of variant SigilStitchError::Render, previously in file /tmp/repo/src/error.rs:123\n\n",
+        "--- failure enum_variant_missing: variant removed ---\n\n",
+        "Failed in:\n",
+        "  variant CodeNode::BlockOpen, previously in file /tmp/repo/src/code_node.rs:473\n\n",
+        "--- failure function_missing: pub fn removed ---\n\n",
+        "Failed in:\n",
+        "  function sigil_stitch::spec::where_spec::render_type_params, previously in file /tmp/repo/src/spec/where_spec.rs:638\n\n",
+        "--- failure module_missing: pub mod removed ---\n\n",
+        "Failed in:\n",
+        "  mod sigil_stitch::lang::config, previously in file /tmp/repo/src/lang/config.rs:1\n\n",
+        "--- failure struct_missing: pub struct removed ---\n\n",
+        "Failed in:\n",
+        "  struct sigil_stitch::lang::config::BlockSyntaxConfig, previously in file /tmp/repo/src/lang/config.rs:214\n\n",
+        "--- failure struct_pub_field_missing: pub field removed ---\n\n",
+        "Failed in:\n",
+        "  field quote_style of struct Python, previously in file /tmp/repo/src/lang/python.rs:74\n\n",
+        "     Summary semver requires new major version: 10 major and 0 minor checks failed\n",
+        "    Finished [   1.000s] sigil-stitch\n",
+    );
+    let allowlist_content = concat!(
+        "sigil-stitch|constructible_struct_adds_private_field|TypeScript::quote\n",
+        "sigil-stitch|enum_missing|sigil_stitch::lang::config::QuoteStyle\n",
+        "sigil-stitch|enum_no_repr_variant_discriminant_changed|SigilStitchError::EmptyName\n",
+        "sigil-stitch|enum_struct_variant_field_added|SigilStitchError::Io::operation\n",
+        "sigil-stitch|enum_struct_variant_field_missing|SigilStitchError::Render::context\n",
+        "sigil-stitch|enum_variant_missing|CodeNode::BlockOpen\n",
+        "sigil-stitch|function_missing|sigil_stitch::spec::where_spec::render_type_params\n",
+        "sigil-stitch|module_missing|sigil_stitch::lang::config\n",
+        "sigil-stitch|struct_missing|sigil_stitch::lang::config::BlockSyntaxConfig\n",
+        "sigil-stitch|struct_pub_field_missing|Python::quote_style\n",
+    );
+    std::fs::write(&valid_out.0, out_content).unwrap();
+    std::fs::write(&valid_allowlist.0, allowlist_content).unwrap();
+
+    let output = Command::new("bash")
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/check-semver.sh"))
+        .arg("--compare")
+        .arg(&valid_out.0)
+        .arg(&valid_allowlist.0)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "expected breaking-release record set to pass, got stderr: {}",
+        stderr(&output)
+    );
+
+    // Malformed locations or malformed field/variant records must fail closed.
+    for (label, lint, record) in [
+        (
+            "private_field_bad_line",
+            "constructible_struct_adds_private_field",
+            "field TypeScript.quote in /tmp/repo/src/lang/typescript.rs:0",
+        ),
+        (
+            "struct_missing_no_location",
+            "struct_missing",
+            "struct sigil_stitch::lang::config::BlockSyntaxConfig",
+        ),
+        (
+            "discriminant_non_numeric",
+            "enum_no_repr_variant_discriminant_changed",
+            "variant SigilStitchError::EmptyName one -> zero in /tmp/repo/src/error.rs:127",
+        ),
+        (
+            "struct_field_missing_extra_clause",
+            "struct_pub_field_missing",
+            "field quote_style of struct Python, previously in file /tmp/repo/src/lang/python.rs:74, extra",
+        ),
+    ] {
+        let bad_out = TempFileGuard(std::env::temp_dir().join(format!(
+            "sigil_stitch_semver_08_bad_{label}_{}.out",
+            std::process::id()
+        )));
+        let content = format!(
+            "    Checking sigil-stitch v0.7.9 -> v0.7.9 (assume minor change)\n\n\
+             --- failure {lint}: synthetic malformed check ---\n\n\
+             Failed in:\n  {record}\n\n\
+                  Summary semver requires new major version: 1 major and 0 minor checks failed\n\
+                 Finished [   1.000s] sigil-stitch\n"
+        );
+        std::fs::write(&bad_out.0, content).unwrap();
+        let bad_result = Command::new("bash")
+            .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/check-semver.sh"))
+            .arg("--compare")
+            .arg(&bad_out.0)
+            .arg(&valid_allowlist.0)
+            .output()
+            .unwrap();
+        assert!(
+            !bad_result.status.success(),
+            "expected malformed failure for {label}"
+        );
+        let err = stderr(&bad_result);
+        assert!(
+            err.contains("unrecognized Failed in record:") && err.contains("output was malformed"),
+            "expected malformed diagnostic for {label}, got: {err}"
+        );
+    }
+}
