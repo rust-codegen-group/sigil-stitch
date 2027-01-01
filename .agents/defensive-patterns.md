@@ -24,10 +24,16 @@ reviewing a PR. For general Rust rules, see the
   `|=`, bitwise `a | b`, and match OR patterns `| A | B =>`), Rust struct
   literals vs control-flow braces, Go composite literals vs control-flow braces,
   `chan<-` / `<-chan`, slice colons, variadic `...`, and `ParenBlock` alignment,
+  C braced initializers, compound literals, `#include <...>` / no-wrap
+  preprocessor lines, chained `int***` pointer stars, cast unary spacing,
+  semicolon type blocks / `typedef struct ... Name;` / `do ... while` /
+  `switch` case dedenting,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
-  type arguments and `...rest` in ECMAScript), and non-brace control-flow chains
+  type arguments and `...rest` in ECMAScript; all C calls, parameters, and
+  `$for` loops), and non-brace control-flow chains
   such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
+  [c_groups.rs](../macros/src/parse/c_groups.rs),
   [go_groups.rs](../macros/src/parse/go_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
   [ecmascript_groups.rs](../macros/src/parse/ecmascript_groups.rs), and

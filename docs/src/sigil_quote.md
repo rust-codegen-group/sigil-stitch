@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, and `Go`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, and `C`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -538,12 +538,13 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 `# A` in Python) to `a,` and break the enclosing list cleanly. Statement-end
-comments in JavaScript, TypeScript, Rust, and Go do not charge against the
+comments in JavaScript, TypeScript, Rust, Go, and C do not charge against the
 preceding code width; in Go, inline comments align in columns across adjacent
 statements, calls, composite literals, type arguments, and paren-block entries
 while staying single-space separated in function/type-parameter/return lists; in
-Python, `# type: ignore` and `# noqa` pragmas ignore width while ordinary inline
-comments count toward the line width.
+C, inline comments align across adjacent statements, calls, braced initializers,
+and parameter lists; in Python, `# type: ignore` and `# noqa` pragmas ignore
+width while ordinary inline comments count toward the line width.
 
 #### `@{expr}` interpolation
 

@@ -5,6 +5,7 @@
 
 mod annotate;
 mod brace_classifier;
+mod c_groups;
 mod directives;
 mod ecmascript_groups;
 mod format;

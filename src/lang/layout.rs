@@ -193,6 +193,82 @@ fn prefer_inner_choice_with_fit(
     }
 }
 
+/// Punctuation attaching a right-hand side to an assignment or annotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AttachedRhsPrefix {
+    Equals,
+    Colon,
+}
+
+impl AttachedRhsPrefix {
+    const fn flat(self) -> &'static str {
+        match self {
+            Self::Equals => " = ",
+            Self::Colon => ": ",
+        }
+    }
+
+    const fn broken(self) -> &'static str {
+        match self {
+            Self::Equals => " =",
+            Self::Colon => ":",
+        }
+    }
+}
+
+/// Build the 4-tier attached RHS layout shared by Rust assignments/aliases/fields
+/// and C multi-item braced-initializer assignments:
+///
+/// 1. Single-line `Flat` (`lhs = rhs`).
+/// 2. Break after `=`/`:` with flat RHS (`lhs =\n    rhs`) via `AllLinesFlat`.
+/// 3. Keep line 1 attached and let compound RHS break (`lhs = rhs<\n    ...,\n>`)
+///    via `AdaptiveFirstLine`.
+/// 4. Break after `=`/`:` and break compound RHS (`lhs =\n    rhs<\n        ...,\n    >`).
+pub(crate) fn attached_rhs(prefix: AttachedRhsPrefix, rhs: CodeBlock) -> CodeBlock {
+    ordered_choice(
+        LayoutBreakMode::Space,
+        LayoutForceBreak::Automatic,
+        vec![
+            LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::Flat,
+                prefix: prefix.flat().to_owned(),
+                suffix: String::new(),
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            },
+            LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::AllLinesFlat,
+                prefix: prefix.broken().to_owned(),
+                suffix: String::new(),
+                edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                    extra_indent: 1,
+                    break_before_suffix: false,
+                },
+                trailing_separator: None,
+            },
+            LeadingCandidateTemplate {
+                fit: LeadingCandidateFit::AdaptiveFirstLine {
+                    flat_body_soft_breaks: true,
+                },
+                prefix: prefix.flat().to_owned(),
+                suffix: String::new(),
+                edge_wrap: CandidateEdgeWrap::None,
+                trailing_separator: None,
+            },
+        ],
+        FallbackTemplate {
+            prefix: prefix.broken().to_owned(),
+            suffix: String::new(),
+            edge_wrap: CandidateEdgeWrap::HardLineIndented {
+                extra_indent: 1,
+                break_before_suffix: false,
+            },
+            trailing_separator: None,
+        },
+        rhs.nodes,
+    )
+}
+
 /// Build an ordered multi-candidate choice sharing `nodes` across all candidates.
 pub(crate) fn ordered_choice(
     body_break_mode: LayoutBreakMode,

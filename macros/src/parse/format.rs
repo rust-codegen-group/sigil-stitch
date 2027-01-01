@@ -47,6 +47,11 @@ pub(super) fn tokens_to_format_with_policy(
                 format_regular_tokens(fragment, lang, fragment_policy)
             })
         }
+        MacroSpacingPolicy::C(context) => {
+            super::c_groups::format_special(tokens, context, |fragment, fragment_policy| {
+                format_regular_tokens(fragment, lang, fragment_policy)
+            })
+        }
         MacroSpacingPolicy::Python(_) => {
             super::python_expressions::format_expression(tokens, policy, |fragment| {
                 format_regular_tokens(fragment, lang, policy)
@@ -1070,6 +1075,12 @@ fn prev_after_group_close(
                             if dash.as_char() == '-' && dash.spacing() == Spacing::Alone
                     )
                     && tokens.get(pos + 3).is_some_and(|t| is_ident(t, "chan"))
+            }
+            '*' | '-' | '&' | '+'
+                if lang == MacroLang::C
+                    && super::c_groups::is_c_cast_before_unary_op(tokens, pos) =>
+            {
+                true
             }
             '/' | ':' if lang.is_shell() && is_shell_expansion_group(tokens, pos, g) => true,
             _ => false,

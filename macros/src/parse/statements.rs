@@ -6,7 +6,7 @@ use super::directives::{parse_for_components, parse_if_components};
 use super::format::{tokens_to_format, tokens_to_format_with_policy};
 use super::intent::classify_branch;
 use super::parse_body;
-use super::recovery::{LineBoundary, Recovered, line_boundary};
+use super::recovery::{LineBoundary, Recovered, combine, line_boundary};
 use super::rust_interpolation::{parse_expr, parse_string_expr};
 use super::spacing::MacroSpacingPolicy;
 use super::statement_policy::StatementPolicy;
@@ -80,9 +80,12 @@ pub(super) fn parse_one_statement(
             }
         }
 
-        // Check for `;` — statement terminator, unless inside a CF header.
+        // Check for `;` — statement terminator, unless inside a CF header
+        // or a C preprocessor directive (`#define SWAP(a, b) ...; ...`).
         // (Any trailing `$+` in collected is handled by tokens_to_format_inner.)
-        if is_semicolon(tt) && !in_cf_header {
+        let in_c_preprocessor =
+            lang.is_c() && super::c_groups::is_preprocessor_directive(&collected);
+        if is_semicolon(tt) && !in_cf_header && !in_c_preprocessor {
             let formatted = tokens_to_format_with_policy(&collected, lang, policy)?;
             return Ok((Statement::Terminated(formatted), pos + 1));
         }
@@ -98,10 +101,15 @@ pub(super) fn parse_one_statement(
             // body looks like a multi-statement block.
             let next = pos + 1;
             let next_after_comments = skip_inline_comments(tokens, next);
+            let is_c_multiline_type_def = lang.is_c()
+                && super::c_groups::is_c_type_def_header(&collected)
+                && g.span().start().line != g.span().end().line;
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
+                && !is_c_multiline_type_def
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
-                    || !brace_classifier::should_be_block_or_multiline(g))
+                    || !brace_classifier::should_be_block_or_multiline(g)
+                    || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g)))
             {
                 // When the body contains statement-level markers, the brace
                 // must be recursively parsed so $C_each/$for/$if are recognized.
@@ -163,14 +171,25 @@ pub(super) fn parse_one_statement(
             let (stmt, mut next_pos) =
                 parse_control_flow(tokens, &collected, g, pos, lang, policy)?;
             // Expression-level control flow (e.g., `match` in PHP/Rust, a Rust
-            // value-producing `let x = if ... { ... };`, or an ECMAScript arrow /
-            // function expression `const greet = (name) => { ... };`) should
-            // emit a trailing statement terminator when `;` is present in source.
-            let is_expression_cf = collected
-                .iter()
-                .any(|tt| is_ident(tt, "match") || is_ident(tt, "switch"))
+            // value-producing `let x = if ... { ... };`, an ECMAScript arrow /
+            // function expression `const greet = (name) => { ... };`, or a C
+            // semicolon-terminated type block / `do { ... } while (...);` /
+            // `typedef struct ... { ... } Name;`) should emit a trailing
+            // statement terminator when `;` is present in source.
+            let has_trailing_clause = matches!(
+                &stmt,
+                Statement::ControlFlow {
+                    trailing_clause: Some(_),
+                    ..
+                }
+            );
+            let is_expression_cf = has_trailing_clause
+                || collected
+                    .iter()
+                    .any(|tt| is_ident(tt, "match") || is_ident(tt, "switch"))
                 || (lang.is_rust() && is_rust_expression_control_flow(&collected))
-                || (lang.is_ecmascript() && is_ecmascript_expression_control_flow(&collected));
+                || (lang.is_ecmascript() && is_ecmascript_expression_control_flow(&collected))
+                || (lang.is_c() && super::c_groups::is_c_type_def_header(&collected));
             let trailing_semicolon =
                 is_expression_cf && next_pos < tokens.len() && is_semicolon(&tokens[next_pos]);
             // Always consume trailing `;` — it's a DSL statement terminator,
@@ -178,10 +197,16 @@ pub(super) fn parse_one_statement(
             if next_pos < tokens.len() && is_semicolon(&tokens[next_pos]) {
                 next_pos += 1;
             }
-            let stmt = if let Statement::ControlFlow { branches, .. } = stmt {
+            let stmt = if let Statement::ControlFlow {
+                branches,
+                trailing_clause,
+                ..
+            } = stmt
+            {
                 Statement::ControlFlow {
                     branches,
                     trailing_semicolon,
+                    trailing_clause,
                 }
             } else {
                 stmt
@@ -261,10 +286,17 @@ fn parse_control_flow(
     lang: MacroLang,
     policy: MacroSpacingPolicy,
 ) -> Result<(Statement, usize), syn::Error> {
+    let mut errors = None;
     let statement_policy = StatementPolicy::for_language(lang);
     let header_policy = policy.for_control_header(lang);
     let normalized_condition = statement_policy.normalize_control_header(condition_tokens);
-    let condition = tokens_to_format_with_policy(&normalized_condition, lang, header_policy)?;
+    let condition = match tokens_to_format_with_policy(&normalized_condition, lang, header_policy) {
+        Ok(condition) => condition,
+        Err(error) => {
+            combine(&mut errors, error);
+            crate::ir::FormattedCode::new()
+        }
+    };
     let intent = classify_branch(&normalized_condition, lang);
     let body_tokens: Vec<TokenTree> = first_brace.stream().into_iter().collect();
     let body_policy = if lang.is_go() {
@@ -272,7 +304,20 @@ fn parse_control_flow(
     } else {
         policy
     };
-    let body = parse_body(&body_tokens, lang, body_policy)?;
+    let mut body = match parse_body(&body_tokens, lang, body_policy) {
+        Ok(body) => body,
+        Err(error) => {
+            combine(&mut errors, error);
+            Vec::new()
+        }
+    };
+    if lang.is_c()
+        && normalized_condition
+            .first()
+            .is_some_and(|t| is_ident(t, "switch"))
+    {
+        body = super::stmt_rewrite::rewrite_c_switch_body(body);
+    }
 
     let mut branches = vec![Branch {
         condition,
@@ -308,7 +353,13 @@ fn parse_control_flow(
                     && g.delimiter() == Delimiter::Brace
                 {
                     let body_toks: Vec<TokenTree> = g.stream().into_iter().collect();
-                    let body = parse_body(&body_toks, lang, body_policy)?;
+                    let body = match parse_body(&body_toks, lang, body_policy) {
+                        Ok(body) => body,
+                        Err(error) => {
+                            combine(&mut errors, error);
+                            Vec::new()
+                        }
+                    };
 
                     let normalized_condition_tokens = statement_policy
                         .normalize_branch_condition(&else_condition_tokens, is_elif_like);
@@ -318,11 +369,17 @@ fn parse_control_flow(
                     let mut condition = if normalized_condition_tokens.is_empty() {
                         crate::ir::FormattedCode::new()
                     } else {
-                        tokens_to_format_with_policy(
+                        match tokens_to_format_with_policy(
                             &normalized_condition_tokens,
                             lang,
                             header_policy,
-                        )?
+                        ) {
+                            Ok(condition) => condition,
+                            Err(error) => {
+                                combine(&mut errors, error);
+                                crate::ir::FormattedCode::new()
+                            }
+                        }
                     };
                     let prefix = if is_bare_else {
                         "else"
@@ -366,20 +423,42 @@ fn parse_control_flow(
             }
 
             if !found_brace {
-                return Err(syn::Error::new(
-                    kw_span,
-                    "expected `{` after `else`/`elseif`/`elif`/`elsif`",
-                ));
+                combine(
+                    &mut errors,
+                    syn::Error::new(kw_span, "expected `{` after `else`/`elseif`/`elif`/`elsif`"),
+                );
+                return Err(errors.expect("error combined"));
             }
         } else {
             break;
         }
     }
 
+    let (trailing_clause, pos) = if lang.is_c() && branches.len() == 1 {
+        super::c_groups::parse_c_trailing_clause(
+            tokens,
+            pos,
+            condition_tokens,
+            first_brace,
+            branches[0].intent,
+            header_policy,
+            policy,
+            |fragment, frag_policy| tokens_to_format_with_policy(fragment, lang, frag_policy),
+            &mut errors,
+        )
+    } else {
+        (None, pos)
+    };
+
+    if let Some(error) = errors {
+        return Err(error);
+    }
+
     Ok((
         Statement::ControlFlow {
             branches,
             trailing_semicolon: false,
+            trailing_clause,
         },
         pos,
     ))

@@ -37,10 +37,17 @@ fn validate_statement(statement: &Statement, enclosing_depth: usize) -> syn::Res
         Statement::Terminated(formatted) | Statement::Line(formatted) => {
             validate_formatted(formatted, enclosing_depth)
         }
-        Statement::ControlFlow { branches, .. } => {
+        Statement::ControlFlow {
+            branches,
+            trailing_clause,
+            ..
+        } => {
             for branch in branches {
                 validate_formatted(&branch.condition, enclosing_depth)?;
                 validate_sequence(&branch.body, enclosing_depth)?;
+            }
+            if let Some(clause) = trailing_clause {
+                validate_formatted(clause, enclosing_depth)?;
             }
             Ok(())
         }
@@ -97,10 +104,18 @@ pub(crate) fn statement_is_fallible(statement: &Statement) -> bool {
         Statement::Terminated(formatted) | Statement::Line(formatted) => {
             formatted.args().iter().any(argument_is_fallible)
         }
-        Statement::ControlFlow { branches, .. } => branches.iter().any(|branch| {
-            branch.condition.args().iter().any(argument_is_fallible)
-                || branch.body.iter().any(statement_is_fallible)
-        }),
+        Statement::ControlFlow {
+            branches,
+            trailing_clause,
+            ..
+        } => {
+            branches.iter().any(|branch| {
+                branch.condition.args().iter().any(argument_is_fallible)
+                    || branch.body.iter().any(statement_is_fallible)
+            }) || trailing_clause
+                .as_ref()
+                .is_some_and(|clause| clause.args().iter().any(argument_is_fallible))
+        }
         Statement::MetaIf(meta_if) => {
             meta_if.first.body.iter().any(statement_is_fallible)
                 || meta_if

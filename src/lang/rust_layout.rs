@@ -14,6 +14,7 @@ use crate::code_node::{
     LayoutBlock, LayoutBreakMode, LayoutForceBreak, LeadingCandidateFit, LeadingCandidateTemplate,
     TrailingCommaPolicy,
 };
+pub(crate) use crate::lang::layout::{AttachedRhsPrefix, attached_rhs};
 use crate::lang::layout::{
     LayoutDelimiters, comma_separated, coupled_with_shape, delimited_coupled, ordered_choice,
 };
@@ -30,29 +31,6 @@ pub(crate) enum TypeArgumentStyle {
     /// Multi-argument or single compound argument (`HashMap<K, V>`,
     /// `Option<HashMap<K, V>>`, `Vec<Option<T>>`, `Option<*const T>`).
     Delimited,
-}
-
-/// Punctuation attaching a Rust type to a field or type alias.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AttachedRhsPrefix {
-    Equals,
-    Colon,
-}
-
-impl AttachedRhsPrefix {
-    const fn flat(self) -> &'static str {
-        match self {
-            Self::Equals => " = ",
-            Self::Colon => ": ",
-        }
-    }
-
-    const fn broken(self) -> &'static str {
-        match self {
-            Self::Equals => " =",
-            Self::Colon => ":",
-        }
-    }
 }
 
 /// Whether a Rust type declaration header belongs to a struct/enum or a trait.
@@ -305,59 +283,6 @@ pub(crate) fn cascade_break_to_sibling(first: CodeBlock, second: CodeBlock) -> C
     CodeBlock {
         nodes: vec![CodeNode::Layout(layout)],
     }
-}
-
-/// Build the 4-tier `rustfmt` RHS layout for `pub type Alias = Target;` and
-/// `pub field: Type,`:
-///
-/// 1. Single-line `Flat` (`lhs = Target;`).
-/// 2. Break after `=`/`:` with flat RHS (`lhs =\n    Target;`) via `AllLinesFlat`.
-/// 3. Keep line 1 attached and let compound RHS break (`lhs = Target<\n    ...,\n>;`)
-///    via `AdaptiveFirstLine`.
-/// 4. Break after `=`/`:` and break compound RHS (`lhs =\n    Target<\n        ...,\n    >;`).
-pub(crate) fn attached_rhs(prefix: AttachedRhsPrefix, rhs: CodeBlock) -> CodeBlock {
-    ordered_choice(
-        LayoutBreakMode::Space,
-        LayoutForceBreak::Automatic,
-        vec![
-            LeadingCandidateTemplate {
-                fit: LeadingCandidateFit::Flat,
-                prefix: prefix.flat().to_owned(),
-                suffix: String::new(),
-                edge_wrap: CandidateEdgeWrap::None,
-                trailing_separator: None,
-            },
-            LeadingCandidateTemplate {
-                fit: LeadingCandidateFit::AllLinesFlat,
-                prefix: prefix.broken().to_owned(),
-                suffix: String::new(),
-                edge_wrap: CandidateEdgeWrap::HardLineIndented {
-                    extra_indent: 1,
-                    break_before_suffix: false,
-                },
-                trailing_separator: None,
-            },
-            LeadingCandidateTemplate {
-                fit: LeadingCandidateFit::AdaptiveFirstLine {
-                    flat_body_soft_breaks: true,
-                },
-                prefix: prefix.flat().to_owned(),
-                suffix: String::new(),
-                edge_wrap: CandidateEdgeWrap::None,
-                trailing_separator: None,
-            },
-        ],
-        FallbackTemplate {
-            prefix: prefix.broken().to_owned(),
-            suffix: String::new(),
-            edge_wrap: CandidateEdgeWrap::HardLineIndented {
-                extra_indent: 1,
-                break_before_suffix: false,
-            },
-            trailing_separator: None,
-        },
-        rhs.nodes,
-    )
 }
 
 /// Build a Rust function-pointer callable type (`fn(A, B) -> R`).
