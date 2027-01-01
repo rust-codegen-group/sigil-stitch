@@ -16,10 +16,10 @@ use super::recovery::combine;
 use super::spacing::{LineSuffixPlan, MacroSpacingPolicy};
 use super::util::{
     consume_ident_or_name_interp, consume_ident_or_name_interp_backwards,
-    contains_explicit_soft_break, contains_semicolon, group_has_explicit_newline, is_comma,
-    is_ellipsis_start, is_ident, is_only_inline_comments, is_semicolon, is_single_equals,
-    is_spans_adjacent, push_trailing_inline_comments_with_plan, starts_inline_comment,
-    strip_trailing_inline_comments,
+    contains_explicit_soft_break, contains_semicolon, group_has_explicit_newline,
+    has_blank_line_or_multiline_inline_meta, is_comma, is_ellipsis_start, is_ident,
+    is_only_inline_comments, is_semicolon, is_single_equals, is_spans_adjacent,
+    push_trailing_inline_comments_with_plan, starts_inline_comment, strip_trailing_inline_comments,
 };
 use crate::ir::{
     BranchIntent, ControlFlowEnding, DelimitedLayout, DelimitedLoopLayout, FormattedCode,
@@ -1089,26 +1089,4 @@ fn is_unary_cast_operator(tokens: &[TokenTree], pos: usize, p: &proc_macro2::Pun
         && tokens
             .get(pos + 1)
             .is_some_and(|next| is_spans_adjacent(&tokens[pos], next))
-}
-
-fn has_blank_line_or_multiline_inline_meta(inner: &[TokenTree]) -> bool {
-    let mut prev_end_line: Option<usize> = None;
-    for (idx, tt) in inner.iter().enumerate() {
-        let start_line = tt.span().start().line;
-        if let Some(prev_line) = prev_end_line {
-            if start_line.saturating_sub(prev_line) > 1 {
-                return true;
-            }
-            if start_line > prev_line
-                && matches!(tt, TokenTree::Punct(p) if p.as_char() == '$')
-                && inner
-                    .get(idx + 1)
-                    .is_some_and(|next| is_ident(next, "for") || is_ident(next, "if"))
-            {
-                return true;
-            }
-        }
-        prev_end_line = Some(tt.span().end().line);
-    }
-    false
 }

@@ -7,7 +7,7 @@
 use proc_macro2::{Delimiter, TokenTree};
 
 use super::MacroLang;
-use super::util::{is_ident, is_semicolon};
+use super::util::{ends_with_sigil_directive, is_ident, is_semicolon};
 
 /// Classification result for a brace group at the statement level.
 pub(super) enum BraceKind {
@@ -86,6 +86,17 @@ pub(super) fn classify(
     if lang.is_java()
         && !has_statement_marker(group)
         && super::java_groups::is_java_array_initializer_brace(prefix_tokens, group)
+    {
+        return BraceKind::Literal;
+    }
+
+    // Lua table constructors (`local t = { ... }`, `return { ... }`,
+    // `foo { ... }`, `M.foo { ... }`, `obj:method { ... }`, `M.foo(...) { ... }`,
+    // `#{ ... }`, `cfg or { ... }`, `cond and { ... }`) stay literal even when
+    // multiline, unless they contain statement-level sigil markers (`$C_each`, `$let`).
+    if lang.is_lua()
+        && !has_statement_marker(group)
+        && super::lua_groups::is_lua_table_brace(prefix_tokens, group, after_tokens)
     {
         return BraceKind::Literal;
     }
@@ -262,35 +273,6 @@ fn is_interpolation_paren(tokens: &[TokenTree], pos: usize) -> bool {
     }
     matches!(&tokens[pos - 2], TokenTree::Punct(p) if p.as_char() == '$')
         && matches!(&tokens[pos - 1], TokenTree::Ident(_))
-}
-
-/// Check whether the prefix tokens end with a sigil-stitch inline directive
-/// pattern. Recognizes:
-/// - `$if(expr)` / `$for(expr)` / `$else_if(expr)` → brace is directive body
-/// - `$else` → brace is `$else { ... }` directive body
-fn ends_with_sigil_directive(tokens: &[TokenTree]) -> bool {
-    let n = tokens.len();
-    // Pattern: `$`, `else`, (no paren group needed — $else has no condition)
-    if n >= 2
-        && let TokenTree::Punct(dollar) = &tokens[n - 2]
-        && dollar.as_char() == '$'
-        && let TokenTree::Ident(id) = &tokens[n - 1]
-        && id.to_string().as_str() == "else"
-    {
-        return true;
-    }
-    // Pattern: `$`, `if`/`for`/`else_if`, `(...)`
-    if n >= 3
-        && let TokenTree::Punct(dollar) = &tokens[n - 3]
-        && dollar.as_char() == '$'
-        && let TokenTree::Ident(id) = &tokens[n - 2]
-        && matches!(id.to_string().as_str(), "if" | "for" | "else_if")
-        && let TokenTree::Group(g) = &tokens[n - 1]
-        && g.delimiter() == Delimiter::Parenthesis
-    {
-        return true;
-    }
-    false
 }
 
 /// Check if a brace group contains a statement-level sigil marker

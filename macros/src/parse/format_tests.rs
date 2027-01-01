@@ -84,6 +84,11 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                                 out.push_str(&flatten_layout_format(code));
                                 out.push_str(close);
                             }
+                            LayoutPlan::LuaHuggingCall => {
+                                out.push('(');
+                                out.push_str(&flatten_layout_format(code));
+                                out.push(')');
+                            }
                             LayoutPlan::AttachedEqualsRhs => {
                                 out.push_str(" = ");
                                 out.push_str(&flatten_layout_format(code));
@@ -1895,6 +1900,10 @@ fn c_structured_groups_casts_pointers_preprocessor_and_error_accumulation() {
         "int a = (int)*ptr;"
     );
     assert_eq!(
+        fmt_lang("int mask = (int)~bits;", MacroLang::C),
+        "int mask = (int)~bits;"
+    );
+    assert_eq!(
         fmt_lang("int aa = (int)**pp;", MacroLang::C),
         "int aa = (int)**pp;"
     );
@@ -2699,5 +2708,258 @@ fn java_attached_equals_and_layout_accumulate_multiple_errors() {
     assert!(
         messages[4].contains("invalid $comment expression"),
         "{messages:?}"
+    );
+}
+
+#[test]
+fn lua_structured_groups_spacing_and_table_classification() {
+    assert!(LayoutPlan::LuaHuggingCall.owns_open_delimiter());
+
+    // Python relative-import regression: `DotArg` must keep `.$N(pkg)` tight.
+    assert_eq!(
+        fmt_flat_lang("from .$N(pkg) import sibling", MacroLang::Python),
+        "from .%N import sibling"
+    );
+    assert_eq!(
+        fmt_flat_lang("from ..$N(pkg) import sibling", MacroLang::Python),
+        "from ..%N import sibling"
+    );
+
+    assert_eq!(
+        fmt_flat_lang("\"Hello, \"..name..\"!\"", MacroLang::Lua),
+        "\"Hello, \" .. name .. \"!\""
+    );
+    assert_eq!(
+        fmt_flat_lang("\"Hello, \"..$N(name)", MacroLang::Lua),
+        "\"Hello, \" .. %N"
+    );
+    assert_eq!(fmt_flat_lang("$N(a)..$N(b)", MacroLang::Lua), "%N .. %N");
+    assert_eq!(fmt_flat_lang("a..#b", MacroLang::Lua), "a .. #b");
+    assert_eq!(fmt_flat_lang("a..-1", MacroLang::Lua), "a .. -1");
+    assert_eq!(fmt_flat_lang("a..~b", MacroLang::Lua), "a .. ~b");
+    assert_eq!(fmt_flat_lang("a~~b", MacroLang::Lua), "a ~ ~b");
+    assert_eq!(fmt_flat_lang("a~-b", MacroLang::Lua), "a ~ -b");
+    assert_eq!(fmt_flat_lang("a~#b", MacroLang::Lua), "a ~ #b");
+    assert_eq!(fmt_flat_lang("...+1", MacroLang::Lua), "... + 1");
+    assert_eq!(fmt_flat_lang("...~1", MacroLang::Lua), "... ~ 1");
+    assert_eq!(fmt_flat_lang("...==nil", MacroLang::Lua), "... == nil");
+    assert_eq!(fmt_flat_lang("... - 1", MacroLang::Lua), "... - 1");
+    assert_eq!(fmt_flat_lang("...-1", MacroLang::Lua), "... - 1");
+    assert_eq!(fmt_flat_lang("... * 2", MacroLang::Lua), "... * 2");
+    assert_eq!(fmt_flat_lang("... & 1", MacroLang::Lua), "... & 1");
+    assert_eq!(
+        fmt_flat_lang("not(a and b)", MacroLang::Lua),
+        "not (a and b)"
+    );
+    assert_eq!(
+        fmt_flat_lang("a and(b or c)", MacroLang::Lua),
+        "a and (b or c)"
+    );
+    assert_eq!(fmt_flat_lang("a or(b)", MacroLang::Lua), "a or (b)");
+    assert_eq!(
+        fmt_flat_lang("not({ a = 1 })", MacroLang::Lua),
+        "not ({ a = 1 })"
+    );
+    assert_eq!(
+        fmt_flat_lang("elseif(x > 0) then", MacroLang::Lua),
+        "elseif (x > 0) then"
+    );
+    assert_eq!(fmt_flat_lang("until(done)", MacroLang::Lua), "until (done)");
+    assert_eq!(fmt_flat_lang("a.b.c", MacroLang::Lua), "a.b.c");
+    assert_eq!(
+        fmt_flat_lang("function printf(fmt, ...)", MacroLang::Lua),
+        "function printf(fmt, ...)"
+    );
+    assert_eq!(
+        fmt_flat_lang("local args = {...}", MacroLang::Lua),
+        "local args = { ... }"
+    );
+    assert_eq!(
+        fmt_flat_lang("local v = ... or 1", MacroLang::Lua),
+        "local v = ... or 1"
+    );
+    assert_eq!(
+        fmt_flat_lang("local s = ... .. \"!\"", MacroLang::Lua),
+        "local s = ... .. \"!\""
+    );
+    assert_eq!(
+        fmt_flat_lang("local t = a .. ...", MacroLang::Lua),
+        "local t = a .. ..."
+    );
+    assert_eq!(
+        fmt_flat_lang("local neq = x ~= 0", MacroLang::Lua),
+        "local neq = x ~= 0"
+    );
+    assert_eq!(
+        fmt_flat_lang("local bxor = a ~ b", MacroLang::Lua),
+        "local bxor = a ~ b"
+    );
+    assert_eq!(
+        fmt_flat_lang("local bxor_lit = 1 ~ 2", MacroLang::Lua),
+        "local bxor_lit = 1 ~ 2"
+    );
+    assert_eq!(
+        fmt_flat_lang("local neg_bnot = -~x", MacroLang::Lua),
+        "local neg_bnot = -~x"
+    );
+    assert_eq!(
+        fmt_flat_lang("local semi_tbl = { a = 1; b = 2 }", MacroLang::Lua),
+        "local semi_tbl = {a = 1; b = 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("foo((a + b))", MacroLang::Lua),
+        "foo((a + b))"
+    );
+    assert_eq!(
+        fmt_flat_lang("local x = $W a", MacroLang::Lua),
+        "local x = a"
+    );
+    assert_eq!(
+        fmt_flat_lang("local function f(a, b)", MacroLang::Lua),
+        "local function f(a, b)"
+    );
+    assert_eq!(fmt_flat_lang("local = 1", MacroLang::Lua), "local = 1");
+    assert_eq!(fmt_flat_lang("local x =", MacroLang::Lua), "local x =");
+    assert_eq!(
+        fmt_flat_lang("local bxor = (a + b)~c", MacroLang::Lua),
+        "local bxor = (a + b) ~ c"
+    );
+    assert_eq!(
+        fmt_flat_lang("local bnot = ~x", MacroLang::Lua),
+        "local bnot = ~x"
+    );
+    assert_eq!(
+        fmt_flat_lang("local combo = a ~ ~b", MacroLang::Lua),
+        "local combo = a ~ ~b"
+    );
+    assert_eq!(
+        fmt_flat_lang("local neg = a and -(b + c)", MacroLang::Lua),
+        "local neg = a and -(b + c)"
+    );
+    assert_eq!(
+        fmt_flat_lang("local sub = #{ 1, 2 } - 1", MacroLang::Lua),
+        "local sub = #{ 1, 2 } - 1"
+    );
+    assert_eq!(fmt_flat_lang("::done::", MacroLang::Lua), "::done::");
+    assert_eq!(
+        fmt_flat_lang("::$N(label):: return 1", MacroLang::Lua),
+        "::%N:: return 1"
+    );
+    assert_eq!(
+        fmt_flat_lang("local f = function (a, b)", MacroLang::Lua),
+        "local f = function(a, b)"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "create_client({ host = \"localhost\", port = 8080 })",
+            MacroLang::Lua
+        ),
+        "create_client({ host = \"localhost\", port = 8080 })"
+    );
+
+    // Table calls and operators classify `{ ... }` as Literal while keeping
+    // `function ...(...) { ... }` and control flow as ControlFlow.
+    for src in [
+        "Lua { foo { a = 1, b = 2 } }",
+        "Lua { M.foo { a = 1, b = 2 } }",
+        "Lua { obj:method { a = 1, b = 2 } }",
+        "Lua { M.foo(x) { a = 1, b = 2 } }",
+        "Lua { handlers[k] { a = 1, b = 2 } }",
+        "Lua { $N(fn_name) { a = 1, b = 2 } }",
+        "Lua { M.$N(fn_name) { a = 1, b = 2 } }",
+        "Lua { local r = M.foo { a = 1, b = 2 } }",
+        "Lua { return foo { a = 1, b = 2 } }",
+        "Lua { local r = 1 + foo { a = 1, b = 2 } }",
+        "Lua { M.foo {\n a = 1,\n b = 2,\n}; }",
+        "Lua { local x = $if(flag) { 1 } $else { 2 } }",
+        "Lua { local t = {\n a = 1,\n $for(item in items) { $N(item) }\n} }",
+        "Lua { local t = { $for(item in items; separator = \", \", trailing = true) { $N(item) } } }",
+        "Lua { local q = total $L(\"//\") page_size }",
+        "Lua { if foo { a = 1 } and bar { b = 2 } then { start() } }",
+        "Lua { if foo { a = 1 } $+\n then { start() } }",
+        "Lua { if foo { a = 1 } and\n bar { b = 2 } then { start() } }",
+        "Lua { if foo { a = 1 } +\n bar then { start() } }",
+        "Lua { local val = $N(callee)(first_arg, second_arg) }",
+        "Lua { function f() { print(1) } }",
+        "Lua { for k, v in iter { a = 1 } do { print(k, v) } }",
+        "Lua { while check { a = 1 } do { tick() } }",
+        "Lua { repeat { x = x - 1 } until x == 0; }",
+        "Lua { repeat { step() } until a $+\n and b\n next_call() }",
+        "Lua { local n = #{ 1, 2, 3 } }",
+        "Lua { local c = cfg or { a = 1 } }",
+        "Lua { local c = cond and { a = 1 } or { b = 2 } }",
+        "Lua { local t = { a = 1 }; }",
+        "Lua { local t = {\n a = 1,\n b = 2,\n} }",
+        "Lua { local t = {\n a = 1,\n\n b = 2,\n} }",
+        "Lua { local x = $C(expr) }",
+        "Lua { local x = $L(\"1\") }",
+        "Lua { local x = (a + b) }",
+        "Lua { local x = a, b }",
+        "Lua { local f = function(a, b) { return a + b } }",
+        "Lua { function M.f(a, b) { return a + b } }",
+        "Lua { function M:f(a, b) { return a + b } }",
+        "Lua { local function f(a, b) { return a + b } }",
+        "Lua { if foo { a = 1 } then { return 1 } }",
+        "Lua { if ready { start() } }",
+        "Lua { repeat { x = x - 1 } until x == 0 }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse Lua input: {src}"
+        );
+    }
+}
+
+#[test]
+fn lua_attached_equals_tables_calls_and_repeat_accumulate_multiple_errors() {
+    let assign_input: TokenStream =
+        "Lua { local $N(struct) = compute($L(enum), { key = $L(impl) }) $comment(for) }"
+            .parse()
+            .unwrap();
+    let assign_err = match super::super::parse_input(assign_input) {
+        Ok(_) => panic!("expected accumulated errors in Lua attached-equals statement"),
+        Err(err) => err,
+    };
+    let assign_messages: Vec<String> = assign_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(assign_messages.len(), 4, "{assign_messages:?}");
+    assert!(
+        assign_messages[0].contains("invalid $N expression"),
+        "{assign_messages:?}"
+    );
+    assert!(
+        assign_messages[1].contains("invalid $L expression"),
+        "{assign_messages:?}"
+    );
+    assert!(
+        assign_messages[2].contains("invalid $L expression"),
+        "{assign_messages:?}"
+    );
+    assert!(
+        assign_messages[3].contains("invalid $comment expression"),
+        "{assign_messages:?}"
+    );
+
+    let repeat_input: TokenStream =
+        "Lua { repeat $comment(let) { local a = $L(struct) } until $N(enum) == 0 }"
+            .parse()
+            .unwrap();
+    let repeat_err = match super::super::parse_input(repeat_input) {
+        Ok(_) => panic!("expected accumulated errors in Lua repeat-until"),
+        Err(err) => err,
+    };
+    let repeat_messages: Vec<String> = repeat_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(repeat_messages.len(), 3, "{repeat_messages:?}");
+    assert!(
+        repeat_messages[0].contains("invalid $comment expression"),
+        "{repeat_messages:?}"
+    );
+    assert!(
+        repeat_messages[1].contains("invalid $L expression"),
+        "{repeat_messages:?}"
+    );
+    assert!(
+        repeat_messages[2].contains("invalid $N expression"),
+        "{repeat_messages:?}"
     );
 }

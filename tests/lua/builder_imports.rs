@@ -20,5 +20,11 @@ fn test_import() {
         .unwrap();
     let output = file.render(80).unwrap();
 
+    assert!(output.contains("local json = require(\"dkjson\")\n"));
+    assert!(output.contains("local inspect = require(\"inspect\")\n"));
+    assert!(
+        !output.contains(';'),
+        "Lua require omits semicolons: {output}"
+    );
     golden::assert_golden("lua/import.lua", &output);
 }

@@ -30,7 +30,7 @@ let output = file.render(80).unwrap();
 
 ```lua
 function greet(name)
-  return "Hello, "..name
+  return "Hello, " .. name
 end
 ```
 
@@ -59,15 +59,18 @@ let output = file.render(80).unwrap();
 ```
 
 ```lua
-local json = require("dkjson");
-local inspect = require("inspect");
+local json = require("dkjson")
+local inspect = require("inspect")
 
 -- json inspect
 ```
 
 ## Control flow with sigil_quote!
 
-`sigil_quote!` supports `if/elseif/else`, `for/do`, and `while/do` blocks. Use `{` and `}` in the macro to delimit bodies -- they render as indented blocks closed by `end`.
+`sigil_quote!` supports `if/elseif/else`, `for/do`, `while/do`, and
+`repeat { ... } until <cond>` blocks. Use `{` and `}` in the macro to delimit
+bodies — `if`/`for`/`while`/`function` close with `end`, while `repeat` closes
+with its `until` clause.
 
 ```rust
 # extern crate sigil_stitch;
@@ -82,6 +85,9 @@ let block = sigil_quote!(Lua {
     } else {
         return $S("zero")
     }
+    repeat {
+        x = x - 1
+    } until x == 0
 }).unwrap();
 
 let file = FileSpec::builder_with("classify.lua", Lua::new())
@@ -89,6 +95,7 @@ let file = FileSpec::builder_with("classify.lua", Lua::new())
     .build()
     .unwrap();
 let output = file.render(80).unwrap();
+assert!(output.contains("until x == 0\n"));
 # }
 ```
 
@@ -100,11 +107,18 @@ elseif x < 0 then
 else
   return "zero"
 end
+repeat
+  x = x - 1
+until x == 0
 ```
 
 ## Table constructor with sigil_quote!
 
-Braces after `=` or in assignments are recognized as table constructors (not control flow). No `end` is emitted -- the braces render as literal `{...}`.
+Table constructors stay literal after `=`, `return`, `,`, `#`, `or`, `and`, and
+callable table-call targets (`foo { ... }`, `M.foo { ... }`, `obj:method { ... }`,
+`M.foo(...) { ... }`). Single-line tables render with `{ ... }` padding and break
+with `IfBroken` trailing commas when narrow; explicit newlines or explicit
+trailing commas force multiline expansion.
 
 ```rust
 # extern crate sigil_stitch;
@@ -124,10 +138,43 @@ let file = FileSpec::builder_with("user.lua", Lua::new())
     .build()
     .unwrap();
 let output = file.render(80).unwrap();
+assert!(output.contains("local user = {\n  name = \"Bob\",\n  age = 42,\n}\n"));
 # }
 ```
 
 ```lua
-local user = {name = "Bob", age = 42,}
+local user = {
+  name = "Bob",
+  age = 42,
+}
 print(user.name)
+```
+
+## Rust lexer notes (`--` comments and `//` floor division)
+
+Because `sigil_quote!` parses tokens through Rust's lexer:
+
+- Author Lua line comments with `$comment("...")` rather than bare `-- ...`
+  (Rust lexes `--` as two minus tokens rather than a comment).
+- Author Lua 5.3 integer floor division `//` with `$L("//")` (Rust lexes `//`
+  as a Rust line comment and discards the remainder of the line):
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::lua::Lua;
+# fn main() {
+let block = sigil_quote!(Lua {
+    $comment("Integer quotient");
+    local q = total $L("//") page_size
+}).unwrap();
+
+let output = FileSpec::builder_with("math.lua", Lua::new())
+    .add_code(block)
+    .build()
+    .unwrap()
+    .render(80)
+    .unwrap();
+assert_eq!(output, "-- Integer quotient\nlocal q = total // page_size\n");
+# }
 ```

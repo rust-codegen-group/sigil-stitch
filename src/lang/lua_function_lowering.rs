@@ -3,9 +3,12 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::{CodeNode, SuffixBreakPolicy, SuffixWidthMode};
 use crate::error::SigilStitchError;
-use crate::lang::function_lowering::{SignatureBuilder, tupled_parameter_list};
+use crate::lang::function_lowering::SignatureBuilder;
+use crate::lang::layout::line_suffix;
 use crate::lang::lua::Lua;
+use crate::lang::lua_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
@@ -20,12 +23,12 @@ pub(crate) fn lower(
     let mut signature = SignatureBuilder::new();
     signature.push_literal("function ");
     signature.push_literal(function.name());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
+    let parameter_items = function
+        .parameters()
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect();
+    signature.push_nodes(lua_layout::parameters(parameter_items).nodes);
     append_suffixes(&mut signature, function);
     signature.append_to(&mut block);
     block.add_line();
@@ -44,13 +47,26 @@ pub(crate) fn lower(
 
 fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
     for suffix in function.suffixes() {
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
+        if suffix.trim_start().starts_with("--") {
+            signature.push_nodes(
+                line_suffix(
+                    SuffixWidthMode::IgnoreWidth,
+                    SuffixBreakPolicy::KeepParent,
+                    vec![CodeNode::Literal(format!(" {suffix}"))],
+                )
+                .nodes,
+            );
+        } else {
+            signature.push_literal(" ");
+            signature.push_literal(suffix);
+        }
     }
 }
 
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Lua, parameter: &ParameterSpec) {
-    block.add("%L", lang.escape_reserved(parameter.name()));
+fn lower_parameter(lang: &Lua, parameter: &ParameterSpec) -> CodeBlock {
+    CodeBlock {
+        nodes: vec![CodeNode::Literal(lang.escape_reserved(parameter.name()))],
+    }
 }
 
 fn emit_preamble(block: &mut CodeBlockBuilder, lang: &Lua, function: ValidatedFunction<'_>) {

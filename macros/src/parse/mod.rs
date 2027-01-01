@@ -14,6 +14,7 @@ mod go_groups;
 mod intent;
 mod java_groups;
 mod lang;
+mod lua_groups;
 mod python_expressions;
 mod recovery;
 mod rust_groups;

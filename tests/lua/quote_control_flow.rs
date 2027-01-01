@@ -41,8 +41,13 @@ fn test_while_loop() {
     golden::assert_golden("lua/macro_while_loop.lua", &render(&block));
 }
 
-// Note: repeat/until is not supported via sigil_quote! because `{...}` after
-// `repeat` is treated as control flow, and `end_control_flow()` emits
-// `BlockClose` ("end") instead of `until condition`. Use manual formatting:
-//   $>  x = x - 1
-//   $<until x == 0
+#[test]
+fn test_repeat_until_loop() {
+    let block = sigil_quote!(Lua {
+        repeat {
+            x = x - 1
+        } until x == 0
+    })
+    .unwrap();
+    assert_eq!(render(&block), "repeat\n  x = x - 1\nuntil x == 0\n");
+}

@@ -16,9 +16,10 @@ use super::util::{
     AngleGroupMatch, angle_group_has_explicit_newline, consume_ident_or_name_interp,
     consume_ident_or_name_interp_backwards, contains_explicit_soft_break, contains_semicolon,
     find_matching_generic_close, find_matching_generic_open, group_has_explicit_newline,
-    is_arrow_gt_at, is_comma, is_ellipsis_start, is_ident, is_only_inline_comments,
-    is_single_comma_for_loop, is_single_equals, is_spans_adjacent, skip_balanced_angles,
-    skip_balanced_angles_backwards, starts_inline_comment, strip_trailing_inline_comments,
+    is_arrow_gt_at, is_comma, is_double_colon_at, is_ellipsis_start, is_ident,
+    is_only_inline_comments, is_single_comma_for_loop, is_single_equals, is_spans_adjacent,
+    skip_balanced_angles, skip_balanced_angles_backwards, starts_inline_comment,
+    strip_trailing_inline_comments,
 };
 use crate::ir::{
     DelimitedLayout, DelimitedLoopLayout, LayoutEdgesPlan, LayoutForceBreak, LayoutPlan,
@@ -1254,16 +1255,6 @@ fn contains_top_level_comparison_operator(tokens: &[TokenTree]) -> bool {
 
 fn has_top_level_comma(tokens: &[TokenTree]) -> bool {
     any_at_top_angle_depth(tokens, |_, token| is_comma(token))
-}
-
-fn is_double_colon_at(tokens: &[TokenTree], pos: usize) -> bool {
-    matches!(
-        (tokens.get(pos), tokens.get(pos + 1)),
-        (Some(TokenTree::Punct(first)), Some(TokenTree::Punct(second)))
-            if first.as_char() == ':'
-                && first.spacing() == Spacing::Joint
-                && second.as_char() == ':'
-    )
 }
 
 fn is_standalone_colon(tokens: &[TokenTree], pos: usize) -> bool {

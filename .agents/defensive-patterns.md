@@ -32,16 +32,26 @@ reviewing a PR. For general Rust rules, see the
   `try-catch` chains, and lambda semicolon guards, Java three-tier lists, dot
   type witnesses, varargs `...`, spaced `->` lambdas, array initializers, and
   `try`/`catch`/`finally` + `do`/`while` chaining,
+  Lua zero-trailing-comma calls/params and single-table hugging calls
+  (`lang::lua::__sigil_hugging_call`), `{ ... }` flat / `IfBroken`
+  trailing-comma tables, table-call braces (`foo { ... }`, `M.foo { ... }`,
+  `obj:method { ... }`, `#{ ... }`, `cfg or { ... }`), `repeat { ... } until`,
+  `..` concat vs `.` vs `...` vararg, `~` XOR vs `~x` vs `~=` (excluded from
+  `is_single_equals`), unary `-` after Lua keywords, `::label::`, and the Rust
+  lexer constraint requiring `$comment(...)` for `--` comments and `$L("//")`
+  for Lua 5.3 `//` floor division,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
-  comma lists in Java), and non-brace control-flow chains such as Ruby `elsif`
+  comma lists in Java; calls, parameters, and their `$for` loops in Lua), and
+  non-brace control-flow chains such as Ruby `elsif`
   in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
   [cpp_groups.rs](../macros/src/parse/cpp_groups.rs),
   [go_groups.rs](../macros/src/parse/go_groups.rs),
   [java_groups.rs](../macros/src/parse/java_groups.rs),
+  [lua_groups.rs](../macros/src/parse/lua_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
   [ecmascript_groups.rs](../macros/src/parse/ecmascript_groups.rs), and
   [statements.rs](../macros/src/parse/statements.rs).
