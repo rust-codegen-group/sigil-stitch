@@ -720,5 +720,254 @@ fn stmt_kind(s: &Statement) -> &'static str {
         Statement::InlineFor { .. } => "InlineFor",
         Statement::MetaLet { .. } => "MetaLet",
         Statement::ParenBlock { .. } => "ParenBlock",
+        Statement::BraceBlock { .. } => "BraceBlock",
     }
+}
+
+#[test]
+fn swift_do_catch_repeat_while_switch_and_closures_parse_cleanly() {
+    // `do { ... } catch ... { ... } catch { ... }` chains into one ControlFlow statement.
+    let stmt = parse_stmt_lang(
+        "do { try run() } catch let e as MyError { log(e) } catch MyError.a where ok { retry() } catch { fallback() }",
+        MacroLang::Swift,
+    );
+    let Statement::ControlFlow { branches, ending } = stmt else {
+        panic!("expected ControlFlow for Swift do/catch");
+    };
+    assert_eq!(branches.len(), 4);
+    assert_eq!(branches[0].condition.format(), "do");
+    assert_eq!(branches[1].condition.format(), "catch let e as MyError");
+    assert_eq!(branches[2].condition.format(), "catch MyError.a where ok");
+    assert_eq!(branches[3].condition.format(), "catch");
+    assert!(matches!(ending, crate::ir::ControlFlowEnding::Default));
+
+    // Bare `catch` with trailing inline comment stays tight before `{`.
+    let stmt = parse_stmt_lang(
+        "do { try run() } catch $comment(\"fallback\") { stop() }",
+        MacroLang::Swift,
+    );
+    let Statement::ControlFlow { branches, .. } = stmt else {
+        panic!("expected ControlFlow for Swift do/catch with comment");
+    };
+    assert_eq!(branches[1].condition.format(), "catch%L");
+
+    // `repeat { ... } while cond` attaches the trailing `while` clause.
+    let stmt = parse_stmt_lang(
+        "repeat {\n    step()\n} while count < limit\n",
+        MacroLang::Swift,
+    );
+    let Statement::ControlFlow { branches, ending } = stmt else {
+        panic!("expected ControlFlow for Swift repeat/while");
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].condition.format(), "repeat");
+    let crate::ir::ControlFlowEnding::TrailingClause(clause) = ending else {
+        panic!("expected TrailingClause for Swift repeat/while");
+    };
+    assert_eq!(clause.code.format(), " while count < limit");
+    assert!(!clause.terminated);
+
+    // `repeat { ... } while cond;` consumes optional DSL semicolon.
+    let stmt = parse_stmt_lang("repeat { step(); } while count < limit;", MacroLang::Swift);
+    let Statement::ControlFlow {
+        ending: crate::ir::ControlFlowEnding::TrailingClause(clause),
+        ..
+    } = stmt
+    else {
+        panic!("expected TrailingClause for terminated Swift repeat/while");
+    };
+    assert!(clause.terminated);
+
+    // `switch` dedents `case`, `default`, `@unknown default`, and leading comments.
+    let stmt = parse_stmt_lang(
+        "switch value {\n$comment(\"first\")\ncase .a:\n    run()\ndefault:\n    stop()\n@unknown default:\n    fail()\n}",
+        MacroLang::Swift,
+    );
+    let Statement::ControlFlow { branches, .. } = stmt else {
+        panic!("expected ControlFlow for Swift switch");
+    };
+    let kinds: Vec<&str> = branches[0].body.iter().map(stmt_kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "Dedent", "Comment", "Line", "Indent", "Line", "Dedent", "Line", "Indent", "Line",
+            "Dedent", "Line", "Indent", "Line",
+        ]
+    );
+
+    // Multiline Swift closure with opening-line `in` header produces `BraceBlock`.
+    let stmt = parse_stmt_lang(
+        "let f: (Int) -> Int = { (x: Int) -> Int in\n    return x * 2\n}",
+        MacroLang::Swift,
+    );
+    let Statement::BraceBlock { header, body } = stmt else {
+        panic!("expected BraceBlock for multiline Swift closure with `in` header");
+    };
+    assert!(header.format().contains("{ "), "{}", header.format());
+    assert!(header.format().ends_with(" in"), "{}", header.format());
+    assert_eq!(body.len(), 1);
+
+    // Multiline trailing closure without `in` produces `ControlFlow`.
+    let stmt = parse_stmt_lang(
+        "fetch(url: endpoint) {\n    print(response)\n}",
+        MacroLang::Swift,
+    );
+    assert!(matches!(stmt, Statement::ControlFlow { .. }));
+
+    // `return { (x: Int) -> Int in ... }` and `try await` prefixes parse as `BraceBlock`.
+    let stmt = parse_stmt_lang(
+        "return { (x: Int) -> Int in\n    x + 1\n}",
+        MacroLang::Swift,
+    );
+    let Statement::BraceBlock { header, body } = stmt else {
+        panic!("expected BraceBlock for Swift `return {{ ... in ... }}` closure");
+    };
+    assert_eq!(header.format(), "return { %L -> Int in");
+    assert_eq!(body.len(), 1);
+
+    let stmt = parse_stmt_lang(
+        "return try await make { response in\n    response\n}",
+        MacroLang::Swift,
+    );
+    assert!(matches!(stmt, Statement::BraceBlock { .. }));
+
+    // Multiline inline `$if`/`$else` directives in Swift stay expression statements, not ControlFlow.
+    let stmt = parse_stmt_lang(
+        "let x = $if(flag) {\n    1\n} $else {\n    2\n}",
+        MacroLang::Swift,
+    );
+    assert!(
+        matches!(stmt, Statement::Line(_)),
+        "got {}",
+        stmt_kind(&stmt)
+    );
+    let stmt = parse_stmt_lang("return $if(flag) {\n    a\n}", MacroLang::Swift);
+    assert!(
+        matches!(stmt, Statement::Line(_)),
+        "got {}",
+        stmt_kind(&stmt)
+    );
+
+    // Labeled `do`/`catch`, labeled/commented `repeat`/`while`, and `switch` expressions.
+    let stmt = parse_stmt_lang(
+        "outer: do {\n    try run()\n} catch {\n    fallback()\n}",
+        MacroLang::Swift,
+    );
+    let Statement::ControlFlow { branches, .. } = stmt else {
+        panic!("expected ControlFlow for labeled Swift do/catch");
+    };
+    assert_eq!(branches.len(), 2);
+    assert_eq!(branches[0].condition.format(), "outer: do");
+    assert_eq!(branches[1].condition.format(), "catch");
+
+    let stmt = parse_stmt_lang(
+        "outer: repeat {\n    step()\n} while running",
+        MacroLang::Swift,
+    );
+    let Statement::ControlFlow {
+        ending: crate::ir::ControlFlowEnding::TrailingClause(clause),
+        ..
+    } = stmt
+    else {
+        panic!("expected TrailingClause for labeled Swift repeat/while");
+    };
+    assert_eq!(clause.code.format(), " while running");
+
+    let stmt = parse_stmt_lang(
+        "repeat $comment(\"loop\") {\n    step()\n} while running",
+        MacroLang::Swift,
+    );
+    let Statement::ControlFlow {
+        branches,
+        ending: crate::ir::ControlFlowEnding::TrailingClause(clause),
+    } = stmt
+    else {
+        panic!("expected TrailingClause for commented Swift repeat/while");
+    };
+    assert_eq!(branches[0].condition.format(), "repeat%L");
+    assert_eq!(clause.code.format(), " while running");
+
+    for switch_src in [
+        "outer: switch color {\ncase .red:\n    break outer\ndefault:\n    break outer\n}",
+        "let label = switch color {\ncase .red:\n    \"red\"\ndefault:\n    \"other\"\n}",
+        "return switch color {\ncase .red:\n    \"red\"\ndefault:\n    \"other\"\n}",
+        "return try await switch color {\ncase .red:\n    \"red\"\ndefault:\n    \"other\"\n}",
+    ] {
+        let stmt = parse_stmt_lang(switch_src, MacroLang::Swift);
+        let Statement::ControlFlow { branches, .. } = stmt else {
+            panic!("expected ControlFlow for `{switch_src}`");
+        };
+        let kinds: Vec<&str> = branches[0].body.iter().map(stmt_kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "Dedent", "Line", "Indent", "Line", "Dedent", "Line", "Indent", "Line"
+            ],
+            "switch body dedent mismatch for `{switch_src}`"
+        );
+    }
+}
+
+#[test]
+fn swift_control_flow_and_closures_accumulate_multiple_errors() {
+    // Missing `{` after `catch` combines with earlier errors inside `do` body.
+    let input: TokenStream = "Swift { do { let x = $L(let) } catch MyError.failed }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected Swift do/catch errors"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[0].contains("invalid $L expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[1].contains("expected `{` after `catch`"),
+        "{messages:?}"
+    );
+
+    // `repeat { ... } while ...` combines body and trailing-clause errors.
+    let input: TokenStream = "Swift { repeat {\n    step($L(let))\n} while $N(struct) }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected Swift repeat/while errors"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[0].contains("invalid $L expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[1].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+
+    // Multiline closure combines prefix, opening-line signature, and body errors.
+    let input: TokenStream = "Swift { let $N(struct) = { (x: $T(let)) in\n    return $L(enum)\n} }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected Swift multiline closure errors"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 3, "{messages:?}");
+    assert!(
+        messages[0].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[1].contains("invalid $T expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[2].contains("invalid $L expression"),
+        "{messages:?}"
+    );
 }

@@ -2063,7 +2063,8 @@ func work() {
 }
 ===== swift type zero width=12 =====
 class Box {
-    var value: Value
+    var value:
+        Value
 }
 ===== swift function zero width=12 =====
 func work() {
@@ -2078,11 +2079,18 @@ func work<T>(first: T) -> T {
     body
 }
 ===== swift type one width=12 =====
-class Box<T> {
-    var value: T
+class Box<
+    T
+> {
+    var value:
+        T
 }
 ===== swift function one width=12 =====
-func work<T>(first: T) -> T {
+func work<
+    T
+>(
+    first: T
+) -> T {
     body
 }
 ===== swift type many width=100 =====
@@ -2094,12 +2102,23 @@ func work<T, U>(first: T, second: U) -> T {
     body
 }
 ===== swift type many width=12 =====
-class Box<T, U> {
-    var value: T
+class Box<
+    T,
+    U
+> {
+    var value:
+        T
 }
 ===== swift function many width=12 =====
-func work<T, U>(first: T,
-    second: U) -> T {
+func work<
+    T,
+    U
+>(
+    first:
+        T,
+    second:
+        U
+) -> T {
     body
 }
 ===== swift type bounded width=100 =====
@@ -2111,11 +2130,18 @@ func work<T: Bound>(first: T) -> T {
     body
 }
 ===== swift type bounded width=12 =====
-class Box<T: Bound> {
-    var value: T
+class Box<
+    T: Bound
+> {
+    var value:
+        T
 }
 ===== swift function bounded width=12 =====
-func work<T: Bound>(first: T) -> T {
+func work<
+    T: Bound
+>(
+    first: T
+) -> T {
     body
 }
 ===== swift type explicit-constraint width=100 =====
@@ -2123,8 +2149,12 @@ class Box<T> where T: Bound {
     var value: T
 }
 ===== swift type explicit-constraint width=12 =====
-class Box<T> where T: Bound {
-    var value: T
+class Box<T>
+where
+    T: Bound
+{
+    var value:
+        T
 }
 ===== swift type context-bound width=100 =====
 ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Swift type declarations do not support context bounds" } }
@@ -2155,7 +2185,11 @@ func work<T: Bound>(value: T) -> T {
     body
 }
 ===== swift function explicit-constraint width=12 =====
-func work<T: Bound>(value: T) -> T {
+func work<
+    T: Bound
+>(
+    value: T
+) -> T {
     body
 }
 ===== swift type imported-constraints width=100 =====
@@ -2176,14 +2210,27 @@ func work<T: FirstConstraint, U: SecondConstraint>(value: T) -> U {
 import Alpha
 import Beta
 
-class Box<T, U> where T: FirstConstraint, U: SecondConstraint {
-    var value: T
+class Box<
+    T,
+    U
+>
+where
+    T: FirstConstraint,
+    U: SecondConstraint
+{
+    var value:
+        T
 }
 ===== swift function imported-constraints width=12 =====
 import Alpha
 import Beta
 
-func work<T: FirstConstraint, U: SecondConstraint>(value: T) -> U {
+func work<
+    T: FirstConstraint,
+    U: SecondConstraint
+>(
+    value: T
+) -> U {
     body
 }
 ===== typescript type zero width=100 =====

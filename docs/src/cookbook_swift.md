@@ -159,3 +159,39 @@ protocol Repository<T> {
     func delete(id: String)
 }
 ```
+
+## Structured `sigil_quote!(Swift { ... })`, closures, control flow, and KeyPaths
+
+`sigil_quote!(Swift { ... })` applies Swift formatting policies compatible with
+`swift format 6.3.0` (`just swift-format-swift`), including leading-dot implicit
+members, range operators (`0..<10`, `0...10`, `...10`, `..<10`), padded inline
+closures, multiline closures, `do`/`catch`, `repeat`/`while`, dedented `switch`
+labels (`case`, `default`, `@unknown default`), multi-element collection
+trailing commas, and two-space deferred inline `$comment(...)` suffixes.
+
+Because Rust's macro lexer rejects raw `\` tokens inside `sigil_quote!`, pass
+Swift KeyPaths such as `\.name` through `$L("\\.name")`:
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::swift::Swift;
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let block = sigil_quote!(Swift {
+    let names = users.map($L("\\.name"))
+    let sorted = items.sorted(by: { a, b in a.name < b.name })
+    do {
+        try sync(range: 0..<limit)
+    } catch {
+        handleFallback()
+    }
+})?;
+
+let rendered = block.render_standalone(&Swift::new(), 80)?;
+assert!(rendered.contains("let names = users.map(\\.name)"));
+assert!(rendered.contains("items.sorted(by: { a, b in a.name < b.name })"));
+assert!(rendered.contains("try sync(range: 0..<limit)"));
+assert!(rendered.contains("} catch {"));
+# Ok(())
+# }
+```

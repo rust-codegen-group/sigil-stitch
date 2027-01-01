@@ -6,10 +6,10 @@ use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::{FunctionLoweringError, SigilStitchError, SourcePreparationError};
 use crate::lang::capability::FunctionForm;
 use crate::lang::function_lowering::{
-    SignatureBuilder, inline_default_value, tupled_parameter_list,
-    type_params_with_inline_constraints,
+    SignatureBuilder, inline_default_value, type_params_with_inline_constraints,
 };
 use crate::lang::swift::Swift;
+use crate::lang::swift_layout::{self, BodyEmptiness, FunctionSignatureParts};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
@@ -68,102 +68,85 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     emit_preamble(&mut block, lang, function)?;
 
-    let mut signature = SignatureBuilder::new();
-    signature.push_literal(lang.render_visibility(
+    let mut prefix = String::new();
+    prefix.push_str(lang.render_visibility(
         function.modifiers().visibility,
         function.declaration_context(),
     ));
     if function.modifiers().is_static {
-        signature.push_literal("static ");
+        prefix.push_str("static ");
     }
     if function.modifiers().is_override {
-        signature.push_literal("override ");
+        prefix.push_str("override ");
     }
     if function.form() != FunctionForm::Constructor {
-        signature.push_literal("func ");
+        prefix.push_str("func ");
     }
-    signature.push_literal(function.name());
-    let type_params = type_params_with_inline_constraints(function, lang.file_extension())?;
-    append_type_parameters(&mut signature, type_params.as_ref());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
-    append_suffixes(&mut signature, function);
-    if function.modifiers().is_async {
-        signature.push_literal(" async");
-    }
-    if let Some(returns) = function.returns() {
-        let native_empty = crate::type_name::TypeName::primitive("Void");
-        let return_type = returns.first().unwrap_or(&native_empty);
-        signature.push_literal(" -> ");
-        signature.push_type(return_type);
-    }
+    prefix.push_str(function.name());
 
-    if let Some(body) = function.body() {
-        signature.push_literal(" {");
-        signature.append_to(&mut block);
-        block.add_line();
+    let type_params = type_params_with_inline_constraints(function, lang.file_extension())?;
+    let params: Vec<CodeBlock> = function
+        .parameters()
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect();
+    let return_type = function.returns().map(|returns| {
+        returns
+            .first()
+            .cloned()
+            .unwrap_or_else(|| crate::type_name::TypeName::primitive("Void"))
+    });
+    let is_empty_body = function
+        .body()
+        .is_some_and(|body| body.is_empty() && function.delegation().is_none());
+    let body_emptiness = function.body().map(|_| {
+        if is_empty_body {
+            BodyEmptiness::Empty
+        } else {
+            BodyEmptiness::NonEmpty
+        }
+    });
+
+    let mut signature = SignatureBuilder::new();
+    signature.push_code(swift_layout::function_signature(FunctionSignatureParts {
+        prefix,
+        type_params: type_params.as_ref(),
+        params,
+        is_async: function.modifiers().is_async,
+        suffixes: function.suffixes(),
+        return_type,
+        body: body_emptiness,
+    }));
+    signature.append_to(&mut block);
+    block.add_line();
+
+    if let Some(body) = function.body()
+        && !is_empty_body
+    {
         block.add("%>", ());
         if let Some(delegation) = function.delegation() {
             block.add_statement("%L", delegation.clone());
         }
-        block.add_code(body.clone());
-        if !body.ends_with_newline_or_block_close() {
-            block.add_line();
+        if !body.is_empty() {
+            block.add_code(body.clone());
+            if !body.ends_with_newline_or_block_close() {
+                block.add_line();
+            }
         }
         block.add("%<}", ());
-        block.add_line();
-    } else {
-        signature.append_to(&mut block);
         block.add_line();
     }
     block.build()
 }
 
-fn append_type_parameters(
-    signature: &mut SignatureBuilder,
-    type_params: &[crate::spec::where_spec::GenericParamView<'_>],
-) {
-    if type_params.is_empty() {
-        return;
-    }
-    signature.push_literal("<");
-    for (index, parameter) in type_params.iter().enumerate() {
-        if index > 0 {
-            signature.push_literal(", ");
-        }
-        signature.push_literal(parameter.name());
-        if !parameter.bounds().is_empty() {
-            signature.push_literal(": ");
-            for (bound_index, bound) in parameter.bounds().iter().enumerate() {
-                if bound_index > 0 {
-                    signature.push_literal(" & ");
-                }
-                signature.push_type(bound);
-            }
-        }
-    }
-    signature.push_literal(">");
-}
-
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Swift, parameter: &ParameterSpec) {
-    block.add("%L", lang.escape_reserved(parameter.name()));
-    if !parameter.param_type().is_empty() {
-        block.add(": %T", parameter.param_type().clone());
-    }
-    if let Some(default) = parameter.default_value() {
-        block.add(" = %L", inline_default_value(default));
-    }
-}
-
-fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
-    for suffix in function.suffixes() {
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
-    }
+fn lower_parameter(lang: &Swift, parameter: &ParameterSpec) -> CodeBlock {
+    let param_type = (!parameter.param_type().is_empty()).then(|| parameter.param_type().clone());
+    let default_value = parameter.default_value().map(inline_default_value);
+    swift_layout::parameter_declaration(
+        &lang.escape_reserved(parameter.name()),
+        param_type,
+        default_value,
+    )
 }
 
 fn emit_preamble(

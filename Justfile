@@ -73,6 +73,10 @@ google-java-format-java:
 stylua-lua:
     scripts/check-stylua-lua.sh
 
+# Check generated Swift against the pinned swift format oracle
+swift-format-swift:
+    scripts/check-swift-format-swift.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

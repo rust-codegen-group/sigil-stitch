@@ -384,6 +384,10 @@ pub(crate) enum Statement {
         header: FormattedCode,
         body: Vec<Statement>,
     },
+    BraceBlock {
+        header: FormattedCode,
+        body: Vec<Statement>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

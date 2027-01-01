@@ -64,6 +64,13 @@ pub(super) fn tokens_to_format_with_policy(
             context,
             |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
         ),
+        MacroSpacingPolicy::Swift(context) => {
+            super::swift_groups::format_attached_equals_statement(
+                tokens,
+                context,
+                |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
+            )
+        }
         MacroSpacingPolicy::Python(_) => {
             super::python_expressions::format_expression(tokens, policy, |fragment| {
                 format_regular_tokens(fragment, lang, policy)
@@ -873,6 +880,11 @@ fn tokens_to_format_inner(
                             PrevTokenKind::Punct(ch, Spacing::Alone)
                         }
                         TokenAnnotation::Normal
+                            if ch == ':' && lang.is_swift() && !next_is_joint_dollar =>
+                        {
+                            PrevTokenKind::Punct(':', Spacing::Alone)
+                        }
+                        TokenAnnotation::Normal
                             if ch == '!'
                                 && lang.is_shell()
                                 && !next_is_adjacent(tokens, pos, p) =>
@@ -936,7 +948,8 @@ fn tokens_to_format_inner(
                 let group_policy = policy.enter_group(tokens, pos, g, annotation, &inner);
                 if group_policy.uses_map_entry_colons() {
                     state.colon_ctx = ColonContext::MapEntry;
-                } else if g.delimiter() == Delimiter::Parenthesis
+                } else if !lang.is_swift()
+                    && g.delimiter() == Delimiter::Parenthesis
                     && pos > 0
                     && let TokenTree::Ident(id) = &tokens[pos - 1]
                     && *id == "for"

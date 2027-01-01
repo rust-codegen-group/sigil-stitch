@@ -39,13 +39,17 @@ reviewing a PR. For general Rust rules, see the
   `..` concat vs `.` vs `...` vararg, `~` XOR vs `~x` vs `~=` (excluded from
   `is_single_equals`), unary `-` after Lua keywords, `::label::`, and the Rust
   lexer constraint requiring `$comment(...)` for `--` comments and `$L("//")`
-  for Lua 5.3 `//` floor division,
+  for Lua 5.3 `//` floor division, Swift leading-dot implicit
+  members, `...`/`..<` ranges, compact `:` vs `#selector`/unapplied method
+  labels, `try?` unary minus, spaced `->`, padded inline and multiline
+  closures, `do`/`catch` + `repeat`/`while` chaining, and `switch` label
+  dedenting (`case`/`default`/`@unknown default`),
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
-  comma lists in Java; calls, parameters, and their `$for` loops in Lua), and
-  non-brace control-flow chains such as Ruby `elsif`
-  in
+  comma lists in Java; calls, parameters, and their `$for` loops in Lua;
+  non-collection lists and 1-item collections in Swift), and
+  non-brace control-flow chains such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
   [cpp_groups.rs](../macros/src/parse/cpp_groups.rs),
@@ -53,6 +57,7 @@ reviewing a PR. For general Rust rules, see the
   [java_groups.rs](../macros/src/parse/java_groups.rs),
   [lua_groups.rs](../macros/src/parse/lua_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
+  [swift_groups.rs](../macros/src/parse/swift_groups.rs),
   [ecmascript_groups.rs](../macros/src/parse/ecmascript_groups.rs), and
   [statements.rs](../macros/src/parse/statements.rs).
 - **Never wrap generated macro bodies or `$for` loops in IIFE closures.**

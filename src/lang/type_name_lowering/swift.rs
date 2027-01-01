@@ -2,39 +2,17 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::swift_layout;
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, join_soft, literal, name, qualified, surround, terminal,
-};
-
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
-}
+use crate::type_name_lowering::structure::{concat, literal, name, qualified, terminal};
 
 fn postfix(inner: CodeBlock, suffix: &str) -> CodeBlock {
     concat([inner, literal(suffix)])
 }
 
-fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) -> CodeBlock {
-    surround(open, join(items, separator), close)
-}
-
-fn infix(items: Vec<CodeBlock>, separator: &str) -> CodeBlock {
-    join_soft(items, separator.trim_start())
-}
-
 fn associated_dot(base: CodeBlock, member: &str) -> CodeBlock {
     concat([base, literal("."), name(member)])
-}
-
-fn bounds(keyword: &str, values: Vec<CodeBlock>) -> CodeBlock {
-    concat([literal(keyword), join(values, " & ")])
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
@@ -42,7 +20,7 @@ fn unsupported(reason: &str) -> SigilStitchError {
 }
 
 fn parenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    Ok(surround("(", lower(type_name)?, ")"))
+    Ok(swift_layout::parenthesized_type(lower(type_name)?))
 }
 
 fn optional_inner(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
@@ -76,23 +54,20 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             terminal(type_name)
         }
         TypeName::Parameter(value) => literal(value.clone()),
-        TypeName::Array(inner) => delimited("[", vec![lower(inner)?], "", "]"),
+        TypeName::Array(inner) => swift_layout::array_type(lower(inner)?),
         TypeName::ReadonlyArray(_) => Err(unsupported(
             "Swift has no readonly-array type distinct from Array",
         ))?,
-        TypeName::Application { base, arguments } => generic_delimited(
+        TypeName::Application { base, arguments } => concat([
             lower(base)?,
-            lower_application_arguments(arguments)?,
-            "<",
-            ">",
-        ),
+            swift_layout::type_arguments(lower_application_arguments(arguments)?),
+        ]),
         TypeName::Union(_) => Err(unsupported("Swift has no union type expression"))?,
-        TypeName::Intersection(members) => infix(
+        TypeName::Intersection(members) => swift_layout::protocol_composition(
             members
                 .iter()
                 .map(intersection_member)
                 .collect::<Result<_, _>>()?,
-            " & ",
         ),
         TypeName::Pointer(_) => Err(unsupported(
             "Swift pointer types require a selected pointer ownership and mutability",
@@ -100,28 +75,25 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Slice(_) => Err(unsupported(
             "Swift has no slice type that preserves slice semantics",
         ))?,
-        TypeName::Map { key, value } => delimited("[", vec![lower(key)?, lower(value)?], ": ", "]"),
+        TypeName::Map { key, value } => swift_layout::map_type(lower(key)?, lower(value)?),
         TypeName::Optional(inner) => postfix(optional_inner(inner)?, "?"),
         TypeName::Tuple(elements) if elements.len() == 1 => {
             Err(unsupported("Swift has no single-element tuple type"))?
         }
-        TypeName::Tuple(elements) => delimited(
-            "(",
-            elements.iter().map(lower).collect::<Result<_, _>>()?,
-            ", ",
-            ")",
-        ),
+        TypeName::Tuple(elements) => {
+            swift_layout::tuple_type(elements.iter().map(lower).collect::<Result<_, _>>()?)
+        }
         TypeName::Reference { .. } => Err(unsupported(
             "Swift has no reference modifier that preserves shared, mutable, and lifetime intent",
         ))?,
         TypeName::Callable {
             parameters,
             returns,
-        } => concat([
-            delimited("(", lower_callable_parameters(parameters)?, ", ", ")"),
-            literal(" -> "),
+        } => swift_layout::callable_type(
+            lower_callable_parameters(parameters)?,
             lower_callable_returns(returns)?,
-        ]),
+            swift_layout::ReturnComposition::for_returns(returns),
+        ),
         TypeName::AssociatedType {
             base,
             qualifier: None,
@@ -132,12 +104,14 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         } => Err(unsupported(
             "Swift member types do not use a separate qualifier",
         ))?,
-        TypeName::ImplTrait { bounds: values } => {
-            bounds("some ", values.iter().map(lower).collect::<Result<_, _>>()?)
-        }
-        TypeName::DynTrait { bounds: values } => {
-            bounds("any ", values.iter().map(lower).collect::<Result<_, _>>()?)
-        }
+        TypeName::ImplTrait { bounds: values } => swift_layout::prefixed_protocol_composition(
+            "some ",
+            values.iter().map(lower).collect::<Result<_, _>>()?,
+        ),
+        TypeName::DynTrait { bounds: values } => swift_layout::prefixed_protocol_composition(
+            "any ",
+            values.iter().map(lower).collect::<Result<_, _>>()?,
+        ),
         TypeName::Wildcard { .. } => Err(unsupported("Swift has no wildcard type expression"))?,
         TypeName::IntegerLiteral(_) => Err(unsupported(
             "integer singleton types are not supported by this language adapter",

@@ -47,7 +47,17 @@ fn test_closure() {
         let sorted = items.sorted(by: { a, b in a.name < b.name });
     })
     .unwrap();
-    golden::assert_golden("swift/quote_closure.swift", &render(&block));
+    let rendered = render(&block);
+    assert!(
+        rendered
+            .contains("let transform: (Int) -> Int = { (x: Int) -> Int in\n    return x * 2\n}"),
+        "multiline closure should preserve signature line and indent body: {rendered}"
+    );
+    assert!(
+        rendered.contains("items.sorted(by: { a, b in a.name < b.name })"),
+        "inline closure should pad braces with single spaces: {rendered}"
+    );
+    golden::assert_golden("swift/quote_closure.swift", &rendered);
 }
 
 #[test]

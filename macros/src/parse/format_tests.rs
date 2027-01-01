@@ -858,7 +858,7 @@ fn postfix_question_adjacent_interpolations_and_suffixes_stay_tight() {
             "adjacent $L after PostfixQuestion in {lang:?}"
         );
         assert_eq!(
-            fmt_lang("List<Int>?$C(suffix)", lang),
+            fmt_flat_lang("List<Int>?$C(suffix)", lang),
             "List<Int>?%L",
             "adjacent $C after generic PostfixQuestion in {lang:?}"
         );
@@ -976,17 +976,23 @@ fn unary_and_postfix_bang_spacing_across_languages() {
 
     // Postfix `!` and macro `!` preserve tight leading spacing and proper trailing spacing.
     assert_eq!(
-        fmt_lang("try! decode(data)", MacroLang::Swift),
+        fmt_flat_lang("try! decode(data)", MacroLang::Swift),
         "try! decode(data)"
     );
-    assert_eq!(fmt_lang("obj as! User", MacroLang::Swift), "obj as! User");
     assert_eq!(
-        fmt_lang("let s: String! = nil", MacroLang::Swift),
+        fmt_flat_lang("obj as! User", MacroLang::Swift),
+        "obj as! User"
+    );
+    assert_eq!(
+        fmt_flat_lang("let s: String! = nil", MacroLang::Swift),
         "let s: String! = nil"
     );
-    assert_eq!(fmt_lang("List<String!>", MacroLang::Swift), "List<String!>");
     assert_eq!(
-        fmt_lang("Array<String>! = nil", MacroLang::Swift),
+        fmt_flat_lang("List<String!>", MacroLang::Swift),
+        "List<String!>"
+    );
+    assert_eq!(
+        fmt_flat_lang("Array<String>! = nil", MacroLang::Swift),
         "Array<String>! = nil"
     );
     assert_eq!(
@@ -2962,4 +2968,384 @@ fn lua_attached_equals_tables_calls_and_repeat_accumulate_multiple_errors() {
         repeat_messages[2].contains("invalid $N expression"),
         "{repeat_messages:?}"
     );
+}
+
+#[test]
+fn swift_policy_handles_groups_generics_spacing_and_attached_equals() {
+    // Leading-dot implicit member expressions vs member access chains.
+    for (src, expected) in [
+        ("case .a:", "case .a:"),
+        ("return .none", "return .none"),
+        ("let c: Color = .red", "let c: Color = .red"),
+        ("foo(bar: .baz)", "foo(bar: .baz)"),
+        ("foo(bar:.baz)", "foo(bar: .baz)"),
+        ("x == .done", "x == .done"),
+        ("try? .none", "try? .none"),
+        ("try! .none", "try! .none"),
+        ("x as? .Sub", "x as? .Sub"),
+        ("user.profile.name", "user.profile.name"),
+        ("user?.profile?.name", "user?.profile?.name"),
+        ("url!.path", "url!.path"),
+        ("self.count", "self.count"),
+        ("Self.defaultValue", "Self.defaultValue"),
+        ("Box<Int>.empty", "Box<Int>.empty"),
+        ("case .$N(variant):", "case .%N:"),
+        ("[.red, .blue]", "[.red, .blue]"),
+    ] {
+        assert_eq!(fmt_flat_lang(src, MacroLang::Swift), expected, "{src}");
+    }
+
+    // Range operators `...` and `..<` (binary, prefix partial, postfix partial).
+    for (src, expected) in [
+        ("0..<10", "0..<10"),
+        ("a..<b", "a..<b"),
+        ("...10", "...10"),
+        ("..<10", "..<10"),
+        ("0...10", "0...10"),
+        ("case ...10:", "case ...10:"),
+        ("case ..<10:", "case ..<10:"),
+        (
+            "let r = 1... as PartialRangeFrom<Int>",
+            "let r = 1... as PartialRangeFrom<Int>",
+        ),
+        ("arr[0..<count]", "arr[0..<count]"),
+        ("arr[...index]", "arr[...index]"),
+        ("arr[..<index]", "arr[..<index]"),
+        ("func sum(_ xs: Int...)", "func sum(_ xs: Int...)"),
+    ] {
+        assert_eq!(fmt_flat_lang(src, MacroLang::Swift), expected, "{src}");
+    }
+
+    // Spaced `->`, compact `:` normalization vs `#selector`/unapplied labels, `try?` unary minus,
+    // `for (...)` colon context, inline closure padding, and comparison downgrading.
+    for (src, expected) in [
+        (
+            "let f: (Int) -> Int = { item in item * 2 }",
+            "let f: (Int) -> Int = { item in item * 2 }",
+        ),
+        ("let f: (Int)->Int", "let f: (Int) -> Int"),
+        ("func f()->Int", "func f() -> Int"),
+        ("foo(label:value)", "foo(label: value)"),
+        (
+            "let d: [String:Int] = [\"a\":1]",
+            "let d: [String: Int] = [\"a\": 1]",
+        ),
+        ("#selector(Foo.bar(_:baz:))", "#selector(Foo.bar(_:baz:))"),
+        ("foo(a:b:)", "foo(a:b:)"),
+        ("@objc(myMethod:)", "@objc(myMethod:)"),
+        ("try? -(a + b)", "try? -(a + b)"),
+        ("try! -(a + b)", "try! -(a + b)"),
+        (
+            "let x = cond ? try? work() : nil",
+            "let x = cond ? try? work() : nil",
+        ),
+        (
+            "for (k: String, v: Int) in pairs",
+            "for (k: String, v: Int) in pairs",
+        ),
+        ("MAX < LIMIT && FOO > BAR", "MAX < LIMIT && FOO > BAR"),
+        ("foo(A < B, C > D)", "foo(A < B, C > D)"),
+        ("A<B && C>D", "A < B && C > D"),
+        ("Box<Int> + 1", "Box<Int> + 1"),
+        ("Box<(Int) -> String>", "Box<(Int) -> String>"),
+        ("$T(base)<Int, String>", "%T<Int, String>"),
+        (
+            "private(set) var value = compute(a: 1, b: 2)",
+            "private(set) var value = compute(a: 1, b: 2)",
+        ),
+        (
+            "typealias Pair<A, B> = (A, B)",
+            "typealias Pair<A, B> = (A, B)",
+        ),
+        ("init?<T>(value: T)", "init?<T>(value: T)"),
+        (
+            "subscript(row: Int, col: Int) -> Int",
+            "subscript(row: Int, col: Int) -> Int",
+        ),
+        ("let empty = {}", "let empty = {}"),
+        ("let emptyDict = [:]", "let emptyDict = [:]"),
+        ("let emptyArr: [Int] = []", "let emptyArr: [Int] = []"),
+        ("let ctor = [String: Int]()", "let ctor = [String: Int]()"),
+        ("let meta = [Int].self", "let meta = [Int].self"),
+        ("init<T>(value: T)", "init<T>(value: T)"),
+        ("init!<T>(value: T)", "init!<T>(value: T)"),
+        (
+            "let boxed: Box<[Int]> = Box()",
+            "let boxed: Box<[Int]> = Box()",
+        ),
+        ("let cast = value as? [Int]", "let cast = value as? [Int]"),
+        (
+            "let matrixVal = matrix[row, col]",
+            "let matrixVal = matrix[row, col]",
+        ),
+        ("let single = arr[0]", "let single = arr[0]"),
+        ("let xs = [a, b,]", "let xs = [a, b,]"),
+        ("let one = [a,]", "let one = [a,]"),
+        ("let x = $C(expr)", "let x = %L"),
+        ("let x = $L(\"1\")", "let x = %L"),
+        (
+            "let x = if cond { a } else { b }",
+            "let x = if cond { a } else { b }",
+        ),
+        ("let x = do { work() }", "let x = do { work() }"),
+        (
+            "let x = { (n: Int) -> Int in n * 2 }",
+            "let x = { (n: Int) -> Int in n * 2 }",
+        ),
+        ("let x = { a in a }", "let x = { a in a }"),
+        (
+            "let capture = { [weak self] item in self?.run(item) }",
+            "let capture = { [weak self] item in self?.run(item) }",
+        ),
+        ("let spaced = a + $W b", "let spaced = a + b"),
+        ("let multi = Box<\nInt\n>()", "let multi = Box<Int>()"),
+        ("let cmpLit = A<B> 1", "let cmpLit = A < B > 1"),
+        ("let cmpIdent = A<B> C", "let cmpIdent = A < B > C"),
+        ("let cmpKw = A<if> B", "let cmpKw = A < if > B"),
+        ("let cmpSemi = A<B; C>", "let cmpSemi = A < B; C >"),
+        (
+            "struct Box<T> where T: Comparable",
+            "struct Box<T> where T: Comparable",
+        ),
+        ("public func work() -> Int", "public func work() -> Int"),
+        (
+            "let multiLine = first\n+ second",
+            "let multiLine = first + second",
+        ),
+        (
+            "foo($for(x in xs; separator = \", \") { $L(x) })",
+            "foo(%L)",
+        ),
+        ("x = compute(a: 1, b: 2)", "x = compute(a: 1, b: 2)"),
+        ("return value", "return value"),
+        (
+            "FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)",
+            "FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)",
+        ),
+        (
+            "NotificationCenter.default.post(name: .changed, object: nil)",
+            "NotificationCenter.default.post(name: .changed, object: nil)",
+        ),
+        (
+            "let range = obj.default...end",
+            "let range = obj.default...end",
+        ),
+        (
+            "guard let x = raw as? Box<Int> else",
+            "guard let x = raw as? Box<Int> else",
+        ),
+        ("struct Box<T: ~Copyable>", "struct Box<T: ~Copyable>"),
+        (
+            "typealias Items = [VeryLongElementTypeName]",
+            "typealias Items = [VeryLongElementTypeName]",
+        ),
+        (
+            "typealias Lookup = [VeryLongKeyTypeName: VeryLongValueTypeName]",
+            "typealias Lookup = [VeryLongKeyTypeName: VeryLongValueTypeName]",
+        ),
+        (
+            "let cb: ([VeryLongElementTypeName]) -> Void",
+            "let cb: ([VeryLongElementTypeName]) -> Void",
+        ),
+        (
+            "let asyncCb: ([VeryLongElementTypeName]) async throws -> Void",
+            "let asyncCb: ([VeryLongElementTypeName]) async throws -> Void",
+        ),
+        (
+            "func f() -> ([VeryLongElementTypeName], Int)",
+            "func f() -> ([VeryLongElementTypeName], Int)",
+        ),
+        (
+            "let picked = cond ? [a] : [b]",
+            "let picked = cond ? [a] : [b]",
+        ),
+        ("return cond ? ([a]) : ([b])", "return cond ? ([a]) : ([b])"),
+        (
+            "public typealias MultiLineAlias =\n[VeryLongElementTypeName]",
+            "public typealias MultiLineAlias = [VeryLongElementTypeName]",
+        ),
+        (
+            "([VeryLongElementTypeName]) async throws(MyError) -> Void",
+            "([VeryLongElementTypeName]) async throws(MyError) -> Void",
+        ),
+    ] {
+        assert_eq!(fmt_flat_lang(src, MacroLang::Swift), expected, "{src}");
+    }
+
+    // `typealias Name = [T]` uses `AttachedEqualsRhs` and does NOT wrap `[T]` as a CollectionLiteral.
+    let ts: TokenStream = "typealias Items = [VeryLongElementTypeName]"
+        .parse()
+        .unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let (_, args) = tokens_to_format(&tokens, MacroLang::Swift)
+        .unwrap()
+        .into_parts();
+    assert!(matches!(
+        args.as_slice(),
+        [QuoteArg::Layout {
+            spec: LayoutPlan::AttachedEqualsRhs,
+            code,
+        }] if code.format() == "[VeryLongElementTypeName]" && code.args().is_empty()
+    ));
+
+    // Callable parameter `[VeryLongType]` stays unstructured type bracket, not CollectionLiteral.
+    let ts: TokenStream = "let cb: ([VeryLongType]) -> Void".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let formatted = tokens_to_format(&tokens, MacroLang::Swift).unwrap();
+    assert_eq!(formatted.format(), "let cb: ([VeryLongType]) -> Void");
+    assert!(formatted.args().is_empty());
+
+    // Tuple return type `([VeryLongType], Int)` wraps on commas while keeping `[VeryLongType]` unstructured.
+    let ts: TokenStream = "func f() -> ([VeryLongType], Int)".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let (_, args) = tokens_to_format(&tokens, MacroLang::Swift)
+        .unwrap()
+        .into_parts();
+    assert!(matches!(
+        args.as_slice(),
+        [QuoteArg::Layout {
+            spec: LayoutPlan::Delimited(layout),
+            code,
+        }] if layout.flat_prefix == "("
+            && layout.trailing_comma == crate::ir::TrailingCommaPolicy::Never
+            && code.format() == "[VeryLongType],%WInt"
+            && code.args().is_empty()
+    ));
+
+    // `guard let x = raw as? Box<Int> else` keeps `<Int>` as structured generic layout.
+    let ts: TokenStream = "guard let x = raw as? Box<Int> else".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let (_, args) = tokens_to_format(&tokens, MacroLang::Swift)
+        .unwrap()
+        .into_parts();
+    assert!(matches!(
+        args.as_slice(),
+        [QuoteArg::Layout {
+            spec: LayoutPlan::Delimited(layout),
+            ..
+        }] if layout.flat_prefix == "<" && layout.flat_suffix == ">"
+    ));
+
+    // `struct Box<T: ~Copyable>` keeps `<T: ~Copyable>` as structured generic layout.
+    let ts: TokenStream = "struct Box<T: ~Copyable>".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let (_, args) = tokens_to_format(&tokens, MacroLang::Swift)
+        .unwrap()
+        .into_parts();
+    assert!(matches!(
+        args.as_slice(),
+        [QuoteArg::Layout {
+            spec: LayoutPlan::Delimited(layout),
+            ..
+        }] if layout.flat_prefix == "<" && layout.flat_suffix == ">"
+    ));
+
+    // Verify trailing-comma and layout plans directly.
+    let ts: TokenStream = "[first, second]".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let (_, args) = tokens_to_format(&tokens, MacroLang::Swift)
+        .unwrap()
+        .into_parts();
+    assert!(matches!(
+        args.as_slice(),
+        [QuoteArg::Layout {
+            spec: LayoutPlan::Delimited(layout),
+            ..
+        }] if layout.trailing_comma == crate::ir::TrailingCommaPolicy::IfBroken
+    ));
+
+    let ts: TokenStream = "[onlyOne]".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let (_, args) = tokens_to_format(&tokens, MacroLang::Swift)
+        .unwrap()
+        .into_parts();
+    assert!(matches!(
+        args.as_slice(),
+        [QuoteArg::Layout {
+            spec: LayoutPlan::Delimited(layout),
+            ..
+        }] if layout.trailing_comma == crate::ir::TrailingCommaPolicy::Never
+    ));
+
+    // Inline comment uses 2 spaces (`spacesBeforeEndOfLineComments: 2`) and `BreakParent` in layout.
+    let ts: TokenStream = "let x = 1 $comment(\"note\")".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let (_, args) = tokens_to_format(&tokens, MacroLang::Swift)
+        .unwrap()
+        .into_parts();
+    assert!(matches!(
+        args.last(),
+        Some(QuoteArg::LineSuffixComment {
+            leading_ws: "  ",
+            width_mode: crate::ir::LineSuffixWidthMode::IgnoreWidth,
+            break_policy: crate::ir::LineSuffixBreakPolicy::KeepParent,
+            alignable: false,
+            ..
+        })
+    ));
+
+    let ts: TokenStream = "foo(a: 1, $comment(\"a\") b: 2)".parse().unwrap();
+    let tokens: Vec<TokenTree> = ts.into_iter().collect();
+    let (_, args) = tokens_to_format(&tokens, MacroLang::Swift)
+        .unwrap()
+        .into_parts();
+    let Some(QuoteArg::Layout { code, .. }) = args.first() else {
+        panic!("expected delimited call layout");
+    };
+    assert!(matches!(
+        code.args().first(),
+        Some(QuoteArg::LineSuffixComment {
+            leading_ws: "  ",
+            width_mode: crate::ir::LineSuffixWidthMode::IgnoreWidth,
+            break_policy: crate::ir::LineSuffixBreakPolicy::BreakParent,
+            alignable: false,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn swift_attached_equals_and_layout_accumulate_multiple_errors() {
+    let input: TokenStream =
+        "Swift { let $N(struct): $T(let) = compute($L(enum), $N(impl)) $comment(for) }"
+            .parse()
+            .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected accumulated errors in Swift attached-equals statement"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 5, "{messages:?}");
+    assert!(
+        messages[0].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[1].contains("invalid $T expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[2].contains("invalid $L expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[3].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[4].contains("invalid $comment expression"),
+        "{messages:?}"
+    );
+
+    // Multi-error accumulation inside Swift generic and collection layout groups.
+    let input: TokenStream =
+        "Swift { let m: Dictionary<$T(let), $T(struct)> = [$L(enum), $N(impl)] }"
+            .parse()
+            .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected accumulated errors across Swift generic and array groups"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 4, "{messages:?}");
 }

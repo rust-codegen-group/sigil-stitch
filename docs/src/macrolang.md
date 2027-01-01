@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, `Java`, and `Lua` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, and `Swift` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -425,6 +425,63 @@ functions, imports, tables, calls, hugging, assignments, control flow,
 operators, and inline comments as fixed points across 40, 60, 80, and 100
 columns in 2-space, 4-space, and tab indentation. Opaque `$L` content, raw
 blocks, and unstructured braces remain caller-owned escape hatches.
+
+### Swift
+
+Swift macro input (`macros/src/parse/swift_groups.rs`) classifies calls,
+function/initializer/subscript/closure parameter lists, `@available(...)` /
+attribute arguments, `#selector(Foo.bar(_:baz:))` and unapplied method label
+lists (`foo(a:b:)`), angle generics, tuples, array/dictionary literals,
+type/capture brackets, subscripts, inline and multiline closures, and top-level
+`let`/`var`/`typealias`/assignment statements into private layout plans before
+lowering to `CodeNode::Layout`:
+
+- **Collections vs non-collection lists**: Multi-element array and dictionary
+  literals (`>= 2` items, including `$for` loops via
+  `SingleItemTrailingComma::Never` + `LoopTrailingCommaCap::Allowed`) emit
+  `TrailingCommaPolicy::IfBroken` to match `swift format`'s
+  `multiElementCollectionTrailingCommas: true`, while single-element collections,
+  calls, parameters, generics, attributes, subscripts, and tuples emit
+  `TrailingCommaPolicy::Never`. Empty `[]` and `[:]` and shorthand type brackets
+  (`[Int]`, `[String: Int]`) remain unwrapped.
+- **Generics, comparisons, and spaced `->`**: Span-adjacent `<...>` lists
+  (including `init?<T>` / `init!<T>` and `$T(base)<...>`) wrap with coupled
+  delimiters while relational expressions (`MAX < LIMIT && FOO > BAR`,
+  `foo(A < B, C > D)`) downgrade back to spaced comparisons. Swift is excluded
+  from C/PHP `ArrowOp`, so `->` always renders with spaces (`(Int) -> Int`,
+  `func f() -> Int`).
+- **Swift spacing rules**: Leading-dot implicit member expressions (`case .a:`,
+  `return .none`, `let c: Color = .red`, `foo(bar: .baz)`, `x == .done`), range
+  operators (`0..<10`, `a..<b`, `...10`, `..<10`, `0...10`), `try? -(a + b)`
+  unary minus, `private(set)` modifier parens, `for (k: String, v: Int) in pairs`
+  (preserving `TypeAnnotation` rather than Java/C++ `ForRange` colons), and
+  compact `:` normalization (`foo(label:value)` -> `foo(label: value)`,
+  `[String:Int]` -> `[String: Int]`) work alongside tight `#selector(...)` and
+  unapplied method labels (`foo(a:b:)`).
+- **Closures, control flow, `switch` dedenting, and attached `= rhs`**: Inline
+  closures pad non-empty braces (`{ item in item * 2 }`), multiline closures
+  preserve opening-line `in` signatures (`let f = { (x: Int) -> Int in ... }`)
+  and trailing closure blocks (`fetch(url: url) { ... }`), `do { ... } catch ... { ... }`
+  chains bare and patterned `catch` clauses, `repeat { ... } while cond` attaches
+  its trailing clause, `switch` bodies dedent `case`, `default`, and
+  `@unknown default` labels to the `switch` column (`indentSwitchCaseLabels: false`),
+  and single-line `let`/`var`/`typealias`/assignments (excluding control flow,
+  bare collection literals, and bare `$C`/`$L` splices) wrap via four-tier
+  `LayoutPlan::AttachedEqualsRhs`.
+- **Deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to a
+  deferred two-space `LineSuffix` (`"  "`, `IgnoreWidth`, `BreakParent` in
+  layout / `KeepParent` on statements, matching
+  `spacesBeforeEndOfLineComments: 2`).
+
+The pinned `swift format 6.3.0` oracle (`just swift-format-swift`) checks
+structured Swift declarations, types, closed sums, and imports as fixed points
+across 40, 60, 80, and 100 columns—and quoted statements, closures, control
+flow, and inline comments across 60, 80, and 100 columns—in both 4-space
+(`Swift::new()`) and 2-space (`Swift::new().with_indent("  ")`) styles. Because
+Rust's lexer rejects raw
+backslashes in macro token streams, author Swift KeyPaths such as `\.prop` with
+`$L("\\.prop")`. Opaque `$L` content and raw blocks remain caller-owned escape
+hatches.
 
 ### Haskell
 

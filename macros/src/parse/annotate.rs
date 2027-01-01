@@ -404,9 +404,9 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                     '&' | '*' | '-' => {
                         // ArrowOp: `-` that forms `->` and is span-adjacent to
                         // preceding token (member access like `cfg->host`).
-                        // In Java, `->` is always a spaced lambda or switch arrow.
+                        // In Java and Swift, `->` is always a spaced arrow.
                         if ch == '-'
-                            && lang != MacroLang::Java
+                            && !matches!(lang, MacroLang::Java | MacroLang::Swift)
                             && p.spacing() == Spacing::Joint
                             && i + 1 < tokens.len()
                             && matches!(&tokens[i + 1], TokenTree::Punct(np) if np.as_char() == '>')
@@ -659,11 +659,11 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                 TokenTree::Punct(pp) => {
                                     let prev_ends_postfix = (i >= 2
                                         && annotations[i - 2] == TokenAnnotation::PostfixIncDec)
-                                        || matches!(
-                                            annotations[i - 1],
-                                            TokenAnnotation::PostfixQuestion
-                                                | TokenAnnotation::GenericClose
-                                        )
+                                        || annotations[i - 1] == TokenAnnotation::GenericClose
+                                        || (annotations[i - 1] == TokenAnnotation::PostfixQuestion
+                                            && !(lang == MacroLang::Swift
+                                                && i >= 2
+                                                && is_ident(&tokens[i - 2], "try")))
                                         || (annotations[i - 1] == TokenAnnotation::MacroBang
                                             && !(i >= 2 && is_ident(&tokens[i - 2], "try")));
                                     !matches!(pp.as_char(), ')' | ']') && !prev_ends_postfix
@@ -877,7 +877,13 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                     }
                                 };
                                 if is_postfix_target {
+                                    let is_swift_try_or_as_q = lang == MacroLang::Swift
+                                        && matches!(
+                                            &tokens[i - 1],
+                                            TokenTree::Ident(id) if *id == "try" || *id == "as"
+                                        );
                                     let is_ternary = lang != MacroLang::Rust
+                                        && !is_swift_try_or_as_q
                                         && has_ternary_colon(tokens, i, !generic_stack.is_empty());
                                     if !is_ternary {
                                         annotations[i] = TokenAnnotation::PostfixQuestion;
@@ -967,11 +973,17 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                 }
                                 TokenTree::Punct(pp) => {
                                     // After PathSepComplete or Joint `:` (turbofish),
-                                    // or Java explicit dot type witness (`Collections.<T>emptyList()`).
+                                    // Java explicit dot type witness (`Collections.<T>emptyList()`),
+                                    // or Swift failable generic initializer (`init?<T>`, `init!<T>`).
                                     (pp.as_char() == ':'
                                         && annotations[i - 1] == TokenAnnotation::PathSepComplete)
                                         || (pp.as_char() == ':' && pp.spacing() == Spacing::Joint)
                                         || (lang == MacroLang::Java && pp.as_char() == '.')
+                                        || (lang == MacroLang::Swift
+                                            && matches!(pp.as_char(), '?' | '!')
+                                            && i >= 2
+                                            && is_ident(&tokens[i - 2], "init")
+                                            && super::util::is_spans_adjacent(prev, tt))
                                 }
                                 TokenTree::Group(_) => {
                                     lang == MacroLang::Java

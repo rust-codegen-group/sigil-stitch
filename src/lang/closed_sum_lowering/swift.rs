@@ -3,8 +3,10 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::swift::Swift;
+use crate::lang::swift_layout;
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
 use crate::spec::modifiers::{DeclarationContext, Visibility};
@@ -57,6 +59,19 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     emit_doc(&mut block, lang, sum.intent());
     emit_annotations(&mut block, sum.intent(), "@", "")?;
+    let cases: Vec<_> = sum.cases().collect();
+    if cases.is_empty() {
+        block.add(
+            &format!(
+                "{}enum {} {{}}",
+                lang.render_visibility(sum.visibility(), DeclarationContext::TopLevel),
+                sum.name()
+            ),
+            (),
+        );
+        block.add_line();
+        return Ok(vec![block.build()?]);
+    }
     block.add(
         &format!(
             "{}enum {} {{",
@@ -67,23 +82,21 @@ pub(crate) fn lower(
     );
     block.add_line();
     block.add("%>", ());
-    for case in sum.cases() {
+    for case in cases {
         emit_case_doc(&mut block, lang, case.intent());
         emit_case_annotations(&mut block, case.intent(), "@", "")?;
         block.add(&format!("case {}", case.name()), ());
         if !case.positional_payload().is_empty() {
-            block.add("(", ());
-            for (index, payload) in case.positional_payload().iter().enumerate() {
-                if index > 0 {
-                    block.add(", ", ());
-                }
-                block.add("%T", payload.clone());
-            }
-            block.add(")", ());
+            let items = case
+                .positional_payload()
+                .iter()
+                .map(|payload| CodeBlock {
+                    nodes: vec![CodeNode::TypeRef(payload.clone())],
+                })
+                .collect();
+            block.push_nodes(swift_layout::case_payload_list(items).nodes);
         } else if let Some(fields) = case.record_payload() {
-            block.add("(", ());
             block.add_code(lang.lower_fields(fields.clone())?);
-            block.add(")", ());
         }
         block.add_line();
     }

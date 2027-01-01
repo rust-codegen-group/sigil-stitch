@@ -101,12 +101,20 @@ pub(super) fn classify(
         return BraceKind::Literal;
     }
 
+    // Don't intercept `$if(cond) { ... }`, `$for(pat in expr) { ... }`,
+    // `$else_if(cond) { ... }`, or `$else { ... }` — these are inline meta
+    // directives, not target-language control flow or Swift multiline closures.
+    if ends_with_sigil_directive(prefix_tokens) {
+        return BraceKind::Literal;
+    }
+
+    // Swift has no brace-delimited object/map literals: any multiline `{ ... }`
+    // at statement level (such as trailing closures `fetch(url: url) { ... }`
+    // or `let f = { ... }`) is a block rather than a flattened inline closure.
+    if lang.is_swift() && super::swift_groups::is_swift_multiline_brace_block(group) {
+        return BraceKind::ControlFlow;
+    }
     if looks_like_control_flow_header(prefix_tokens, lang) {
-        // Don't intercept `$if(cond) { ... }` or `$for(pat in expr) { ... }`
-        // — these are inline meta directives, not target-language control flow.
-        if ends_with_sigil_directive(prefix_tokens) {
-            return BraceKind::Literal;
-        }
         return BraceKind::ControlFlow;
     }
 
