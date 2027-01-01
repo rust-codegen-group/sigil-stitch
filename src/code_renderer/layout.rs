@@ -45,6 +45,7 @@ enum FrameKind {
         break_policy: SuffixBreakPolicy,
         leading_tab_column: bool,
     },
+    CascadeIndentTail,
 }
 
 struct Frame {
@@ -94,6 +95,8 @@ pub(super) struct LayoutAdapter {
     non_choice_conditional_indent: u128,
     enable_group_inlining: bool,
     pending_cascade_group: Option<GroupId>,
+    capture_next_choice_group: bool,
+    cascade_indent_tails: Vec<(Vec<GroupId>, usize)>,
     program: LayoutProgram,
     frames: Vec<Frame>,
 }
@@ -108,6 +111,8 @@ impl LayoutAdapter {
             non_choice_conditional_indent: 0,
             enable_group_inlining: true,
             pending_cascade_group: None,
+            capture_next_choice_group: false,
+            cascade_indent_tails: Vec::new(),
             program: LayoutProgram::new(),
             frames: vec![Frame {
                 ops: Vec::new(),
@@ -639,6 +644,42 @@ impl LayoutAdapter {
             broken,
             flat: OpRange::EMPTY,
         }]
+    }
+
+    fn collect_trailing_group_spine(&self, source_start: usize) -> Vec<GroupId> {
+        let mut ids = Vec::new();
+        let Some(slice) = self
+            .frames
+            .last()
+            .and_then(|frame| frame.ops.get(source_start..))
+        else {
+            return ids;
+        };
+        let Some((id, mut body)) = slice
+            .iter()
+            .rev()
+            .find(|op| !matches!(op, Op::IndentDelta { .. }))
+            .and_then(|op| match op {
+                Op::Group { id, body, .. } => Some((*id, *body)),
+                _ => None,
+            })
+        else {
+            return ids;
+        };
+        ids.push(id);
+        while let Some((child_id, child_body)) = self.program.ops[body.start()..body.end()]
+            .iter()
+            .rev()
+            .find(|op| !matches!(op, Op::IndentDelta { .. }))
+            .and_then(|op| match op {
+                Op::Group { id, body, .. } => Some((*id, *body)),
+                _ => None,
+            })
+        {
+            ids.push(child_id);
+            body = child_body;
+        }
+        ids
     }
 
     fn push_open_conditional_edge(ops: &mut Vec<Op>) {
@@ -1209,6 +1250,12 @@ impl RenderAdapter for LayoutAdapter {
             LayoutRecipe::Choice(choice) => {
                 // Consume immediately so a cascade never leaks into descendants.
                 let cascade_from = self.pending_cascade_group.take();
+                let reserved_group_id = if self.capture_next_choice_group {
+                    self.capture_next_choice_group = false;
+                    Some(self.program.reserve_group())
+                } else {
+                    None
+                };
                 self.frames.push(Frame {
                     ops: Vec::new(),
                     layout: LayoutGroup::ConsistentBreaks,
@@ -1221,7 +1268,7 @@ impl RenderAdapter for LayoutAdapter {
                     wrapper_conditional_indent: 0,
                     body_conditional_indent: 0,
                     last_trailing_break_index: None,
-                    reserved_group_id: None,
+                    reserved_group_id,
                 });
                 Ok(())
             }
@@ -1499,6 +1546,10 @@ impl RenderAdapter for LayoutAdapter {
         self.frames.last().map_or(0, |frame| frame.ops.len())
     }
 
+    fn mark_next_choice_as_cascade_source(&mut self) {
+        self.capture_next_choice_group = true;
+    }
+
     fn arm_cascade_for_next_group(&mut self, source_start: usize) -> Option<usize> {
         let previous = self.pending_cascade_group.map(|id| id.0);
         // Inspect only ops emitted by the cascade source itself so an empty or
@@ -1507,6 +1558,16 @@ impl RenderAdapter for LayoutAdapter {
             let slice = frame.ops.get(source_start..)?;
             slice.iter().rev().find_map(|op| match op {
                 Op::Group { id, .. } => Some(*id),
+                Op::Choice { start, len } if *len > 0 => {
+                    let fallback = self.program.candidates[*start + *len - 1];
+                    if fallback.range.is_empty() {
+                        return None;
+                    }
+                    match self.program.ops.get(fallback.range.start()) {
+                        Some(Op::Group { id, .. }) => Some(*id),
+                        _ => None,
+                    }
+                }
                 _ => None,
             })
         });
@@ -1515,6 +1576,100 @@ impl RenderAdapter for LayoutAdapter {
 
     fn restore_cascade(&mut self, saved: Option<usize>) {
         self.pending_cascade_group = saved.map(GroupId);
+    }
+
+    fn begin_cascade_indent_tail(
+        &mut self,
+        source_start: usize,
+        extra_indent: usize,
+    ) -> Result<(), SigilStitchError> {
+        self.clear_trailing_break();
+        let group_ids = self.collect_trailing_group_spine(source_start);
+        if !group_ids.is_empty() && extra_indent > 0 {
+            let max_added = group_ids
+                .len()
+                .checked_mul(extra_indent)
+                .ok_or(RenderError::ContinuationIndentOverflow)?;
+            let _ = self.check_continuation_depth(max_added)?;
+        }
+        let (layout, break_mode, custom_flat_break) = self.frames.last().map_or(
+            (LayoutGroup::IndependentBreaks, LayoutBreakMode::Space, None),
+            |frame| (frame.layout, frame.break_mode, frame.custom_flat_break),
+        );
+        self.cascade_indent_tails.push((group_ids, extra_indent));
+        self.frames.push(Frame {
+            ops: Vec::new(),
+            layout,
+            break_mode,
+            custom_flat_break,
+            kind: FrameKind::CascadeIndentTail,
+            force_break: false,
+            propagates_break: false,
+            has_direct_break_parent: false,
+            wrapper_conditional_indent: 0,
+            body_conditional_indent: 0,
+            last_trailing_break_index: None,
+            reserved_group_id: None,
+        });
+        Ok(())
+    }
+
+    fn end_cascade_indent_tail(&mut self) -> Result<(), SigilStitchError> {
+        if self.frames.len() <= 1
+            || !self
+                .frames
+                .last()
+                .is_some_and(|frame| frame.kind == FrameKind::CascadeIndentTail)
+        {
+            return Err(RenderError::UnmatchedLayoutEnd { path: Self::PATH }.into());
+        }
+        let frame = self
+            .frames
+            .pop()
+            .expect("cascade indent tail frame checked");
+        let (group_ids, extra_indent) = self
+            .cascade_indent_tails
+            .pop()
+            .expect("cascade indent tail stack matches frame");
+        if group_ids.is_empty() || extra_indent == 0 || frame.ops.is_empty() {
+            let parent = self
+                .frames
+                .last_mut()
+                .expect("root frame remains after popping cascade tail");
+            parent.ops.extend(frame.ops);
+            parent.propagates_break |= frame.propagates_break;
+            parent.has_direct_break_parent |= frame.has_direct_break_parent;
+            parent.last_trailing_break_index = None;
+            return Ok(());
+        }
+        let mut range = self.program.push_ops(frame.ops);
+        let mut iter = group_ids.iter().rev().peekable();
+        while let Some(&group) = iter.next() {
+            let indented = self.program.push_ops([Op::Call {
+                range,
+                scope: CallScope::Indented {
+                    extra_base_indent: extra_indent,
+                    promote_continuation: false,
+                },
+            }]);
+            let if_break = Op::IfBreak {
+                group,
+                broken: indented,
+                flat: range,
+            };
+            if iter.peek().is_none() {
+                self.emit_op(if_break, true);
+            } else {
+                range = self.program.push_ops([if_break]);
+            }
+        }
+        let parent = self
+            .frames
+            .last_mut()
+            .expect("root frame remains after popping cascade tail");
+        parent.propagates_break |= frame.propagates_break;
+        parent.has_direct_break_parent |= frame.has_direct_break_parent;
+        Ok(())
     }
 
     fn begin_line_suffix(
@@ -1630,7 +1785,9 @@ impl RenderAdapter for LayoutAdapter {
                     Some(id)
                 }
                 FrameKind::AdoptedTail { group_id, .. } => Some(group_id),
-                FrameKind::Group | FrameKind::LineSuffix { .. } => None,
+                FrameKind::Group | FrameKind::LineSuffix { .. } | FrameKind::CascadeIndentTail => {
+                    None
+                }
             });
         let Some(group) = enclosing_group else {
             self.emit_op(

@@ -2,9 +2,11 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::java::Java;
+use crate::lang::java_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
@@ -132,90 +134,102 @@ pub(crate) fn lower(
     common::emit_doc(&mut block, lang, &type_);
     common::emit_structured_annotations(&mut block, &type_, "@", "")?;
     common::emit_raw_annotations(&mut block, &type_);
-    let mut format = String::new();
-    format.push_str(
+
+    let mut prefix = String::new();
+    prefix.push_str(
         lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
     );
     if type_.modifiers().is_abstract {
-        format.push_str("abstract ");
+        prefix.push_str("abstract ");
     }
-    format.push_str(match type_.kind() {
-        TypeKind::Class | TypeKind::Struct => "class ",
-        TypeKind::Interface | TypeKind::Trait => "interface ",
-        TypeKind::Enum => "enum ",
+    let kind = match type_.kind() {
+        TypeKind::Class | TypeKind::Struct => {
+            prefix.push_str("class ");
+            java_layout::JavaTypeDeclKind::ClassOrInterface
+        }
+        TypeKind::Interface | TypeKind::Trait => {
+            prefix.push_str("interface ");
+            java_layout::JavaTypeDeclKind::ClassOrInterface
+        }
+        TypeKind::Enum => {
+            prefix.push_str("enum ");
+            java_layout::JavaTypeDeclKind::Enum
+        }
         TypeKind::TypeAlias | TypeKind::Newtype => unreachable!(),
-    });
-    format.push_str(type_.name());
-    let mut arguments = Vec::new();
-    format.push_str(&type_parameters(&type_, &mut arguments));
-    if !type_.nominal_super_types().is_empty() {
-        format.push_str(" extends ");
-        for (index, base) in type_.nominal_super_types().iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(base.clone()));
-        }
-    }
-    if !type_.implemented_types().is_empty() {
-        format.push_str(" implements ");
-        for (index, implemented) in type_.implemented_types().iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(implemented.clone()));
-        }
-    }
-    format.push_str(" {");
-    block.add(&format, arguments);
-    block.add_line();
-    block.add("%>", ());
-    let variants = common::emit_variants(&mut block, lang, &type_)?;
-    if variants
-        && (type_.fields().is_some()
-            || !type_.properties().is_empty()
-            || !type_.methods().is_empty()
-            || !type_.extra_members().is_empty())
+    };
+    prefix.push_str(type_.name());
+
+    let type_params: Vec<CodeBlock> = type_
+        .type_params()
+        .iter()
+        .map(|parameter| {
+            let bounds = parameter_bounds(parameter, type_.where_constraints());
+            java_layout::type_parameter(parameter.name(), &bounds)
+        })
+        .collect();
+    let extends: Vec<CodeBlock> = type_
+        .nominal_super_types()
+        .iter()
+        .map(|base| CodeBlock {
+            nodes: vec![CodeNode::TypeRef(base.clone())],
+        })
+        .collect();
+    let implements: Vec<CodeBlock> = type_
+        .implemented_types()
+        .iter()
+        .map(|implemented| CodeBlock {
+            nodes: vec![CodeNode::TypeRef(implemented.clone())],
+        })
+        .collect();
+    let emptiness = if type_.variants().is_none()
+        && type_.fields().is_none()
+        && type_.properties().is_empty()
+        && type_.methods().is_empty()
+        && type_.extra_members().is_empty()
     {
-        block.add_line();
+        java_layout::BodyEmptiness::Empty
+    } else {
+        java_layout::BodyEmptiness::NonEmpty
+    };
+
+    block.push_nodes(
+        java_layout::type_declaration_header(
+            prefix,
+            type_params,
+            extends,
+            implements,
+            kind,
+            emptiness,
+        )
+        .nodes,
+    );
+    block.add_line();
+    if emptiness == java_layout::BodyEmptiness::Empty {
+        return Ok(vec![block.build()?]);
     }
-    let fields = common::emit_fields(&mut block, lang, &type_)?;
-    if (variants || fields) && !type_.methods().is_empty() {
-        block.add_line();
+    block.add("%>", ());
+    let mut emitted_section = common::emit_variants(&mut block, lang, &type_)?;
+    if type_.fields().is_some() {
+        if emitted_section {
+            block.add_line();
+        }
+        emitted_section |= common::emit_fields(&mut block, lang, &type_)?;
     }
-    common::emit_methods(&mut block, lang, &type_)?;
-    common::emit_extra_members(&mut block, &type_);
+    if !type_.methods().is_empty() {
+        if emitted_section {
+            block.add_line();
+        }
+        emitted_section |= common::emit_methods(&mut block, lang, &type_)?;
+    }
+    if !type_.extra_members().is_empty() {
+        if emitted_section {
+            block.add_line();
+        }
+        common::emit_extra_members(&mut block, &type_);
+    }
     block.add("%<}", ());
     block.add_line();
     Ok(vec![block.build()?])
-}
-
-fn type_parameters(type_: &ValidatedType<'_>, arguments: &mut Vec<Arg>) -> String {
-    if type_.type_params().is_empty() {
-        return String::new();
-    }
-    let mut format = String::from("<");
-    for (index, parameter) in type_.type_params().iter().enumerate() {
-        if index > 0 {
-            format.push_str(", ");
-        }
-        format.push_str(parameter.name());
-        let bounds = parameter_bounds(parameter, type_.where_constraints());
-        if !bounds.is_empty() {
-            format.push_str(" extends ");
-            for (bound_index, bound) in bounds.into_iter().enumerate() {
-                if bound_index > 0 {
-                    format.push_str(" & ");
-                }
-                format.push_str("%T");
-                arguments.push(Arg::TypeName(bound.clone()));
-            }
-        }
-    }
-    format.push('>');
-    format
 }
 
 fn parameter_bounds<'a>(

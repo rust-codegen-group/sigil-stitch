@@ -62,6 +62,7 @@ mod go_layout;
 mod haskell_function_lowering;
 mod import_validation;
 mod java_function_lowering;
+mod java_layout;
 mod javascript_function_lowering;
 mod javascript_layout;
 mod kotlin_function_lowering;

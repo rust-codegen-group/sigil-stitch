@@ -186,9 +186,10 @@ pub(super) fn parse_one_statement(
             // Expression-level control flow (e.g., `match` in PHP/Rust, a Rust
             // value-producing `let x = if ... { ... };`, an ECMAScript arrow /
             // function expression `const greet = (name) => { ... };`, a C
-            // semicolon-terminated type block, or a C++
-            // `class`/`struct`/`union`/`enum` declaration) should emit a
-            // trailing statement terminator when `;` is present in source.
+            // semicolon-terminated type block, a C++
+            // `class`/`struct`/`union`/`enum` declaration, or a Java block
+            // lambda / anonymous class `Runnable r = () -> { ... };`) should
+            // emit a trailing statement terminator when `;` is present in source.
             // Guard C++ `BranchIntent::Lambda` OUTSIDE `is_expression_cf`:
             // `Cpp::try_rewrite_nodes` already turns `BlockCloseIntent::Lambda`
             // into `};`, so even a lambda whose header contains `match` must
@@ -213,6 +214,7 @@ pub(super) fn parse_one_statement(
                         || (lang.is_ecmascript()
                             && is_ecmascript_expression_control_flow(&collected))
                         || (lang.is_c() && super::c_groups::is_c_type_def_header(&collected))
+                        || (lang.is_java() && is_java_expression_control_flow(&collected))
                 };
             let close_line = tokens[next_pos - 1].span().end().line;
             let comment_end = if !has_trailing_clause && is_expression_cf {
@@ -365,7 +367,7 @@ fn parse_control_flow(
 
     let mut pos = brace_pos + 1;
 
-    // Check for else / C++ catch chain.
+    // Check for else / catch / finally chain.
     while pos < tokens.len() {
         let is_else = is_ident(&tokens[pos], "else");
         let is_elseif = is_ident(&tokens[pos], "elseif");
@@ -377,15 +379,17 @@ fn parse_control_flow(
                 .is_some_and(|branch| branch.intent == BranchIntent::Try)
             && is_ident(&tokens[pos], "catch");
         let is_elif_like = is_elseif || is_elif || is_elsif;
+        let is_java_catch = lang.is_java() && is_ident(&tokens[pos], "catch");
+        let is_java_finally = lang.is_java() && is_ident(&tokens[pos], "finally");
 
-        if is_else || is_elif_like || is_cpp_catch {
+        if is_else || is_elif_like || is_cpp_catch || is_java_catch || is_java_finally {
             let kw_span = tokens[pos].span();
             let keyword: String = tokens[pos].to_string();
             pos += 1; // consume keyword
 
-            // For bare `else` with no condition tokens, use keyword as-is.
+            // For bare `else`/`finally` with no condition tokens, use keyword as-is.
             // For `elseif`/`elif`/`elsif`/`catch`, collect tokens until `{` as condition.
-            let is_bare_else = is_else;
+            let is_bare_keyword = is_else || is_java_finally;
 
             // Collect tokens until we find a brace group.
             let mut else_condition_tokens: Vec<TokenTree> = Vec::new();
@@ -397,7 +401,7 @@ fn parse_control_flow(
                 {
                     let normalized_condition_tokens = statement_policy
                         .normalize_branch_condition(&else_condition_tokens, is_elif_like);
-                    let bare_else_with_comments = is_bare_else
+                    let bare_keyword_with_comments = is_bare_keyword
                         && !else_condition_tokens.is_empty()
                         && is_only_inline_comments(&else_condition_tokens);
                     let mut condition = if normalized_condition_tokens.is_empty() {
@@ -423,28 +427,24 @@ fn parse_control_flow(
                             Vec::new()
                         }
                     };
-                    let prefix = if is_bare_else {
-                        "else"
-                    } else {
-                        keyword.as_str()
-                    };
+                    let prefix = if is_else { "else" } else { keyword.as_str() };
                     if condition.format().is_empty() {
                         condition.format_mut().push_str(prefix);
-                    } else if bare_else_with_comments
+                    } else if bare_keyword_with_comments
                         && header_policy.inline_comment_suffix().is_some()
                     {
                         // Deferred line suffixes carry their own leading spacing so
-                        // `else` stays tight before `{` or `:`.
+                        // `else` / `finally` stays tight before `{` or `:`.
                         condition.format_mut().insert_str(0, prefix);
                     } else {
                         condition.format_mut().insert_str(0, &format!("{prefix} "));
                     }
 
-                    let branch_intent = if is_elif_like {
-                        BranchIntent::ElseIf
-                    } else if is_cpp_catch {
+                    let branch_intent = if is_cpp_catch || is_java_catch || is_java_finally {
                         BranchIntent::Generic
-                    } else if else_condition_tokens.is_empty() || bare_else_with_comments {
+                    } else if is_elif_like {
+                        BranchIntent::ElseIf
+                    } else if else_condition_tokens.is_empty() || bare_keyword_with_comments {
                         BranchIntent::Else
                     } else {
                         match classify_branch(&normalized_condition_tokens, lang) {
@@ -467,7 +467,9 @@ fn parse_control_flow(
             }
 
             if !found_brace {
-                let message = if is_cpp_catch {
+                let message = if is_java_catch || is_java_finally {
+                    "expected `{` after `catch`/`finally`"
+                } else if is_cpp_catch {
                     "expected `{` after `catch`"
                 } else {
                     "expected `{` after `else`/`elseif`/`elif`/`elsif`"
@@ -522,6 +524,47 @@ fn parse_control_flow(
             lang,
             header_policy,
         ) {
+            Ok(code) => code,
+            Err(error) => {
+                combine(&mut errors, error);
+                crate::ir::FormattedCode::new()
+            }
+        };
+        code.format_mut().insert(0, ' ');
+        (
+            ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
+            pos,
+        )
+    } else if lang.is_java()
+        && branches.len() == 1
+        && branches[0].intent == BranchIntent::Do
+        && pos < tokens.len()
+        && is_ident(&tokens[pos], "while")
+    {
+        // Java `do { ... } while (cond);` trailing while-condition clause.
+        let mut tail_tokens = Vec::new();
+        let mut tail_prev_end_line: Option<usize> = None;
+        let mut terminated = false;
+        while pos < tokens.len() {
+            if is_semicolon(&tokens[pos]) {
+                terminated = true;
+                pos += 1;
+                break;
+            }
+            if !tail_tokens.is_empty()
+                && tail_prev_end_line.is_some_and(|line| tokens[pos].span().start().line > line)
+                && matches!(
+                    tail_tokens.last(),
+                    Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
+                )
+            {
+                break;
+            }
+            tail_prev_end_line = Some(tokens[pos].span().end().line);
+            tail_tokens.push(tokens[pos].clone());
+            pos += 1;
+        }
+        let mut code = match tokens_to_format_with_policy(&tail_tokens, lang, header_policy) {
             Ok(code) => code,
             Err(error) => {
                 combine(&mut errors, error);
@@ -796,6 +839,58 @@ fn is_ecmascript_expression_control_flow(collected: &[TokenTree]) -> bool {
                         | "interface"
                         | "enum"
                         | "namespace"
+                )
+        ) {
+            return false;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Return whether `collected` introduces a Java expression-level block
+/// statement (such as a block lambda `Runnable r = () -> { ... };`,
+/// `return () -> { ... };`, or an anonymous class
+/// `Runnable r = new Runnable() { ... };`) whose trailing `;` is target-language
+/// syntax.
+fn is_java_expression_control_flow(collected: &[TokenTree]) -> bool {
+    let trimmed = super::util::strip_trailing_inline_comments(collected);
+    if super::util::ends_with_thin_arrow(trimmed) {
+        return true;
+    }
+    if collected
+        .first()
+        .is_some_and(|tt| is_ident(tt, "return") || is_ident(tt, "yield") || is_ident(tt, "throw"))
+    {
+        return true;
+    }
+    let mut index = 0;
+    while index < collected.len() {
+        if matches!(&collected[index], TokenTree::Punct(p) if p.as_char() == '<')
+            && let Some(after_angles) = super::util::skip_balanced_angles(collected, index)
+        {
+            index = after_angles;
+            continue;
+        }
+        if is_ident(&collected[index], "new") || super::util::is_single_equals(collected, index) {
+            return true;
+        }
+        if matches!(
+            &collected[index],
+            TokenTree::Ident(id)
+                if matches!(
+                    id.to_string().as_str(),
+                    "if" | "for"
+                        | "while"
+                        | "try"
+                        | "catch"
+                        | "finally"
+                        | "do"
+                        | "class"
+                        | "interface"
+                        | "enum"
+                        | "record"
+                        | "synchronized"
                 )
         ) {
             return false;

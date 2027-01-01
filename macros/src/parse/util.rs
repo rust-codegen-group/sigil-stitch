@@ -247,18 +247,25 @@ pub(super) fn ends_with_fat_arrow(prefix: &[TokenTree]) -> bool {
     prefix.len() >= 2 && is_fat_arrow_at(prefix, prefix.len() - 2)
 }
 
+pub(super) fn is_thin_arrow_at(tokens: &[TokenTree], pos: usize) -> bool {
+    matches!(
+        (tokens.get(pos), tokens.get(pos + 1)),
+        (Some(TokenTree::Punct(dash)), Some(TokenTree::Punct(gt)))
+            if dash.as_char() == '-' && dash.spacing() == Spacing::Joint && gt.as_char() == '>'
+    )
+}
+
+pub(super) fn ends_with_thin_arrow(prefix: &[TokenTree]) -> bool {
+    prefix.len() >= 2 && is_thin_arrow_at(prefix, prefix.len() - 2)
+}
+
 pub(super) fn is_arrow_gt_at(tokens: &[TokenTree], index: usize) -> bool {
-    index > 0
-        && (is_fat_arrow_at(tokens, index - 1)
-            || matches!(
-                &tokens[index - 1],
-                TokenTree::Punct(dash)
-                    if dash.as_char() == '-' && dash.spacing() == Spacing::Joint
-            ))
+    index > 0 && (is_fat_arrow_at(tokens, index - 1) || is_thin_arrow_at(tokens, index - 1))
 }
 
 /// Return whether `tokens[pos]` is a standalone assignment `=` (not `==`, `!=`,
-/// `<=`, `>=`, or `=>`).
+/// `<=`, `>=`, `=>`, `:=`, or compound assignment `+=`, `-=`, `*=`, `/=`, `%=`,
+/// `&=`, `|=`, `^=`).
 pub(super) fn is_single_equals(tokens: &[TokenTree], pos: usize) -> bool {
     let Some(TokenTree::Punct(eq)) = tokens.get(pos) else {
         return false;
@@ -279,7 +286,10 @@ pub(super) fn is_single_equals(tokens: &[TokenTree], pos: usize) -> bool {
             &tokens[pos - 1],
             TokenTree::Punct(prev)
                 if prev.spacing() == Spacing::Joint
-                    && matches!(prev.as_char(), '=' | '!' | '<' | '>')
+                    && matches!(
+                        prev.as_char(),
+                        '=' | '!' | '<' | '>' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | ':'
+                    )
         )
     {
         return false;

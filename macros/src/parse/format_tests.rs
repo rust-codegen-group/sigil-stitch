@@ -88,6 +88,18 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                                 out.push_str(" = ");
                                 out.push_str(&flatten_layout_format(code));
                             }
+                            LayoutPlan::JavaDelimited(kind) => {
+                                let (open, close) = kind.delimiters();
+                                out.push_str(open);
+                                out.push_str(&flatten_layout_format(code));
+                                out.push_str(close);
+                            }
+                            LayoutPlan::JavaAttachedAssignmentRhs { operator } => {
+                                out.push(' ');
+                                out.push_str(operator);
+                                out.push(' ');
+                                out.push_str(&flatten_layout_format(code));
+                            }
                             LayoutPlan::TabRow { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
@@ -783,42 +795,42 @@ fn generic_close_adjacent_interpolations_keep_tight_spacing_across_languages() {
         MacroLang::Unaware,
     ] {
         assert_eq!(
-            fmt_lang(r#"A<unknown>$L("[]")"#, lang),
+            fmt_flat_lang(r#"A<unknown>$L("[]")"#, lang),
             "A<unknown>%L",
             "adjacent $L after GenericClose in {lang:?}"
         );
         assert_eq!(
-            fmt_lang("A<unknown>$C(suffix)", lang),
+            fmt_flat_lang("A<unknown>$C(suffix)", lang),
             "A<unknown>%L",
             "adjacent $C after GenericClose in {lang:?}"
         );
         assert_eq!(
-            fmt_lang(r#"A<$T(inner)>$L(" & ")$T(rhs)"#, lang),
+            fmt_flat_lang(r#"A<$T(inner)>$L(" & ")$T(rhs)"#, lang),
             "A<%T>%L%T",
             "adjacent generic suffix chain in {lang:?}"
         );
         assert_eq!(
-            fmt_lang(r#"A<unknown> $L("[]")"#, lang),
+            fmt_flat_lang(r#"A<unknown> $L("[]")"#, lang),
             "A<unknown> %L",
             "explicit space before $L preserved in {lang:?}"
         );
         assert_eq!(
-            fmt_lang("A<unknown>$+ = B", lang),
+            fmt_flat_lang("A<unknown>$+ = B", lang),
             "A<unknown> = B",
             "line continuation after GenericClose keeps operator space in {lang:?}"
         );
         assert_eq!(
-            fmt_lang("A<unknown>$for(x in xs) { $N(*x) }", lang),
+            fmt_flat_lang("A<unknown>$for(x in xs) { $N(*x) }", lang),
             "A<unknown>%L",
             "adjacent inline $for after GenericClose in {lang:?}"
         );
         assert_eq!(
-            fmt_lang("A<unknown>$if(cond) { [] }", lang),
+            fmt_flat_lang("A<unknown>$if(cond) { [] }", lang),
             "A<unknown>%L",
             "adjacent inline $if after GenericClose in {lang:?}"
         );
         assert_eq!(
-            fmt_lang("A<unknown>$$", lang),
+            fmt_flat_lang("A<unknown>$$", lang),
             "A<unknown>$",
             "adjacent $$ after GenericClose in {lang:?}"
         );
@@ -912,7 +924,7 @@ fn binary_operators_after_generic_close_preserve_spaces() {
         "type X = A<unknown> & B"
     );
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "class Foo<T extends Comparable<T> & Serializable>",
             MacroLang::Java
         ),
@@ -1228,26 +1240,26 @@ fn cast_unary_bang_shell_words_swift_try_neg_and_non_ternary_question_boundaries
 
     // Java generic wildcards (including comma-separated) do not leak ternary depth.
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "case Foo f when f instanceof List<?> ? true : false:",
             MacroLang::Java
         ),
         "case Foo f when f instanceof List<?> ? true : false:"
     );
     assert_eq!(
-        fmt_lang("case List<? extends Foo> x:", MacroLang::Java),
+        fmt_flat_lang("case List<? extends Foo> x:", MacroLang::Java),
         "case List<? extends Foo> x:"
     );
     assert_eq!(
-        fmt_lang("case Map<? super A, ? extends B> m:", MacroLang::Java),
+        fmt_flat_lang("case Map<? super A, ? extends B> m:", MacroLang::Java),
         "case Map<? super A, ? extends B> m:"
     );
     assert_eq!(
-        fmt_lang("case Map<?, String> m:", MacroLang::Java),
+        fmt_flat_lang("case Map<?, String> m:", MacroLang::Java),
         "case Map<?, String> m:"
     );
     assert_eq!(
-        fmt_lang("case Map<?, ?> m:", MacroLang::Java),
+        fmt_flat_lang("case Map<?, ?> m:", MacroLang::Java),
         "case Map<?, ?> m:"
     );
     assert_eq!(
@@ -2506,6 +2518,186 @@ fn cpp_layout_groups_accumulate_errors_without_dropping_siblings() {
     );
     assert!(
         messages[4].contains("invalid $T expression"),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn java_formatting_varargs_lambdas_witnesses_arrays_and_control_flow() {
+    assert_eq!(
+        fmt_flat_lang("void run(String... args)", MacroLang::Java),
+        "void run(String... args)"
+    );
+    assert_eq!(
+        fmt_flat_lang("u->u.isActive()", MacroLang::Java),
+        "u -> u.isActive()"
+    );
+    assert_eq!(
+        fmt_flat_lang("(a, b)->a + b", MacroLang::Java),
+        "(a, b) -> a + b"
+    );
+    assert_eq!(
+        fmt_flat_lang("Collections.<String, Integer>emptyMap()", MacroLang::Java),
+        "Collections.<String, Integer>emptyMap()"
+    );
+    assert_eq!(
+        fmt_flat_lang("int x = MAX < LIMIT && FOO > BAR ? 1 : 0", MacroLang::Java),
+        "int x = MAX < LIMIT && FOO > BAR ? 1 : 0"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "@RequestMapping(path = \"/users\", method = RequestMethod.GET)",
+            MacroLang::Java
+        ),
+        "@RequestMapping(path = \"/users\", method = RequestMethod.GET)"
+    );
+    assert_eq!(
+        fmt_flat_lang("int[] xs = {1, 2, 3}", MacroLang::Java),
+        "int[] xs = {1, 2, 3}"
+    );
+    assert_eq!(
+        fmt_flat_lang("int[] xs = new int[] {1, 2, 3}", MacroLang::Java),
+        "int[] xs = new int[] {1, 2, 3}"
+    );
+    assert_eq!(
+        fmt_flat_lang("Map<String, Integer> m = new HashMap<>()", MacroLang::Java),
+        "Map<String, Integer> m = new HashMap<>()"
+    );
+    assert_eq!(
+        fmt_flat_lang("Collections.<\nString\n>emptyList()", MacroLang::Java),
+        "Collections.<String>emptyList()"
+    );
+    assert_eq!(
+        fmt_flat_lang("Collections::<String>singletonList", MacroLang::Java),
+        "Collections::<String>singletonList"
+    );
+    assert_eq!(
+        fmt_flat_lang("<T> T work(T x)", MacroLang::Java),
+        "<T> T work(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("default <T> T map(T x)", MacroLang::Java),
+        "default <T> T map(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("default <\nT\n> T map(T x)", MacroLang::Java),
+        "default <T> T map(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("@ann <T> T lowerAnnWork(T x)", MacroLang::Java),
+        "@ann <T> T lowerAnnWork(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("synchronized <T> void sync(T x)", MacroLang::Java),
+        "synchronized <T> void sync(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("native <T> T nativeWork(T x)", MacroLang::Java),
+        "native <T> T nativeWork(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("strictfp <T> void fp(T x)", MacroLang::Java),
+        "strictfp <T> void fp(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("@Override <T> T work(T x)", MacroLang::Java),
+        "@Override <T> T work(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("public @Ann(1) <T> T work(T x)", MacroLang::Java),
+        "public @Ann(1) <T> T work(T x)"
+    );
+    for compound in [
+        "total += computeValue(a, b)",
+        "count -= 1",
+        "scale *= 2",
+        "ratio /= 2",
+        "rem %= 5",
+        "bits &= mask",
+        "flags |= mask",
+        "xor ^= mask",
+        "bits <<= 2",
+        "bits >>= 2",
+        "bits >>>= 2",
+    ] {
+        assert_eq!(fmt_flat_lang(compound, MacroLang::Java), compound);
+    }
+    assert_eq!(
+        fmt_flat_lang("@Roles({\"admin\", \"user\"})", MacroLang::Java),
+        "@Roles({\"admin\", \"user\"})"
+    );
+    assert_eq!(
+        fmt_flat_lang("@Roles(value = {\"admin\", \"user\"})", MacroLang::Java),
+        "@Roles(value = {\"admin\", \"user\"})"
+    );
+
+    for src in [
+        "Java { try { work(); } catch (IOException e) { handle(e); } finally { cleanup(); } }",
+        "Java { do { step(); } while (running); }",
+        "Java { do { step(); } while (running) }",
+        "Java { Runnable cb = () -> { work(); }; }",
+        "Java { Runnable anon = new Runnable() { @Override public void run() { work(); } }; }",
+        "Java { int[] xs = {\n 1,\n 2\n}; }",
+        "Java { int[] ys = new int[] {\n 1,\n 2\n}; }",
+        "Java { var x = $C(expr); }",
+        "Java { var x = $L(\"1\"); }",
+        "Java { return 1; }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse Java input: {src}"
+        );
+    }
+
+    // Missing `{` after `catch` or `finally` reports a clear error.
+    for bad in [
+        "Java { try { work(); } catch (IOException e) }",
+        "Java { try { work(); } finally }",
+    ] {
+        let input: TokenStream = bad.parse().unwrap();
+        let err = match super::super::parse_input(input) {
+            Ok(_) => panic!("expected parse error for {bad}"),
+            Err(err) => err,
+        };
+        assert!(
+            err.to_string()
+                .contains("expected `{` after `catch`/`finally`"),
+            "unexpected error for {bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn java_attached_equals_and_layout_accumulate_multiple_errors() {
+    let input: TokenStream =
+        "Java { $T(let) $N(struct) = compute($L(enum), $N(impl)) $comment(for); }"
+            .parse()
+            .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected accumulated errors in Java attached-equals statement"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 5, "{messages:?}");
+    assert!(
+        messages[0].contains("invalid $T expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[1].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[2].contains("invalid $L expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[3].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[4].contains("invalid $comment expression"),
         "{messages:?}"
     );
 }

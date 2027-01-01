@@ -390,6 +390,24 @@ across 4-space, 2-space, and tab indentation and widths 40, 60, 80, and 100 by
 the pinned `clang-format 23.1.8` oracle (`just clang-format-cpp`). Opaque `$L`,
 raw bodies, and runtime source remain caller-owned escape hatches.
 
+Java's private layout planner (`src/lang/java_layout.rs`) lowers structured type
+expressions (`List<T>`, `Map<K, V>`, `Optional<T>`, generic applications, and
+wildcards), declaration headers (`class`, `interface`, `enum`, generic type
+parameters with `&` bounds, `extends`, and `implements`), method and constructor
+signatures (`<T>` generics, return type + name continuations, three-tier
+parameters, `throws` clauses, and empty `{}` bodies), fields (`Type name` and
+attached `= init` cascades), enum variant arguments, sealed `ClosedSum` unit and
+record cases, and import-only file endings into the same `LayoutBlock` carrier.
+Java follows `google-java-format 2.0.0` rules—including three-tier delimited
+lists (`Flat` -> `AllLinesFlat` at `+2x` -> `Fallback` at `+2x` with zero
+trailing commas and closing delimiters attached to the last item), two-tier
+annotation argument lists, `+1x` array initializers, and automatic scaling
+between AOSP 4-space (`Java::new()`) and Google 2-space
+(`Java::new().with_indent("  ")`) styles—and is verified as a fixed point across
+widths 60, 80, and 100 in both styles by the pinned `google-java-format 2.0.0`
+oracle (`just google-java-format-java`). Opaque `$L`, raw bodies, and runtime
+source remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

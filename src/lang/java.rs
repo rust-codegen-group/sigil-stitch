@@ -86,6 +86,37 @@ impl Java {
     }
 }
 
+/// Java delimited list style lowered from `sigil_quote!(Java { ... })`.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JavaListKind {
+    /// 3-tier `(...)` call, parameter, or lambda-parameter list (`+2x` indent).
+    Paren,
+    /// 3-tier `<...>` generic type parameter or argument list (`+2x` indent).
+    Angle,
+    /// 2-tier `(...)` annotation argument list (`+2x` indent).
+    Annotation,
+    /// Forced-multiline `(...)` annotation argument list containing an array
+    /// alongside other arguments (`@Roles(value = {...}, required = true)`).
+    AnnotationMultiline,
+    /// 3-tier `{...}` array initializer (`+1x` block indent, `}` on its own line).
+    Array,
+}
+
+/// Build a Java delimited list (`Flat` -> optional `AllLinesFlat` -> `Fallback`,
+/// never emitting trailing commas) authored inside `sigil_quote!(Java { ... })`.
+#[doc(hidden)]
+pub fn __sigil_delimited_list(children: CodeBlock, kind: JavaListKind) -> CodeBlock {
+    crate::lang::java_layout::delimited_nodes(kind, children.nodes)
+}
+
+/// Build the structured `<op> rhs` layout of a Java assignment statement
+/// authored inside `sigil_quote!(Java { ... })`.
+#[doc(hidden)]
+pub fn __sigil_attached_assignment_rhs(operator: &str, rhs: CodeBlock) -> CodeBlock {
+    crate::lang::java_layout::attached_assignment_rhs(operator, rhs)
+}
+
 #[derive(PartialEq, Eq)]
 enum JavaErasureIdentity {
     Imported { module: String, name: String },
@@ -722,6 +753,14 @@ impl CodeLang for Java {
             // Interface members are implicitly public abstract in Java.
             DeclarationContext::InterfaceMember => "",
         }
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
     }
 }
 

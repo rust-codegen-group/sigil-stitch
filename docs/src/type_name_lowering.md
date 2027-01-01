@@ -261,6 +261,31 @@ through `src/lang/cpp_layout.rs` without rendering types to strings early:
 - `#include` blocks sort local headers by their printed path (stripping leading
   `./`) and import-only files omit trailing blank lines (`just clang-format-cpp`).
 
+## Java Declaration and Type Layout
+
+Java declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/java_layout.rs` without rendering types to strings early:
+
+- generic type arguments (`List<T>`, `Map<K, V>`, `Optional<T>`, and generic
+  applications) and type parameters use Java's three-tier delimited layout
+  (`Flat` -> `AllLinesFlat` at `+2x` continuation indent -> `Fallback` at
+  `+2x`, never emitting trailing commas and keeping `>` attached to the last
+  item);
+- class, interface, and enum headers cascade broken type parameters into
+  `extends` / `implements` clauses (using `+4x` continuation inside generic
+  lists when heritage is present, consistent one-per-line `implements`/`extends`
+  clauses on classes and interfaces, line-filled `+4x` `implements` on enums,
+  and single-line `{}` for empty type bodies);
+- method and constructor signatures keep `<T>`, return type, name, three-tier
+  parameters, and three-tier `throws` clauses aligned with `+2x` continuation
+  cascades and emit single-line `{}` for empty bodies;
+- fields cascade broken `Type name` continuations into attached `= init`
+  initializers while preserving opaque multiline initializers, enum variants
+  wrap constructor arguments with the same three-tier `(...)` policy, sealed
+  `ClosedSum` declarations emit three-line `enum Case implements Sum {\n    INSTANCE\n}`
+  unit cases and three-tier `record` cases with cascaded `implements`, and
+  import-only files end with one newline (`just google-java-format-java`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

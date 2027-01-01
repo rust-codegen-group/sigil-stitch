@@ -441,11 +441,25 @@ impl RenderAdapter for DirectAdapter<'_> {
         0
     }
 
+    fn mark_next_choice_as_cascade_source(&mut self) {}
+
     fn arm_cascade_for_next_group(&mut self, _source_start: usize) -> Option<usize> {
         None
     }
 
     fn restore_cascade(&mut self, _saved: Option<usize>) {}
+
+    fn begin_cascade_indent_tail(
+        &mut self,
+        _source_start: usize,
+        _extra_indent: usize,
+    ) -> Result<(), SigilStitchError> {
+        Ok(())
+    }
+
+    fn end_cascade_indent_tail(&mut self) -> Result<(), SigilStitchError> {
+        Ok(())
+    }
 
     fn begin_line_suffix(
         &mut self,

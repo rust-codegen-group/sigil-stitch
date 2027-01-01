@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, and `Cpp`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, and `Java`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -538,8 +538,8 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 `# A` in Python) to `a,` and break the enclosing list cleanly. Statement-end
-comments in JavaScript, TypeScript, Rust, Go, C, and C++ do not charge against
-the preceding code width; in Go, inline comments align in columns across
+comments in JavaScript, TypeScript, Rust, Go, C, C++, and Java do not charge
+against the preceding code width; in Go, inline comments align in columns across
 adjacent statements, calls, composite literals, type arguments, and paren-block
 entries while staying single-space separated in function/type-parameter/return
 lists; in C and C++, inline comments align across adjacent statements, calls,
@@ -1614,12 +1614,12 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, Go, C, and C++ structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, C++, and Java structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
 `sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
-`sigil_quote!(C { ... })`, and `sigil_quote!(Cpp { ... })` follow the same
-language-owned macro policy seam:
+`sigil_quote!(C { ... })`, `sigil_quote!(Cpp { ... })`, and
+`sigil_quote!(Java { ... })` follow the same language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
   `#private` and `*gen` methods), object/array literals, destructuring patterns,
@@ -1663,6 +1663,15 @@ language-owned macro policy seam:
   lambdas, unwrapped preprocessor directives, and alignable deferred inline
   `$comment(...)` suffixes are verified against the pinned `clang-format 23.1.8`
   oracle (`just clang-format-cpp`).
+- **Java**: Three-tier delimited calls, method/lambda parameters, angle
+  generics, and explicit dot type witnesses (`Collections.<String>emptyList()`)
+  with zero trailing commas, two-tier annotation argument lists, `+1x` array
+  initializers (`{1, 2}`, `new int[] {1, 2}`), `String... args` varargs,
+  spaced `->` lambdas, `try`/`catch`/`finally` and `do { ... } while (...);`
+  chaining, expression-block trailing semicolons, attached `= rhs` wrapping,
+  and deferred inline `$comment(...)` suffixes are verified against the pinned
+  `google-java-format 2.0.0` oracle (`just google-java-format-java`) in both
+  AOSP and Google styles.
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

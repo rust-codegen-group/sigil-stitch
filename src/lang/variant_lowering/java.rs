@@ -5,6 +5,7 @@
 use crate::code_block::CodeBlock;
 use crate::error::{SigilStitchError, VariantLoweringError};
 use crate::lang::java::Java;
+use crate::lang::java_layout;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
 
 use super::{emit_doc, emit_raw_annotations, emit_structured_annotations};
@@ -61,14 +62,13 @@ pub(crate) fn lower(
         emit_raw_annotations(&mut block, variant);
         block.add("%L", variant.name());
         if !variant.constructor_arguments().is_empty() {
-            block.add("(", ());
-            for (argument_index, argument) in variant.constructor_arguments().iter().enumerate() {
-                if argument_index > 0 {
-                    block.add(", ", ());
-                }
-                block.add("%L", argument.clone());
-            }
-            block.add(")", ());
+            let arguments: Vec<CodeBlock> = variant
+                .constructor_arguments()
+                .iter()
+                .cloned()
+                .map(CodeBlock::for_inline_composition)
+                .collect();
+            block.push_nodes(java_layout::arguments(arguments).nodes);
         }
         if index + 1 != count {
             block.add(",", ());

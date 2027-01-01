@@ -65,6 +65,10 @@ clang-format-c:
 clang-format-cpp:
     scripts/check-clang-format-cpp.sh
 
+# Check generated Java against the pinned google-java-format oracle
+google-java-format-java:
+    scripts/check-google-java-format-java.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

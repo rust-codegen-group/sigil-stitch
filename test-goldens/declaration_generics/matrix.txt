@@ -920,10 +920,12 @@ Value work() {
 }
 ===== java type zero width=12 =====
 class Box {
-    Value value;
+    Value
+            value;
 }
 ===== java function zero width=12 =====
-Value work() {
+Value
+        work() {
     body
 }
 ===== java type one width=100 =====
@@ -935,11 +937,14 @@ class Box<T> {
     body
 }
 ===== java type one width=12 =====
-class Box<T> {
+class Box<
+        T> {
     T value;
 }
 ===== java function one width=12 =====
-<T> T work(T first) {
+<T> T work(
+        T
+                first) {
     body
 }
 ===== java type many width=100 =====
@@ -951,12 +956,19 @@ class Box<T, U> {
     body
 }
 ===== java type many width=12 =====
-class Box<T, U> {
+class Box<
+        T,
+        U> {
     T value;
 }
 ===== java function many width=12 =====
-<T, U> T work(T first,
-    U second) {
+<T, U>
+        T
+                work(
+                        T
+                                first,
+                        U
+                                second) {
     body
 }
 ===== java type bounded width=100 =====
@@ -968,11 +980,19 @@ class Box<T extends Bound> {
     body
 }
 ===== java type bounded width=12 =====
-class Box<T extends Bound> {
+class Box<
+        T extends
+                Bound> {
     T value;
 }
 ===== java function bounded width=12 =====
-<T extends Bound> T work(T first) {
+<
+                T extends
+                        Bound>
+        T
+                work(
+                        T
+                                first) {
     body
 }
 ===== java type explicit-constraint width=100 =====
@@ -980,7 +1000,9 @@ class Box<T extends Bound> {
     T value;
 }
 ===== java type explicit-constraint width=12 =====
-class Box<T extends Bound> {
+class Box<
+        T extends
+                Bound> {
     T value;
 }
 ===== java type context-bound width=100 =====
@@ -1012,7 +1034,13 @@ ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "j
     body
 }
 ===== java function explicit-constraint width=12 =====
-<T extends Bound> T work(T value) {
+<
+                T extends
+                        Bound>
+        T
+                work(
+                        T
+                                value) {
     body
 }
 ===== java type imported-constraints width=100 =====
@@ -1035,7 +1063,11 @@ class Bounds {
 import alpha.FirstConstraint;
 import beta.SecondConstraint;
 
-class Box<T extends FirstConstraint, U extends SecondConstraint> {
+class Box<
+        T extends
+                FirstConstraint,
+        U extends
+                SecondConstraint> {
     T value;
 }
 ===== java function imported-constraints width=12 =====
@@ -1043,7 +1075,15 @@ import alpha.FirstConstraint;
 import beta.SecondConstraint;
 
 class Bounds {
-    <T extends FirstConstraint, U extends SecondConstraint> U work(T value) {
+    <
+                    T extends
+                            FirstConstraint,
+                    U extends
+                            SecondConstraint>
+            U
+                    work(
+                            T
+                                    value) {
         body
     }
 }
