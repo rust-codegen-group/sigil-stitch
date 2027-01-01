@@ -44,7 +44,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Dart` | `sigil_quote!(Dart { ... })` | Postfix `?` nullable |
 | `Go` | `sigil_quote!(Go { ... })` | Structured delimiter/generic/composite-literal groups, call hugging, tabular alignment in literals/paren blocks, tight composite braces, `<-`/`chan<-`, variadics, slice colons, deferred inline `$comment` suffixes |
 | `Haskell` | `sigil_quote!(Haskell { ... })` | `$$` dollar operator spacing |
-| `Java` | `sigil_quote!(Java { ... })` | Angle generics |
+| `Java` | `sigil_quote!(Java { ... })` | Three-tier delimited lists/generics, dot type witnesses, two-tier annotations, `+1x` array initializers, varargs `...`, spaced `->` lambdas, attached assignment RHS, `try`/`catch`/`finally` and `do`/`while` chains, deferred inline `$comment` suffixes |
 | `JavaScript` | `sigil_quote!(JavaScript { ... })` | Structured delimiter groups, object/array call and single destructured parameter hugging, deferred inline `$comment` suffixes, no angle generics |
 | `Kotlin` | `sigil_quote!(Kotlin { ... })` | Postfix `?` nullable |
 | `Lua` | `sigil_quote!(Lua { ... })` | No angle generics |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, and `Cpp` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, and `Java` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -322,6 +322,50 @@ structured C++ declarations, types, imports, quoted groups, control flow, and
 aligned comments as fixed points across 4-space, 2-space, and tab indentation
 and 40, 60, 80, and 100 columns. As with the other oracle-backed targets,
 opaque `$L` content, raw blocks, and unstructured braces remain caller-owned
+escape hatches.
+
+### Java
+
+Java macro input (`macros/src/parse/java_groups.rs`) classifies calls, method
+and constructor parameters, lambda parameters, annotation arguments, angle type
+parameters and type arguments, array initializers, `for` headers, and control
+headers without leaking Java grammar into the shared renderer:
+
+- **Three-tier delimited lists (`(...)`, `<...>`)**: Calls, method parameters,
+  lambda parameters, type parameters, and type arguments lower through
+  `lang::java::__sigil_delimited_list` into `Flat` -> `AllLinesFlat` (`+2x`) ->
+  `Fallback` (`+2x`) choices with zero trailing commas (including `$for` loops
+  with `trailing = true`) and closing delimiters attached to the last item.
+  Annotation arguments (`@RequestMapping(path = "...", method = ...)`) keep
+  spaces around `=` and use two-tier `Flat` -> `Fallback` wrapping so multi-key
+  annotations break one entry per line when they overflow.
+- **Angle generics and dot type witnesses**: Span-adjacent `<...>` lists and
+  declaration-modifier generics (`public <T>`) are validated against Java type
+  grammar so relational expressions (`MAX < LIMIT && FOO > BAR`) downgrade to
+  ordinary binary operators. Explicit method-call type witnesses
+  (`Collections.<String, Integer>emptyMap()`) recognize `<` after `.` and attach
+  `>` tightly to the adjacent method name.
+- **Array initializers**: `int[] xs = {1, 2}`, `new int[] {1, 2}`, nested
+  `new int[][] {{1, 2}, {3, 4}}`, and annotation arrays (`@Roles({"a", "b"})`)
+  stay `BraceKind::Literal` even across multiple lines, omit inner brace spaces
+  when flat, and break at `+1x` block indentation with `}` on its own line.
+- **Varargs, lambdas, control flow, and attached `= rhs`**: Varargs ellipses
+  (`String... args`) emit a space before the parameter name; `->` is never
+  treated as C/PHP pointer member access so `u->u.isActive()` renders
+  `u -> u.isActive()`; block lambdas (`Runnable cb = () -> { ... };`) and
+  anonymous classes (`new Runnable() { ... };`) preserve their trailing `;`;
+  `try`/`catch`/`finally` and `do { ... } while (...);` chain cleanly; and
+  single-line assignments (`var r = computeValue(...);`, excluding bare
+  `{ ... }` array initializers and `$C`/`$L` splices) wrap after `=` at `+2x`.
+- **Deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to a
+  deferred single-space `LineSuffix` (`IgnoreWidth`; breaks enclosing delimited
+  groups while staying inline after statement terminators).
+
+The pinned `google-java-format 2.0.0` oracle (`just google-java-format-java`)
+checks structured Java declarations, types, closed sums, imports, quoted
+statements, control flow, and inline comments as fixed points across 60, 80, and
+100 columns in both `--aosp` (4-space) and `--google-style` (2-space) modes.
+Opaque `$L` content, raw blocks, and unstructured braces remain caller-owned
 escape hatches.
 
 ### Haskell

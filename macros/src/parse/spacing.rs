@@ -6,6 +6,7 @@ use super::c_groups::CContext;
 use super::cpp_groups::CppContext;
 use super::ecmascript_groups::{EcmaScriptContext, EcmaScriptDialect};
 use super::go_groups::GoContext;
+use super::java_groups::JavaContext;
 use super::rust_groups::RustContext;
 use super::util::{
     AngleGroupMatch, group_has_explicit_newline, is_comma, is_ident, strip_trailing_inline_comments,
@@ -76,6 +77,7 @@ pub(super) enum MacroSpacingPolicy {
     Go(GoContext),
     C(CContext),
     Cpp(CppContext),
+    Java(JavaContext),
 }
 
 /// Deferred line-suffix policy selected for an inline `$comment(...)`.
@@ -132,6 +134,8 @@ impl MacroSpacingPolicy {
             Self::C(CContext::statement())
         } else if lang.is_cpp() {
             Self::Cpp(CppContext::statement())
+        } else if lang.is_java() {
+            Self::Java(JavaContext::statement())
         } else {
             Self::Generic
         }
@@ -155,6 +159,8 @@ impl MacroSpacingPolicy {
             Self::C(CContext::control_header())
         } else if lang.is_cpp() {
             Self::Cpp(CppContext::control_header())
+        } else if lang.is_java() {
+            Self::Java(JavaContext::control_header())
         } else {
             Self::for_language(lang)
         }
@@ -172,6 +178,7 @@ impl MacroSpacingPolicy {
             Self::Go(context) => Self::Go(context.with_layout()),
             Self::C(context) => Self::C(context.with_layout()),
             Self::Cpp(context) => Self::Cpp(context.with_layout()),
+            Self::Java(context) => Self::Java(context.with_layout()),
         }
     }
 
@@ -184,7 +191,7 @@ impl MacroSpacingPolicy {
             separator.intent = SeparatorIntent::CommaSpace {
                 inline_soft_break: matches!(
                     self,
-                    Self::Rust(_) | Self::Go(_) | Self::C(_) | Self::Cpp(_)
+                    Self::Rust(_) | Self::Go(_) | Self::C(_) | Self::Cpp(_) | Self::Java(_)
                 ),
                 trailing_comma_cap: self.loop_trailing_comma_cap(body_tokens),
             };
@@ -197,7 +204,7 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::C(context) => context.loop_trailing_comma_cap(),
-            Self::Cpp(_) => LoopTrailingCommaCap::Forbidden,
+            Self::Cpp(_) | Self::Java(_) => LoopTrailingCommaCap::Forbidden,
             Self::Generic | Self::Python(_) | Self::Go(_) => LoopTrailingCommaCap::Allowed,
         }
     }
@@ -220,6 +227,7 @@ impl MacroSpacingPolicy {
             Self::Go(context) => Some(context.inline_comment_suffix()),
             Self::C(context) => Some(context.inline_comment_suffix()),
             Self::Cpp(context) => Some(context.inline_comment_suffix()),
+            Self::Java(context) => Some(trailing_space_comment_suffix(context.in_layout())),
         }
     }
 
@@ -233,6 +241,12 @@ impl MacroSpacingPolicy {
             Self::Cpp(_)
                 if annotation == TokenAnnotation::GenericOpen
                     && super::cpp_groups::is_cpp_spaced_angle_open(tokens, pos) =>
+            {
+                TokenAnnotation::Normal
+            }
+            Self::Java(context)
+                if annotation == TokenAnnotation::GenericOpen
+                    && context.spaces_before_generic_open(tokens, pos) =>
             {
                 TokenAnnotation::Normal
             }
@@ -270,6 +284,14 @@ impl MacroSpacingPolicy {
                     layout,
                 } = context.match_angle_group(tokens, annotations, open_pos)?;
                 Some((close_pos, Self::Cpp(child_policy), layout))
+            }
+            Self::Java(context) => {
+                let AngleGroupMatch {
+                    close_pos,
+                    child_policy,
+                    layout,
+                } = context.match_angle_group(tokens, annotations, open_pos)?;
+                Some((close_pos, Self::Java(child_policy), layout))
             }
             _ => None,
         }
@@ -341,6 +363,9 @@ impl MacroSpacingPolicy {
             }
             Self::Cpp(parent) => {
                 return Self::Cpp(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::Java(parent) => {
+                return Self::Java(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Python(parent) => parent,
             Self::Generic => return Self::Generic,
@@ -417,6 +442,9 @@ impl MacroSpacingPolicy {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Cpp(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
+            Self::Java(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Python(context) => context,
@@ -501,6 +529,7 @@ impl MacroSpacingPolicy {
             Self::Go(context) => context.break_after_comma(),
             Self::C(context) => context.break_after_comma(),
             Self::Cpp(context) => context.break_after_comma(),
+            Self::Java(context) => context.break_after_comma(),
         }
     }
 
@@ -558,6 +587,21 @@ impl MacroSpacingPolicy {
         }
     }
 
+    pub(super) fn type_witness_attaches_to_next(
+        self,
+        tokens: &[TokenTree],
+        annotations: &[TokenAnnotation],
+        open_pos: usize,
+        close_pos: usize,
+    ) -> bool {
+        match self {
+            Self::Java(context) => {
+                context.type_witness_attaches_to_next(tokens, annotations, open_pos, close_pos)
+            }
+            _ => false,
+        }
+    }
+
     pub(super) fn layout_spec(
         self,
         group: &Group,
@@ -571,6 +615,7 @@ impl MacroSpacingPolicy {
             Self::Go(context) => return context.layout_spec(group, inner, open, close),
             Self::C(context) => return context.layout_spec(group, inner, open, close),
             Self::Cpp(context) => return context.layout_spec(group, inner, open, close),
+            Self::Java(context) => return context.layout_spec(group, inner),
             Self::Python(context) => context,
             Self::Generic => return None,
         };

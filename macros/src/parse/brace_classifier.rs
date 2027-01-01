@@ -80,6 +80,16 @@ pub(super) fn classify(
         return BraceKind::Literal;
     }
 
+    // Java array initializers (`int[] xs = { ... }`, `new int[] { ... }`) stay
+    // literal even when written across multiple lines, unless they contain
+    // statement-level sigil markers (`$C_each`, `$let`).
+    if lang.is_java()
+        && !has_statement_marker(group)
+        && super::java_groups::is_java_array_initializer_brace(prefix_tokens, group)
+    {
+        return BraceKind::Literal;
+    }
+
     if looks_like_control_flow_header(prefix_tokens, lang) {
         // Don't intercept `$if(cond) { ... }` or `$for(pat in expr) { ... }`
         // — these are inline meta directives, not target-language control flow.

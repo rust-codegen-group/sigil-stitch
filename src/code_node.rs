@@ -265,10 +265,15 @@ pub(crate) enum GroupBinding {
     /// Adopt a direct child `Layout(Group)` (or single-layer `Nested([Layout(Group)])`)
     /// so it shares this group's `GroupId` without affecting grandchildren.
     AdoptDirectChild,
-    /// When the first direct child `Layout(Group)` breaks, cascade its break
-    /// decision into the immediately following sibling `Layout(Group)` without
-    /// forcing the first group to break when only the tail overflows.
+    /// When the first direct child `Layout(Group)` or `Layout(Choice)` breaks
+    /// (for a `Choice`, when it selects its terminal `Fallback`), cascade its
+    /// break decision into the immediately following sibling `Layout` without
+    /// forcing the first container to break when only the tail overflows.
     CascadeBreakToTail,
+    /// Observe every broken `Op::Group` along the direct trailing spine of the
+    /// leading child `Layout`, adding `extra_indent` base-indent levels onto
+    /// the remaining sibling nodes for each group on that spine that broke.
+    CascadeIndentToTail { extra_indent: usize },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -789,8 +794,10 @@ impl LayoutBlock {
     pub(crate) fn has_valid_edge_structure(&self) -> bool {
         match &self.recipe {
             LayoutRecipe::Group(group) => {
-                if group.group_binding == GroupBinding::CascadeBreakToTail
-                    && !Self::is_plain_cascade_container(group)
+                if matches!(
+                    group.group_binding,
+                    GroupBinding::CascadeBreakToTail | GroupBinding::CascadeIndentToTail { .. }
+                ) && !Self::is_plain_cascade_container(group)
                 {
                     return false;
                 }

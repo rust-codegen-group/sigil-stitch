@@ -399,7 +399,9 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                     '&' | '*' | '-' => {
                         // ArrowOp: `-` that forms `->` and is span-adjacent to
                         // preceding token (member access like `cfg->host`).
+                        // In Java, `->` is always a spaced lambda or switch arrow.
                         if ch == '-'
+                            && lang != MacroLang::Java
                             && p.spacing() == Spacing::Joint
                             && i + 1 < tokens.len()
                             && matches!(&tokens[i + 1], TokenTree::Punct(np) if np.as_char() == '>')
@@ -911,8 +913,10 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         let is_shift = p.spacing() == Spacing::Joint
                             && i + 1 < tokens.len()
                             && matches!(&tokens[i + 1], TokenTree::Punct(np) if np.as_char() == '<' || np.as_char() == '=');
-                        let is_generic = if is_shift || i == 0 {
+                        let is_generic = if is_shift {
                             false
+                        } else if i == 0 {
+                            lang == MacroLang::Java
                         } else {
                             let prev = &tokens[i - 1];
                             match prev {
@@ -920,6 +924,7 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                     let s = id.to_string();
                                     // Uppercase ident (type name heuristic), OR
                                     // declaration keyword (e.g. `public <T>`), OR
+                                    // Java method modifier (`default`/`synchronized`/`native`/`strictfp`), OR
                                     // any ident preceded by PathSepComplete
                                     // (e.g., `std::map<` — lowercase but qualified), OR
                                     // span-adjacent lowercase ident (`identity<T>`)
@@ -934,6 +939,12 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                                         TokenTree::Punct(hash)
                                                             if hash.as_char() == '#'
                                                     ))))
+                                        || (lang == MacroLang::Java
+                                            && (super::java_groups::is_java_modifier_keyword(&s)
+                                                || super::java_groups::is_java_annotation_end(
+                                                    tokens,
+                                                    i - 1,
+                                                )))
                                         || (i >= 2
                                             && annotations[i - 2]
                                                 == TokenAnnotation::PathSepComplete)
@@ -950,10 +961,16 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                     super::util::is_spans_adjacent(prev, tt)
                                 }
                                 TokenTree::Punct(pp) => {
-                                    // After PathSepComplete or Joint `:` (turbofish)
+                                    // After PathSepComplete or Joint `:` (turbofish),
+                                    // or Java explicit dot type witness (`Collections.<T>emptyList()`).
                                     (pp.as_char() == ':'
                                         && annotations[i - 1] == TokenAnnotation::PathSepComplete)
                                         || (pp.as_char() == ':' && pp.spacing() == Spacing::Joint)
+                                        || (lang == MacroLang::Java && pp.as_char() == '.')
+                                }
+                                TokenTree::Group(_) => {
+                                    lang == MacroLang::Java
+                                        && super::java_groups::is_java_annotation_end(tokens, i - 1)
                                 }
                                 _ => false,
                             }

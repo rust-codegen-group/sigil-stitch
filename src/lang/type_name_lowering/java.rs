@@ -2,19 +2,13 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::java_layout;
 use crate::spec::where_spec::TypeArgument;
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, literal, name, qualified, terminal,
-};
+use crate::type_name_lowering::structure::{concat, literal, name, qualified, terminal};
 
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
+fn generic_delimited(base: CodeBlock, params: Vec<CodeBlock>) -> CodeBlock {
+    concat([base, java_layout::type_arguments(params)])
 }
 
 fn prefix(prefix: &str, inner: CodeBlock) -> CodeBlock {
@@ -62,17 +56,14 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Parameter(value) => literal(value.clone()),
         TypeName::Array(inner) => concat([
             java_util("List"),
-            delimited_soft("<", vec![lower(inner)?], ",", ">"),
+            java_layout::type_arguments(vec![lower(inner)?]),
         ]),
         TypeName::ReadonlyArray(_) => {
             Err(unsupported("Java has no readonly list type expression"))?
         }
-        TypeName::Application { base, arguments } => generic_delimited(
-            lower(base)?,
-            lower_application_arguments(arguments)?,
-            "<",
-            ">",
-        ),
+        TypeName::Application { base, arguments } => {
+            generic_delimited(lower(base)?, lower_application_arguments(arguments)?)
+        }
         TypeName::Union(_) => Err(unsupported("Java has no union type expression"))?,
         TypeName::Intersection(_) => Err(unsupported(
             "Java intersections are bounds, not standalone type expressions",
@@ -81,11 +72,11 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Slice(_) => Err(unsupported("Java has no slice type expression"))?,
         TypeName::Map { key, value } => concat([
             java_util("Map"),
-            delimited_soft("<", vec![lower(key)?, lower(value)?], ",", ">"),
+            java_layout::type_arguments(vec![lower(key)?, lower(value)?]),
         ]),
         TypeName::Optional(inner) => concat([
             java_util("Optional"),
-            delimited_soft("<", vec![lower(inner)?], ",", ">"),
+            java_layout::type_arguments(vec![lower(inner)?]),
         ]),
         TypeName::Tuple(_) => Err(unsupported("Java has no tuple type expression"))?,
         TypeName::Reference { .. } => Err(unsupported("Java has no reference type modifier"))?,

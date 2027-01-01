@@ -256,6 +256,39 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     #block.map(::sigil_stitch::code_block::CodeBlock::__sigil_attached_equals_rhs)
                 }
             }
+            LayoutPlan::JavaDelimited(kind) => {
+                if let Some(block) = generate_java_delimited_loop(code, *kind, context) {
+                    return block;
+                }
+                let block = if code.args().iter().any(is_inline_soft_break_splice) {
+                    generate_delimited_mixed_result(code, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
+                let layout_block = context.ident("layout_block");
+                let runtime_kind = kind.runtime_value();
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::java::__sigil_delimited_list(
+                            #layout_block,
+                            #runtime_kind,
+                        )
+                    })
+                }
+            }
+            LayoutPlan::JavaAttachedAssignmentRhs { operator } => {
+                let block = generate_formatted_result(code, context);
+                let layout_block = context.ident("layout_block");
+                let operator = Literal::string(operator);
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::java::__sigil_attached_assignment_rhs(
+                            #operator,
+                            #layout_block,
+                        )
+                    })
+                }
+            }
             LayoutPlan::TabRow { mode } => {
                 let block = generate_formatted_result(code, context);
                 let layout_block = context.ident("layout_block");
@@ -273,12 +306,14 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
     }
 }
 
-fn generate_delimited_loop(
-    code: &FormattedCode,
-    spec: &DelimitedLayout,
-    context: &mut GenerateContext,
-) -> Option<TokenStream> {
-    let plan = spec.delimited_loop?;
+struct CommaForLoop<'a> {
+    pat: &'a syn::Pat,
+    iter_expr: &'a syn::Expr,
+    trailing: Option<&'a syn::Expr>,
+    body: &'a FormattedCode,
+}
+
+fn extract_comma_for_loop(code: &FormattedCode) -> Option<CommaForLoop<'_>> {
     if code.format() != "%L" {
         return None;
     }
@@ -301,67 +336,35 @@ fn generate_delimited_loop(
     else {
         return None;
     };
+    Some(CommaForLoop {
+        pat,
+        iter_expr,
+        trailing: trailing.as_ref(),
+        body,
+    })
+}
 
+fn emit_comma_for_loop(
+    loop_info: CommaForLoop<'_>,
+    context: &mut GenerateContext,
+    finish: impl FnOnce(&Ident, &Ident, &Ident, TokenStream) -> (TokenStream, TokenStream),
+) -> TokenStream {
     let builder = context.ident("loop_builder");
     let item = context.ident("loop_item");
     let count = context.ident("loop_count");
-    let comma = context.ident("loop_comma");
     let children = context.ident("loop_children");
     let loop_error = context.ident("loop_error");
     let captured = context.ident("loop_captured_error");
     let built = context.ident("loop_built");
-    let item_code = generate_formatted_result(body, context);
-    let request = trailing.as_ref().map_or_else(
+    let item_code = generate_formatted_result(loop_info.body, context);
+    let request = loop_info.trailing.map_or_else(
         || quote! { false },
         |expr| quote! { #count != 0 && (#expr) },
     );
-    let never = TrailingCommaPolicy::Never.runtime_value();
-    let if_broken = TrailingCommaPolicy::IfBroken.runtime_value();
-    let always = TrailingCommaPolicy::Always.runtime_value();
-    let requested = match plan.singleton_comma {
-        SingletonCommaPolicy::KeepInline => quote! {
-            if #count == 1 {
-                #builder.add(",", ());
-                #never
-            } else {
-                #always
-            }
-        },
-        SingletonCommaPolicy::ForceBroken => always.clone(),
-    };
-    let automatic_if_broken = match plan.single_item_trailing {
-        SingleItemTrailingComma::Never => quote! {
-            if #count > 1 {
-                #if_broken
-            } else {
-                #never
-            }
-        },
-        SingleItemTrailingComma::IfBroken => quote! {
-            if #count >= 1 {
-                #if_broken
-            } else {
-                #never
-            }
-        },
-    };
-    let comma_selection = match plan.trailing_comma_cap {
-        LoopTrailingCommaCap::Forbidden => quote! {
-            {
-                let _ = #request;
-                #never
-            }
-        },
-        LoopTrailingCommaCap::Allowed => quote! {
-            if #request {
-                #requested
-            } else {
-                #automatic_if_broken
-            }
-        },
-    };
-    let wrap = generate_layout_call(spec, plan.edges, &children, quote! { #comma });
-    Some(quote! {
+    let (pre_build, wrap) = finish(&builder, &count, &children, request);
+    let pat = loop_info.pat;
+    let iter_expr = loop_info.iter_expr;
+    quote! {
         {
             let mut #builder = ::sigil_stitch::code_block::CodeBlock::builder();
             let mut #count = 0u8;
@@ -386,7 +389,7 @@ fn generate_delimited_loop(
             match #loop_error {
                 ::std::option::Option::Some(#captured) => ::std::result::Result::Err(#captured),
                 ::std::option::Option::None => {
-                    let #comma = #comma_selection;
+                    #pre_build
                     match #builder.build() {
                         ::std::result::Result::Ok(#built) => {
                             let #children = #built.__sigil_trim_trailing_newline();
@@ -399,7 +402,94 @@ fn generate_delimited_loop(
                 }
             }
         }
-    })
+    }
+}
+
+fn generate_delimited_loop(
+    code: &FormattedCode,
+    spec: &DelimitedLayout,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let plan = spec.delimited_loop?;
+    let loop_info = extract_comma_for_loop(code)?;
+    let comma = context.ident("loop_comma");
+    let never = TrailingCommaPolicy::Never.runtime_value();
+    let if_broken = TrailingCommaPolicy::IfBroken.runtime_value();
+    let always = TrailingCommaPolicy::Always.runtime_value();
+
+    Some(emit_comma_for_loop(
+        loop_info,
+        context,
+        |builder, count, children, request| {
+            let requested = match plan.singleton_comma {
+                SingletonCommaPolicy::KeepInline => quote! {
+                    if #count == 1 {
+                        #builder.add(",", ());
+                        #never
+                    } else {
+                        #always
+                    }
+                },
+                SingletonCommaPolicy::ForceBroken => always,
+            };
+            let automatic_if_broken = match plan.single_item_trailing {
+                SingleItemTrailingComma::Never => quote! {
+                    if #count > 1 {
+                        #if_broken
+                    } else {
+                        #never
+                    }
+                },
+                SingleItemTrailingComma::IfBroken => quote! {
+                    if #count >= 1 {
+                        #if_broken
+                    } else {
+                        #never
+                    }
+                },
+            };
+            let comma_selection = match plan.trailing_comma_cap {
+                LoopTrailingCommaCap::Forbidden => quote! {
+                    {
+                        let _ = #request;
+                        #never
+                    }
+                },
+                LoopTrailingCommaCap::Allowed => quote! {
+                    if #request {
+                        #requested
+                    } else {
+                        #automatic_if_broken
+                    }
+                },
+            };
+            let pre_build = quote! { let #comma = #comma_selection; };
+            let wrap = generate_layout_call(spec, plan.edges, children, quote! { #comma });
+            (pre_build, wrap)
+        },
+    ))
+}
+
+fn generate_java_delimited_loop(
+    code: &FormattedCode,
+    kind: crate::ir::JavaListKindPlan,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info = extract_comma_for_loop(code)?;
+    let runtime_kind = kind.runtime_value();
+    Some(emit_comma_for_loop(
+        loop_info,
+        context,
+        |_builder, _count, children, request| {
+            // Preserve `bool` type-checking and short-circuiting of `trailing = expr`
+            // while enforcing Java's grammar cap (never emit trailing commas).
+            let pre_build = quote! { let _ = #request; };
+            let wrap = quote! {
+                ::sigil_stitch::lang::java::__sigil_delimited_list(#children, #runtime_kind)
+            };
+            (pre_build, wrap)
+        },
+    ))
 }
 
 fn generate_layout_call(

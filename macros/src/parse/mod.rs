@@ -12,6 +12,7 @@ mod ecmascript_groups;
 mod format;
 mod go_groups;
 mod intent;
+mod java_groups;
 mod lang;
 mod python_expressions;
 mod recovery;

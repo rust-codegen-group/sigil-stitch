@@ -27,17 +27,21 @@ reviewing a PR. For general Rust rules, see the
   C braced initializers, compound literals, `#include <...>` / no-wrap
   preprocessor lines, chained `int***` pointer stars, cast unary spacing,
   semicolon type blocks / `typedef struct ... Name;` / `do ... while` /
-  `switch` case dedenting,
+  `switch` case dedenting, C++ braced initializers, template angles vs
+  comparisons, parameter packs `...`, semicolon type blocks, `do-while`/
+  `try-catch` chains, and lambda semicolon guards, Java three-tier lists, dot
+  type witnesses, varargs `...`, spaced `->` lambdas, array initializers, and
+  `try`/`catch`/`finally` + `do`/`while` chaining,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
-  `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++), C++
-  braced initializers, template angles vs comparisons, parameter packs `...`,
-  semicolon type blocks, `do-while`/`try-catch` chains, and lambda semicolon
-  guards, and non-brace control-flow chains such as Ruby `elsif` in
+  `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
+  comma lists in Java), and non-brace control-flow chains such as Ruby `elsif`
+  in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
   [cpp_groups.rs](../macros/src/parse/cpp_groups.rs),
   [go_groups.rs](../macros/src/parse/go_groups.rs),
+  [java_groups.rs](../macros/src/parse/java_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
   [ecmascript_groups.rs](../macros/src/parse/ecmascript_groups.rs), and
   [statements.rs](../macros/src/parse/statements.rs).

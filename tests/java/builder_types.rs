@@ -176,6 +176,12 @@ fn test_class_extends_implements() {
         .unwrap();
     let output = file.render(80).unwrap();
 
+    assert!(
+        output.contains(
+            "public class AdminService extends BaseService\n        implements Authenticatable, Serializable {"
+        ),
+        "expected width-80 implements clause wrapping, got:\n{output}"
+    );
     golden::assert_golden("java/class_extends_implements.java", &output);
 }
 

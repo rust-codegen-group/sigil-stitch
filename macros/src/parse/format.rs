@@ -52,6 +52,13 @@ pub(super) fn tokens_to_format_with_policy(
                 format_regular_tokens(fragment, lang, fragment_policy)
             })
         }
+        MacroSpacingPolicy::Java(context) => {
+            super::java_groups::format_attached_assignment_statement(
+                tokens,
+                context,
+                |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
+            )
+        }
         MacroSpacingPolicy::Python(_) => {
             super::python_expressions::format_expression(tokens, policy, |fragment| {
                 format_regular_tokens(fragment, lang, policy)
@@ -676,7 +683,11 @@ fn tokens_to_format_inner(
                         TokenTree::Punct(close_p)
                             if is_joint_dollar_following(tokens, close_pos, close_p)
                     );
-                    state.prev = if close_next_is_joint_dollar {
+                    let tight_type_witness =
+                        policy.type_witness_attaches_to_next(tokens, annotations, pos, close_pos);
+                    state.prev = if tight_type_witness {
+                        PrevTokenKind::PathSep
+                    } else if close_next_is_joint_dollar {
                         PrevTokenKind::Punct('>', Spacing::Joint)
                     } else {
                         PrevTokenKind::Punct('>', Spacing::Alone)
@@ -793,7 +804,19 @@ fn tokens_to_format_inner(
                         TokenAnnotation::PathSepComplete => PrevTokenKind::PathSep,
                         TokenAnnotation::GenericOpen => PrevTokenKind::GenericOpen,
                         TokenAnnotation::GenericClose => {
-                            if next_is_joint_dollar {
+                            let tight_type_witness =
+                                super::util::find_matching_generic_open(annotations, pos)
+                                    .is_some_and(|open| {
+                                        policy.type_witness_attaches_to_next(
+                                            tokens,
+                                            annotations,
+                                            open,
+                                            pos,
+                                        )
+                                    });
+                            if tight_type_witness {
+                                PrevTokenKind::PathSep
+                            } else if next_is_joint_dollar {
                                 new_kind
                             } else {
                                 PrevTokenKind::Punct('>', Spacing::Alone)

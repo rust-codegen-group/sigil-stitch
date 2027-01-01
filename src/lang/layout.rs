@@ -57,7 +57,7 @@ pub(crate) enum ChoiceSuffixBreak {
 }
 
 impl ChoiceSuffixBreak {
-    const fn breaks_before_suffix(self) -> bool {
+    pub(crate) const fn breaks_before_suffix(self) -> bool {
         matches!(self, Self::NewLine)
     }
 }

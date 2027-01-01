@@ -174,3 +174,32 @@ public abstract class Shape {
     public abstract double area();
 }
 ```
+
+## Width-aware layout and `google-java-format` compatibility
+
+Java declarations, type expressions, sealed closed sums, imports, and
+`sigil_quote!(Java { ... })` structured forms lower into grammar-neutral layout
+capsules so rendered Java code matches `google-java-format 2.0.0` across widths
+60, 80, and 100 in both `--aosp` (`Java::new()`, 4-space block / 8-space
+continuation) and `--google-style` (`Java::new().with_indent("  ")`, 2-space
+block / 4-space continuation):
+
+- **Three-tier delimited lists**: Parameters, call arguments, generic type
+  parameters/arguments, enum constructor arguments, and record components try
+  inline (`Flat`), then break after `(`/`<` onto one `+2x`-indented line
+  (`AllLinesFlat`), then one item per `+2x`-indented line (`Fallback`) with zero
+  trailing commas and `)`/`>` attached to the last item.
+- **Headers, clauses, and empty bodies**: `extends`, `implements`, and `throws`
+  clauses wrap cleanly at `+2x` (with `+4x` continuation lines), empty
+  classes/interfaces/enums/methods emit single-line `{}`, and sealed closed-sum
+  unit cases render `enum Empty implements Outcome {\n    INSTANCE\n}`.
+- **Fields and quoted statements**: Long field `Type name = init;` declarations
+  and quoted assignments break after `=` at `+2x`, array initializers wrap at
+  `+1x` with `}` on its own line, `try`/`catch`/`finally` and
+  `do { ... } while (...);` chain on closing braces, `String... args` and
+  `u -> u.isActive()` preserve Java spacing, and inline `$comment(...)` stays
+  deferred after `,` and `;`.
+
+Verify structured Java fixtures against the pinned `google-java-format 2.0.0`
+oracle with `just google-java-format-java`. Opaque `$L` fragments and raw blocks
+remain caller-owned escape hatches and are never reparsed or reformatted.

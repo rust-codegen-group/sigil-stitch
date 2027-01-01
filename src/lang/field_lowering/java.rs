@@ -3,9 +3,11 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::java::Java;
+use crate::lang::java_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -193,22 +195,22 @@ pub(crate) fn lower(
     lang: &Java,
     fields: ValidatedFields<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let mut block = CodeBlock::builder();
     if fields.context() == FieldContext::ClosedSumRecordPayload {
-        for (index, field) in fields.fields().iter().enumerate() {
-            if index > 0 {
-                block.add(", ", ());
-            }
-            block.add(
-                "%T %L",
-                (
-                    field.field_type().clone(),
-                    lang.escape_field_name(field.name()),
-                ),
-            );
-        }
-        return block.build();
+        let components: Vec<CodeBlock> = fields
+            .fields()
+            .iter()
+            .map(|field| {
+                java_layout::type_and_name(
+                    CodeBlock {
+                        nodes: vec![CodeNode::TypeRef(field.field_type().clone())],
+                    },
+                    &lang.escape_field_name(field.name()),
+                )
+            })
+            .collect();
+        return Ok(java_layout::record_components(components));
     }
+    let mut block = CodeBlock::builder();
     for field in fields.fields() {
         emit_doc(&mut block, lang, field);
         emit_annotations(&mut block, field, "@", "")?;
@@ -222,16 +224,14 @@ pub(crate) fn lower(
         if field.modifiers().is_readonly {
             block.add("final ", ());
         }
-        block.add(
-            "%T %L",
-            (
+        block.push_nodes(
+            java_layout::field_declaration(
                 field.field_type().clone(),
-                lang.escape_field_name(field.name()),
-            ),
+                &lang.escape_field_name(field.name()),
+                field.initializer().cloned(),
+            )
+            .nodes,
         );
-        if let Some(initializer) = field.initializer() {
-            block.add(" = %L", initializer.clone());
-        }
         block.add(";", ());
         block.add_line();
     }

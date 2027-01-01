@@ -7956,3 +7956,406 @@ fn tabular_alignment_covers_columns_subruns_unicode_flushes_rows_and_direct_pari
         .with_force_break(true);
     assert!(noop_tab_row.has_valid_edge_structure());
 }
+
+#[test]
+fn choice_fallback_cascade_and_stacked_cascade_indent_tails_work_and_match_optimizations() {
+    use crate::code_node::{
+        CandidateEdgeWrap, FallbackTemplate, GroupBinding, LayoutForceBreak, LeadingCandidateFit,
+        LeadingCandidateTemplate,
+    };
+    use crate::lang::java::Java;
+    use crate::lang::layout::ordered_choice;
+
+    let java = Java::new();
+    let imports = ImportGroup::new();
+
+    // 1. Choice fallback cascade: Tier 1 (Flat) and Tier 2 (AllLinesFlat) keep
+    // the cascaded sibling inline when it fits; Tier 3 (Fallback) forces the
+    // sibling onto its broken candidate.
+    let three_tier = |flat_open: &str, broken_open: &str, close: &str, body: Vec<CodeNode>| {
+        let broken_wrap = CandidateEdgeWrap::HardLineIndented {
+            extra_indent: 2,
+            break_before_suffix: false,
+        };
+        ordered_choice(
+            LayoutBreakMode::Space,
+            LayoutForceBreak::Automatic,
+            vec![
+                LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::Flat,
+                    prefix: flat_open.to_owned(),
+                    suffix: close.to_owned(),
+                    edge_wrap: CandidateEdgeWrap::None,
+                    trailing_separator: None,
+                },
+                LeadingCandidateTemplate {
+                    fit: LeadingCandidateFit::AllLinesFlat,
+                    prefix: broken_open.to_owned(),
+                    suffix: close.to_owned(),
+                    edge_wrap: broken_wrap,
+                    trailing_separator: None,
+                },
+            ],
+            FallbackTemplate {
+                prefix: broken_open.to_owned(),
+                suffix: close.to_owned(),
+                edge_wrap: broken_wrap,
+                trailing_separator: None,
+            },
+            body,
+        )
+    };
+
+    let head_choice = three_tier(
+        "(",
+        "(",
+        ")",
+        vec![
+            CodeNode::Literal("firstArg,".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("secondArg".to_owned()),
+        ],
+    );
+    let tail_choice = three_tier(" ", "", "", vec![CodeNode::Literal("throws E".to_owned())]);
+    let mut cascaded_nodes = head_choice.nodes;
+    cascaded_nodes.extend(tail_choice.nodes);
+    let choice_cascade = CodeBlock {
+        nodes: vec![
+            CodeNode::Literal("void veryLongMethodName".to_owned()),
+            CodeNode::Layout(
+                LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", cascaded_nodes)
+                    .with_group_binding(GroupBinding::CascadeBreakToTail),
+            ),
+        ],
+    };
+
+    // Tier 1 (width 60): both flat.
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 60)
+            .render(&choice_cascade)
+            .unwrap(),
+        "void veryLongMethodName(firstArg, secondArg) throws E"
+    );
+    // Tier 2 (width 37): head uses AllLinesFlat (`        firstArg, secondArg)`),
+    // tail stays inline (` throws E` fits at 37 cols).
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 37)
+            .render(&choice_cascade)
+            .unwrap(),
+        "void veryLongMethodName(\n        firstArg, secondArg) throws E"
+    );
+    // Tier 3 (width 24): head hits Fallback, which forces `throws E` onto its own +2x line.
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 24)
+            .render(&choice_cascade)
+            .unwrap(),
+        "void veryLongMethodName(\n        firstArg,\n        secondArg)\n        throws E"
+    );
+    for width in [24, 37, 60] {
+        assert_optimization_equivalent(&java, &choice_cascade, width);
+    }
+
+    // Chained Choice cascades (`first -> second -> third`) with and without trailing `rest`.
+    let make_chain = |with_rest: bool| {
+        let first = LayoutBlock::consistent(
+            LayoutBreakMode::Space,
+            "",
+            "",
+            "",
+            "",
+            vec![
+                CodeNode::Literal("FirstPart,".to_owned()),
+                CodeNode::SoftBreak,
+                CodeNode::Literal("SecondPart".to_owned()),
+            ],
+        );
+        let second = three_tier(
+            " ",
+            "",
+            "",
+            vec![
+                CodeNode::Literal("ext BaseOne,".to_owned()),
+                CodeNode::SoftBreak,
+                CodeNode::Literal("BaseTwo".to_owned()),
+            ],
+        );
+        let third = three_tier(" ", "", "", vec![CodeNode::Literal("imp Iface".to_owned())]);
+        let mut inner_nodes = vec![CodeNode::Layout(first)];
+        inner_nodes.extend(second.nodes);
+        if with_rest {
+            inner_nodes.push(CodeNode::Literal(" /*rest*/".to_owned()));
+        }
+        let inner_cascade =
+            LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", inner_nodes)
+                .with_group_binding(GroupBinding::CascadeBreakToTail);
+        let mut outer_nodes = vec![CodeNode::Layout(inner_cascade)];
+        outer_nodes.extend(third.nodes);
+        CodeBlock {
+            nodes: vec![CodeNode::Layout(
+                LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", outer_nodes)
+                    .with_group_binding(GroupBinding::CascadeBreakToTail),
+            )],
+        }
+    };
+    let chained = make_chain(false);
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 16)
+            .render(&chained)
+            .unwrap(),
+        "FirstPart,\nSecondPart\n        ext BaseOne,\n        BaseTwo\n        imp Iface"
+    );
+    assert_optimization_equivalent(&java, &chained, 16);
+    assert_optimization_equivalent(&java, &chained, 80);
+    let chained_with_rest = make_chain(true);
+    assert_optimization_equivalent(&java, &chained_with_rest, 16);
+    assert_optimization_equivalent(&java, &chained_with_rest, 80);
+
+    // 2. Stacked 2-level `CascadeIndentToTail` (outer + trailing inner group spine)
+    // plus non-trailing earlier `CodeNode::Sequence` group that must NOT double-indent.
+    let inner_type_name = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "",
+        "",
+        vec![
+            CodeNode::Indent,
+            CodeNode::Indent,
+            CodeNode::Sequence(vec![
+                CodeNode::Literal("Map<".to_owned()),
+                CodeNode::SoftBreak,
+                CodeNode::Literal("Key>".to_owned()),
+            ]),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("fnName".to_owned()),
+            CodeNode::Dedent,
+            CodeNode::Dedent,
+        ],
+    );
+    let outer_head = LayoutBlock::consistent(
+        LayoutBreakMode::Space,
+        "",
+        "",
+        "",
+        "",
+        vec![
+            CodeNode::Literal("<T>".to_owned()),
+            CodeNode::Indent,
+            CodeNode::Indent,
+            CodeNode::SoftBreak,
+            CodeNode::Layout(inner_type_name.clone()),
+            CodeNode::Dedent,
+            CodeNode::Dedent,
+        ],
+    );
+    let params = three_tier(
+        "(",
+        "(",
+        ")",
+        vec![
+            CodeNode::Literal("a,".to_owned()),
+            CodeNode::SoftBreak,
+            CodeNode::Literal("b".to_owned()),
+        ],
+    );
+
+    // 1-level CascadeIndentToTail: non-trailing Sequence must NOT contribute extra indent.
+    let mut single_level_nodes = vec![CodeNode::Layout(inner_type_name)];
+    single_level_nodes.extend(params.nodes.clone());
+    let single_level = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", single_level_nodes)
+                .with_group_binding(GroupBinding::CascadeIndentToTail { extra_indent: 2 }),
+        )],
+    };
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 8)
+            .render(&single_level)
+            .unwrap(),
+        "Map<\n        Key>\n        fnName(\n                a,\n                b)"
+    );
+    assert_optimization_equivalent(&java, &single_level, 8);
+    assert_optimization_equivalent(&java, &single_level, 80);
+
+    // 2-level CascadeIndentToTail: outer breaks (+2x), inner breaks (+2x) -> params at +6x.
+    let mut two_level_nodes = vec![CodeNode::Layout(outer_head)];
+    two_level_nodes.extend(params.nodes.clone());
+    let two_level = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", two_level_nodes)
+                .with_group_binding(GroupBinding::CascadeIndentToTail { extra_indent: 2 }),
+        )],
+    };
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 8)
+            .render(&two_level)
+            .unwrap(),
+        "<T>\n        Map<\n                Key>\n                fnName(\n                        a,\n                        b)"
+    );
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 80)
+            .render(&two_level)
+            .unwrap(),
+        "<T> Map< Key> fnName(a, b)"
+    );
+    for width in [8, 18, 80] {
+        assert_optimization_equivalent(&java, &two_level, width);
+    }
+
+    // 3. Degenerate / no-op / error paths for `CascadeIndentToTail` and `DirectAdapter`.
+    let zero_indent = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![
+                    CodeNode::Layout(LayoutBlock::consistent(
+                        LayoutBreakMode::Space,
+                        "",
+                        "",
+                        "",
+                        "",
+                        vec![
+                            CodeNode::Literal("x".to_owned()),
+                            CodeNode::SoftBreak,
+                            CodeNode::Literal("y".to_owned()),
+                        ],
+                    )),
+                    CodeNode::Literal(" z".to_owned()),
+                ],
+            )
+            .with_group_binding(GroupBinding::CascadeIndentToTail { extra_indent: 0 }),
+        )],
+    };
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 2)
+            .render(&zero_indent)
+            .unwrap(),
+        "x\ny z"
+    );
+
+    // Non-layout head or Choice head without trailing Op::Group degrades gracefully to no extra indent.
+    let non_layout_head = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![
+                    CodeNode::Literal("plain".to_owned()),
+                    CodeNode::Literal(" tail".to_owned()),
+                ],
+            )
+            .with_group_binding(GroupBinding::CascadeIndentToTail { extra_indent: 2 }),
+        )],
+    };
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 80)
+            .render(&non_layout_head)
+            .unwrap(),
+        "plain tail"
+    );
+
+    let choice_head_cascade_indent = CodeBlock {
+        nodes: vec![CodeNode::Layout(
+            LayoutBlock::consistent(
+                LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![
+                    three_tier("(", "(", ")", vec![CodeNode::Literal("x".to_owned())])
+                        .nodes
+                        .into_iter()
+                        .next()
+                        .unwrap(),
+                    CodeNode::Literal(" tail".to_owned()),
+                ],
+            )
+            .with_group_binding(GroupBinding::CascadeIndentToTail { extra_indent: 2 }),
+        )],
+    };
+    assert_eq!(
+        CodeRenderer::new(&java, &imports, 80)
+            .render(&choice_head_cascade_indent)
+            .unwrap(),
+        "(x) tail"
+    );
+
+    // Malformed `CascadeIndentToTail` with prefixes fails edge validation.
+    let malformed = LayoutBlock::consistent(LayoutBreakMode::Space, "(", ")", "(", ")", Vec::new())
+        .with_group_binding(GroupBinding::CascadeIndentToTail { extra_indent: 2 });
+    assert!(!malformed.has_valid_edge_structure());
+
+    // Overflow and unmatched end return typed `RenderError`s.
+    let overflow_block = CodeBlock {
+        nodes: vec![
+            CodeNode::Indent,
+            CodeNode::Layout(
+                LayoutBlock::consistent(
+                    LayoutBreakMode::Space,
+                    "",
+                    "",
+                    "",
+                    "",
+                    vec![
+                        CodeNode::Layout(LayoutBlock::consistent(
+                            LayoutBreakMode::Space,
+                            "",
+                            "",
+                            "",
+                            "",
+                            vec![
+                                CodeNode::Literal("a".to_owned()),
+                                CodeNode::SoftBreak,
+                                CodeNode::Literal("b".to_owned()),
+                            ],
+                        )),
+                        CodeNode::Literal("c".to_owned()),
+                    ],
+                )
+                .with_group_binding(GroupBinding::CascadeIndentToTail {
+                    extra_indent: usize::MAX,
+                }),
+            ),
+            CodeNode::Dedent,
+        ],
+    };
+    assert!(matches!(
+        CodeRenderer::new(&java, &imports, 80).render(&overflow_block),
+        Err(SigilStitchError::Render {
+            source: RenderError::ContinuationIndentOverflow
+        })
+    ));
+
+    let mut layout_err = LayoutAdapter::new("    ", 80);
+    assert!(matches!(
+        layout_err.end_cascade_indent_tail(),
+        Err(SigilStitchError::Render {
+            source: RenderError::UnmatchedLayoutEnd {
+                path: RenderPath::Layout,
+            }
+        })
+    ));
+
+    // DirectAdapter walks CascadeBreakToTail (Choice source) and CascadeIndentToTail flat.
+    let renderer = CodeRenderer::new(&java, &imports, 80);
+    let mut direct = DirectAdapter::new("    ", 80);
+    renderer
+        .walk_nodes(&choice_cascade.nodes, &mut direct)
+        .unwrap();
+    assert_eq!(
+        direct.finish().unwrap(),
+        "void veryLongMethodName(firstArg, secondArg) throws E"
+    );
+
+    let mut direct2 = DirectAdapter::new("    ", 80);
+    renderer.walk_nodes(&two_level.nodes, &mut direct2).unwrap();
+    assert_eq!(direct2.finish().unwrap(), "<T> Map< Key> fnName(a, b)");
+}

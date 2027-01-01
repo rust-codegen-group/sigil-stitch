@@ -226,28 +226,56 @@ impl<'a> CodeRenderer<'a> {
                         }
                     }
                     LayoutRecipe::Group(group)
-                        if group.group_binding == GroupBinding::CascadeBreakToTail
-                            && LayoutBlock::is_plain_cascade_container(group) =>
+                        if LayoutBlock::is_plain_cascade_container(group)
+                            && matches!(
+                                group.group_binding,
+                                GroupBinding::CascadeBreakToTail
+                                    | GroupBinding::CascadeIndentToTail { .. }
+                            ) =>
                     {
-                        match layout.nodes() {
-                            [
-                                first @ CodeNode::Layout(_),
-                                second @ CodeNode::Layout(_),
-                                rest @ ..,
-                            ] => {
-                                let source_start = adapter.begin_cascade_source();
-                                self.walk_nodes(std::slice::from_ref(first), adapter)?;
-                                let saved = adapter.arm_cascade_for_next_group(source_start);
-                                let second_result =
-                                    self.walk_nodes(std::slice::from_ref(second), adapter);
-                                adapter.restore_cascade(saved);
-                                second_result?;
-                                if !rest.is_empty() {
-                                    self.walk_nodes(rest, adapter)?;
+                        match group.group_binding {
+                            GroupBinding::CascadeBreakToTail => match layout.nodes() {
+                                [
+                                    first @ CodeNode::Layout(_),
+                                    second @ CodeNode::Layout(_),
+                                    rest @ ..,
+                                ] => {
+                                    let source_start = adapter.begin_cascade_source();
+                                    self.walk_cascade_source(first, adapter)?;
+                                    let saved = adapter.arm_cascade_for_next_group(source_start);
+                                    let second_result =
+                                        self.walk_nodes(std::slice::from_ref(second), adapter);
+                                    adapter.restore_cascade(saved);
+                                    second_result?;
+                                    if !rest.is_empty() {
+                                        self.walk_nodes(rest, adapter)?;
+                                    }
+                                }
+                                nodes => {
+                                    self.walk_nodes(nodes, adapter)?;
+                                }
+                            },
+                            GroupBinding::CascadeIndentToTail { extra_indent } => {
+                                match layout.nodes() {
+                                    [first @ CodeNode::Layout(_), tail @ ..]
+                                        if !tail.is_empty() =>
+                                    {
+                                        let source_start = adapter.begin_cascade_source();
+                                        self.walk_nodes(std::slice::from_ref(first), adapter)?;
+                                        adapter.begin_cascade_indent_tail(
+                                            source_start,
+                                            extra_indent,
+                                        )?;
+                                        self.walk_nodes(tail, adapter)?;
+                                        adapter.end_cascade_indent_tail()?;
+                                    }
+                                    nodes => {
+                                        self.walk_nodes(nodes, adapter)?;
+                                    }
                                 }
                             }
-                            nodes => {
-                                self.walk_nodes(nodes, adapter)?;
+                            GroupBinding::Own | GroupBinding::AdoptDirectChild => {
+                                unreachable!("group_binding filtered by match guard")
                             }
                         }
                     }
@@ -305,6 +333,48 @@ impl<'a> CodeRenderer<'a> {
             }
         }
         Ok(())
+    }
+
+    fn walk_cascade_source<A: RenderAdapter>(
+        &self,
+        node: &CodeNode,
+        adapter: &mut A,
+    ) -> Result<(), SigilStitchError> {
+        if let CodeNode::Layout(layout) = node {
+            match layout.recipe() {
+                LayoutRecipe::Choice(_) => {
+                    adapter.mark_next_choice_as_cascade_source();
+                }
+                LayoutRecipe::Group(group)
+                    if group.group_binding == GroupBinding::CascadeBreakToTail
+                        && LayoutBlock::is_plain_cascade_container(group) =>
+                {
+                    if let [
+                        first @ CodeNode::Layout(_),
+                        second @ CodeNode::Layout(_),
+                        rest @ ..,
+                    ] = layout.nodes()
+                    {
+                        let source_start = adapter.begin_cascade_source();
+                        self.walk_cascade_source(first, adapter)?;
+                        let saved = adapter.arm_cascade_for_next_group(source_start);
+                        let second_result = if rest.is_empty() {
+                            self.walk_cascade_source(second, adapter)
+                        } else {
+                            self.walk_nodes(std::slice::from_ref(second), adapter)
+                        };
+                        adapter.restore_cascade(saved);
+                        second_result?;
+                        if !rest.is_empty() {
+                            self.walk_nodes(rest, adapter)?;
+                        }
+                        return Ok(());
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.walk_nodes(std::slice::from_ref(node), adapter)
     }
 
     fn walk_hanging_continuation_standalone<A: RenderAdapter>(
@@ -450,8 +520,15 @@ trait RenderAdapter {
     ) -> Result<(), SigilStitchError>;
     fn end_adopted_tail(&mut self, outer: &LayoutBlock) -> Result<(), SigilStitchError>;
     fn begin_cascade_source(&mut self) -> usize;
+    fn mark_next_choice_as_cascade_source(&mut self);
     fn arm_cascade_for_next_group(&mut self, source_start: usize) -> Option<usize>;
     fn restore_cascade(&mut self, saved: Option<usize>);
+    fn begin_cascade_indent_tail(
+        &mut self,
+        source_start: usize,
+        extra_indent: usize,
+    ) -> Result<(), SigilStitchError>;
+    fn end_cascade_indent_tail(&mut self) -> Result<(), SigilStitchError>;
     fn begin_line_suffix(
         &mut self,
         width_mode: ResolvedSuffixWidth,

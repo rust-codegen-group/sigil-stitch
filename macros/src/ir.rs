@@ -115,6 +115,39 @@ impl TrailingCommaPolicy {
     }
 }
 
+/// Java delimited list style lowered to `sigil_stitch::lang::java::JavaListKind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JavaListKindPlan {
+    Paren,
+    Angle,
+    Annotation,
+    AnnotationMultiline,
+    Array,
+}
+
+impl JavaListKindPlan {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let value = match self {
+            Self::Paren => "Paren",
+            Self::Angle => "Angle",
+            Self::Annotation => "Annotation",
+            Self::AnnotationMultiline => "AnnotationMultiline",
+            Self::Array => "Array",
+        };
+        let ident = proc_macro2::Ident::new(value, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::lang::java::JavaListKind::#ident)
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn delimiters(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Paren | Self::Annotation | Self::AnnotationMultiline => ("(", ")"),
+            Self::Angle => ("<", ">"),
+            Self::Array => ("{", "}"),
+        }
+    }
+}
+
 /// Mutually exclusive layout plans selected by the target-owned parser.
 pub(crate) enum LayoutPlan {
     /// The fragment continues at the containing delimiter's indentation.
@@ -127,6 +160,12 @@ pub(crate) enum LayoutPlan {
     /// -> indented fallback) used by Rust `let`/`const`/`static`/`type` and C 3+-item
     /// braced initializers.
     AttachedEqualsRhs,
+    /// A Java delimited list (`Flat` -> optional `AllLinesFlat` -> `Fallback`,
+    /// never emitting trailing commas).
+    JavaDelimited(JavaListKindPlan),
+    /// A Java `<op> rhs` assignment right-hand side lowered through
+    /// `java_layout::attached_assignment_rhs`.
+    JavaAttachedAssignmentRhs { operator: &'static str },
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -176,7 +215,10 @@ impl LayoutPlan {
             Self::Delimited(layout) => {
                 !layout.flat_prefix.is_empty() || !layout.broken_prefix.is_empty()
             }
-            Self::HuggingChoice { .. } | Self::AttachedEqualsRhs => true,
+            Self::HuggingChoice { .. }
+            | Self::AttachedEqualsRhs
+            | Self::JavaDelimited(_)
+            | Self::JavaAttachedAssignmentRhs { .. } => true,
         }
     }
 }
@@ -452,13 +494,13 @@ pub(crate) enum ControlFlowEnding {
     /// Expression or declaration block closer with a trailing semicolon
     /// (`end_control_flow_with_semicolon`).
     Semicolon,
-    /// Post-block clause emitted on the closing-brace line (e.g. C/C++
+    /// Post-block clause emitted on the closing-brace line (e.g. C/C++/Java
     /// `do { ... } while (cond);`, C `typedef struct ... { ... } Name;`, or a
     /// trailing inline comment before `;`).
     TrailingClause(TrailingControlClause),
 }
 
-/// Trailing post-block clause emitted on the closing-brace line (e.g. C/C++
+/// Trailing post-block clause emitted on the closing-brace line (e.g. C/C++/Java
 /// `do { ... } while (cond);` or C `typedef struct ... { ... } Name;`).
 pub(crate) struct TrailingControlClause {
     pub(crate) code: FormattedCode,

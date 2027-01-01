@@ -56,7 +56,12 @@ fn test_stream_api() {
             .collect(Collectors.toList());
     })
     .unwrap();
-    golden::assert_golden("java/quote_stream.java", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("users.stream().filter(u -> u.isActive()).map(\n        u -> u.getName()).collect(Collectors.toList());"),
+        "expected width-80 Java call-argument wrapping with spaced lambda arrows, got:\n{output}"
+    );
+    golden::assert_golden("java/quote_stream.java", &output);
 }
 
 #[test]

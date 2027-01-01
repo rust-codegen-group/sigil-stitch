@@ -3,8 +3,10 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::java::Java;
+use crate::lang::java_layout;
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
 use crate::spec::modifiers::{DeclarationContext, Visibility};
@@ -79,29 +81,43 @@ pub(crate) fn lower(
         emit_case_doc(&mut block, lang, case.intent());
         emit_case_annotations(&mut block, case.intent(), "@", "")?;
         if case.positional_payload().is_empty() && case.record_payload().is_none() {
-            block.add(
-                &format!(
-                    "enum {} implements {} {{ INSTANCE }}",
-                    case.name(),
-                    sum.name()
-                ),
-                (),
-            );
+            block.push_nodes(java_layout::closed_sum_unit_header(case.name(), sum.name()).nodes);
+            block.add_line();
+            block.add("%>", ());
+            block.add("INSTANCE", ());
+            block.add_line();
+            block.add("%<}", ());
+            block.add_line();
         } else if !case.positional_payload().is_empty() {
-            block.add(&format!("record {}(", case.name()), ());
-            for (payload_index, payload) in case.positional_payload().iter().enumerate() {
-                if payload_index > 0 {
-                    block.add(", ", ());
-                }
-                block.add(&format!("%T value{payload_index}"), payload.clone());
-            }
-            block.add(&format!(") implements {} {{}}", sum.name()), ());
+            let components: Vec<CodeBlock> = case
+                .positional_payload()
+                .iter()
+                .enumerate()
+                .map(|(payload_index, payload)| {
+                    java_layout::type_and_name(
+                        CodeBlock {
+                            nodes: vec![CodeNode::TypeRef(payload.clone())],
+                        },
+                        &format!("value{payload_index}"),
+                    )
+                })
+                .collect();
+            block.push_nodes(
+                java_layout::closed_sum_record_case(
+                    case.name(),
+                    java_layout::record_components(components),
+                    sum.name(),
+                )
+                .nodes,
+            );
+            block.add_line();
         } else if let Some(fields) = case.record_payload() {
-            block.add(&format!("record {}(", case.name()), ());
-            block.add_code(lang.lower_fields(fields.clone())?);
-            block.add(&format!(") implements {} {{}}", sum.name()), ());
+            let components = lang.lower_fields(fields.clone())?;
+            block.push_nodes(
+                java_layout::closed_sum_record_case(case.name(), components, sum.name()).nodes,
+            );
+            block.add_line();
         }
-        block.add_line();
     }
     block.add("%<}", ());
     block.add_line();

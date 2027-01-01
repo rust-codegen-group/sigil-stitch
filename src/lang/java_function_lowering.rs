@@ -3,11 +3,11 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{FunctionLoweringError, SigilStitchError, SourcePreparationError};
-use crate::lang::function_lowering::{
-    SignatureBuilder, tupled_parameter_list, type_params_with_inline_constraints,
-};
+use crate::lang::function_lowering::{SignatureBuilder, type_params_with_inline_constraints};
 use crate::lang::java::Java;
+use crate::lang::java_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
@@ -77,101 +77,85 @@ pub(crate) fn lower(
     if function.modifiers().is_static {
         signature.push_literal("static ");
     }
-    let type_params = type_params_with_inline_constraints(function, lang.file_extension())?;
-    if append_type_parameters(&mut signature, type_params.as_ref()) {
-        signature.push_literal(" ");
-    }
-    if let Some(returns) = function.returns() {
-        let native_empty = crate::type_name::TypeName::primitive("void");
-        let return_type = returns.first().unwrap_or(&native_empty);
-        signature.push_type(return_type);
-        signature.push_literal(" ");
-    }
-    signature.push_literal(function.name());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
-    append_declared_exceptions(&mut signature, function);
-    append_suffixes(&mut signature, function);
 
-    if let Some(body) = function.body() {
-        signature.push_literal(" {");
-        signature.append_to(&mut block);
-        block.add_line();
+    let type_params_view = type_params_with_inline_constraints(function, lang.file_extension())?;
+    let type_params: Vec<CodeBlock> = type_params_view
+        .iter()
+        .map(|parameter| {
+            let bounds = crate::lang::java::deduplicated_bounds(parameter.bounds());
+            java_layout::type_parameter(parameter.name(), &bounds)
+        })
+        .collect();
+    let return_type = function.returns().map(|returns| {
+        returns
+            .first()
+            .cloned()
+            .unwrap_or_else(|| crate::type_name::TypeName::primitive("void"))
+    });
+    let params: Vec<CodeBlock> = function
+        .parameters()
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect();
+    let throws: Vec<CodeBlock> = function
+        .throws()
+        .iter()
+        .map(|exception| CodeBlock {
+            nodes: vec![CodeNode::TypeRef(exception.clone())],
+        })
+        .collect();
+
+    let is_empty_body = function
+        .body()
+        .is_some_and(|body| body.is_empty() && function.delegation().is_none());
+    let terminator = if is_empty_body {
+        " {}"
+    } else if function.body().is_some() {
+        " {"
+    } else {
+        ";"
+    };
+
+    signature.push_code(java_layout::function_signature_tail(
+        java_layout::FunctionSignatureParts {
+            type_params,
+            return_type,
+            name: function.name(),
+            params,
+            throws,
+            suffixes: function.suffixes(),
+            terminator,
+        },
+    ));
+    signature.append_to(&mut block);
+    block.add_line();
+
+    if let Some(body) = function.body()
+        && !is_empty_body
+    {
         block.add("%>", ());
         if let Some(delegation) = function.delegation() {
             block.add_statement("%L", delegation.clone());
         }
-        block.add_code(body.clone());
-        if !body.ends_with_newline_or_block_close() {
-            block.add_line();
+        if !body.is_empty() {
+            block.add_code(body.clone());
+            if !body.ends_with_newline_or_block_close() {
+                block.add_line();
+            }
         }
         block.add("%<}", ());
-        block.add_line();
-    } else {
-        signature.push_literal(";");
-        signature.append_to(&mut block);
         block.add_line();
     }
     block.build()
 }
 
-fn append_type_parameters(
-    signature: &mut SignatureBuilder,
-    type_params: &[crate::spec::where_spec::GenericParamView<'_>],
-) -> bool {
-    if type_params.is_empty() {
-        return false;
-    }
-    signature.push_literal("<");
-    for (index, parameter) in type_params.iter().enumerate() {
-        if index > 0 {
-            signature.push_literal(", ");
-        }
-        signature.push_literal(parameter.name());
-        let bounds = crate::lang::java::deduplicated_bounds(parameter.bounds());
-        if !bounds.is_empty() {
-            signature.push_literal(" extends ");
-            for (bound_index, bound) in bounds.into_iter().enumerate() {
-                if bound_index > 0 {
-                    signature.push_literal(" & ");
-                }
-                signature.push_type(bound);
-            }
-        }
-    }
-    signature.push_literal(">");
-    true
-}
-
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Java, parameter: &ParameterSpec) {
-    if !parameter.param_type().is_empty() {
-        block.add("%T ", parameter.param_type().clone());
-    }
-    block.add("%L", lang.escape_reserved(parameter.name()));
-}
-
-fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
-    for suffix in function.suffixes() {
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
-    }
-}
-
-fn append_declared_exceptions(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
-    if function.throws().is_empty() {
-        return;
-    }
-    signature.push_literal(" throws ");
-    for (index, exception) in function.throws().iter().enumerate() {
-        if index > 0 {
-            signature.push_literal(", ");
-        }
-        signature.push_type(exception);
-    }
+fn lower_parameter(lang: &Java, parameter: &ParameterSpec) -> CodeBlock {
+    java_layout::type_and_name(
+        CodeBlock {
+            nodes: vec![CodeNode::TypeRef(parameter.param_type().clone())],
+        },
+        &lang.escape_reserved(parameter.name()),
+    )
 }
 
 fn emit_preamble(

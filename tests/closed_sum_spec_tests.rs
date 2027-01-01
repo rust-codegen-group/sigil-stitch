@@ -282,7 +282,7 @@ fn built_in_closed_sum_adapters_preserve_each_case_shape() {
         (
             "Outcome.java",
             "Outcome",
-            "sealed interface Outcome {\n    enum Empty implements Outcome { INSTANCE }\n\n    record Value(Payload value0) implements Outcome {}\n\n    record Failure(Code code, Message message) implements Outcome {}\n}\n",
+            "sealed interface Outcome {\n    enum Empty implements Outcome {\n        INSTANCE\n    }\n\n    record Value(Payload value0) implements Outcome {}\n\n    record Failure(Code code, Message message) implements Outcome {}\n}\n",
         ),
         (
             "Outcome.kt",
