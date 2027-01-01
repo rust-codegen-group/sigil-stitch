@@ -156,9 +156,12 @@ pub(crate) enum LayoutPlan {
     Delimited(DelimitedLayout),
     /// A single compound argument hugged by outer delimiters (`createClient({ ... })`).
     HuggingChoice { open: String, close: String },
+    /// A single-table Lua call (`create_client({ ... })`) lowered through
+    /// `lang::lua::__sigil_hugging_call` with zero trailing comma on fallback.
+    LuaHuggingCall,
     /// A 4-tier `= rhs` right-hand side (`Flat` -> `AllLinesFlat` -> `AdaptiveFirstLine`
-    /// -> indented fallback) used by Rust `let`/`const`/`static`/`type` and C 3+-item
-    /// braced initializers.
+    /// -> indented fallback) used by Rust `let`/`const`/`static`/`type`, C 3+-item
+    /// braced initializers, and Lua assignments.
     AttachedEqualsRhs,
     /// A Java delimited list (`Flat` -> optional `AllLinesFlat` -> `Fallback`,
     /// never emitting trailing commas).
@@ -216,6 +219,7 @@ impl LayoutPlan {
                 !layout.flat_prefix.is_empty() || !layout.broken_prefix.is_empty()
             }
             Self::HuggingChoice { .. }
+            | Self::LuaHuggingCall
             | Self::AttachedEqualsRhs
             | Self::JavaDelimited(_)
             | Self::JavaAttachedAssignmentRhs { .. } => true,

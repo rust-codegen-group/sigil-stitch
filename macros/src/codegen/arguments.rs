@@ -250,6 +250,12 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     })
                 }
             }
+            LayoutPlan::LuaHuggingCall => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::lua::__sigil_hugging_call)
+                }
+            }
             LayoutPlan::AttachedEqualsRhs => {
                 let block = generate_formatted_result(code, context);
                 quote! {

@@ -47,7 +47,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Java` | `sigil_quote!(Java { ... })` | Three-tier delimited lists/generics, dot type witnesses, two-tier annotations, `+1x` array initializers, varargs `...`, spaced `->` lambdas, attached assignment RHS, `try`/`catch`/`finally` and `do`/`while` chains, deferred inline `$comment` suffixes |
 | `JavaScript` | `sigil_quote!(JavaScript { ... })` | Structured delimiter groups, object/array call and single destructured parameter hugging, deferred inline `$comment` suffixes, no angle generics |
 | `Kotlin` | `sigil_quote!(Kotlin { ... })` | Postfix `?` nullable |
-| `Lua` | `sigil_quote!(Lua { ... })` | No angle generics |
+| `Lua` | `sigil_quote!(Lua { ... })` | Structured calls/params (zero trailing commas), single-table hugging calls, `{ ... }` table constructors with `IfBroken` trailing commas, attached `= rhs`, `..` concat / `...` vararg / `~` XOR / unary `-` / `::label::` spacing, `repeat ... until`, deferred inline `$comment` suffixes, no angle generics |
 | `OCaml` | `sigil_quote!(OCaml { ... })` | Space before `:`, prefix `?` nullable |
 | `Php` | `sigil_quote!(Php { ... })` | Prefix `?` nullable |
 | `Python` | `sigil_quote!(Python { ... })` | Structured delimiter groups, contextual keyword/default `=` spacing, deferred inline `$comment` suffixes, relative-import dot argument |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, and `Java` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, and `Lua` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -367,6 +367,64 @@ statements, control flow, and inline comments as fixed points across 60, 80, and
 100 columns in both `--aosp` (4-space) and `--google-style` (2-space) modes.
 Opaque `$L` content, raw blocks, and unstructured braces remain caller-owned
 escape hatches.
+
+### Lua
+
+Lua macro input (`macros/src/parse/lua_groups.rs`) classifies calls (`foo(a, b)`,
+`obj:method(a, b)`), function parameter lists (`function(a, b)`, `function f(a, b)`,
+`local function f(a, b)`, `function M.f(a, b)`, `function M:f(a, b)`), table
+constructors (`{ a = 1, b = 2 }`, `{ 1, 2, 3 }`, `{ ["key"] = val }`, `{}`),
+computed keys (`[expr]`), and parenthesized expressions without leaking Lua
+grammar into the shared renderer:
+
+- **Zero trailing commas in calls and parameters**: Calls and function parameter
+  lists use `delimited_coupled("(", ")")` with `TrailingCommaPolicy::Never` and
+  `LoopTrailingCommaCap::Forbidden` (including `$for` loops with
+  `trailing = true`). Single non-empty table call arguments
+  (`create_client({ host = "localhost", port = 8080 })`) lower through
+  `LayoutPlan::LuaHuggingCall` -> `lang::lua::__sigil_hugging_call`, keeping
+  `({` hugged so overflowing calls expand the inner table without ever emitting
+  call trailing commas; empty-table calls (`create_client({})`) stay tight.
+- **Table constructors and literal table braces**: Table constructors use
+  asymmetric `{ ` / ` }` flat and `{` / `}` broken delimiters with
+  `TrailingCommaPolicy::IfBroken` (empty `{}` stays tight; explicit newlines or
+  explicit trailing commas force multiline expansion; computed keys `[expr]`
+  stay unstructured). Table braces after `foo { ... }`, `M.foo { ... }`,
+  `obj:method { ... }`, `M.foo(...) { ... }`, `#{ ... }`, `cfg or { ... }`, and
+  `cond and { ... }` stay `BraceKind::Literal`, while `function ...(...) { ... }`
+  and `if`/`for`/`while`/`repeat`/`do` remain `BraceKind::ControlFlow`.
+- **Four-tier attached `= rhs` wrapping**: Single-line `local x = expr` and
+  `x = expr` assignments (excluding control flow, function expressions,
+  parenthesized `(expr)`, bare `$C`/`$L` splices, multi-value `,`, top-level
+  binary operators, and forced-break inner groups) lower through
+  `LayoutPlan::AttachedEqualsRhs` (`Flat` -> `AllLinesFlat` ->
+  `AdaptiveFirstLine` -> indented fallback).
+- **Lua spacing and `repeat ... until`**:
+  - Binary string concatenation `..` spaces on both sides (`"Hello, " .. name .. "!"`),
+    distinct from single-dot member access (`a.b`) and vararg `...`
+    (`function printf(fmt, ...)`, `{ ... }`, `string.format(fmt, ...)`,
+    `... or 1`).
+  - `~=` is excluded from `is_single_equals`; Lua 5.3 binary XOR `a ~ b` spaces
+    on both sides while unary bitwise NOT `~x` stays tight; unary `-` attaches
+    after `and`/`or`/`not`/`elseif`/`then`/`repeat` (`a and -(b + c)`); binary
+    operators after `{ ... }` stay spaced (`#{ 1, 2 } - 1`); and `goto` labels
+    keep tight colons (`::done::`).
+  - `repeat { ... } until <cond>` lowers via `ControlFlowEnding::TrailingClause`
+    with `Lua::render_block_close` returning `""` for `repeat` blocks, and
+    `Lua::render_block_open` recognizes `then`/`do` before trailing `%L`
+    deferred comments without duplicating keywords.
+  - Because `sigil_quote!` uses the Rust lexer, Lua `--` comments must be
+    authored with `$comment(...)` and Lua 5.3 `//` floor division must be
+    authored with `$L("//")` (Rust lexes `//` as a Rust line comment).
+- **Deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to a
+  deferred single-space `LineSuffix` (`IgnoreWidth`; `BreakParent` inside
+  delimited groups, `KeepParent` on statements and control-flow headers).
+
+The pinned `stylua 2.7.0` oracle (`just stylua-lua`) checks structured Lua
+functions, imports, tables, calls, hugging, assignments, control flow,
+operators, and inline comments as fixed points across 40, 60, 80, and 100
+columns in 2-space, 4-space, and tab indentation. Opaque `$L` content, raw
+blocks, and unstructured braces remain caller-owned escape hatches.
 
 ### Haskell
 

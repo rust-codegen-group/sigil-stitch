@@ -24,5 +24,12 @@ fn test_imports() {
         $T(inspect)(data)
     })
     .unwrap();
-    golden::assert_golden("lua/quote_imports.lua", &render(&block));
+    let output = render(&block);
+    assert!(output.contains("local json = require(\"dkjson\")\n"));
+    assert!(output.contains("local inspect = require(\"inspect\")\n"));
+    assert!(
+        !output.contains(';'),
+        "Lua require omits semicolons: {output}"
+    );
+    golden::assert_golden("lua/quote_imports.lua", &output);
 }

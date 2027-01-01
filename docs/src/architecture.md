@@ -408,6 +408,21 @@ widths 60, 80, and 100 in both styles by the pinned `google-java-format 2.0.0`
 oracle (`just google-java-format-java`). Opaque `$L`, raw bodies, and runtime
 source remain caller-owned escape hatches.
 
+Lua's private layout planner (`src/lang/lua_layout.rs`) lowers `FunSpec`
+parameter lists (`delimited_coupled("(", ")")` with `TrailingCommaPolicy::Never`
+and width-ignored `--` comment suffixes), single-table hugging calls
+(`lang::lua::__sigil_hugging_call`, keeping `({` hugged and expanding the inner
+table with zero call trailing commas), width-aware `require("module")` imports
+(without trailing semicolons), and import-only file endings into the same
+`LayoutBlock` carrier. Lua follows
+`stylua 2.7.0` rules—including zero trailing commas in calls and parameter
+lists, `{ ... }` flat / `IfBroken` trailing-comma table constructors,
+four-tier attached `= rhs` wrapping, `repeat ... until` control-flow blocks,
+and deferred inline `$comment(...)` suffixes—and is verified as a fixed point
+across widths 40, 60, 80, and 100 in 2-space, 4-space, and tab indentation by
+the pinned `stylua 2.7.0` oracle (`just stylua-lua`). Opaque `$L`, raw bodies,
+and runtime source remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

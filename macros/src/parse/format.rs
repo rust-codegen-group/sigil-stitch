@@ -59,6 +59,11 @@ pub(super) fn tokens_to_format_with_policy(
                 |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
             )
         }
+        MacroSpacingPolicy::Lua(context) => super::lua_groups::format_attached_equals_statement(
+            tokens,
+            context,
+            |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
+        ),
         MacroSpacingPolicy::Python(_) => {
             super::python_expressions::format_expression(tokens, policy, |fragment| {
                 format_regular_tokens(fragment, lang, policy)
@@ -859,6 +864,7 @@ fn tokens_to_format_inner(
                                 PrevTokenKind::Literal // standalone `.` — allow space after
                             }
                         }
+                        TokenAnnotation::SpacedBinaryPunct => PrevTokenKind::Literal,
                         TokenAnnotation::Normal
                             if pos > 0
                                 && annotations[pos - 1] == TokenAnnotation::PostfixIncDec
@@ -1072,11 +1078,12 @@ fn prev_after_group_close(
                     ))
             }
             '~' => {
-                !(p.spacing() == Spacing::Joint
-                    && matches!(
-                        tokens.get(pos + 2),
-                        Some(TokenTree::Punct(np)) if np.as_char() == '='
-                    ))
+                lang != MacroLang::Lua
+                    && !(p.spacing() == Spacing::Joint
+                        && matches!(
+                            tokens.get(pos + 2),
+                            Some(TokenTree::Punct(np)) if np.as_char() == '='
+                        ))
             }
             '*' if lang == MacroLang::Go && is_go_type_bracket(tokens, annotations, pos, g) => {
                 tokens.get(pos + 2).is_some_and(|after| {

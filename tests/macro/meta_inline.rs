@@ -542,7 +542,7 @@ fn test_inline_if_lua_table_literal_preserves_braces() {
     })
     .unwrap();
     let output = render_lua(&block);
-    assert_eq!(output, "config = {enabled = true}\n");
+    assert_eq!(output, "config = { enabled = true }\n");
 }
 
 macro_rules! assert_multiline_paren_close_not_restored_for_plain_specifier {

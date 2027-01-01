@@ -600,6 +600,110 @@ fn ecmascript_expression_blocks_preserve_trailing_semicolon_only_for_expressions
     }
 }
 
+#[test]
+fn lua_table_braces_stay_literal_while_functions_and_repeat_until_are_control_flow() {
+    for literal_src in [
+        "foo { a = 1, b = 2 }",
+        "M.foo { a = 1, b = 2 }",
+        "obj:method { a = 1, b = 2 }",
+        "M.foo(x) { a = 1, b = 2 }",
+        "local n = #{ 1, 2, 3 }",
+        "local c = cfg or { a = 1 }",
+        "local c = cond and { a = 1 }",
+        "local t = {\n a = 1,\n b = 2,\n}",
+    ] {
+        let stmt = parse_stmt_lang(literal_src, MacroLang::Lua);
+        assert!(
+            matches!(stmt, Statement::Line(_) | Statement::Terminated(_)),
+            "expected literal Lua statement for `{literal_src}`, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    for cf_src in [
+        "function f(a, b) { return a + b }",
+        "function f() { print(1) }",
+        "local function f(a, b) { return a + b }",
+        "function M.f(a, b) { return a + b }",
+        "function M:f(a, b) { return a + b }",
+        "local f = function(a, b) { return a + b }",
+        "if ready { start() }",
+        "while running { step() }",
+    ] {
+        let stmt = parse_stmt_lang(cf_src, MacroLang::Lua);
+        assert!(
+            matches!(stmt, Statement::ControlFlow { .. }),
+            "expected ControlFlow for `{cf_src}`, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    let repeat_stmt = parse_stmt_lang("repeat { x = x - 1 } until x == 0", MacroLang::Lua);
+    let Statement::ControlFlow { branches, ending } = repeat_stmt else {
+        panic!("expected ControlFlow for Lua repeat-until");
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].condition.format(), "repeat");
+    let crate::ir::ControlFlowEnding::TrailingClause(clause) = ending else {
+        panic!("expected TrailingClause for Lua repeat-until");
+    };
+    assert_eq!(clause.code.format(), "until x == 0");
+    assert!(!clause.terminated);
+
+    // Multi-statement and `elseif` implicit-opener control flow must NOT be
+    // misclassified as table-call literals by looking past statement boundaries,
+    // while same-line multi-table conditions before the matching opener stay literal.
+    for (src, expected_stmts) in [
+        ("if ready { start() } elseif fallback then { retry() }", 1),
+        ("if ready { start() }\nfor i = 1, 10 do { print(i) }", 2),
+        ("while active { tick() }\nif ready then { start() }", 2),
+        (
+            "for k, v in pairs(t) { print(k) }\nif ready then { start() }",
+            2,
+        ),
+        ("if ready { start() } if other then { stop() }", 2),
+        ("if ready { start() }; for i = 1, 10 do { print(i) }", 2),
+        ("function f() { return 1 }; if ready { start() }", 2),
+        ("if foo { a = 1 } and bar { b = 2 } then { start() }", 1),
+        ("for k, v in iter { a = 1 } do { print(k, v) }", 1),
+        ("while check { a = 1 } do { tick() }", 1),
+    ] {
+        let tokens: Vec<TokenTree> = src.parse::<TokenStream>().unwrap().into_iter().collect();
+        let stmts = super::super::parse_body(
+            &tokens,
+            MacroLang::Lua,
+            MacroSpacingPolicy::for_language(MacroLang::Lua),
+        )
+        .unwrap_or_else(|err| panic!("failed to parse Lua body `{src}`: {err}"));
+        assert_eq!(stmts.len(), expected_stmts, "statement count for `{src}`");
+        for stmt in &stmts {
+            assert!(
+                matches!(stmt, Statement::ControlFlow { .. }),
+                "expected ControlFlow in `{src}`, got {}",
+                stmt_kind(stmt)
+            );
+        }
+    }
+
+    // `not({ a = 1 })` must stay a parenthesized expression, not `LuaHuggingCall`.
+    let not_tbl = parse_stmt_lang("local x = not({ a = 1 })", MacroLang::Lua);
+    let Statement::Line(formatted) = not_tbl else {
+        panic!("expected Line for `not({{ a = 1 }})`");
+    };
+    fn contains_lua_hugging(formatted: &crate::ir::FormattedCode) -> bool {
+        formatted.args().iter().any(|arg| match arg {
+            crate::ir::QuoteArg::Layout { code, spec } => {
+                matches!(spec, crate::ir::LayoutPlan::LuaHuggingCall) || contains_lua_hugging(code)
+            }
+            _ => false,
+        })
+    }
+    assert!(
+        !contains_lua_hugging(&formatted),
+        "`not({{ a = 1 }})` must not lower as LuaHuggingCall"
+    );
+}
+
 fn stmt_kind(s: &Statement) -> &'static str {
     match s {
         Statement::Terminated(_) => "Statement",

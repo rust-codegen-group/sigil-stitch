@@ -68,6 +68,7 @@ mod javascript_layout;
 mod kotlin_function_lowering;
 pub(crate) mod layout;
 mod lua_function_lowering;
+mod lua_layout;
 mod ocaml_function_lowering;
 mod php_function_lowering;
 pub(crate) mod property_lowering;

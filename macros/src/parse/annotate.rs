@@ -59,6 +59,11 @@ pub(super) enum TokenAnnotation {
     SlashSep,
     /// `.` used as standalone argument in shell (e.g. `find .`), not member access.
     DotArg,
+    /// Punctuation token ending a spaced binary or vararg operator (`..`, `...`,
+    /// Lua binary `~`): permits space before (including for `.`) and forces a
+    /// following space (`PrevTokenKind::Literal`) even when `Spacing::Joint` with
+    /// adjacent punctuation or `$` interpolations.
+    SpacedBinaryPunct,
     /// Opening `|` of a Rust closure parameter list (`|a, b|`) — suppress space after.
     ClosurePipeOpen,
     /// Closing `|` of a Rust closure parameter list (`|a, b|`) — suppress space before.

@@ -18,18 +18,26 @@ use crate::lang::capability::{
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, Visibility};
 
+fn strip_trailing_line_suffix_placeholders(condition: &str) -> &str {
+    let mut current = condition.trim();
+    while let Some(prefix) = current.strip_suffix("%L") {
+        current = prefix.trim_end();
+    }
+    current
+}
+
 fn lua_block_open_for_intent(intent: BlockIntent, condition: &str) -> Option<&'static str> {
-    let t = condition.trim();
+    let t = strip_trailing_line_suffix_placeholders(condition);
     match intent {
         BlockIntent::If | BlockIntent::ElseIf => {
-            if t.ends_with(" then") {
+            if t.ends_with(" then") || t == "then" {
                 Some("")
             } else {
                 Some(" then")
             }
         }
         BlockIntent::For | BlockIntent::While => {
-            if t.ends_with(" do") {
+            if t.ends_with(" do") || t == "do" {
                 Some("")
             } else {
                 Some(" do")
@@ -42,7 +50,12 @@ fn lua_block_open_for_intent(intent: BlockIntent, condition: &str) -> Option<&'s
 
 fn lua_block_open_from_condition_text(condition: &str) -> Option<&'static str> {
     let trimmed = condition.trim();
-    if trimmed.ends_with(" then") || trimmed.ends_with(" do") || trimmed == "else" {
+    let stripped = strip_trailing_line_suffix_placeholders(trimmed);
+    if stripped.ends_with(" then")
+        || stripped.ends_with(" do")
+        || stripped == "else"
+        || stripped == "repeat"
+    {
         Some("")
     } else if trimmed.starts_with("if ") || trimmed.starts_with("elseif ") {
         Some(" then")
@@ -51,6 +64,15 @@ fn lua_block_open_from_condition_text(condition: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Build a single-table Lua call layout (`create_client({ ... })`) authored
+/// inside `sigil_quote!(Lua { ... })`, omitting trailing commas on fallback.
+#[doc(hidden)]
+pub fn __sigil_hugging_call(
+    children: crate::code_block::CodeBlock,
+) -> crate::code_block::CodeBlock {
+    crate::lang::lua_layout::hugging_call(children)
 }
 
 /// Lua language implementation.
@@ -423,9 +445,13 @@ impl RendererLang for Lua {
     fn render_block_close(
         &self,
         _intent: BlockIntent,
-        _condition: &str,
+        condition: &str,
     ) -> Result<&str, crate::error::SigilStitchError> {
-        Ok("end")
+        if strip_trailing_line_suffix_placeholders(condition) == "repeat" {
+            Ok("")
+        } else {
+            Ok("end")
+        }
     }
 
     fn render_branch_transition(
@@ -489,17 +515,43 @@ impl CodeLang for Lua {
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {
+        self.render_imports_with_width(imports, usize::MAX)
+    }
+
+    fn render_imports_with_width(&self, imports: &ImportGroup, width: usize) -> String {
         let mut lines = Vec::new();
         for entry in imports.entries() {
             let module = entry.module.replace('.', "/");
-            if entry.name.is_empty() || entry.is_side_effect {
-                lines.push(format!("require(\"{}\");", module));
+            let alias = if entry.name.is_empty() || entry.is_side_effect {
+                None
             } else {
-                let name = entry.resolved_name();
-                lines.push(format!("local {} = require(\"{}\");", name, module));
+                Some(entry.resolved_name())
+            };
+            let flat = || {
+                let quoted = self.render_string_literal(&module);
+                match alias {
+                    Some(name) => format!("local {name} = require({quoted})"),
+                    None => format!("require({quoted})"),
+                }
+            };
+            if width == usize::MAX {
+                lines.push(flat());
+            } else {
+                let rendered = crate::lang::lua_layout::import_statement(alias, &module)
+                    .render_standalone(self, width)
+                    .unwrap_or_else(|_| flat());
+                lines.push(rendered);
             }
         }
         lines.join("\n")
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
@@ -573,9 +625,38 @@ mod tests {
         ];
         let group = ImportGroup::from(entries);
         let out = lua.render_imports(&group);
-        assert!(out.contains(r#"local Mod = require("path/to/mod")"#));
-        assert!(out.contains(r#"require("some/lib")"#));
+        assert_eq!(
+            out,
+            "local Mod = require(\"path/to/mod\")\nrequire(\"some/lib\")"
+        );
         assert!(!out.ends_with('\n'), "no trailing newline");
+        assert!(!out.contains(';'), "Lua imports omit trailing semicolons");
+
+        let wrapped = lua.render_imports_with_width(
+            &ImportGroup::from(vec![ImportEntry {
+                module: "very.long.config.path".to_string(),
+                name: "config".to_string(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            }]),
+            40,
+        );
+        assert_eq!(
+            wrapped,
+            "local config =\n  require(\"very/long/config/path\")"
+        );
+        let invalid_indent_lua = Lua {
+            indent: "\n".to_string(),
+            ..Lua::default()
+        };
+        assert_eq!(
+            invalid_indent_lua.render_imports_with_width(&group, 40),
+            "local Mod = require(\"path/to/mod\")\nrequire(\"some/lib\")"
+        );
+        assert_eq!(lua.import_only_file_suffix(), "");
+        assert!(lua.trim_trailing_blank_lines());
     }
 
     #[test]
@@ -598,6 +679,16 @@ mod tests {
             lua.render_block_close(crate::code_node::BlockIntent::Generic, "")
                 .unwrap(),
             "end"
+        );
+        assert_eq!(
+            lua.render_block_close(crate::code_node::BlockIntent::Generic, "repeat")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_close(crate::code_node::BlockIntent::Generic, "repeat%L")
+                .unwrap(),
+            ""
         );
         assert_eq!(lua.render_statement_end().unwrap(), "");
         assert_eq!(
@@ -649,6 +740,65 @@ mod tests {
         );
         assert_eq!(
             lua.render_block_open(BlockIntent::Generic, "if_x > 0")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::If, "if x > 0 then%L")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::If, "if x > 0%L")
+                .unwrap(),
+            " then"
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::ElseIf, "elseif x < 0 then%L")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::Else, "else%L").unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::For, "for i = 1, 10 do%L")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::For, "for i = 1, 10%L")
+                .unwrap(),
+            " do"
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::While, "while x > 0 do%L")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::Generic, "if x > 0 then%L")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::Generic, "if %L")
+                .unwrap(),
+            " then"
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::Generic, "for i = 1, 10")
+                .unwrap(),
+            " do"
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::Generic, "while x > 0")
+                .unwrap(),
+            " do"
+        );
+        assert_eq!(
+            lua.render_block_open(BlockIntent::Generic, "repeat%L")
                 .unwrap(),
             ""
         );

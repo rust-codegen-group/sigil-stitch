@@ -794,8 +794,8 @@ fn test_lua_concat() {
 
     let output = render_lua(&block);
     assert!(
-        output.contains("\"Hello, \"..name"),
-        "concat tight, got: {output}"
+        output.contains("\"Hello, \" .. name"),
+        "concat spaced, got: {output}"
     );
 }
 

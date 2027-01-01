@@ -93,6 +93,10 @@ impl MacroLang {
         matches!(self, Self::Java)
     }
 
+    pub(crate) fn is_lua(self) -> bool {
+        matches!(self, Self::Lua)
+    }
+
     pub(crate) fn is_shell(self) -> bool {
         matches!(self, Self::Bash | Self::Zsh)
     }

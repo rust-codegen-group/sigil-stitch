@@ -264,8 +264,8 @@ pub(super) fn is_arrow_gt_at(tokens: &[TokenTree], index: usize) -> bool {
 }
 
 /// Return whether `tokens[pos]` is a standalone assignment `=` (not `==`, `!=`,
-/// `<=`, `>=`, `=>`, `:=`, or compound assignment `+=`, `-=`, `*=`, `/=`, `%=`,
-/// `&=`, `|=`, `^=`).
+/// `~=`, `<=`, `>=`, `=>`, `:=`, or compound assignment `+=`, `-=`, `*=`, `/=`,
+/// `%=`, `&=`, `|=`, `^=`).
 pub(super) fn is_single_equals(tokens: &[TokenTree], pos: usize) -> bool {
     let Some(TokenTree::Punct(eq)) = tokens.get(pos) else {
         return false;
@@ -288,7 +288,7 @@ pub(super) fn is_single_equals(tokens: &[TokenTree], pos: usize) -> bool {
                 if prev.spacing() == Spacing::Joint
                     && matches!(
                         prev.as_char(),
-                        '=' | '!' | '<' | '>' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | ':'
+                        '=' | '!' | '<' | '>' | '+' | '-' | '*' | '/' | '%' | '&' | '|' | '^' | ':' | '~'
                     )
         )
     {
@@ -439,4 +439,62 @@ pub(super) fn is_ellipsis_start(tokens: &[TokenTree], pos: usize) -> bool {
             && p2.spacing() == Spacing::Joint
             && p3.as_char() == '.'
     )
+}
+
+/// Return whether `tokens[pos..pos + 2]` forms a contiguous `::` double colon.
+pub(super) fn is_double_colon_at(tokens: &[TokenTree], pos: usize) -> bool {
+    matches!(
+        (tokens.get(pos), tokens.get(pos + 1)),
+        (Some(TokenTree::Punct(first)), Some(TokenTree::Punct(second)))
+            if first.as_char() == ':'
+                && first.spacing() == Spacing::Joint
+                && second.as_char() == ':'
+    )
+}
+
+/// Return whether `tokens` ends with a sigil-stitch inline directive prefix
+/// (`$if(...)`, `$for(...)`, `$else_if(...)`, or `$else`) whose immediately
+/// following brace group is the directive body.
+pub(super) fn ends_with_sigil_directive(tokens: &[TokenTree]) -> bool {
+    let n = tokens.len();
+    if n >= 2
+        && matches!(&tokens[n - 2], TokenTree::Punct(p) if p.as_char() == '$')
+        && is_ident(&tokens[n - 1], "else")
+    {
+        return true;
+    }
+    n >= 3
+        && matches!(&tokens[n - 3], TokenTree::Punct(p) if p.as_char() == '$')
+        && matches!(
+            &tokens[n - 2],
+            TokenTree::Ident(id) if matches!(id.to_string().as_str(), "if" | "for" | "else_if")
+        )
+        && matches!(
+            &tokens[n - 1],
+            TokenTree::Group(g) if g.delimiter() == Delimiter::Parenthesis
+        )
+}
+
+/// Return whether `inner` contains a blank line (`gap > 1`) or an inline
+/// `$for`/`$if` directive starting on a new line.
+pub(super) fn has_blank_line_or_multiline_inline_meta(inner: &[TokenTree]) -> bool {
+    let mut prev_end_line: Option<usize> = None;
+    for (idx, tt) in inner.iter().enumerate() {
+        let start_line = tt.span().start().line;
+        if let Some(prev_line) = prev_end_line {
+            if start_line.saturating_sub(prev_line) > 1 {
+                return true;
+            }
+            if start_line > prev_line
+                && matches!(tt, TokenTree::Punct(p) if p.as_char() == '$')
+                && inner
+                    .get(idx + 1)
+                    .is_some_and(|next| is_ident(next, "for") || is_ident(next, "if"))
+            {
+                return true;
+            }
+        }
+        prev_end_line = Some(tt.span().end().line);
+    }
+    false
 }

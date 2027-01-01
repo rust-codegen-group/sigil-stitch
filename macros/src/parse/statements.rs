@@ -116,13 +116,23 @@ pub(super) fn parse_one_statement(
             let is_cpp_block_decl_or_lambda = lang.is_cpp()
                 && (super::cpp_groups::is_cpp_type_declaration_header(&collected)
                     || super::cpp_groups::is_cpp_lambda_header(&collected));
+            let is_lua_table_semi = lang.is_lua()
+                && next_after_comments < tokens.len()
+                && is_semicolon(&tokens[next_after_comments])
+                && super::lua_groups::is_lua_table_brace(&collected, g, &tokens[pos + 1..]);
+            let is_lua_control_flow_brace = lang.is_lua()
+                && !is_lua_table_semi
+                && !super::util::ends_with_sigil_directive(&collected)
+                && brace_classifier::looks_like_control_flow_header(&collected, lang);
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
                 && !is_cpp_block_decl_or_lambda
+                && !is_lua_control_flow_brace
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
-                    || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g)))
+                    || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
+                    || is_lua_table_semi)
             {
                 // When the body contains statement-level markers, the brace
                 // must be recursively parsed so $C_each/$for/$if are recognized.
@@ -574,6 +584,51 @@ fn parse_control_flow(
         code.format_mut().insert(0, ' ');
         (
             ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
+            pos,
+        )
+    } else if lang.is_lua()
+        && branches.len() == 1
+        && condition_tokens
+            .first()
+            .is_some_and(|token| is_ident(token, "repeat"))
+        && pos < tokens.len()
+        && is_ident(&tokens[pos], "until")
+    {
+        // Lua `repeat { ... } until <cond>` trailing clause emitted on its own
+        // dedented line (no leading space, paired with `Lua::render_block_close`
+        // returning `""` for `repeat` blocks).
+        let mut tail_tokens = Vec::new();
+        let mut tail_prev_end_line: Option<usize> = None;
+        while pos < tokens.len() {
+            if is_semicolon(&tokens[pos]) {
+                pos += 1;
+                break;
+            }
+            match line_boundary(tokens, pos, &tail_tokens, tail_prev_end_line) {
+                LineBoundary::Continue => {}
+                LineBoundary::ContinueWithoutMarker => {
+                    tail_tokens.pop();
+                    tail_tokens.pop();
+                }
+                LineBoundary::Split => break,
+            }
+            tail_prev_end_line = Some(tokens[pos].span().end().line);
+            tail_tokens.push(tokens[pos].clone());
+            pos += 1;
+        }
+        strip_trailing_continuation(&mut tail_tokens);
+        let code = match tokens_to_format_with_policy(&tail_tokens, lang, header_policy) {
+            Ok(code) => code,
+            Err(error) => {
+                combine(&mut errors, error);
+                crate::ir::FormattedCode::new()
+            }
+        };
+        (
+            ControlFlowEnding::TrailingClause(TrailingControlClause {
+                code,
+                terminated: false,
+            }),
             pos,
         )
     } else {

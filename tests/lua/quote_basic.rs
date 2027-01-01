@@ -27,7 +27,12 @@ fn test_function() {
         }
     })
     .unwrap();
-    golden::assert_golden("lua/macro_function.lua", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("return \"Hello, \" .. name\n"),
+        "concat operator must be spaced: {output}"
+    );
+    golden::assert_golden("lua/macro_function.lua", &output);
 }
 
 #[test]
@@ -40,5 +45,10 @@ fn test_table() {
         print(user.name)
     })
     .unwrap();
-    golden::assert_golden("lua/macro_table.lua", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("local user = {\n  name = \"Bob\",\n  age = 42,\n}\n"),
+        "multiline table with trailing comma must stay expanded: {output}"
+    );
+    golden::assert_golden("lua/macro_table.lua", &output);
 }

@@ -69,6 +69,10 @@ clang-format-cpp:
 google-java-format-java:
     scripts/check-google-java-format-java.sh
 
+# Check generated Lua against the pinned StyLua oracle
+stylua-lua:
+    scripts/check-stylua-lua.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

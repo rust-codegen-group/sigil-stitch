@@ -21,7 +21,16 @@ fn test_string_concat() {
         local path = dir.."/"..file
     })
     .unwrap();
-    golden::assert_golden("lua/quote_string_concat.lua", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("local greeting = \"Hello, \" .. name .. \"!\"\n"),
+        "{output}"
+    );
+    assert!(
+        output.contains("local path = dir .. \"/\" .. file\n"),
+        "{output}"
+    );
+    golden::assert_golden("lua/quote_string_concat.lua", &output);
 }
 
 #[test]
@@ -56,7 +65,17 @@ fn test_vararg() {
         }
     })
     .unwrap();
-    golden::assert_golden("lua/quote_vararg.lua", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("local function printf(fmt, ...)\n"),
+        "{output}"
+    );
+    assert!(output.contains("  local args = { ... }\n"), "{output}");
+    assert!(
+        output.contains("  print(string.format(fmt, ...))\n"),
+        "{output}"
+    );
+    golden::assert_golden("lua/quote_vararg.lua", &output);
 }
 
 #[test]
@@ -69,7 +88,12 @@ fn test_multiline_table() {
         }
     })
     .unwrap();
-    golden::assert_golden("lua/quote_multiline_table.lua", &render(&block));
+    let output = render(&block);
+    assert_eq!(
+        output,
+        "local config = {\n  host = \"localhost\",\n  port = 8080,\n  debug = true,\n}\n"
+    );
+    golden::assert_golden("lua/quote_multiline_table.lua", &output);
 }
 
 #[test]

@@ -7,6 +7,7 @@ use super::cpp_groups::CppContext;
 use super::ecmascript_groups::{EcmaScriptContext, EcmaScriptDialect};
 use super::go_groups::GoContext;
 use super::java_groups::JavaContext;
+use super::lua_groups::LuaContext;
 use super::rust_groups::RustContext;
 use super::util::{
     AngleGroupMatch, group_has_explicit_newline, is_comma, is_ident, strip_trailing_inline_comments,
@@ -78,6 +79,7 @@ pub(super) enum MacroSpacingPolicy {
     C(CContext),
     Cpp(CppContext),
     Java(JavaContext),
+    Lua(LuaContext),
 }
 
 /// Deferred line-suffix policy selected for an inline `$comment(...)`.
@@ -136,6 +138,8 @@ impl MacroSpacingPolicy {
             Self::Cpp(CppContext::statement())
         } else if lang.is_java() {
             Self::Java(JavaContext::statement())
+        } else if lang.is_lua() {
+            Self::Lua(LuaContext::statement())
         } else {
             Self::Generic
         }
@@ -161,6 +165,8 @@ impl MacroSpacingPolicy {
             Self::Cpp(CppContext::control_header())
         } else if lang.is_java() {
             Self::Java(JavaContext::control_header())
+        } else if lang.is_lua() {
+            Self::Lua(LuaContext::control_header())
         } else {
             Self::for_language(lang)
         }
@@ -179,6 +185,7 @@ impl MacroSpacingPolicy {
             Self::C(context) => Self::C(context.with_layout()),
             Self::Cpp(context) => Self::Cpp(context.with_layout()),
             Self::Java(context) => Self::Java(context.with_layout()),
+            Self::Lua(context) => Self::Lua(context.with_layout()),
         }
     }
 
@@ -191,7 +198,12 @@ impl MacroSpacingPolicy {
             separator.intent = SeparatorIntent::CommaSpace {
                 inline_soft_break: matches!(
                     self,
-                    Self::Rust(_) | Self::Go(_) | Self::C(_) | Self::Cpp(_) | Self::Java(_)
+                    Self::Rust(_)
+                        | Self::Go(_)
+                        | Self::C(_)
+                        | Self::Cpp(_)
+                        | Self::Java(_)
+                        | Self::Lua(_)
                 ),
                 trailing_comma_cap: self.loop_trailing_comma_cap(body_tokens),
             };
@@ -205,6 +217,7 @@ impl MacroSpacingPolicy {
             Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::C(context) => context.loop_trailing_comma_cap(),
             Self::Cpp(_) | Self::Java(_) => LoopTrailingCommaCap::Forbidden,
+            Self::Lua(context) => context.loop_trailing_comma_cap(),
             Self::Generic | Self::Python(_) | Self::Go(_) => LoopTrailingCommaCap::Allowed,
         }
     }
@@ -228,6 +241,7 @@ impl MacroSpacingPolicy {
             Self::C(context) => Some(context.inline_comment_suffix()),
             Self::Cpp(context) => Some(context.inline_comment_suffix()),
             Self::Java(context) => Some(trailing_space_comment_suffix(context.in_layout())),
+            Self::Lua(context) => Some(trailing_space_comment_suffix(context.in_layout())),
         }
     }
 
@@ -336,6 +350,7 @@ impl MacroSpacingPolicy {
             {
                 TokenAnnotation::CallOpen
             }
+            Self::Lua(context) => context.annotate_group(tokens, pos, group, annotation),
             _ => annotation,
         }
     }
@@ -366,6 +381,9 @@ impl MacroSpacingPolicy {
             }
             Self::Java(parent) => {
                 return Self::Java(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::Lua(parent) => {
+                return Self::Lua(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Python(parent) => parent,
             Self::Generic => return Self::Generic,
@@ -445,6 +463,9 @@ impl MacroSpacingPolicy {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Java(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
+            Self::Lua(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Python(context) => context,
@@ -530,6 +551,7 @@ impl MacroSpacingPolicy {
             Self::C(context) => context.break_after_comma(),
             Self::Cpp(context) => context.break_after_comma(),
             Self::Java(context) => context.break_after_comma(),
+            Self::Lua(context) => context.break_after_comma(),
         }
     }
 
@@ -616,6 +638,7 @@ impl MacroSpacingPolicy {
             Self::C(context) => return context.layout_spec(group, inner, open, close),
             Self::Cpp(context) => return context.layout_spec(group, inner, open, close),
             Self::Java(context) => return context.layout_spec(group, inner),
+            Self::Lua(context) => return context.layout_spec(group, inner, open, close),
             Self::Python(context) => context,
             Self::Generic => return None,
         };
@@ -941,7 +964,9 @@ pub(super) fn maybe_space_with_colon(
             ',' | ';' | ')' | ']' => return,
             '.' if !matches!(
                 annotation,
-                TokenAnnotation::DotArg | TokenAnnotation::PrefixOp
+                TokenAnnotation::DotArg
+                    | TokenAnnotation::PrefixOp
+                    | TokenAnnotation::SpacedBinaryPunct
             ) =>
             {
                 return;
