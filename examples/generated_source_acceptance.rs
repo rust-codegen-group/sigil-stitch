@@ -78,7 +78,7 @@ fn cpp(negative: bool) -> Result<String, SigilStitchError> {
         .add_code(use_sites.build()?)
         .build()?
         .render(120)?;
-    assert!(output.contains("template<class... As, class... Bs>"));
+    assert!(output.contains("template <class... As, class... Bs>"));
     assert!(output.contains("Pair<As, Bs>..."));
     assert!(output.contains("Bundle<>"));
     Ok(output)

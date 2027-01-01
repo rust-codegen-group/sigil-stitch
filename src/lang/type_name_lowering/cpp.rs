@@ -2,20 +2,10 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::cpp_layout::{self, CppTypeArgumentStyle};
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, literal, name, qualified, surround, terminal,
-};
-
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
-}
+use crate::type_name_lowering::structure::{concat, literal, name, qualified, terminal};
 
 fn prefix(prefix: &str, inner: CodeBlock) -> CodeBlock {
     concat([literal(prefix), inner])
@@ -29,16 +19,22 @@ fn surround_type(prefix_text: &str, inner: CodeBlock, suffix: &str) -> CodeBlock
     concat([literal(prefix_text), inner, literal(suffix)])
 }
 
-fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) -> CodeBlock {
-    surround(open, join(items, separator), close)
-}
-
 fn unsupported(reason: &str) -> SigilStitchError {
     super::unsupported_type_name("cpp", reason)
 }
 
 fn standard_library_type(header: &str, name: &str) -> CodeBlock {
     terminal(&TypeName::importable(header, &format!("std::{name}")))
+}
+
+fn lower_vector(inner: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+    Ok(concat([
+        standard_library_type("vector", "vector"),
+        cpp_layout::single_template_argument(
+            lower(inner)?,
+            cpp_layout::single_template_argument_style(inner),
+        ),
+    ]))
 }
 
 pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
@@ -53,29 +49,32 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             terminal(type_name)
         }
         TypeName::Parameter(value) => literal(value.clone()),
-        TypeName::Array(inner) => concat([
-            standard_library_type("vector", "vector"),
-            delimited_soft("<", vec![lower(inner)?], ",", ">"),
-        ]),
-        TypeName::ReadonlyArray(inner) => prefix(
-            "const ",
-            concat([
-                standard_library_type("vector", "vector"),
-                delimited_soft("<", vec![lower(inner)?], ",", ">"),
-            ]),
-        ),
-        TypeName::Application { base, arguments } => generic_delimited(
-            lower(base)?,
-            arguments
-                .iter()
-                .map(|argument| match argument {
-                    TypeArgument::Single(value) => lower(value),
-                    TypeArgument::Expansion { pattern } => Ok(postfix(lower(pattern)?, "...")),
-                })
-                .collect::<Result<_, SigilStitchError>>()?,
-            "<",
-            ">",
-        ),
+        TypeName::Array(inner) => lower_vector(inner)?,
+        TypeName::ReadonlyArray(inner) => prefix("const ", lower_vector(inner)?),
+        TypeName::Application { base, arguments } => {
+            let lowered_args = match arguments.as_slice() {
+                [TypeArgument::Single(single)] => cpp_layout::single_template_argument(
+                    lower(single)?,
+                    cpp_layout::single_template_argument_style(single),
+                ),
+                [TypeArgument::Expansion { pattern }] => cpp_layout::single_template_argument(
+                    postfix(lower(pattern)?, "..."),
+                    CppTypeArgumentStyle::InlineSingle,
+                ),
+                _ => cpp_layout::template_arguments(
+                    arguments
+                        .iter()
+                        .map(|argument| match argument {
+                            TypeArgument::Single(value) => lower(value),
+                            TypeArgument::Expansion { pattern } => {
+                                Ok(postfix(lower(pattern)?, "..."))
+                            }
+                        })
+                        .collect::<Result<_, SigilStitchError>>()?,
+                ),
+            };
+            concat([lower(base)?, lowered_args])
+        }
         TypeName::Union(_) => Err(unsupported("C++ has no union type expression"))?,
         TypeName::Intersection(_) => Err(unsupported("C++ has no intersection type expression"))?,
         TypeName::Pointer(inner) => postfix(lower(inner)?, "*"),
@@ -84,21 +83,27 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         ))?,
         TypeName::Map { key, value } => concat([
             standard_library_type("map", "map"),
-            delimited_soft("<", vec![lower(key)?, lower(value)?], ",", ">"),
+            cpp_layout::template_arguments(vec![lower(key)?, lower(value)?]),
         ]),
         TypeName::Optional(inner) => concat([
             standard_library_type("optional", "optional"),
-            delimited_soft("<", vec![lower(inner)?], ",", ">"),
-        ]),
-        TypeName::Tuple(elements) => concat([
-            standard_library_type("tuple", "tuple"),
-            delimited_soft(
-                "<",
-                elements.iter().map(lower).collect::<Result<_, _>>()?,
-                ",",
-                ">",
+            cpp_layout::single_template_argument(
+                lower(inner)?,
+                cpp_layout::single_template_argument_style(inner),
             ),
         ]),
+        TypeName::Tuple(elements) => {
+            let lowered_args = match elements.as_slice() {
+                [single] => cpp_layout::single_template_argument(
+                    lower(single)?,
+                    cpp_layout::single_template_argument_style(single),
+                ),
+                _ => cpp_layout::template_arguments(
+                    elements.iter().map(lower).collect::<Result<Vec<_>, _>>()?,
+                ),
+            };
+            concat([standard_library_type("tuple", "tuple"), lowered_args])
+        }
         TypeName::Reference {
             inner,
             mutable,
@@ -113,10 +118,10 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             returns,
         } => concat([
             standard_library_type("functional", "function"),
-            literal("<"),
-            lower_callable_returns(returns)?,
-            delimited("(", lower_callable_parameters(parameters)?, ", ", ")"),
-            literal(">"),
+            cpp_layout::callable_arguments(
+                lower_callable_returns(returns)?,
+                lower_callable_parameters(parameters)?,
+            ),
         ]),
         TypeName::AssociatedType {
             base,

@@ -61,6 +61,10 @@ gofmt-go:
 clang-format-c:
     scripts/check-clang-format-c.sh
 
+# Check generated C++ against the pinned clang-format oracle
+clang-format-cpp:
+    scripts/check-clang-format-cpp.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

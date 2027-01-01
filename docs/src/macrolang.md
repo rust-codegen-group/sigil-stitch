@@ -39,7 +39,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Unaware` | Custom external languages | Universal heuristics only |
 | `Bash` | `sigil_quote!(Bash { ... })` | Shell-specific (see below) |
 | `C` | `sigil_quote!(C { ... })` | Structured calls/params/braced initializers, tight `#include <...>` and no-wrap preprocessor guard, designated `.field`, chained `int***` and cast unary spacing, semicolon type blocks / `typedef struct ... Name;` / `do ... while` / `switch` case dedent, alignable inline `$comment`, no angle generics |
-| `Cpp` | `sigil_quote!(Cpp { ... })` | Postfix `*` pointer, postfix `&` reference |
+| `Cpp` | `sigil_quote!(Cpp { ... })` | Structured delimiter/template/braced-initializer groups, angle-bracket validation, tight C++11 braced lists, `.field` designated spacing, parameter packs `...`, prefix keywords, preprocessor guards, semicolon type blocks, `do-while`/`try-catch` chains, aligned deferred `$comment` suffixes, postfix `*`/`&` |
 | `CSharp` | `sigil_quote!(CSharp { ... })` | Postfix `*` pointer, postfix `?` nullable |
 | `Dart` | `sigil_quote!(Dart { ... })` | Postfix `?` nullable |
 | `Go` | `sigil_quote!(Go { ... })` | Structured delimiter/generic/composite-literal groups, call hugging, tabular alignment in literals/paren blocks, tight composite braces, `<-`/`chan<-`, variadics, slice colons, deferred inline `$comment` suffixes |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, and `C` each own their delimiter
+`Rust`, `Go`, `C`, and `Cpp` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -269,6 +269,60 @@ imports, composite literals, paren blocks, spacing, and inline comments as fixed
 points across 40, 60, 80, and 100 columns. As with Python, JavaScript,
 TypeScript, and Rust, opaque `$L` content, raw blocks, and unstructured braces
 remain caller-owned escape hatches.
+
+### C++
+
+C++ macro input (`macros/src/parse/cpp_groups.rs`) classifies calls, function
+and lambda parameter lists, `template <...>` and C++20 templated-lambda
+`[&]<...>` parameter lists, multi-argument template instantiations (`Pair<K, V>`,
+`std::tuple<A, B>`), C++11 braced initializers (`Config{.host = "a", .port = 80}`,
+`std::vector<int>{1, 2, 3}`, `int a[]{1, 2, 3}`, `$T(ty){...}`, `{1, 2}`),
+control/for headers, lambda captures, `[[...]]` attributes, and preprocessor
+directives (`#include <...>`, `#define ...`) into private layout plans before
+lowering to `CodeNode::Layout`.
+
+- **Delimiter layout without spurious trailing commas**: Calls, function
+  parameters, template parameters, and multi-argument template arguments wrap
+  coupled with `TrailingCommaPolicy::Never` and forbidden loop trailing commas.
+  Braced initializers attach tightly without space before `{` (`Config{...}`,
+  `std::vector<int>{...}`, `int a[]{...}`, `$T(ty){...}`), keep tight inner
+  braces when flat, omit automatic trailing commas, and preserve an explicit
+  trailing comma by forcing multiline expansion (`LayoutForceBreak::Forced`).
+  Attributes (`[[...]]`) and preprocessor directives (`#define`, `#include`)
+  stay conservatively unwrapped.
+- **Template angles vs comparisons, packs, and spacing**: Both
+  `template <typename T>` and `template<typename T>` normalize to
+  `template <typename T>`; `#include <iostream>` keeps inner angle brackets
+  tight; false-positive comparisons (`MAX < LIMIT && FOO > BAR`, `a < b && c > d`)
+  downgrade to normal binary operators. Parameter packs (`typename... Ts`,
+  `class... Args`, `Args... args`) space before the following identifier while
+  `Ts...>`, `args...)`, `args...,`, and `sizeof...(Ts)` remain tight. Designated
+  initializers (`.field`) preserve separating space after `,` (`{.a = 1, .b = 2}`).
+  C++ prefix keywords (`co_return`, `co_await`, `co_yield`, `delete`, `new`)
+  keep unary `*`/`&`/`-` attached to their operand, while binary operators after
+  braced initializers (`Config{.a = 1} && flag`, `Config{.a = 1} - other`) stay
+  spaced.
+- **Semicolon blocks, lambdas, and control-flow chains**: `class`, `struct`,
+  `union`, and `enum` declarations preserve their trailing `;` (while excluding
+  C-style functions returning `struct T`), `do { ... } while (cond);` chains
+  the trailing `while` clause onto the closing-brace line, and
+  `try { ... } catch (...) { ... }` chains `catch` clauses onto `}`. Ordinary,
+  parameterless (`[&] { ... };`), and C++20 templated
+  (`[&]<typename T>(T x) { ... };`) lambdas carry `BlockIntent::Lambda` and
+  rely on `Cpp::try_rewrite_nodes` for their single `};` terminator without
+  ever emitting `};;`.
+- **Aligned deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to
+  an alignable deferred `LineSuffix` (`IgnoreWidth`; breaks enclosing delimited
+  groups while staying inline on statements), matching `clang-format`'s
+  `AlignTrailingComments: Always` across statements, wrapped calls, and braced
+  initializers.
+
+The pinned `clang-format 23.1.8` oracle (`just clang-format-cpp`) checks
+structured C++ declarations, types, imports, quoted groups, control flow, and
+aligned comments as fixed points across 4-space, 2-space, and tab indentation
+and 40, 60, 80, and 100 columns. As with the other oracle-backed targets,
+opaque `$L` content, raw blocks, and unstructured braces remain caller-owned
+escape hatches.
 
 ### Haskell
 

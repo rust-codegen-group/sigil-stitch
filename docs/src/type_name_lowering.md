@@ -236,6 +236,31 @@ through `src/lang/go_layout.rs` without rendering types to strings early:
 - grouped imports respect the adapter's configured indent unit and import-only
   files omit trailing blank lines (`just gofmt-go`).
 
+## C++ Declaration and Type Layout
+
+C++ declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/cpp_layout.rs` without rendering types to strings early:
+
+- template declaration headers consistently emit `template <...>` across both
+  types (`typename`) and functions (`class`), wrapping coupled with
+  `BreakBeforeTemplateCloser: true` and no trailing comma;
+- empty (`Bundle<>`, `std::tuple<>`) and leaf/pack single template arguments
+  (`std::vector<int>`, `Bundle<Ts...>`) stay attached to `<` and `>`, compound
+  single arguments (`std::vector<Pair<K, V>>`, `std::function<Ret(Params...)>`)
+  use a three-candidate ordered choice (`Flat` -> outer `<...>` with flat inner
+  -> inner wrap), and multi-argument applications wrap coupled without trailing
+  commas;
+- `using Alias = Target;` uses a four-tier `ordered_choice` (`Flat` ->
+  `AllLinesFlat` after `=` -> `AdaptiveFirstLine` -> broken both), and class
+  inheritance lists break after `:` with one indented base per line;
+- function, constructor, and destructor parameter lists couple with trailing
+  suffixes (`const`, `noexcept`, `override`, `= 0`, `= default`), constructor
+  initializer lists break one per line after `:` when overflowing or when
+  preceded by wrapped parameters (`CascadeBreakToTail`), and empty function or
+  constructor bodies render `{\n}` without an extra blank line; and
+- `#include` blocks sort local headers by their printed path (stripping leading
+  `./`) and import-only files omit trailing blank lines (`just clang-format-cpp`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

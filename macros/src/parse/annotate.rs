@@ -925,6 +925,15 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                     // span-adjacent lowercase ident (`identity<T>`)
                                     s.starts_with(|c: char| c.is_uppercase())
                                         || DECLARATION_KEYWORDS.contains(&s.as_str())
+                                        || (lang.is_cpp()
+                                            && (s == "template"
+                                                || (s == "include"
+                                                    && i >= 2
+                                                    && matches!(
+                                                        &tokens[i - 2],
+                                                        TokenTree::Punct(hash)
+                                                            if hash.as_char() == '#'
+                                                    ))))
                                         || (i >= 2
                                             && annotations[i - 2]
                                                 == TokenAnnotation::PathSepComplete)
@@ -934,6 +943,11 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                             prev_end.line == lt_start.line
                                                 && prev_end.column == lt_start.column
                                         }
+                                }
+                                TokenTree::Group(g)
+                                    if lang.is_cpp() && g.delimiter() == Delimiter::Bracket =>
+                                {
+                                    super::util::is_spans_adjacent(prev, tt)
                                 }
                                 TokenTree::Punct(pp) => {
                                     // After PathSepComplete or Joint `:` (turbofish)

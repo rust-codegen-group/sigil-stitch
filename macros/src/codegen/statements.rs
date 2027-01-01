@@ -3,8 +3,8 @@ use quote::quote;
 
 use crate::guard_plan::statement_is_fallible;
 use crate::ir::{
-    Branch, ConditionalBranch, FormattedCode, LoopSeparator, LoopTrailingCommaCap, MetaIf,
-    SeparatorIntent, Statement,
+    Branch, ConditionalBranch, ControlFlowEnding, FormattedCode, LoopSeparator,
+    LoopTrailingCommaCap, MetaIf, SeparatorIntent, Statement,
 };
 
 use super::arguments::{generate_call, render_owned_string};
@@ -95,18 +95,9 @@ fn generate_statement(
             helper_error,
             FormattedCall::Line,
         ),
-        Statement::ControlFlow {
-            branches,
-            trailing_semicolon,
-            trailing_clause,
-        } => generate_control_flow(
-            branches,
-            *trailing_semicolon,
-            trailing_clause.as_ref(),
-            context,
-            builder,
-            helper_error,
-        ),
+        Statement::ControlFlow { branches, ending } => {
+            generate_control_flow(branches, ending, context, builder, helper_error)
+        }
         Statement::SpliceEach { expr } => {
             let item = context.ident("splice_item");
             let block = context.ident("splice_block");
@@ -223,8 +214,7 @@ fn generate_code_line(
 
 fn generate_control_flow(
     branches: &[Branch],
-    trailing_semicolon: bool,
-    trailing_clause: Option<&FormattedCode>,
+    ending: &ControlFlowEnding,
     context: &mut GenerateContext,
     builder: &Ident,
     helper_error: &Ident,
@@ -252,36 +242,32 @@ fn generate_control_flow(
         });
     }
 
-    if let Some(clause) = trailing_clause {
-        let clause_call = generate_formatted(
-            clause,
-            context,
-            builder,
-            helper_error,
-            if trailing_semicolon {
-                FormattedCall::Statement
-            } else {
-                FormattedCall::Line
-            },
-        );
-        generated.extend(quote! {
-            if #helper_error.is_none() {
+    let end = match ending {
+        ControlFlowEnding::TrailingClause(clause) => {
+            let clause_call = generate_formatted(
+                &clause.code,
+                context,
+                builder,
+                helper_error,
+                if clause.terminated {
+                    FormattedCall::Statement
+                } else {
+                    FormattedCall::Line
+                },
+            );
+            quote! {
                 #builder.end_control_flow_no_newline();
                 #clause_call
             }
-        });
-    } else {
-        let end = if trailing_semicolon {
-            quote! { #builder.end_control_flow_with_semicolon(); }
-        } else {
-            quote! { #builder.end_control_flow(); }
-        };
-        generated.extend(quote! {
-            if #helper_error.is_none() {
-                #end
-            }
-        });
-    }
+        }
+        ControlFlowEnding::Semicolon => quote! { #builder.end_control_flow_with_semicolon(); },
+        ControlFlowEnding::Default => quote! { #builder.end_control_flow(); },
+    };
+    generated.extend(quote! {
+        if #helper_error.is_none() {
+            #end
+        }
+    });
     generated
 }
 

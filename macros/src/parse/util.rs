@@ -83,6 +83,20 @@ pub(super) fn skip_inline_comments(tokens: &[TokenTree], mut pos: usize) -> usiz
     pos
 }
 
+pub(super) fn skip_inline_comments_same_line(
+    tokens: &[TokenTree],
+    mut pos: usize,
+    line: usize,
+) -> usize {
+    while pos < tokens.len()
+        && tokens[pos].span().start().line == line
+        && starts_inline_comment(tokens, pos)
+    {
+        pos += 3;
+    }
+    pos
+}
+
 pub(super) fn strip_trailing_inline_comments(tokens: &[TokenTree]) -> &[TokenTree] {
     let mut end = tokens.len();
     while end >= 3 && starts_inline_comment(tokens, end - 3) {
@@ -233,7 +247,7 @@ pub(super) fn ends_with_fat_arrow(prefix: &[TokenTree]) -> bool {
     prefix.len() >= 2 && is_fat_arrow_at(prefix, prefix.len() - 2)
 }
 
-fn is_arrow_gt_at(tokens: &[TokenTree], index: usize) -> bool {
+pub(super) fn is_arrow_gt_at(tokens: &[TokenTree], index: usize) -> bool {
     index > 0
         && (is_fat_arrow_at(tokens, index - 1)
             || matches!(

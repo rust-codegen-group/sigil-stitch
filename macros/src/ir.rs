@@ -310,8 +310,7 @@ pub(crate) enum Statement {
     Attr(StringValue),
     ControlFlow {
         branches: Vec<Branch>,
-        trailing_semicolon: bool,
-        trailing_clause: Option<FormattedCode>,
+        ending: ControlFlowEnding,
     },
     Indent,
     Dedent,
@@ -444,6 +443,26 @@ pub(crate) struct Branch {
     pub(crate) condition: FormattedCode,
     pub(crate) body: Vec<Statement>,
     pub(crate) intent: BranchIntent,
+}
+
+/// How a parsed control-flow statement closes after its final branch body.
+pub(crate) enum ControlFlowEnding {
+    /// Standard block closer (`end_control_flow`).
+    Default,
+    /// Expression or declaration block closer with a trailing semicolon
+    /// (`end_control_flow_with_semicolon`).
+    Semicolon,
+    /// Post-block clause emitted on the closing-brace line (e.g. C/C++
+    /// `do { ... } while (cond);`, C `typedef struct ... { ... } Name;`, or a
+    /// trailing inline comment before `;`).
+    TrailingClause(TrailingControlClause),
+}
+
+/// Trailing post-block clause emitted on the closing-brace line (e.g. C/C++
+/// `do { ... } while (cond);` or C `typedef struct ... { ... } Name;`).
+pub(crate) struct TrailingControlClause {
+    pub(crate) code: FormattedCode,
+    pub(crate) terminated: bool,
 }
 
 pub(crate) struct MetaIf {

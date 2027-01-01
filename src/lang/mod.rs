@@ -51,6 +51,7 @@ mod c_function_lowering;
 mod c_layout;
 pub(crate) mod closed_sum_lowering;
 mod cpp_function_lowering;
+mod cpp_layout;
 mod csharp_constraints;
 mod csharp_function_lowering;
 mod dart_function_lowering;

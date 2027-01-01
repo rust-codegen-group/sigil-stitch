@@ -10,8 +10,13 @@ use super::recovery::{LineBoundary, Recovered, combine, line_boundary};
 use super::rust_interpolation::{parse_expr, parse_string_expr};
 use super::spacing::MacroSpacingPolicy;
 use super::statement_policy::StatementPolicy;
-use super::util::{is_ident, is_only_inline_comments, is_semicolon, skip_inline_comments};
-use crate::ir::{Branch, BranchIntent, QuoteArg, Statement};
+use super::util::{
+    is_ident, is_only_inline_comments, is_semicolon, skip_inline_comments,
+    skip_inline_comments_same_line,
+};
+use crate::ir::{
+    Branch, BranchIntent, ControlFlowEnding, QuoteArg, Statement, TrailingControlClause,
+};
 
 pub(super) fn parse_one_statement(
     tokens: &[TokenTree],
@@ -70,6 +75,10 @@ pub(super) fn parse_one_statement(
 
     while pos < tokens.len() {
         let tt = &tokens[pos];
+        let in_preprocessor = (lang.is_c()
+            && super::c_groups::is_preprocessor_directive(&collected))
+            || (lang.is_cpp()
+                && matches!(collected.first(), Some(TokenTree::Punct(p)) if p.as_char() == '#'));
 
         if collected.is_empty()
             && let TokenTree::Ident(id) = tt
@@ -80,19 +89,19 @@ pub(super) fn parse_one_statement(
             }
         }
 
-        // Check for `;` — statement terminator, unless inside a CF header
-        // or a C preprocessor directive (`#define SWAP(a, b) ...; ...`).
+        // Check for `;` — statement terminator, unless inside a CF header or a
+        // C/C++ preprocessor directive line (e.g. `#define ASSIGN(a, b) a = 1; b = 2`).
         // (Any trailing `$+` in collected is handled by tokens_to_format_inner.)
-        let in_c_preprocessor =
-            lang.is_c() && super::c_groups::is_preprocessor_directive(&collected);
-        if is_semicolon(tt) && !in_cf_header && !in_c_preprocessor {
+        if is_semicolon(tt) && !in_cf_header && !in_preprocessor {
             let formatted = tokens_to_format_with_policy(&collected, lang, policy)?;
             return Ok((Statement::Terminated(formatted), pos + 1));
         }
 
-        // Check for brace group — potential control flow.
+        // Check for brace group — potential control flow (skip inside C/C++
+        // preprocessor lines such as `#define DO_STEP(x) do { step(x); } while (0)`).
         if let TokenTree::Group(g) = tt
             && g.delimiter() == Delimiter::Brace
+            && !in_preprocessor
         {
             let statement_policy = StatementPolicy::for_language(lang);
             // Look ahead: if next token is `;`, this is NOT control flow
@@ -104,9 +113,13 @@ pub(super) fn parse_one_statement(
             let is_c_multiline_type_def = lang.is_c()
                 && super::c_groups::is_c_type_def_header(&collected)
                 && g.span().start().line != g.span().end().line;
+            let is_cpp_block_decl_or_lambda = lang.is_cpp()
+                && (super::cpp_groups::is_cpp_type_declaration_header(&collected)
+                    || super::cpp_groups::is_cpp_lambda_header(&collected));
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
+                && !is_cpp_block_decl_or_lambda
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g)))
@@ -172,42 +185,67 @@ pub(super) fn parse_one_statement(
                 parse_control_flow(tokens, &collected, g, pos, lang, policy)?;
             // Expression-level control flow (e.g., `match` in PHP/Rust, a Rust
             // value-producing `let x = if ... { ... };`, an ECMAScript arrow /
-            // function expression `const greet = (name) => { ... };`, or a C
-            // semicolon-terminated type block / `do { ... } while (...);` /
-            // `typedef struct ... { ... } Name;`) should emit a trailing
-            // statement terminator when `;` is present in source.
-            let has_trailing_clause = matches!(
-                &stmt,
-                Statement::ControlFlow {
-                    trailing_clause: Some(_),
-                    ..
-                }
-            );
-            let is_expression_cf = has_trailing_clause
-                || collected
-                    .iter()
-                    .any(|tt| is_ident(tt, "match") || is_ident(tt, "switch"))
-                || (lang.is_rust() && is_rust_expression_control_flow(&collected))
-                || (lang.is_ecmascript() && is_ecmascript_expression_control_flow(&collected))
-                || (lang.is_c() && super::c_groups::is_c_type_def_header(&collected));
-            let trailing_semicolon =
-                is_expression_cf && next_pos < tokens.len() && is_semicolon(&tokens[next_pos]);
-            // Always consume trailing `;` — it's a DSL statement terminator,
-            // not target-language syntax.
-            if next_pos < tokens.len() && is_semicolon(&tokens[next_pos]) {
-                next_pos += 1;
-            }
-            let stmt = if let Statement::ControlFlow {
-                branches,
-                trailing_clause,
-                ..
-            } = stmt
-            {
-                Statement::ControlFlow {
-                    branches,
-                    trailing_semicolon,
-                    trailing_clause,
-                }
+            // function expression `const greet = (name) => { ... };`, a C
+            // semicolon-terminated type block, or a C++
+            // `class`/`struct`/`union`/`enum` declaration) should emit a
+            // trailing statement terminator when `;` is present in source.
+            // Guard C++ `BranchIntent::Lambda` OUTSIDE `is_expression_cf`:
+            // `Cpp::try_rewrite_nodes` already turns `BlockCloseIntent::Lambda`
+            // into `};`, so even a lambda whose header contains `match` must
+            // never also emit `ControlFlowEnding::Semicolon`.
+            let (first_intent, has_trailing_clause) = match &stmt {
+                Statement::ControlFlow { branches, ending } => (
+                    branches.first().map(|branch| branch.intent),
+                    matches!(ending, ControlFlowEnding::TrailingClause(_)),
+                ),
+                _ => (None, false),
+            };
+            let is_cpp_lambda = lang.is_cpp() && first_intent == Some(BranchIntent::Lambda);
+            let is_expression_cf = !has_trailing_clause
+                && !is_cpp_lambda
+                && if lang.is_cpp() {
+                    super::cpp_groups::is_cpp_type_declaration_header(&collected)
+                } else {
+                    collected
+                        .iter()
+                        .any(|tt| is_ident(tt, "match") || is_ident(tt, "switch"))
+                        || (lang.is_rust() && is_rust_expression_control_flow(&collected))
+                        || (lang.is_ecmascript()
+                            && is_ecmascript_expression_control_flow(&collected))
+                        || (lang.is_c() && super::c_groups::is_c_type_def_header(&collected))
+                };
+            let close_line = tokens[next_pos - 1].span().end().line;
+            let comment_end = if !has_trailing_clause && is_expression_cf {
+                skip_inline_comments_same_line(tokens, next_pos, close_line)
+            } else {
+                next_pos
+            };
+            let has_semi = !has_trailing_clause
+                && comment_end < tokens.len()
+                && is_semicolon(&tokens[comment_end]);
+            let stmt = if let Statement::ControlFlow { branches, ending } = stmt {
+                let ending = if has_trailing_clause {
+                    ending
+                } else if is_expression_cf && has_semi && comment_end > next_pos {
+                    let code =
+                        tokens_to_format_with_policy(&tokens[next_pos..comment_end], lang, policy)?;
+                    next_pos = comment_end + 1;
+                    ControlFlowEnding::TrailingClause(TrailingControlClause {
+                        code,
+                        terminated: true,
+                    })
+                } else if is_expression_cf && has_semi {
+                    next_pos = comment_end + 1;
+                    ControlFlowEnding::Semicolon
+                } else {
+                    // Always consume trailing `;` — it's a DSL statement terminator,
+                    // not target-language syntax.
+                    if next_pos < tokens.len() && is_semicolon(&tokens[next_pos]) {
+                        next_pos += 1;
+                    }
+                    ControlFlowEnding::Default
+                };
+                Statement::ControlFlow { branches, ending }
             } else {
                 stmt
             };
@@ -327,21 +365,26 @@ fn parse_control_flow(
 
     let mut pos = brace_pos + 1;
 
-    // Check for else chain.
+    // Check for else / C++ catch chain.
     while pos < tokens.len() {
         let is_else = is_ident(&tokens[pos], "else");
         let is_elseif = is_ident(&tokens[pos], "elseif");
         let is_elif = is_ident(&tokens[pos], "elif");
         let is_elsif = is_ident(&tokens[pos], "elsif");
+        let is_cpp_catch = lang.is_cpp()
+            && branches
+                .first()
+                .is_some_and(|branch| branch.intent == BranchIntent::Try)
+            && is_ident(&tokens[pos], "catch");
         let is_elif_like = is_elseif || is_elif || is_elsif;
 
-        if is_else || is_elif_like {
+        if is_else || is_elif_like || is_cpp_catch {
             let kw_span = tokens[pos].span();
             let keyword: String = tokens[pos].to_string();
             pos += 1; // consume keyword
 
             // For bare `else` with no condition tokens, use keyword as-is.
-            // For `elseif`/`elif`/`elsif`, collect tokens until `{` as condition.
+            // For `elseif`/`elif`/`elsif`/`catch`, collect tokens until `{` as condition.
             let is_bare_else = is_else;
 
             // Collect tokens until we find a brace group.
@@ -352,15 +395,6 @@ fn parse_control_flow(
                 if let TokenTree::Group(g) = &tokens[pos]
                     && g.delimiter() == Delimiter::Brace
                 {
-                    let body_toks: Vec<TokenTree> = g.stream().into_iter().collect();
-                    let body = match parse_body(&body_toks, lang, body_policy) {
-                        Ok(body) => body,
-                        Err(error) => {
-                            combine(&mut errors, error);
-                            Vec::new()
-                        }
-                    };
-
                     let normalized_condition_tokens = statement_policy
                         .normalize_branch_condition(&else_condition_tokens, is_elif_like);
                     let bare_else_with_comments = is_bare_else
@@ -379,6 +413,14 @@ fn parse_control_flow(
                                 combine(&mut errors, error);
                                 crate::ir::FormattedCode::new()
                             }
+                        }
+                    };
+                    let body_toks: Vec<TokenTree> = g.stream().into_iter().collect();
+                    let body = match parse_body(&body_toks, lang, body_policy) {
+                        Ok(body) => body,
+                        Err(error) => {
+                            combine(&mut errors, error);
+                            Vec::new()
                         }
                     };
                     let prefix = if is_bare_else {
@@ -400,6 +442,8 @@ fn parse_control_flow(
 
                     let branch_intent = if is_elif_like {
                         BranchIntent::ElseIf
+                    } else if is_cpp_catch {
+                        BranchIntent::Generic
                     } else if else_condition_tokens.is_empty() || bare_else_with_comments {
                         BranchIntent::Else
                     } else {
@@ -423,18 +467,20 @@ fn parse_control_flow(
             }
 
             if !found_brace {
-                combine(
-                    &mut errors,
-                    syn::Error::new(kw_span, "expected `{` after `else`/`elseif`/`elif`/`elsif`"),
-                );
-                return Err(errors.expect("error combined"));
+                let message = if is_cpp_catch {
+                    "expected `{` after `catch`"
+                } else {
+                    "expected `{` after `else`/`elseif`/`elif`/`elsif`"
+                };
+                combine(&mut errors, syn::Error::new(kw_span, message));
+                break;
             }
         } else {
             break;
         }
     }
 
-    let (trailing_clause, pos) = if lang.is_c() && branches.len() == 1 {
+    let (ending, pos) = if lang.is_c() && branches.len() == 1 {
         super::c_groups::parse_c_trailing_clause(
             tokens,
             pos,
@@ -446,22 +492,56 @@ fn parse_control_flow(
             |fragment, frag_policy| tokens_to_format_with_policy(fragment, lang, frag_policy),
             &mut errors,
         )
+    } else if lang.is_cpp()
+        && branches.len() == 1
+        && branches[0].intent == BranchIntent::Do
+        && pos < tokens.len()
+        && is_ident(&tokens[pos], "while")
+    {
+        // C++ `do { ... } while (cond);` chains the trailing `while (...)` clause
+        // onto the closing-brace line. Only consume trailing `$comment(...)` tokens
+        // on the same line as `while (...)` so next-line standalone comments stay
+        // separate statements.
+        let clause_start = pos;
+        pos += 1;
+        if matches!(
+            tokens.get(pos),
+            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
+        ) {
+            pos += 1;
+        }
+        let clause_line = tokens[pos - 1].span().end().line;
+        pos = skip_inline_comments_same_line(tokens, pos, clause_line);
+        let clause_end = pos;
+        let terminated = pos < tokens.len() && is_semicolon(&tokens[pos]);
+        if terminated {
+            pos += 1;
+        }
+        let mut code = match tokens_to_format_with_policy(
+            &tokens[clause_start..clause_end],
+            lang,
+            header_policy,
+        ) {
+            Ok(code) => code,
+            Err(error) => {
+                combine(&mut errors, error);
+                crate::ir::FormattedCode::new()
+            }
+        };
+        code.format_mut().insert(0, ' ');
+        (
+            ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
+            pos,
+        )
     } else {
-        (None, pos)
+        (ControlFlowEnding::Default, pos)
     };
 
     if let Some(error) = errors {
         return Err(error);
     }
 
-    Ok((
-        Statement::ControlFlow {
-            branches,
-            trailing_semicolon: false,
-            trailing_clause,
-        },
-        pos,
-    ))
+    Ok((Statement::ControlFlow { branches, ending }, pos))
 }
 
 /// Try to parse `$C_each(expr)` at position `start`.

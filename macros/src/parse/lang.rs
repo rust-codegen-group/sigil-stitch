@@ -85,6 +85,10 @@ impl MacroLang {
         matches!(self, Self::C)
     }
 
+    pub(crate) fn is_cpp(self) -> bool {
+        matches!(self, Self::Cpp)
+    }
+
     pub(crate) fn is_shell(self) -> bool {
         matches!(self, Self::Bash | Self::Zsh)
     }

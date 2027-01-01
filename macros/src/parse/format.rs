@@ -57,7 +57,7 @@ pub(super) fn tokens_to_format_with_policy(
                 format_regular_tokens(fragment, lang, policy)
             })
         }
-        MacroSpacingPolicy::Generic => None,
+        MacroSpacingPolicy::Cpp(_) | MacroSpacingPolicy::Generic => None,
     };
     special.unwrap_or_else(|| format_regular_tokens(tokens, lang, policy))
 }
@@ -655,12 +655,14 @@ fn tokens_to_format_inner(
                     && let Some((close_pos, child_policy, layout_spec)) =
                         policy.match_angle_group(tokens, annotations, pos)
                 {
+                    let space_annotation =
+                        policy.angle_open_space_annotation(tokens, pos, annotation);
                     if !is_rust_for_binder_angle(lang, tokens, pos, annotation) {
                         maybe_space(
                             formatted.format_mut(),
                             state,
                             PrevTokenKind::Punct('<', Spacing::Alone),
-                            annotation,
+                            space_annotation,
                         );
                     }
                     let angle_inner = &tokens[pos + 1..close_pos];
@@ -728,12 +730,17 @@ fn tokens_to_format_inner(
                     None
                 };
 
+                let space_annotation = if ch == '<' {
+                    policy.angle_open_space_annotation(tokens, pos, annotation)
+                } else {
+                    annotation
+                };
                 if !is_rust_for_binder_angle(lang, tokens, pos, annotation) {
                     maybe_space_with_colon(
                         formatted.format_mut(),
                         state,
                         new_kind,
-                        annotation,
+                        space_annotation,
                         local_colon,
                     );
                 }

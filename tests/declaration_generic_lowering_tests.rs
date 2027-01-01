@@ -342,8 +342,8 @@ fn type_fragment(language: &str, count: usize) -> &'static str {
 
 fn function_fragment(language: &str, count: usize) -> &'static str {
     match (language, count) {
-        ("cpp", 1) => "template<class T>\nT work",
-        ("cpp", 2) => "template<class T, class U>\nT work",
+        ("cpp", 1) => "template <class T>\nT work",
+        ("cpp", 2) => "template <class T, class U>\nT work",
         ("csharp", 1) => "T work<T>",
         ("csharp", 2) => "T work<T, U>",
         ("dart", 1) => "T work<T>",
@@ -370,6 +370,8 @@ fn function_fragment(language: &str, count: usize) -> &'static str {
 
 fn narrow_function_fragment(language: &str, count: usize) -> &'static str {
     match (language, count) {
+        ("cpp", 1) => "template <\n    class T\n>\nT work(",
+        ("cpp", 2) => "template <\n    class T,\n    class U\n>\nT work(",
         ("go", 1) => "func work[\n\tT any,\n]",
         ("go", 2) => "func work[\n\tT any,\n\tU any,\n]",
         ("typescript", 1) => "function work<\n  T,\n>",

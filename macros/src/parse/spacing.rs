@@ -3,6 +3,7 @@ use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 use super::MacroLang;
 use super::annotate::TokenAnnotation;
 use super::c_groups::CContext;
+use super::cpp_groups::CppContext;
 use super::ecmascript_groups::{EcmaScriptContext, EcmaScriptDialect};
 use super::go_groups::GoContext;
 use super::rust_groups::RustContext;
@@ -74,6 +75,7 @@ pub(super) enum MacroSpacingPolicy {
     Rust(RustContext),
     Go(GoContext),
     C(CContext),
+    Cpp(CppContext),
 }
 
 /// Deferred line-suffix policy selected for an inline `$comment(...)`.
@@ -128,6 +130,8 @@ impl MacroSpacingPolicy {
             Self::Go(GoContext::statement())
         } else if lang.is_c() {
             Self::C(CContext::statement())
+        } else if lang.is_cpp() {
+            Self::Cpp(CppContext::statement())
         } else {
             Self::Generic
         }
@@ -149,6 +153,8 @@ impl MacroSpacingPolicy {
             Self::Rust(RustContext::control_header())
         } else if lang.is_c() {
             Self::C(CContext::control_header())
+        } else if lang.is_cpp() {
+            Self::Cpp(CppContext::control_header())
         } else {
             Self::for_language(lang)
         }
@@ -165,6 +171,7 @@ impl MacroSpacingPolicy {
             Self::Rust(context) => Self::Rust(context.with_layout()),
             Self::Go(context) => Self::Go(context.with_layout()),
             Self::C(context) => Self::C(context.with_layout()),
+            Self::Cpp(context) => Self::Cpp(context.with_layout()),
         }
     }
 
@@ -175,7 +182,10 @@ impl MacroSpacingPolicy {
     ) -> LoopSeparator {
         if self.break_after_comma() && is_string_literal(&separator.expr, ", ") {
             separator.intent = SeparatorIntent::CommaSpace {
-                inline_soft_break: matches!(self, Self::Rust(_) | Self::Go(_) | Self::C(_)),
+                inline_soft_break: matches!(
+                    self,
+                    Self::Rust(_) | Self::Go(_) | Self::C(_) | Self::Cpp(_)
+                ),
                 trailing_comma_cap: self.loop_trailing_comma_cap(body_tokens),
             };
         }
@@ -187,6 +197,7 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::C(context) => context.loop_trailing_comma_cap(),
+            Self::Cpp(_) => LoopTrailingCommaCap::Forbidden,
             Self::Generic | Self::Python(_) | Self::Go(_) => LoopTrailingCommaCap::Allowed,
         }
     }
@@ -208,6 +219,24 @@ impl MacroSpacingPolicy {
             Self::Rust(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Go(context) => Some(context.inline_comment_suffix()),
             Self::C(context) => Some(context.inline_comment_suffix()),
+            Self::Cpp(context) => Some(context.inline_comment_suffix()),
+        }
+    }
+
+    pub(super) fn angle_open_space_annotation(
+        self,
+        tokens: &[TokenTree],
+        pos: usize,
+        annotation: TokenAnnotation,
+    ) -> TokenAnnotation {
+        match self {
+            Self::Cpp(_)
+                if annotation == TokenAnnotation::GenericOpen
+                    && super::cpp_groups::is_cpp_spaced_angle_open(tokens, pos) =>
+            {
+                TokenAnnotation::Normal
+            }
+            _ => annotation,
         }
     }
 
@@ -233,6 +262,14 @@ impl MacroSpacingPolicy {
                     layout,
                 } = context.match_angle_group(tokens, annotations, open_pos)?;
                 Some((close_pos, Self::Rust(child_policy), layout))
+            }
+            Self::Cpp(context) => {
+                let AngleGroupMatch {
+                    close_pos,
+                    child_policy,
+                    layout,
+                } = context.match_angle_group(tokens, annotations, open_pos)?;
+                Some((close_pos, Self::Cpp(child_policy), layout))
             }
             _ => None,
         }
@@ -271,6 +308,12 @@ impl MacroSpacingPolicy {
                 TokenAnnotation::CallOpen
             }
             Self::C(context) => context.annotate_group(tokens, pos, group, annotation),
+            Self::Cpp(_)
+                if group.delimiter() == Delimiter::Brace
+                    && super::cpp_groups::is_tight_cpp_brace(tokens, pos, group) =>
+            {
+                TokenAnnotation::CallOpen
+            }
             _ => annotation,
         }
     }
@@ -295,6 +338,9 @@ impl MacroSpacingPolicy {
             }
             Self::C(parent) => {
                 return Self::C(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::Cpp(parent) => {
+                return Self::Cpp(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Python(parent) => parent,
             Self::Generic => return Self::Generic,
@@ -370,6 +416,9 @@ impl MacroSpacingPolicy {
             Self::C(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
+            Self::Cpp(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
             Self::Python(context) => context,
             Self::Generic => return annotation,
         };
@@ -433,6 +482,7 @@ impl MacroSpacingPolicy {
                     comprehension_target: context.comprehension_target,
                 })
             }
+            Self::Cpp(context) => Self::Cpp(context.after_punctuation(punctuation)),
             _ => self,
         }
     }
@@ -450,6 +500,7 @@ impl MacroSpacingPolicy {
             Self::Rust(context) => context.break_after_comma(),
             Self::Go(context) => context.break_after_comma(),
             Self::C(context) => context.break_after_comma(),
+            Self::Cpp(context) => context.break_after_comma(),
         }
     }
 
@@ -475,6 +526,7 @@ impl MacroSpacingPolicy {
     ) -> bool {
         match self {
             Self::Rust(context) => context.pads_inline_braces(tokens, pos, group, inner),
+            Self::Cpp(context) => context.pads_inline_braces(group, inner),
             _ => false,
         }
     }
@@ -518,6 +570,7 @@ impl MacroSpacingPolicy {
             Self::Rust(context) => return context.layout_spec(group, inner, open, close),
             Self::Go(context) => return context.layout_spec(group, inner, open, close),
             Self::C(context) => return context.layout_spec(group, inner, open, close),
+            Self::Cpp(context) => return context.layout_spec(group, inner, open, close),
             Self::Python(context) => context,
             Self::Generic => return None,
         };

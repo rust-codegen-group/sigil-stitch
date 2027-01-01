@@ -176,18 +176,24 @@ class Box {
     T value;
 };
 ===== cpp function one width=100 =====
-template<class T>
+template <class T>
 T work(T first) {
     body
 }
 ===== cpp type one width=12 =====
-template <typename T>
+template <
+    typename T
+>
 class Box {
     T value;
 };
 ===== cpp function one width=12 =====
-template<class T>
-T work(T first) {
+template <
+    class T
+>
+T work(
+    T first
+) {
     body
 }
 ===== cpp type many width=100 =====
@@ -196,19 +202,27 @@ class Box {
     T value;
 };
 ===== cpp function many width=100 =====
-template<class T, class U>
+template <class T, class U>
 T work(T first, U second) {
     body
 }
 ===== cpp type many width=12 =====
-template <typename T, typename U>
+template <
+    typename T,
+    typename U
+>
 class Box {
     T value;
 };
 ===== cpp function many width=12 =====
-template<class T, class U>
-T work(T first,
-    U second) {
+template <
+    class T,
+    class U
+>
+T work(
+    T first,
+    U second
+) {
     body
 }
 ===== cpp type bounded width=100 =====

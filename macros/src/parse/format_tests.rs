@@ -570,7 +570,7 @@ fn postfix_decrement_and_generic_arrows_format_cleanly() {
         "Record<string, () => boolean>"
     );
     assert_eq!(
-        fmt_lang("EnableIf<N >= 0, int>", MacroLang::Cpp),
+        fmt_flat_lang("EnableIf<N >= 0, int>", MacroLang::Cpp),
         "EnableIf<N >= 0, int>"
     );
     assert_eq!(
@@ -1028,7 +1028,7 @@ fn unary_and_postfix_bang_spacing_across_languages() {
 #[test]
 fn colon_contexts_path_sep_walrus_for_range_and_nested_ternaries() {
     assert_eq!(
-        fmt_lang("x ? std::min(a, b) : std::max(a, b)", MacroLang::Cpp),
+        fmt_flat_lang("x ? std::min(a, b) : std::max(a, b)", MacroLang::Cpp),
         "x ? std::min(a, b) : std::max(a, b)"
     );
     assert_eq!(
@@ -1066,11 +1066,11 @@ fn colon_contexts_path_sep_walrus_for_range_and_nested_ternaries() {
         "x ? Foo::bar : Baz::qux"
     );
     assert_eq!(
-        fmt_lang("std::map<int, int>", MacroLang::Cpp),
+        fmt_flat_lang("std::map<int, int>", MacroLang::Cpp),
         "std::map<int, int>"
     );
     assert_eq!(
-        fmt_lang("std::map <int, int>", MacroLang::Cpp),
+        fmt_flat_lang("std::map <int, int>", MacroLang::Cpp),
         "std::map<int, int>"
     );
     assert_eq!(
@@ -2147,4 +2147,365 @@ fn c_structured_groups_casts_pointers_preprocessor_and_error_accumulation() {
         let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
         assert_eq!(messages.len(), expected_count, "for {src}: {messages:?}");
     }
+}
+
+#[test]
+fn cpp_structured_groups_angles_packs_braces_and_keywords() {
+    // Template headers (both spaced and unspaced) normalize to `template <...>`.
+    assert_eq!(
+        fmt_flat_lang("template <typename T, typename U>", MacroLang::Cpp),
+        "template <typename T, typename U>"
+    );
+    assert_eq!(
+        fmt_flat_lang("template<class... Args>", MacroLang::Cpp),
+        "template <class... Args>"
+    );
+    // False-positive comparisons downgrade to Normal, while valid templates stay tight.
+    assert_eq!(
+        fmt_flat_lang("MAX < LIMIT && FOO > BAR", MacroLang::Cpp),
+        "MAX < LIMIT && FOO > BAR"
+    );
+    assert_eq!(
+        fmt_flat_lang("a < b && c > d", MacroLang::Cpp),
+        "a < b && c > d"
+    );
+    assert_eq!(
+        fmt_flat_lang("std::vector<std::map<K, V>>", MacroLang::Cpp),
+        "std::vector<std::map<K, V>>"
+    );
+    assert_eq!(
+        fmt_flat_lang("static_cast<int>(x)", MacroLang::Cpp),
+        "static_cast<int>(x)"
+    );
+    // Parameter packs & sizeof...
+    assert_eq!(
+        fmt_flat_lang("template <typename... Ts>", MacroLang::Cpp),
+        "template <typename... Ts>"
+    );
+    assert_eq!(
+        fmt_flat_lang("void f(Args... args)", MacroLang::Cpp),
+        "void f(Args... args)"
+    );
+    assert_eq!(
+        fmt_flat_lang("Bundle<Ts...>", MacroLang::Cpp),
+        "Bundle<Ts...>"
+    );
+    assert_eq!(
+        fmt_flat_lang("sizeof...(Ts)", MacroLang::Cpp),
+        "sizeof...(Ts)"
+    );
+    assert_eq!(
+        fmt_flat_lang("void log(const char* fmt, ...)", MacroLang::Cpp),
+        "void log(const char* fmt, ...)"
+    );
+    // Braced initializers, designated fields, and tight C++11 braced-list spacing.
+    assert_eq!(
+        fmt_flat_lang("Config{.host = \"a\", .port = 80}", MacroLang::Cpp),
+        "Config{.host = \"a\", .port = 80}"
+    );
+    assert_eq!(
+        fmt_flat_lang("std::vector<int>{1, 2, 3}", MacroLang::Cpp),
+        "std::vector<int>{1, 2, 3}"
+    );
+    assert_eq!(
+        fmt_flat_lang("int a[]{1, 2, 3}", MacroLang::Cpp),
+        "int a[]{1, 2, 3}"
+    );
+    assert_eq!(
+        fmt_flat_lang("$T(ty){.a = 1, .b = 2}", MacroLang::Cpp),
+        "%T{.a = 1, .b = 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("return {1, 2}", MacroLang::Cpp),
+        "return {1, 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = Config{.a = 1} && ok", MacroLang::Cpp),
+        "auto x = Config{.a = 1} && ok"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = Config{.a = 1} - other", MacroLang::Cpp),
+        "auto x = Config{.a = 1} - other"
+    );
+    // C++ prefix keywords (`co_return`, `co_await`, `co_yield`, `delete`, `new`).
+    assert_eq!(
+        fmt_flat_lang("co_return *ptr", MacroLang::Cpp),
+        "co_return *ptr"
+    );
+    assert_eq!(
+        fmt_flat_lang("co_await *task", MacroLang::Cpp),
+        "co_await *task"
+    );
+    assert_eq!(
+        fmt_flat_lang("co_yield *val", MacroLang::Cpp),
+        "co_yield *val"
+    );
+    assert_eq!(fmt_flat_lang("delete *ptr", MacroLang::Cpp), "delete *ptr");
+    assert_eq!(
+        fmt_flat_lang("delete[] ptr", MacroLang::Cpp),
+        "delete[] ptr"
+    );
+    // Preprocessor directives stay unwrapped and keep `#include <...>` tight.
+    assert_eq!(
+        fmt_lang("#include <iostream>", MacroLang::Cpp),
+        "#include <iostream>"
+    );
+    assert_eq!(
+        fmt_lang("#define ADD(a, b) ((a) + (b))", MacroLang::Cpp),
+        "#define ADD(a, b) ((a) + (b))"
+    );
+    // Attributes `[[...]]` stay unstructured.
+    assert_eq!(
+        fmt_lang("[[deprecated(\"old\")]]", MacroLang::Cpp),
+        "[[deprecated(\"old\")]]"
+    );
+    // C++20 templated lambdas and destructors.
+    assert_eq!(
+        fmt_flat_lang("[&]<typename T>(T x)", MacroLang::Cpp),
+        "[&]<typename T>(T x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("Class::~Class()", MacroLang::Cpp),
+        "Class::~Class()"
+    );
+    // Additional C++ angle, brace, and operator boundaries.
+    assert_eq!(
+        fmt_flat_lang("EnableIf<A <= B, int>", MacroLang::Cpp),
+        "EnableIf<A <= B, int>"
+    );
+    assert_eq!(
+        fmt_flat_lang("EnableIf<A << 1, int>", MacroLang::Cpp),
+        "EnableIf<A << 1, int>"
+    );
+    assert_eq!(
+        fmt_lang("EnableIf<A << 1, int>", MacroLang::Cpp),
+        "EnableIf%L"
+    );
+    assert_eq!(
+        fmt_flat_lang("A<B << 1 && C > D", MacroLang::Cpp),
+        "A < B << 1 && C > D"
+    );
+    assert_eq!(
+        fmt_flat_lang("foo(ns::a < b, ns::c > d)", MacroLang::Cpp),
+        "foo(ns::a < b, ns::c > d)"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = ns::a < b ? y : z > w", MacroLang::Cpp),
+        "auto x = ns::a < b ? y : z > w"
+    );
+    assert_eq!(
+        fmt_flat_lang("if (matrix[i][j]<limit && other>0)", MacroLang::Cpp),
+        "if (matrix[i][j] < limit && other > 0)"
+    );
+    assert_eq!(
+        fmt_flat_lang("int grid[2][3]{1, 2, 3}", MacroLang::Cpp),
+        "int grid[2][3]{1, 2, 3}"
+    );
+    assert_eq!(
+        fmt_flat_lang("int $N(name)[]{1, 2, 3}", MacroLang::Cpp),
+        "int %N[]{1, 2, 3}"
+    );
+    assert_eq!(
+        fmt_flat_lang("struct ns::Point p{1, 2}", MacroLang::Cpp),
+        "struct ns::Point p{1, 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("struct alignas(16) Empty {}", MacroLang::Cpp),
+        "struct alignas(16) Empty {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = ready() && Config{.a = 1}", MacroLang::Cpp),
+        "auto x = ready() && Config{.a = 1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = cond ? make_a() : Config{.a = 1}", MacroLang::Cpp),
+        "auto x = cond ? make_a() : Config{.a = 1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = get_ptr()->val + Config{.a = 1}", MacroLang::Cpp),
+        "auto x = get_ptr()->val + Config{.a = 1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto f = [&] [[nodiscard]] mutable {}", MacroLang::Cpp),
+        "auto f = [&] [[nodiscard]] mutable {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto f = [] static {}", MacroLang::Cpp),
+        "auto f = [] static {}"
+    );
+    assert_eq!(fmt_flat_lang("delete **pp", MacroLang::Cpp), "delete **pp");
+    assert_eq!(
+        fmt_flat_lang("co_return **pp", MacroLang::Cpp),
+        "co_return **pp"
+    );
+    assert_eq!(
+        fmt_flat_lang("delete[] *ptr", MacroLang::Cpp),
+        "delete[] *ptr"
+    );
+    assert_eq!(
+        fmt_lang("#define ASSIGN_PAIR(a, b) a = 1; b = 2", MacroLang::Cpp),
+        "#define ASSIGN_PAIR(a, b) a = 1; b = 2"
+    );
+    assert_eq!(
+        fmt_lang(
+            "#define DO_STEP(x) do { step(x); } while (0)",
+            MacroLang::Cpp
+        ),
+        "#define DO_STEP(x) do { step(x); } while (0)"
+    );
+    assert_eq!(fmt_flat_lang("Foo<a; b>", MacroLang::Cpp), "Foo < a; b >");
+    assert_eq!(
+        fmt_flat_lang("Foo<a || b>", MacroLang::Cpp),
+        "Foo < a || b >"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = {1, 2}", MacroLang::Cpp),
+        "auto x = {1, 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = {return 1;}", MacroLang::Cpp),
+        "auto x = {return 1;}"
+    );
+    assert_eq!(
+        fmt_flat_lang("if (ok) {work();} else {other();}", MacroLang::Cpp),
+        "if (ok) {work();} else {other();}"
+    );
+    assert_eq!(
+        fmt_flat_lang("for (int i = 0; i < n; i++)", MacroLang::Cpp),
+        "for (int i = 0; i < n; i++)"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = 1{}", MacroLang::Cpp),
+        "auto x = 1 {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("template <typename T> class Box {}", MacroLang::Cpp),
+        "template <typename T> class Box {}"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "[[nodiscard]] struct [[maybe_unused]] Item {}",
+            MacroLang::Cpp
+        ),
+        "[[nodiscard]] struct [[maybe_unused]] Item {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("export struct Item final {}", MacroLang::Cpp),
+        "export struct Item final {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("struct 123 {}", MacroLang::Cpp),
+        "struct 123 {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = [a] {1, 2}", MacroLang::Cpp),
+        "auto x = [a] {1, 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = [&]<typename T> {1, 2}", MacroLang::Cpp),
+        "auto x = [&]<typename T> {1, 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "auto x = [&]<typename T>(T a) mutable {1, 2}",
+            MacroLang::Cpp
+        ),
+        "auto x = [&]<typename T>(T a) mutable {1, 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("void f() ::ns {1}", MacroLang::Cpp),
+        "void f() ::ns{1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("void f() + {1}", MacroLang::Cpp),
+        "void f() + {1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("void f() 1 {1}", MacroLang::Cpp),
+        "void f() 1 {1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("std::vector<int>{1, 2}", MacroLang::Cpp),
+        "std::vector<int>{1, 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("Foo<int> + 1", MacroLang::Cpp),
+        "Foo<int> + 1"
+    );
+    assert_eq!(
+        fmt_flat_lang("Foo<Bar<int>, Baz<double>>", MacroLang::Cpp),
+        "Foo<Bar<int>, Baz<double>>"
+    );
+    assert_eq!(
+        fmt_flat_lang("struct Point p = {1, 2}", MacroLang::Cpp),
+        "struct Point p = {1, 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("Config{.$N(k) = 1, .b = 2}", MacroLang::Cpp),
+        "Config{.%N = 1, .b = 2}"
+    );
+    assert_eq!(
+        fmt_flat_lang("Config{a.b, .c = 1}", MacroLang::Cpp),
+        "Config{a.b, .c = 1}"
+    );
+    assert_eq!(
+        fmt_flat_lang("auto x = {1, 2} else", MacroLang::Cpp),
+        "auto x = {1, 2} else"
+    );
+    assert_eq!(
+        fmt_flat_lang("template <typename T>\n", MacroLang::Cpp),
+        "template <typename T>"
+    );
+    assert_eq!(fmt_flat_lang("Foo<A < B>", MacroLang::Cpp), "Foo < A < B >");
+    // Non-lambda `[&] foo { ... }` is not misclassified as a lambda.
+    let non_lambda_input: TokenStream = "Cpp { auto x = [&] foo { return 1; }; }".parse().unwrap();
+    assert!(super::super::parse_input(non_lambda_input).is_ok());
+    // `template <typename T> [[nodiscard]] export class Box { ... };`
+    let templated_class: TokenStream =
+        "Cpp { template <typename T> [[nodiscard]] export class $N(c) { int x; }; }"
+            .parse()
+            .unwrap();
+    assert!(super::super::parse_input(templated_class).is_ok());
+    // Malformed `do { step(); } while` without parens still parses cleanly.
+    let bare_do_while: TokenStream = "Cpp { do { step(); } while cond; }".parse().unwrap();
+    assert!(super::super::parse_input(bare_do_while).is_ok());
+    // `if (ok) { ... }` with invalid braced init inside tests `is_cpp_braced_initializer` false paths.
+    let empty_angle: TokenStream = "Cpp { Bundle<> b; }".parse().unwrap();
+    assert!(super::super::parse_input(empty_angle).is_ok());
+}
+
+#[test]
+fn cpp_layout_groups_accumulate_errors_without_dropping_siblings() {
+    let tokens: Vec<TokenTree> =
+        "send($L(let), Config{.a = $N(struct), .b = $L(enum)}, std::pair<$T(if), $T(while)>)"
+            .parse::<TokenStream>()
+            .unwrap()
+            .into_iter()
+            .collect();
+    let err = match tokens_to_format(&tokens, MacroLang::Cpp) {
+        Ok(_) => panic!("expected five accumulated errors across C++ layout groups"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 5, "{messages:?}");
+    assert!(
+        messages[0].contains("invalid $L expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[1].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[2].contains("invalid $L expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[3].contains("invalid $T expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[4].contains("invalid $T expression"),
+        "{messages:?}"
+    );
 }
