@@ -400,3 +400,19 @@ pub(super) fn is_spans_adjacent(left: &TokenTree, right: &TokenTree) -> bool {
     let right_start = right.span().start();
     left_end.line == right_start.line && left_end.column == right_start.column
 }
+
+/// Return whether `tokens[pos..pos + 3]` forms a contiguous `...` ellipsis.
+pub(super) fn is_ellipsis_start(tokens: &[TokenTree], pos: usize) -> bool {
+    matches!(
+        (tokens.get(pos), tokens.get(pos + 1), tokens.get(pos + 2)),
+        (
+            Some(TokenTree::Punct(p1)),
+            Some(TokenTree::Punct(p2)),
+            Some(TokenTree::Punct(p3)),
+        ) if p1.as_char() == '.'
+            && p1.spacing() == Spacing::Joint
+            && p2.as_char() == '.'
+            && p2.spacing() == Spacing::Joint
+            && p3.as_char() == '.'
+    )
+}

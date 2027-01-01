@@ -118,16 +118,14 @@ content and structure are not a portable cross-language program.
 ### Layout capsule
 
 The parser lowers its choices through a closed macro-owned `LayoutPlan` (`Inline`,
-`Delimited`, `HuggingChoice`, `RustAttachedEqualsRhs`, or `TabRow`) rather than
+`Delimited`, `HuggingChoice`, `AttachedEqualsRhs`, or `TabRow`) rather than
 passing independent layout booleans through codegen. Macro plans, tabular
 alignment markers, and inline `$comment` suffixes lower through hidden
 grammar-neutral `CodeBlock` helpers (`__sigil_layout_with_options`,
-`__sigil_hugging_layout`, `__sigil_line_suffix`, `__sigil_aligned_line_suffix`,
-`__sigil_tab_column`, `__sigil_tab_row`), while quoted
-TypeScript `type Name = $T(ty);` aliases reuse
-`lang::typescript::__sigil_type_alias_rhs` and quoted Rust
-`let`/`const`/`static`/`type` right-hand sides reuse
-`lang::rust::__sigil_attached_equals_rhs` so the shared renderer never sees
+`__sigil_hugging_layout`, `__sigil_attached_equals_rhs`, `__sigil_line_suffix`,
+`__sigil_aligned_line_suffix`, `__sigil_tab_column`, `__sigil_tab_row`), while
+quoted TypeScript `type Name = $T(ty);` aliases reuse
+`lang::typescript::__sigil_type_alias_rhs` so the shared renderer never sees
 parser-owned language roles or separator expressions.
 
 `CodeNode::Layout(LayoutBlock)` is the shared structured carrier for a target-owned
@@ -141,10 +139,10 @@ suffix flush boundaries (`LineSuffixBoundary`), and grammar-neutral tabular
 column alignment (`TabColumn` and `TabRow`).
 Continuation scopes are interpreted only while the Layout group is active, so
 flat output remains unindented and nested groups do not inherit a leaked
-continuation depth. Python, JavaScript, TypeScript, Rust, and Go lower their
+continuation depth. Python, JavaScript, TypeScript, Rust, Go, and C lower their
 private declaration, type, macro group, and inline-comment policies into this
 carrier and validate structured output against the pinned Ruff, Oxfmt, Rustfmt
-Edition 2024, and `gofmt` fixed-point oracles;
+Edition 2024, `gofmt`, and `clang-format 23.1.8` fixed-point oracles;
 other targets continue using their existing `Nested`, `Sequence`, and
 `SoftBreak` semantics. `TrailingCommaPolicy` records whether a comma is never emitted,
 emitted only on a broken path, or requires a broken path. Target-local comment

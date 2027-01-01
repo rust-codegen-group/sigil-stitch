@@ -58,6 +58,17 @@ pub(super) fn classify(
         return BraceKind::Literal;
     }
 
+    // C braced initializers (`= { ... };`), compound literals
+    // (`return (struct T){ ... };`, `p = (struct T){ ... };`), and inline
+    // `#define` braces stay part of the statement even when multiline,
+    // provided the brace contains no semicolons or statement markers.
+    if lang.is_c()
+        && !has_statement_marker(group)
+        && super::c_groups::is_c_literal_brace(prefix_tokens, group)
+    {
+        return BraceKind::Literal;
+    }
+
     if looks_like_control_flow_header(prefix_tokens, lang) {
         // Don't intercept `$if(cond) { ... }` or `$for(pat in expr) { ... }`
         // — these are inline meta directives, not target-language control flow.

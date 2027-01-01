@@ -15,7 +15,7 @@ use super::spacing::{LineSuffixPlan, MacroSpacingPolicy};
 use super::util::{
     consume_ident_or_name_interp, consume_ident_or_name_interp_backwards,
     contains_explicit_soft_break, contains_semicolon, group_has_explicit_newline, is_comma,
-    is_ident, is_single_comma_for_loop, is_single_equals, is_spans_adjacent,
+    is_ellipsis_start, is_ident, is_single_comma_for_loop, is_single_equals, is_spans_adjacent,
     push_trailing_inline_comments_with_plan, single_for_loop_body_matches, starts_inline_comment,
     strip_trailing_inline_comments,
 };
@@ -1443,21 +1443,6 @@ fn contains_top_level_standalone_colon(tokens: &[TokenTree]) -> bool {
 
 fn find_top_level_equals(tokens: &[TokenTree], start: usize) -> Option<usize> {
     (start..tokens.len()).find(|&index| is_single_equals(tokens, index))
-}
-
-fn is_ellipsis_start(tokens: &[TokenTree], pos: usize) -> bool {
-    matches!(
-        (tokens.get(pos), tokens.get(pos + 1), tokens.get(pos + 2)),
-        (
-            Some(TokenTree::Punct(p1)),
-            Some(TokenTree::Punct(p2)),
-            Some(TokenTree::Punct(p3)),
-        ) if p1.as_char() == '.'
-            && p1.spacing() == Spacing::Joint
-            && p2.as_char() == '.'
-            && p2.spacing() == Spacing::Joint
-            && p3.as_char() == '.'
-    )
 }
 
 fn is_variadic_param_ellipsis(role: GoGroupRole, tokens: &[TokenTree], pos: usize) -> bool {

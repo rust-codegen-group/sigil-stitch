@@ -250,10 +250,10 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     })
                 }
             }
-            LayoutPlan::RustAttachedEqualsRhs => {
+            LayoutPlan::AttachedEqualsRhs => {
                 let block = generate_formatted_result(code, context);
                 quote! {
-                    #block.map(::sigil_stitch::lang::rust::__sigil_attached_equals_rhs)
+                    #block.map(::sigil_stitch::code_block::CodeBlock::__sigil_attached_equals_rhs)
                 }
             }
             LayoutPlan::TabRow { mode } => {

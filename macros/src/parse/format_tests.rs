@@ -84,7 +84,7 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                                 out.push_str(&flatten_layout_format(code));
                                 out.push_str(close);
                             }
-                            LayoutPlan::RustAttachedEqualsRhs => {
+                            LayoutPlan::AttachedEqualsRhs => {
                                 out.push_str(" = ");
                                 out.push_str(&flatten_layout_format(code));
                             }
@@ -1420,11 +1420,11 @@ fn name_and_type_interpolation_generics_formatting() {
 #[test]
 fn type_pointer_reference_and_compound_assign_formatting() {
     for lang in [MacroLang::C, MacroLang::Cpp, MacroLang::CSharp] {
-        assert_eq!(fmt_lang("$T(ty)* ptr;", lang), "%T* ptr;");
-        assert_eq!(fmt_lang("$T(ty)** pp;", lang), "%T** pp;");
-        assert_eq!(fmt_lang("$$T(x)*2;", lang), "$T(x) * 2;");
-        assert_eq!(fmt_lang("a*=2;", lang), "a *= 2;");
-        assert_eq!(fmt_lang("arr[0]*=2;", lang), "arr[0] *= 2;");
+        assert_eq!(fmt_flat_lang("$T(ty)* ptr;", lang), "%T* ptr;");
+        assert_eq!(fmt_flat_lang("$T(ty)** pp;", lang), "%T** pp;");
+        assert_eq!(fmt_flat_lang("$$T(x)*2;", lang), "$T(x) * 2;");
+        assert_eq!(fmt_flat_lang("a*=2;", lang), "a *= 2;");
+        assert_eq!(fmt_flat_lang("arr[0]*=2;", lang), "arr[0] *= 2;");
     }
 
     assert_eq!(fmt_lang("const $T(ty)& r;", MacroLang::Cpp), "const %T& r;");
@@ -1811,4 +1811,340 @@ fn go_group_classification_and_literal_boundaries() {
         "x := (1 + 2){}"
     );
     assert_eq!(fmt_flat_lang("x := a{} + b", MacroLang::Go), "x := a{} + b");
+}
+
+#[test]
+fn c_structured_groups_casts_pointers_preprocessor_and_error_accumulation() {
+    // Preprocessor directives keep `#include <...>` tight while disabling layout wrapping.
+    assert_eq!(
+        fmt_lang("#include <stdio.h>", MacroLang::C),
+        "#include <stdio.h>"
+    );
+    assert_eq!(
+        fmt_lang("#include <sys/types.h>", MacroLang::C),
+        "#include <sys/types.h>"
+    );
+    assert_eq!(
+        fmt_lang("#include \"config.h\"", MacroLang::C),
+        "#include \"config.h\""
+    );
+    assert_eq!(
+        fmt_lang("#define MIN(a, b) ((a) < (b) ? (a) : (b))", MacroLang::C),
+        "#define MIN(a, b) ((a) < (b) ? (a) : (b))"
+    );
+    assert_eq!(
+        fmt_lang(
+            "#define LOG(fmt, ...) printf(fmt, __VA_ARGS__)",
+            MacroLang::C
+        ),
+        "#define LOG(fmt, ...) printf(fmt, __VA_ARGS__)"
+    );
+    assert_eq!(
+        fmt_lang("#define BLOCK(x) do { use(x); } while (0)", MacroLang::C),
+        "#define BLOCK(x) do {use(x);} while (0)"
+    );
+    assert_eq!(
+        fmt_lang("#define DEREF(p) ((int)*p)", MacroLang::C),
+        "#define DEREF(p) ((int)*p)"
+    );
+    assert_eq!(
+        fmt_lang("#define ADDR(x) ((void*)&x)", MacroLang::C),
+        "#define ADDR(x) ((void*)&x)"
+    );
+    assert_eq!(
+        fmt_lang("#define NEG(x) ((int)-(x))", MacroLang::C),
+        "#define NEG(x) ((int)-(x))"
+    );
+    assert_eq!(
+        fmt_lang("#define POS(x) ((int)+x)", MacroLang::C),
+        "#define POS(x) ((int)+x)"
+    );
+    assert_eq!(
+        fmt_lang(
+            "#define SWAP(a, b) int _t = (a); (a) = (b); (b) = _t",
+            MacroLang::C
+        ),
+        "#define SWAP(a, b) int _t = (a); (a) = (b); (b) = _t"
+    );
+    // Ordinary comparisons outside `#include` stay spaced.
+    assert_eq!(fmt_lang("a < b && c > d", MacroLang::C), "a < b && c > d");
+
+    // Chained pointer stars and C-style unary casts.
+    assert_eq!(
+        fmt_lang("int*** ppp = NULL;", MacroLang::C),
+        "int*** ppp = NULL;"
+    );
+    assert_eq!(
+        fmt_lang("$T(ty)*** ppp = NULL;", MacroLang::C),
+        "%T*** ppp = NULL;"
+    );
+    assert_eq!(
+        fmt_lang("int a = (int)*ptr;", MacroLang::C),
+        "int a = (int)*ptr;"
+    );
+    assert_eq!(
+        fmt_lang("int aa = (int)**pp;", MacroLang::C),
+        "int aa = (int)**pp;"
+    );
+    assert_eq!(
+        fmt_lang("int b = (int)-x;", MacroLang::C),
+        "int b = (int)-x;"
+    );
+    assert_eq!(
+        fmt_lang("void* c = (void*)&x;", MacroLang::C),
+        "void* c = (void*)&x;"
+    );
+    assert_eq!(
+        fmt_lang("int d = (int)+x;", MacroLang::C),
+        "int d = (int)+x;"
+    );
+    assert_eq!(
+        fmt_lang("int e = ($T(ty))*ptr;", MacroLang::C),
+        "int e = (%T)*ptr;"
+    );
+    assert_eq!(
+        fmt_lang("int* f = (Config*)*pp;", MacroLang::C),
+        "int* f = (Config*)*pp;"
+    );
+    assert_eq!(
+        fmt_lang("int x = (void*)(int)*ptr;", MacroLang::C),
+        "int x = (void*)(int)*ptr;"
+    );
+    assert_eq!(
+        fmt_lang("int s1 = (int) *ptr;", MacroLang::C),
+        "int s1 = (int) *ptr;"
+    );
+    assert_eq!(
+        fmt_lang("void* s2 = (void*) &x;", MacroLang::C),
+        "void* s2 = (void*) &x;"
+    );
+    assert_eq!(
+        fmt_lang("int s3 = (int) -(a + b);", MacroLang::C),
+        "int s3 = (int) -(a + b);"
+    );
+    assert_eq!(
+        fmt_lang("int i1 = (int)++i;", MacroLang::C),
+        "int i1 = (int)++i;"
+    );
+    assert_eq!(
+        fmt_lang("int i2 = (int)--i;", MacroLang::C),
+        "int i2 = (int)--i;"
+    );
+    assert_eq!(
+        fmt_lang("int i3 = (int) ++i;", MacroLang::C),
+        "int i3 = (int) ++i;"
+    );
+    assert_eq!(
+        fmt_lang("int i4 = (int) --i;", MacroLang::C),
+        "int i4 = (int) --i;"
+    );
+    // Parenthesized array subscripts and non-cast expressions keep binary spaces.
+    assert_eq!(
+        fmt_lang("int a1 = (arr[0])*n;", MacroLang::C),
+        "int a1 = (arr[0]) * n;"
+    );
+    assert_eq!(
+        fmt_lang("int a2 = (arr[i])-1;", MacroLang::C),
+        "int a2 = (arr[i]) - 1;"
+    );
+    assert_eq!(
+        fmt_lang("int a3 = (arr[i])+1;", MacroLang::C),
+        "int a3 = (arr[i]) + 1;"
+    );
+    assert_eq!(
+        fmt_lang("int a4 = (arr[i])&mask;", MacroLang::C),
+        "int a4 = (arr[i]) & mask;"
+    );
+    assert_eq!(
+        fmt_flat_lang("int a5 = (foo(a)[0])*2;", MacroLang::C),
+        "int a5 = (foo(a)[0]) * 2;"
+    );
+    assert_eq!(
+        fmt_lang("int a6 = (int)++=1;", MacroLang::C),
+        "int a6 = (int)++ = 1;"
+    );
+    // Binary operators after non-cast parentheses remain spaced.
+    assert_eq!(
+        fmt_lang("int p = (a + b) * c;", MacroLang::C),
+        "int p = (a + b) * c;"
+    );
+    assert_eq!(
+        fmt_lang("int m = (a) & b;", MacroLang::C),
+        "int m = (a) & b;"
+    );
+    assert_eq!(
+        fmt_lang("int s = sizeof(int) * n;", MacroLang::C),
+        "int s = sizeof(int) * n;"
+    );
+    assert_eq!(
+        fmt_lang("int k = (int)*=2;", MacroLang::C),
+        "int k = (int) *= 2;"
+    );
+    assert_eq!(
+        fmt_lang("int k = (int)&&x;", MacroLang::C),
+        "int k = (int) && x;"
+    );
+
+    // Designated initializers, compound literals, attributes, and variadic params.
+    assert_eq!(
+        fmt_flat_lang(
+            "struct Config c = {.host = \"a\", .port = 80};",
+            MacroLang::C
+        ),
+        "struct Config c = {.host = \"a\", .port = 80};"
+    );
+    assert_eq!(
+        fmt_flat_lang("struct Config c = {.$N(k) = 1, .b = 2};", MacroLang::C),
+        "struct Config c = {.%N = 1, .b = 2};"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "struct Point p = (struct Point) {.x = 1, .y = 2};",
+            MacroLang::C
+        ),
+        "struct Point p = (struct Point){.x = 1, .y = 2};"
+    );
+    assert_eq!(
+        fmt_flat_lang("int* arr = (int[]){1, 2, 3};", MacroLang::C),
+        "int* arr = (int[]){1, 2, 3};"
+    );
+    assert_eq!(
+        fmt_flat_lang("point_t p = (point_t){.x = 1, .y = 2};", MacroLang::C),
+        "point_t p = (point_t){.x = 1, .y = 2};"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "return (config_t){.host = \"a\", .port = 80};",
+            MacroLang::C
+        ),
+        "return (config_t){.host = \"a\", .port = 80};"
+    );
+    assert_eq!(
+        fmt_flat_lang("struct __attribute__((packed)) S x;", MacroLang::C),
+        "struct __attribute__((packed)) S x;"
+    );
+    assert_eq!(
+        fmt_flat_lang("struct alignas(16) S x;", MacroLang::C),
+        "struct alignas(16) S x;"
+    );
+    assert_eq!(
+        fmt_flat_lang("int printf(const char* fmt, ...);", MacroLang::C),
+        "int printf(const char* fmt, ...);"
+    );
+    assert_eq!(
+        fmt_flat_lang("typedef void (*Callback)(int, const char*);", MacroLang::C),
+        "typedef void (*Callback)(int, const char*);"
+    );
+    assert_eq!(
+        fmt_flat_lang("void run(int a, int b)", MacroLang::C),
+        "void run(int a, int b)"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "__attribute__((unused)) static int f(int a, int b)",
+            MacroLang::C
+        ),
+        "__attribute__((unused)) static int f(int a, int b)"
+    );
+    assert_eq!(
+        fmt_flat_lang("$T(ret) $N(name)(int a, int b)", MacroLang::C),
+        "%T %N(int a, int b)"
+    );
+    assert_eq!(fmt_flat_lang("(*cb)(1, 2)", MacroLang::C), "(*cb)(1, 2)");
+
+    // Control-flow / switch / typedef struct / do-while parsing and error accumulation.
+    for src in [
+        "C { typedef struct Point { int x; } Point; }",
+        "C { struct __attribute__((packed)) S { int x; }; }",
+        "C { struct alignas(16) S { int x; }; }",
+        "C { enum Flag {\n    FLAG_NONE = 0\n}; }",
+        "C { #define SWAP(a, b) int _t = (a); (a) = (b); (b) = _t\nint after = 1; }",
+        "C { p = (point_t){\n    .x = 1,\n    .y = 2\n}; }",
+        "C { return (config_t){\n    .host = \"a\",\n    .port = 80\n}; }",
+        "C { int x = (void*)(point_t){.x = 1}; }",
+        "C { int x = foo()(point_t){.x = 1}; }",
+        "C { int x = foo(point_t) { int y = 1; } }",
+        "C { int x = cond ? (point_t){.x = 1} : (point_t){.x = 2}; }",
+        "C { int x = (foo)(1) * 2; }",
+        "C { int x = 1 (point_t){.x = 1}; }",
+        "C { int x = foo. (point_t){.x = 1}; }",
+        "C { do { x++; } while (x < 10)\n$comment(\"next\")\nreturn x; }",
+        "C { do { x++; } while (x < 10) $comment(\"same\")\n$comment(\"next\")\nreturn x; }",
+        "C { switch (x) { $comment(\"arm\")\n$for(t in ts) { case $N(t): a(); break; }\n$comment(\"cond\")\n$if(a) { case 1: b(); break; } $else_if(b) { case 2: c(); break; } $else { default: d(); break; }\n$comment(\"else-if arm\")\n$if(a) { work(); } $else_if(b) { $comment(\"inner\")\ncase 3: c(); break; }\n$comment(\"else arm\")\n$if(a) { work(); } $else { default: d(); break; }\n$comment(\"inner\")\n$for(t in ts) { work($N(t)); } } }",
+        "C { struct $N(name) { int x; } $comment(\"decl\"); }",
+        "C { struct NoSemi { int x; }\nint after = 1; }",
+        "C { struct EofTrail { int x; } unclosed_name }",
+        "C { #define BLOCK(x) do { use(x); } while (0) }",
+        "C { do { x++; } while (x < 10); }",
+        "C { do { x++; } while (x < 10) }",
+        "C { do { x++; } while (cond) { y(); } }",
+        "C { switch (x) { $comment(\"line1\"); $comment(\"line2\"); case 1: a(); break; $if(flag) { case 2: b(); break; } $else_if(other) { case 3: c(); break; } $else { default: d(); break; } } }",
+        "C { switch (x) { case 1: { break; } } }",
+        "C { struct Config c = {\n.host = \"a\",\n\n.port = 80\n}; }",
+        "C { struct Config c = {\n.host = \"a\",\n$for(k in ks) { .$N(k) = 1 }\n}; }",
+        "C { Point p = (Point){.x = 1, .y = 2}; }",
+        "C { int x = (1 + 2); }",
+        "C { int x = arr[0](1); }",
+        "C { int x = 1(2); }",
+        "C { int x = (void*)(int)*ptr; }",
+        "C { int x = () + 1; }",
+        "C { int x = ({ int y = 1; y; }); }",
+        "C { int x = foo({1, 2}); }",
+        "C { int x = foo(a, {1, 2}); }",
+        "C { int x = (int){1; 2;}; }",
+        "C { int x = f(int); }",
+        "C { int x = (int)*=2; }",
+        "C { int x = foo() * 2; }",
+        "C { int x = (foo)(1); }",
+        "C { int x = a(1, 2) + (b)(3); }",
+        "C { int x = return(1); }",
+        "C { int x = foo() + 1; }",
+        "C { #include <stdio.h> <extra> }",
+        "C { struct Config c = {.$N(k) = 1, .$N(v) = 2}; }",
+        "C { $N(fn_name)(a, b); }",
+        "C { int a = (1) * b; }",
+        "C { (int) + 1; }",
+        "C { struct S s = {.a = 1}; }",
+        "C { if (ok) { a(); } }",
+        "C { int x = (a + b); }",
+        "C { int x = (foo); }",
+        "C { int x = ((int)*p); }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse C input: {src}"
+        );
+    }
+
+    // Error accumulation across C calls, braced initializers, control flow, and preprocessor lines.
+    for (src, expected_count) in [
+        ("C { foo($L(let), $N(struct)); }", 2),
+        (
+            "C { struct Config c = {.$N(struct) = $L(let), .port = $L(enum)}; }",
+            3,
+        ),
+        (
+            "C { $T(let) c = {.a = $L(struct), .b = 2, .c = $N(enum)} $comment(let); }",
+            4,
+        ),
+        ("C { #define PAIR(a, b) ($L(let) + $N(struct)) }", 2),
+        (
+            "C { typedef struct Point { int $N(struct); } $N(enum); }",
+            2,
+        ),
+        ("C { do { $L(let); } while ($N(struct)); }", 2),
+        (
+            "C { if ($L(let)) { $N(struct); } else if ($L(enum)) { $N(fn); } else { $L(type); } }",
+            5,
+        ),
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        let err = match super::super::parse_input(input) {
+            Ok(_) => panic!("expected accumulated errors for {src}"),
+            Err(err) => err,
+        };
+        let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+        assert_eq!(messages.len(), expected_count, "for {src}: {messages:?}");
+    }
 }

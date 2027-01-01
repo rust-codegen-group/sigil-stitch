@@ -353,6 +353,10 @@ impl CodeLang for C {
             }
     }
 
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
     fn render_imports(&self, imports: &ImportGroup) -> String {
         if imports.entries().is_empty() {
             return String::new();
@@ -376,7 +380,7 @@ impl CodeLang for C {
         }
 
         system_headers.sort_by_key(|e| &e.module);
-        local_headers.sort_by_key(|e| &e.module);
+        local_headers.sort_by_key(|e| strip_local_prefix(&e.module));
 
         let mut lines: Vec<String> = Vec::new();
 
@@ -579,5 +583,41 @@ mod tests {
         let c = C::new().with_indent("\t").with_extension("h");
         assert_eq!(c.file_extension(), "h");
         assert_eq!(c.indent_unit(), "\t");
+        assert_eq!(c.import_only_file_suffix(), "");
+    }
+
+    #[test]
+    fn test_render_imports_sorts_local_headers_by_rendered_path() {
+        let c = C::new();
+        let imports = ImportGroup::from(vec![
+            ImportEntry {
+                module: "./config.h".into(),
+                name: "Config".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "../parent.h".into(),
+                name: "Parent".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "./-alpha.h".into(),
+                name: "Alpha".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+        ]);
+        assert_eq!(
+            c.render_imports(&imports),
+            "#include \"-alpha.h\"\n#include \"../parent.h\"\n#include \"config.h\""
+        );
     }
 }

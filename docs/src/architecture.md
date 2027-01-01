@@ -359,6 +359,19 @@ composite literals, `const`/`var`/`type` paren blocks, and inline comments are
 verified as a fixed point across widths by the `gofmt` oracle (`just gofmt-go`).
 Opaque `$L`, raw bodies, and runtime source remain caller-owned escape hatches.
 
+C's private layout planner (`src/lang/c_layout.rs`) lowers structured function
+parameter lists (with coupled ` {` / `;` tails and suffix wrapping for
+trailing `__attribute__((...))` annotations), empty function bodies (`{\n}\n`),
+function-pointer `typedef` parameter lists (preserving `(void)` prototypes when
+empty), ASCII-sorted local `#include` headers, and import-only file endings
+(`import_only_file_suffix() == ""`) into the same `LayoutBlock` carrier and
+`CodeLang` hooks. Structured C declarations, typedefs, imports, quoted calls,
+parameters, braced initializers, control flow, preprocessor lines, and aligned
+inline comments are verified as a fixed point across widths and 4-space,
+2-space, and tab indentation by the pinned `clang-format 23.1.8` oracle
+(`just clang-format-c`). Opaque `$L`, raw bodies, and runtime source remain
+caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

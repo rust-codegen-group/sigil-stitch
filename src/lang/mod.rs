@@ -48,6 +48,7 @@ pub mod rewrite;
 
 mod bash_function_lowering;
 mod c_function_lowering;
+mod c_layout;
 pub(crate) mod closed_sum_lowering;
 mod cpp_function_lowering;
 mod csharp_constraints;

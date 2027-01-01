@@ -3,9 +3,11 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::lang::c::C;
-use crate::lang::function_lowering::{SignatureBuilder, tupled_parameter_list};
+use crate::lang::c_layout::{self, CSignatureTail};
+use crate::lang::function_lowering::SignatureBuilder;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
@@ -49,45 +51,44 @@ pub(crate) fn lower(
         signature.push_literal(" ");
     }
     signature.push_literal(function.name());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
-    append_suffixes(&mut signature, function);
+
+    let params: Vec<CodeBlock> = function
+        .parameters()
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect();
+    let tail = if function.body().is_some() {
+        CSignatureTail::OpenBrace
+    } else {
+        CSignatureTail::Semicolon
+    };
+    signature.push_nodes(c_layout::parameters_with_tail(params, function.suffixes(), tail).nodes);
+    signature.append_to(&mut block);
+    block.add_line();
 
     if let Some(body) = function.body() {
-        signature.push_literal(" {");
-        signature.append_to(&mut block);
-        block.add_line();
-        block.add("%>", ());
-        block.add_code(body.clone());
-        if !body.ends_with_newline_or_block_close() {
-            block.add_line();
+        if !body.is_empty() {
+            block.add("%>", ());
+            block.add_code(body.clone());
+            if !body.ends_with_newline_or_block_close() {
+                block.add_line();
+            }
+            block.add("%<", ());
         }
-        block.add("%<}", ());
-        block.add_line();
-    } else {
-        signature.push_literal(";");
-        signature.append_to(&mut block);
+        block.add("}", ());
         block.add_line();
     }
     block.build()
 }
 
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &C, parameter: &ParameterSpec) {
+fn lower_parameter(lang: &C, parameter: &ParameterSpec) -> CodeBlock {
+    let mut nodes = Vec::new();
     if !parameter.param_type().is_empty() {
-        block.add("%T ", parameter.param_type().clone());
+        nodes.push(CodeNode::TypeRef(parameter.param_type().clone()));
+        nodes.push(CodeNode::Literal(" ".to_owned()));
     }
-    block.add("%L", lang.escape_reserved(parameter.name()));
-}
-
-fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
-    for suffix in function.suffixes() {
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
-    }
+    nodes.push(CodeNode::Literal(lang.escape_reserved(parameter.name())));
+    CodeBlock { nodes }
 }
 
 fn emit_preamble(

@@ -123,8 +123,10 @@ pub(crate) enum LayoutPlan {
     Delimited(DelimitedLayout),
     /// A single compound argument hugged by outer delimiters (`createClient({ ... })`).
     HuggingChoice { open: String, close: String },
-    /// A Rust `= rhs` binding/alias right-hand side lowered through `rust_layout::attached_rhs`.
-    RustAttachedEqualsRhs,
+    /// A 4-tier `= rhs` right-hand side (`Flat` -> `AllLinesFlat` -> `AdaptiveFirstLine`
+    /// -> indented fallback) used by Rust `let`/`const`/`static`/`type` and C 3+-item
+    /// braced initializers.
+    AttachedEqualsRhs,
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -174,7 +176,7 @@ impl LayoutPlan {
             Self::Delimited(layout) => {
                 !layout.flat_prefix.is_empty() || !layout.broken_prefix.is_empty()
             }
-            Self::HuggingChoice { .. } | Self::RustAttachedEqualsRhs => true,
+            Self::HuggingChoice { .. } | Self::AttachedEqualsRhs => true,
         }
     }
 }
@@ -309,6 +311,7 @@ pub(crate) enum Statement {
     ControlFlow {
         branches: Vec<Branch>,
         trailing_semicolon: bool,
+        trailing_clause: Option<FormattedCode>,
     },
     Indent,
     Dedent,

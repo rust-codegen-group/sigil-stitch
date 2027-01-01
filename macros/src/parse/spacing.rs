@@ -2,6 +2,7 @@ use proc_macro2::{Delimiter, Group, Spacing, TokenTree};
 
 use super::MacroLang;
 use super::annotate::TokenAnnotation;
+use super::c_groups::CContext;
 use super::ecmascript_groups::{EcmaScriptContext, EcmaScriptDialect};
 use super::go_groups::GoContext;
 use super::rust_groups::RustContext;
@@ -72,6 +73,7 @@ pub(super) enum MacroSpacingPolicy {
     EcmaScript(EcmaScriptContext),
     Rust(RustContext),
     Go(GoContext),
+    C(CContext),
 }
 
 /// Deferred line-suffix policy selected for an inline `$comment(...)`.
@@ -124,6 +126,8 @@ impl MacroSpacingPolicy {
             Self::Rust(RustContext::statement())
         } else if lang.is_go() {
             Self::Go(GoContext::statement())
+        } else if lang.is_c() {
+            Self::C(CContext::statement())
         } else {
             Self::Generic
         }
@@ -143,6 +147,8 @@ impl MacroSpacingPolicy {
             ))
         } else if lang.is_rust() {
             Self::Rust(RustContext::control_header())
+        } else if lang.is_c() {
+            Self::C(CContext::control_header())
         } else {
             Self::for_language(lang)
         }
@@ -158,6 +164,7 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(context) => Self::EcmaScript(context.with_layout()),
             Self::Rust(context) => Self::Rust(context.with_layout()),
             Self::Go(context) => Self::Go(context.with_layout()),
+            Self::C(context) => Self::C(context.with_layout()),
         }
     }
 
@@ -168,7 +175,7 @@ impl MacroSpacingPolicy {
     ) -> LoopSeparator {
         if self.break_after_comma() && is_string_literal(&separator.expr, ", ") {
             separator.intent = SeparatorIntent::CommaSpace {
-                inline_soft_break: matches!(self, Self::Rust(_) | Self::Go(_)),
+                inline_soft_break: matches!(self, Self::Rust(_) | Self::Go(_) | Self::C(_)),
                 trailing_comma_cap: self.loop_trailing_comma_cap(body_tokens),
             };
         }
@@ -179,6 +186,7 @@ impl MacroSpacingPolicy {
         match self {
             Self::EcmaScript(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
+            Self::C(context) => context.loop_trailing_comma_cap(),
             Self::Generic | Self::Python(_) | Self::Go(_) => LoopTrailingCommaCap::Allowed,
         }
     }
@@ -199,6 +207,7 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Rust(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Go(context) => Some(context.inline_comment_suffix()),
+            Self::C(context) => Some(context.inline_comment_suffix()),
         }
     }
 
@@ -261,6 +270,7 @@ impl MacroSpacingPolicy {
             {
                 TokenAnnotation::CallOpen
             }
+            Self::C(context) => context.annotate_group(tokens, pos, group, annotation),
             _ => annotation,
         }
     }
@@ -282,6 +292,9 @@ impl MacroSpacingPolicy {
             }
             Self::Go(parent) => {
                 return Self::Go(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::C(parent) => {
+                return Self::C(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Python(parent) => parent,
             Self::Generic => return Self::Generic,
@@ -352,6 +365,9 @@ impl MacroSpacingPolicy {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Go(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
+            Self::C(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
             Self::Python(context) => context,
@@ -433,6 +449,7 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(context) => context.break_after_comma(),
             Self::Rust(context) => context.break_after_comma(),
             Self::Go(context) => context.break_after_comma(),
+            Self::C(context) => context.break_after_comma(),
         }
     }
 
@@ -500,6 +517,7 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(context) => return context.layout_spec(group, inner, open, close),
             Self::Rust(context) => return context.layout_spec(group, inner, open, close),
             Self::Go(context) => return context.layout_spec(group, inner, open, close),
+            Self::C(context) => return context.layout_spec(group, inner, open, close),
             Self::Python(context) => context,
             Self::Generic => return None,
         };
@@ -823,7 +841,13 @@ pub(super) fn maybe_space_with_colon(
     if let PrevTokenKind::Punct(ch, _) = current {
         match ch {
             ',' | ';' | ')' | ']' => return,
-            '.' if annotation != TokenAnnotation::DotArg => return,
+            '.' if !matches!(
+                annotation,
+                TokenAnnotation::DotArg | TokenAnnotation::PrefixOp
+            ) =>
+            {
+                return;
+            }
             ':' if annotation != TokenAnnotation::DoubleColonOp
                 && annotation != TokenAnnotation::SymbolColon =>
             {

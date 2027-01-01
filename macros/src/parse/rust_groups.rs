@@ -439,7 +439,7 @@ impl RustContext {
 }
 
 /// Format a top-level Rust `let`, `const`, `static`, or `type` statement so its
-/// `= rhs` right-hand side uses `rust_layout::attached_rhs` (4-tier `Flat` ->
+/// `= rhs` right-hand side uses `layout::attached_rhs` (4-tier `Flat` ->
 /// `AllLinesFlat` -> `AdaptiveFirstLine` -> indented wrapped fallback).
 pub(super) fn format_attached_equals_statement(
     tokens: &[TokenTree],
@@ -463,7 +463,7 @@ pub(super) fn format_attached_equals_statement(
             in_control_header: false,
         });
         match format_fragment(&tokens[matched.eq_pos + 1..matched.rhs_end], rhs_policy) {
-            Ok(rhs) => out.push_layout(rhs, LayoutPlan::RustAttachedEqualsRhs),
+            Ok(rhs) => out.push_layout(rhs, LayoutPlan::AttachedEqualsRhs),
             Err(error) => combine(&mut errors, error),
         }
         push_trailing_inline_comments(tokens, matched.rhs_end, &mut out, &mut errors);

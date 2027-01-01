@@ -38,7 +38,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 |---------|-----------------|-------------------|
 | `Unaware` | Custom external languages | Universal heuristics only |
 | `Bash` | `sigil_quote!(Bash { ... })` | Shell-specific (see below) |
-| `C` | `sigil_quote!(C { ... })` | No angle generics, postfix `*` pointer |
+| `C` | `sigil_quote!(C { ... })` | Structured calls/params/braced initializers, tight `#include <...>` and no-wrap preprocessor guard, designated `.field`, chained `int***` and cast unary spacing, semicolon type blocks / `typedef struct ... Name;` / `do ... while` / `switch` case dedent, alignable inline `$comment`, no angle generics |
 | `Cpp` | `sigil_quote!(Cpp { ... })` | Postfix `*` pointer, postfix `&` reference |
 | `CSharp` | `sigil_quote!(CSharp { ... })` | Postfix `*` pointer, postfix `?` nullable |
 | `Dart` | `sigil_quote!(Dart { ... })` | Postfix `?` nullable |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, and `Go` each own their delimiter
+`Rust`, `Go`, and `C` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -184,7 +184,7 @@ into private layout plans before lowering to `CodeNode::Layout`.
   width and roll back to an indented wrapped form otherwise.
 - **Four-tier `=` right-hand sides**: Top-level `let`, `const`, `static`, and `type`
   statements (including `pub type Alias = $T(ty);`) lower their `= rhs` expression
-  through `rust_layout::attached_rhs` (`Flat` -> `AllLinesFlat` -> `AdaptiveFirstLine`
+  through `layout::attached_rhs` (`Flat` -> `AllLinesFlat` -> `AdaptiveFirstLine`
   -> indented wrapped fallback), excluding `let ... else`, closures, control-flow
   blocks, and bare `$C(...)`/`$L(...)` splices.
 - **Closure pipes and inline braces**: Single `|` tokens forming Rust closure
@@ -293,7 +293,56 @@ remain caller-owned escape hatches.
   annotation — suppressing space on both sides: `?string`, `?User`.
 - **No angle generics**: Both are excluded from `has_angle_generics()`.
 
-### C / C++ / C#
+### C
+
+C macro input (`macros/src/parse/c_groups.rs`) classifies calls, function and
+function-pointer parameter lists, positional and designated braced initializers
+(`{1, 2, 3}`, `{.host = "a", .port = 80}`, `{[0] = 1, [2] = 3}`, compound
+literals `(struct Point){.x = 1, .y = 2}`), `for`/`if`/`while`/`switch` headers,
+C-style casts, `sizeof`/`_Alignof` operands, `__attribute__((...))` groups, and
+preprocessor directives (`#include`, `#define`, `#if`, `#ifdef`, `#ifndef`,
+`#elif`, `#else`, `#endif`, `#pragma`, `#undef`) into private layout plans
+before lowering to `CodeNode::Layout`.
+
+- **Coupled layout without automatic trailing commas**: Calls, function
+  parameters, and braced initializers wrap one item per line with coupled
+  delimiters and `TrailingCommaPolicy::Never` (forbidding trailing commas in
+  `$for` loops as well). Explicit author-written trailing commas inside braced
+  initializers preserve the trailing comma and force multiline layout. Braced
+  initializer assignments with three or more items (and no explicit trailing
+  comma or inner comments) reuse four-tier `= rhs` choice wrapping to match
+  `clang-format` across column limits and indentation widths.
+- **Preprocessor protection and `#include <...>` spacing**: Preprocessor lines
+  starting with `#` disable layout wrapping completely so `#define` macros never
+  emit bare newlines, while `#include <...>` suppresses inner angle spaces
+  without enabling angle generics in ordinary C expressions (`a < b && c > d`).
+- **Pointers, casts, and designators**: Chained postfix pointer declarators
+  (`int** pp`, `int*** ppp`, `$T(ty)*** p`) keep stars tight to the type while
+  preserving the space before the identifier; C-style casts attach tightly to
+  unary operands (`(int)*ptr`, `(int)**pp`, `(int)-x`, `(void*)&x`, `(int)~bits`,
+  `(bool)!flag`, `(int*)malloc(...)`) without disturbing binary expressions
+  (`(a + b) * c`, `a * b`); designated `.field` initializers and variadic `...`
+  parameters retain separating space after `,` while keeping `.field` tight.
+- **C control flow and type blocks**: Semicolon-terminated `struct`/`union`/
+  `enum` blocks retain `;`, `typedef struct ... { ... } Name;` and
+  `struct S { ... } var;` keep trailing declarators attached to `}`,
+  `do { ... } while (cond);` chains the trailing `while` clause onto `}`, and
+  `switch` bodies dedent `case` / `default` labels (including stacked
+  fallthrough labels, leading comments, braced `case N: { ... }` arms, and
+  `$for`/`$if` arms) to the `switch` column (`IndentCaseLabels: false`).
+- **Alignable deferred inline `$comment(...)`**: Inline `$comment(...)` lowers
+  to an alignable deferred `LineSuffix` (`IgnoreWidth`; breaks enclosing
+  delimited groups while staying inline on statements) so trailing comments
+  align across statements, calls, initializers, and parameters.
+
+The pinned `clang-format 23.1.8` oracle (`just clang-format-c`) checks
+structured C declarations, typedefs, imports, quoted groups, control flow,
+preprocessor directives, and inline comments as fixed points across 40, 60, 80,
+and 100 columns and 4-space, 2-space, and tab indentation. As with Python,
+JavaScript, TypeScript, Rust, and Go, opaque `$L` content, raw blocks, and
+unstructured braces remain caller-owned escape hatches.
+
+### C++ / C#
 
 - **Postfix pointer (`Config*`)**: `*` span-adjacent to the preceding ident or generic close gets
   `PostfixStar` — no space before: `Config* p`, `std::vector<int>* p`.
@@ -301,7 +350,6 @@ remain caller-owned escape hatches.
   close gets `PostfixAmpersand` — no space before: `auto& x`, `std::vector<int>& r`.
 - **Postfix nullable (`int?`)**: C# only — `?` span-adjacent to the preceding ident gets
   `PostfixQuestion` — no space before: `int? count`.
-- **No angle generics** (C only): C is excluded from `has_angle_generics()`.
 
 ### Inline `$for` / `$if` Meta-Directives
 

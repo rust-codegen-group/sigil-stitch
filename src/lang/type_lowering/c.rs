@@ -3,9 +3,11 @@
 #![deny(deprecated)]
 
 use crate::code_block::{Arg, CodeBlock};
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::c::C;
+use crate::lang::c_layout::{self, CSignatureTail};
 use crate::spec::modifiers::{TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
 use crate::spec::where_spec::{CallableParam, CallableParamPresence};
@@ -155,19 +157,25 @@ fn lower_alias(lang: &C, type_: &ValidatedType<'_>) -> Result<CodeBlock, SigilSt
             returns,
         } => {
             let result = callback_result(type_.name(), returns)?;
-            block.add("typedef %T (*%L)(", (result.clone(), type_.name()));
-            // Before C23, () leaves the argument list unspecified.
+            block.add("typedef %T (*%L)", (result.clone(), type_.name()));
+            // Before C23, () leaves the argument list unspecified; keep `(void);`
+            // fixed so narrow widths never wrap the nullary prototype keyword.
             if parameters.is_empty() {
-                block.add("void", ());
-            }
-            for (index, parameter) in parameters.iter().enumerate() {
-                let type_name = callback_parameter(type_.name(), parameter)?;
-                if index > 0 {
-                    block.add(", ", ());
+                block.add("(void);", ());
+            } else {
+                let mut param_blocks = Vec::with_capacity(parameters.len());
+                for parameter in parameters {
+                    let type_name = callback_parameter(type_.name(), parameter)?;
+                    param_blocks.push(CodeBlock {
+                        nodes: vec![CodeNode::TypeRef(type_name.clone())],
+                    });
                 }
-                block.add("%T", type_name.clone());
+                block.add_code(c_layout::parameters_with_tail(
+                    param_blocks,
+                    &[],
+                    CSignatureTail::Semicolon,
+                ));
             }
-            block.add(");", ());
         }
         target => {
             block.add(&format!("typedef %T {};", type_.name()), target.clone());

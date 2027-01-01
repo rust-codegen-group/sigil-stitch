@@ -536,6 +536,13 @@ impl CodeBlock {
         )
     }
 
+    /// Build the 4-tier attached `= rhs` layout used by Rust bindings/aliases
+    /// and C multi-item braced initializers authored inside `sigil_quote!`.
+    #[doc(hidden)]
+    pub fn __sigil_attached_equals_rhs(rhs: Self) -> Self {
+        crate::lang::layout::attached_rhs(crate::lang::layout::AttachedRhsPrefix::Equals, rhs)
+    }
+
     /// Wrap an inline comment emitted by `sigil_quote!` in a deferred line
     /// suffix so trailing separators (`;`, `,`, `)`) land before the comment.
     #[doc(hidden)]

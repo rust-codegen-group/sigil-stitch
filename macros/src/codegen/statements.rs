@@ -98,9 +98,11 @@ fn generate_statement(
         Statement::ControlFlow {
             branches,
             trailing_semicolon,
+            trailing_clause,
         } => generate_control_flow(
             branches,
             *trailing_semicolon,
+            trailing_clause.as_ref(),
             context,
             builder,
             helper_error,
@@ -222,15 +224,11 @@ fn generate_code_line(
 fn generate_control_flow(
     branches: &[Branch],
     trailing_semicolon: bool,
+    trailing_clause: Option<&FormattedCode>,
     context: &mut GenerateContext,
     builder: &Ident,
     helper_error: &Ident,
 ) -> TokenStream {
-    let end = if trailing_semicolon {
-        quote! { #builder.end_control_flow_with_semicolon(); }
-    } else {
-        quote! { #builder.end_control_flow(); }
-    };
     let mut generated = TokenStream::new();
 
     for (index, branch) in branches.iter().enumerate() {
@@ -254,11 +252,36 @@ fn generate_control_flow(
         });
     }
 
-    generated.extend(quote! {
-        if #helper_error.is_none() {
-            #end
-        }
-    });
+    if let Some(clause) = trailing_clause {
+        let clause_call = generate_formatted(
+            clause,
+            context,
+            builder,
+            helper_error,
+            if trailing_semicolon {
+                FormattedCall::Statement
+            } else {
+                FormattedCall::Line
+            },
+        );
+        generated.extend(quote! {
+            if #helper_error.is_none() {
+                #builder.end_control_flow_no_newline();
+                #clause_call
+            }
+        });
+    } else {
+        let end = if trailing_semicolon {
+            quote! { #builder.end_control_flow_with_semicolon(); }
+        } else {
+            quote! { #builder.end_control_flow(); }
+        };
+        generated.extend(quote! {
+            if #helper_error.is_none() {
+                #end
+            }
+        });
+    }
     generated
 }
 

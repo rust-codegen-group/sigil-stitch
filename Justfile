@@ -57,6 +57,10 @@ rustfmt-rust:
 gofmt-go:
     scripts/check-gofmt-go.sh
 
+# Check generated C against the pinned clang-format oracle
+clang-format-c:
+    scripts/check-clang-format-c.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script
