@@ -377,6 +377,8 @@ fn narrow_function_fragment(language: &str, count: usize) -> &'static str {
         ("java", 2) => {
             "<T, U>\n        T\n                work(\n                        T\n                                first,\n                        U\n                                second) {"
         }
+        ("swift", 1) => "func work<\n    T\n>",
+        ("swift", 2) => "func work<\n    T,\n    U\n>",
         ("typescript", 1) => "function work<\n  T,\n>",
         ("typescript", 2) => "function work<\n  T,\n  U,\n>",
         ("rust", 2) => "fn work<\n    T,\n    U,\n>",

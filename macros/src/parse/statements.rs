@@ -124,11 +124,15 @@ pub(super) fn parse_one_statement(
                 && !is_lua_table_semi
                 && !super::util::ends_with_sigil_directive(&collected)
                 && brace_classifier::looks_like_control_flow_header(&collected, lang);
+            let is_swift_multiline_brace = lang.is_swift()
+                && !super::util::ends_with_sigil_directive(&collected)
+                && super::swift_groups::is_swift_multiline_brace_block(g);
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
                 && !is_cpp_block_decl_or_lambda
                 && !is_lua_control_flow_brace
+                && !is_swift_multiline_brace
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
@@ -180,6 +184,13 @@ pub(super) fn parse_one_statement(
             // languages (Lua, Ruby, Elixir) use `{` for table/hash literals
             // and can only detect control flow from surrounding keywords.
             // Delegated to `brace_classifier` for the heuristic logic.
+            if lang.is_swift()
+                && !super::util::ends_with_sigil_directive(&collected)
+                && let Some((stmt, next_pos)) =
+                    try_parse_swift_multiline_closure(&collected, g, pos, tokens, lang, policy)?
+            {
+                return Ok((stmt, next_pos));
+            }
             match brace_classifier::classify(&collected, g, &tokens[pos + 1..], lang) {
                 BraceKind::Literal => {
                     collected.push(tt.clone());
@@ -367,6 +378,9 @@ fn parse_control_flow(
             .is_some_and(|t| is_ident(t, "switch"))
     {
         body = super::stmt_rewrite::rewrite_c_switch_body(body);
+    } else if lang.is_swift() && super::swift_groups::is_swift_switch_header(&normalized_condition)
+    {
+        body = super::stmt_rewrite::rewrite_swift_switch_body(body);
     }
 
     let mut branches = vec![Branch {
@@ -391,15 +405,27 @@ fn parse_control_flow(
         let is_elif_like = is_elseif || is_elif || is_elsif;
         let is_java_catch = lang.is_java() && is_ident(&tokens[pos], "catch");
         let is_java_finally = lang.is_java() && is_ident(&tokens[pos], "finally");
+        let is_swift_catch = lang.is_swift()
+            && branches
+                .first()
+                .is_some_and(|branch| branch.intent == BranchIntent::Do)
+            && is_ident(&tokens[pos], "catch");
 
-        if is_else || is_elif_like || is_cpp_catch || is_java_catch || is_java_finally {
+        if is_else
+            || is_elif_like
+            || is_cpp_catch
+            || is_java_catch
+            || is_java_finally
+            || is_swift_catch
+        {
             let kw_span = tokens[pos].span();
             let keyword: String = tokens[pos].to_string();
             pos += 1; // consume keyword
 
-            // For bare `else`/`finally` with no condition tokens, use keyword as-is.
-            // For `elseif`/`elif`/`elsif`/`catch`, collect tokens until `{` as condition.
-            let is_bare_keyword = is_else || is_java_finally;
+            // For bare `else`/`finally` and bare Swift `catch` with no condition
+            // tokens, use keyword as-is. For `elseif`/`elif`/`elsif`/patterned
+            // `catch`, collect tokens until `{` as condition.
+            let is_bare_keyword = is_else || is_java_finally || is_swift_catch;
 
             // Collect tokens until we find a brace group.
             let mut else_condition_tokens: Vec<TokenTree> = Vec::new();
@@ -450,18 +476,19 @@ fn parse_control_flow(
                         condition.format_mut().insert_str(0, &format!("{prefix} "));
                     }
 
-                    let branch_intent = if is_cpp_catch || is_java_catch || is_java_finally {
-                        BranchIntent::Generic
-                    } else if is_elif_like {
-                        BranchIntent::ElseIf
-                    } else if else_condition_tokens.is_empty() || bare_keyword_with_comments {
-                        BranchIntent::Else
-                    } else {
-                        match classify_branch(&normalized_condition_tokens, lang) {
-                            BranchIntent::If => BranchIntent::ElseIf,
-                            other => other,
-                        }
-                    };
+                    let branch_intent =
+                        if is_cpp_catch || is_java_catch || is_java_finally || is_swift_catch {
+                            BranchIntent::Generic
+                        } else if is_elif_like {
+                            BranchIntent::ElseIf
+                        } else if else_condition_tokens.is_empty() || bare_keyword_with_comments {
+                            BranchIntent::Else
+                        } else {
+                            match classify_branch(&normalized_condition_tokens, lang) {
+                                BranchIntent::If => BranchIntent::ElseIf,
+                                other => other,
+                            }
+                        };
 
                     branches.push(Branch {
                         condition,
@@ -479,7 +506,7 @@ fn parse_control_flow(
             if !found_brace {
                 let message = if is_java_catch || is_java_finally {
                     "expected `{` after `catch`/`finally`"
-                } else if is_cpp_catch {
+                } else if is_cpp_catch || is_swift_catch {
                     "expected `{` after `catch`"
                 } else {
                     "expected `{` after `else`/`elseif`/`elif`/`elsif`"
@@ -629,6 +656,46 @@ fn parse_control_flow(
                 code,
                 terminated: false,
             }),
+            pos,
+        )
+    } else if lang.is_swift()
+        && branches.len() == 1
+        && super::swift_groups::is_swift_repeat_header(&normalized_condition)
+        && pos < tokens.len()
+        && is_ident(&tokens[pos], "while")
+    {
+        // Swift `repeat { ... } while cond` trailing while-condition clause.
+        let mut tail_tokens = Vec::new();
+        let mut tail_prev_end_line: Option<usize> = None;
+        let mut terminated = false;
+        while pos < tokens.len() {
+            if is_semicolon(&tokens[pos]) {
+                terminated = true;
+                pos += 1;
+                break;
+            }
+            match line_boundary(tokens, pos, &tail_tokens, tail_prev_end_line) {
+                LineBoundary::Continue => {}
+                LineBoundary::ContinueWithoutMarker => {
+                    tail_tokens.pop();
+                    tail_tokens.pop();
+                }
+                LineBoundary::Split => break,
+            }
+            tail_prev_end_line = Some(tokens[pos].span().end().line);
+            tail_tokens.push(tokens[pos].clone());
+            pos += 1;
+        }
+        let mut code = match tokens_to_format_with_policy(&tail_tokens, lang, header_policy) {
+            Ok(code) => code,
+            Err(error) => {
+                combine(&mut errors, error);
+                crate::ir::FormattedCode::new()
+            }
+        };
+        code.format_mut().insert(0, ' ');
+        (
+            ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
             pos,
         )
     } else {
@@ -1136,6 +1203,67 @@ fn parse_paren_block(
     let body = parse_body(&body_tokens, lang, body_policy)?;
 
     Ok((Statement::ParenBlock { header, body }, paren_pos + 1))
+}
+
+/// Parse a multiline Swift closure whose opening line carries a signature
+/// ending in `in` (such as `let f = { (x: Int) -> Int in\n    return x * 2\n}`
+/// or `fetch(url: url) { response in\n    print(response)\n}`).
+fn try_parse_swift_multiline_closure(
+    prefix_tokens: &[TokenTree],
+    brace_group: &proc_macro2::Group,
+    brace_pos: usize,
+    tokens: &[TokenTree],
+    lang: MacroLang,
+    policy: MacroSpacingPolicy,
+) -> syn::Result<Option<(Statement, usize)>> {
+    let inner: Vec<TokenTree> = brace_group.stream().into_iter().collect();
+    let Some(split) =
+        super::swift_groups::split_swift_multiline_closure(prefix_tokens, brace_group, &inner)
+    else {
+        return Ok(None);
+    };
+
+    let mut errors = None;
+    let header_policy = policy.for_control_header(lang);
+    let mut header = if prefix_tokens.is_empty() {
+        crate::ir::FormattedCode::new()
+    } else {
+        match tokens_to_format_with_policy(prefix_tokens, lang, header_policy) {
+            Ok(prefix) => prefix,
+            Err(error) => {
+                combine(&mut errors, error);
+                crate::ir::FormattedCode::new()
+            }
+        }
+    };
+    if header.format().is_empty() {
+        header.format_mut().push_str("{ ");
+    } else {
+        header.format_mut().push_str(" { ");
+    }
+    match tokens_to_format_with_policy(split.header_tokens, lang, header_policy) {
+        Ok(signature) => header.append(signature),
+        Err(error) => combine(&mut errors, error),
+    }
+
+    let body = match parse_body(split.body_tokens, lang, policy) {
+        Ok(body) => body,
+        Err(error) => {
+            combine(&mut errors, error);
+            Vec::new()
+        }
+    };
+
+    let mut next_pos = brace_pos + 1;
+    if next_pos < tokens.len() && is_semicolon(&tokens[next_pos]) {
+        next_pos += 1;
+    }
+
+    if let Some(error) = errors {
+        return Err(error);
+    }
+
+    Ok(Some((Statement::BraceBlock { header, body }, next_pos)))
 }
 
 #[cfg(test)]

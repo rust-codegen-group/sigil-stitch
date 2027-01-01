@@ -145,25 +145,39 @@ fn generate_statement(
         ),
         Statement::MetaLet { local, .. } => quote! { #local },
         Statement::ParenBlock { header, body } => {
-            let header = generate_call(header, context, helper_error, |args| {
-                let format = header.format();
-                quote! {
-                    #builder.add(#format, #args);
-                    #builder.add_line();
-                    #builder.add("%>", ());
-                }
-            });
-            let body = generate_sequence(body, context, builder, helper_error);
-            quote! {
-                #header
-                if #helper_error.is_none() {
-                    #body
-                    if #helper_error.is_none() {
-                        #builder.add("%<", ());
-                        #builder.add(")", ());
-                        #builder.add_line();
-                    }
-                }
+            generate_delimited_block(header, body, ")", context, builder, helper_error)
+        }
+        Statement::BraceBlock { header, body } => {
+            generate_delimited_block(header, body, "}", context, builder, helper_error)
+        }
+    }
+}
+
+fn generate_delimited_block(
+    header: &FormattedCode,
+    body: &[Statement],
+    close: &str,
+    context: &mut GenerateContext,
+    builder: &Ident,
+    helper_error: &Ident,
+) -> TokenStream {
+    let header = generate_call(header, context, helper_error, |args| {
+        let format = header.format();
+        quote! {
+            #builder.add(#format, #args);
+            #builder.add_line();
+            #builder.add("%>", ());
+        }
+    });
+    let body = generate_sequence(body, context, builder, helper_error);
+    quote! {
+        #header
+        if #helper_error.is_none() {
+            #body
+            if #helper_error.is_none() {
+                #builder.add("%<", ());
+                #builder.add(#close, ());
+                #builder.add_line();
             }
         }
     }

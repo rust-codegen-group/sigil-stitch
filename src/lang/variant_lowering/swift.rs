@@ -3,8 +3,10 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::SigilStitchError;
 use crate::lang::swift::Swift;
+use crate::lang::swift_layout;
 use crate::spec::enum_variant_spec::ValidatedVariants;
 
 use super::{emit_doc, emit_raw_annotations, emit_structured_annotations};
@@ -20,14 +22,14 @@ pub(crate) fn lower(
         emit_raw_annotations(&mut block, variant);
         block.add(&format!("case {}", variant.name()), ());
         if !variant.positional_payload().is_empty() {
-            block.add("(", ());
-            for (index, payload) in variant.positional_payload().iter().enumerate() {
-                if index > 0 {
-                    block.add(", ", ());
-                }
-                block.add("%T", payload.clone());
-            }
-            block.add(")", ());
+            let items = variant
+                .positional_payload()
+                .iter()
+                .map(|payload| CodeBlock {
+                    nodes: vec![CodeNode::TypeRef(payload.clone())],
+                })
+                .collect();
+            block.push_nodes(swift_layout::case_payload_list(items).nodes);
         }
         block.add_line();
     }

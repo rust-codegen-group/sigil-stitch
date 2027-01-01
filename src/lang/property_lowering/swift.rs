@@ -7,6 +7,7 @@ use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::swift::is_valid_identifier;
 use crate::lang::swift::Swift;
+use crate::lang::swift_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
@@ -89,12 +90,9 @@ pub(crate) fn lower(
     if property.modifiers().is_static {
         block.add("static ", ());
     }
-    block.add(
-        "var %L: %T {",
-        (
-            lang.escape_field_name(property.name()),
-            property.property_type().clone(),
-        ),
+    block.add("var %L", lang.escape_field_name(property.name()));
+    block.push_nodes(
+        swift_layout::property_type_and_open_brace(property.property_type().clone()).nodes,
     );
     block.add_line();
     block.add("%>", ());

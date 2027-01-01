@@ -423,6 +423,30 @@ across widths 40, 60, 80, and 100 in 2-space, 4-space, and tab indentation by
 the pinned `stylua 2.7.0` oracle (`just stylua-lua`). Opaque `$L`, raw bodies,
 and runtime source remain caller-owned escape hatches.
 
+Swift's private layout planner (`src/lang/swift_layout.rs`) lowers structured
+type expressions (generic applications, `&` protocol compositions, `some`/`any`
+existentials, `[T]` arrays, `[K: V]` dictionaries, tuples, parenthesized
+optional compositions/callables, and `(A, B) -> R` callables), declaration
+headers (`class`, `struct`, `protocol`, `enum`, generic `<T: A & B>` parameters,
+heritage `: Super, Proto1, Proto2` moving `{` onto its own line when heritage
+wraps, single-line and multiline `where` clauses, and single-line `{}` empty
+bodies), function/method/`init`/`init?`/`init!` signatures (`async` before
+`throws`/suffixes, coupled `(...)` parameters with zero trailing commas,
+hanging-continuation return compositions, and empty `{}` bodies), stored and
+computed properties (`: Type` + `= init` indent cascades and `{` placement on
+wrapped computed property types), enum variant and `ClosedSum` positional/record
+payloads, and single-newline import-only file endings into the same
+`LayoutBlock` carrier. Swift follows `swift format 6.3.0` rules across both
+4-space (`Swift::new()`) and 2-space (`Swift::new().with_indent("  ")`)
+indentation—with `multiElementCollectionTrailingCommas: true`,
+`indentSwitchCaseLabels: false`, `spacesBeforeEndOfLineComments: 2`, and
+`spacesAroundRangeFormationOperators: false` enabled—and is verified as a fixed
+point by the pinned Swift 6.3 oracle (`just swift-format-swift`) across widths
+40, 60, 80, and 100 for spec-lowered declarations, types, closed sums, and
+imports, and across widths 60, 80, and 100 for `sigil_quote!` statements,
+closures, and control flow. Opaque `$L`, raw bodies, and runtime source remain
+caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

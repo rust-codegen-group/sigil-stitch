@@ -6,6 +6,7 @@ use crate::code_block::CodeBlock;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::swift::Swift;
+use crate::lang::swift_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -198,22 +199,21 @@ pub(crate) fn lower(
     lang: &Swift,
     fields: ValidatedFields<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
-    let mut block = CodeBlock::builder();
     if fields.context() == FieldContext::ClosedSumRecordPayload {
-        for (index, field) in fields.fields().iter().enumerate() {
-            if index > 0 {
-                block.add(", ", ());
-            }
-            block.add(
-                "%L: %T",
-                (
-                    lang.escape_reserved(field.name()),
-                    field.field_type().clone(),
-                ),
-            );
-        }
-        return block.build();
+        let items = fields
+            .fields()
+            .iter()
+            .map(|field| {
+                swift_layout::field_declaration(
+                    &lang.escape_reserved(field.name()),
+                    Some(field.field_type().clone()),
+                    None,
+                )
+            })
+            .collect();
+        return Ok(swift_layout::case_payload_list(items));
     }
+    let mut block = CodeBlock::builder();
     for field in fields.fields() {
         emit_doc(&mut block, lang, field);
         emit_annotations(&mut block, field, "@", "")?;
@@ -232,13 +232,16 @@ pub(crate) fn lower(
             },
             (),
         );
-        block.add("%L", lang.escape_field_name(field.name()));
-        if !field.field_type().is_empty() {
-            block.add(": %T", field.field_type().clone());
-        }
-        if let Some(initializer) = field.initializer() {
-            block.add(" = %L", initializer.clone());
-        }
+        let field_type = (!field.field_type().is_empty()).then(|| field.field_type().clone());
+        let initializer = field.initializer().cloned();
+        block.push_nodes(
+            swift_layout::field_declaration(
+                &lang.escape_field_name(field.name()),
+                field_type,
+                initializer,
+            )
+            .nodes,
+        );
         block.add_line();
     }
     block.build()

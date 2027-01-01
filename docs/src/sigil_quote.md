@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, and `Lua`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, and `Swift`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -538,9 +538,10 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 `# A` in Python, `-- A` in Lua) to `a,` and break the enclosing list cleanly.
-Statement-end comments in JavaScript, TypeScript, Rust, Go, C, C++, Java, and
-Lua do not charge against the preceding code width; in Go, inline comments align
-in columns across adjacent statements, calls, composite literals, type
+Statement-end comments in JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
+and Swift do not charge against the preceding code width; Swift uses a two-space
+separator (`spacesBeforeEndOfLineComments: 2`), while in Go, inline comments
+align in columns across adjacent statements, calls, composite literals, type
 arguments, and paren-block entries while staying single-space separated in
 function/type-parameter/return lists; in C and C++, inline comments align across
 adjacent statements, calls, braced initializers, and parameter lists; in Python,
@@ -1614,12 +1615,12 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, Go, C, C++, Java, and Lua structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, and Swift structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
 `sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
 `sigil_quote!(C { ... })`, `sigil_quote!(Cpp { ... })`,
-`sigil_quote!(Java { ... })`, and `sigil_quote!(Lua { ... })` follow the same
+`sigil_quote!(Java { ... })`, `sigil_quote!(Lua { ... })`, and `sigil_quote!(Swift { ... })` follow the same
 language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
@@ -1684,6 +1685,20 @@ language-owned macro policy seam:
   `stylua 2.7.0` oracle (`just stylua-lua`) across 2-space, 4-space, and tab
   indentation. Because `sigil_quote!` uses the Rust lexer, write Lua comments
   with `$comment(...)` and Lua 5.3 floor division `//` with `$L("//")`.
+- **Swift**: Coupled calls, function/closure parameters, angle generics (with
+  relational comparison downgrading), tuples, `@available(...)` attributes,
+  multi-element array/dictionary literals (`TrailingCommaPolicy::IfBroken` for
+  `>= 2` items and `SingleItemTrailingComma::Never` on `$for` loops, matching
+  `multiElementCollectionTrailingCommas: true`), leading-dot implicit members,
+  `...`/`..<` range operators, spaced `->`, compact `:` normalization alongside
+  tight `#selector(...)`/`foo(a:b:)` labels, `try? -(a + b)` unary minus,
+  padded inline closures and multiline closures, `do`/`catch` and
+  `repeat`/`while` chaining, dedented `switch` `case`/`default`/`@unknown default`
+  labels, attached `= rhs` wrapping, and two-space deferred inline
+  `$comment(...)` suffixes are verified against the pinned Swift 6.3
+  (`swift format 6.3.0`) oracle (`just swift-format-swift`) in both 4-space and
+  2-space indentation styles. Author KeyPaths such as `\.prop` via
+  `$L("\\.prop")` because Rust's lexer rejects raw backslashes in token trees.
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

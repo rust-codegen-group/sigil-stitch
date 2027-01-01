@@ -12,21 +12,23 @@ pub(super) fn rewrite_statements(stmts: Vec<Statement>, lang: MacroLang) -> Vec<
     }
 }
 
-fn rewrite_c_switch_meta_if(meta_if: MetaIf) -> MetaIf {
+fn rewrite_switch_meta_if(meta_if: MetaIf, is_label: fn(&str) -> bool) -> MetaIf {
     MetaIf {
         first: ConditionalBranch {
             condition: meta_if.first.condition,
-            body: rewrite_c_switch_body(meta_if.first.body),
+            body: rewrite_switch_body(meta_if.first.body, is_label),
         },
         else_if: meta_if
             .else_if
             .into_iter()
             .map(|branch| ConditionalBranch {
                 condition: branch.condition,
-                body: rewrite_c_switch_body(branch.body),
+                body: rewrite_switch_body(branch.body, is_label),
             })
             .collect(),
-        otherwise: meta_if.otherwise.map(rewrite_c_switch_body),
+        otherwise: meta_if
+            .otherwise
+            .map(|body| rewrite_switch_body(body, is_label)),
     }
 }
 
@@ -35,49 +37,53 @@ fn is_c_case_label_format(format: &str) -> bool {
         || format.starts_with("default:")
 }
 
-fn is_c_case_or_default(stmt: &Statement) -> bool {
+fn is_swift_case_label_format(format: &str) -> bool {
+    is_c_case_label_format(format) || format.starts_with("@unknown default:")
+}
+
+fn is_switch_case_or_default(stmt: &Statement, is_label: fn(&str) -> bool) -> bool {
     match stmt {
         Statement::Line(formatted) | Statement::Terminated(formatted) => {
-            is_c_case_label_format(formatted.format())
+            is_label(formatted.format())
         }
         Statement::ControlFlow { branches, .. } => branches
             .first()
-            .is_some_and(|branch| is_c_case_label_format(branch.condition.format())),
+            .is_some_and(|branch| is_label(branch.condition.format())),
         _ => false,
     }
 }
 
-fn body_starts_with_c_case(stmts: &[Statement]) -> bool {
+fn body_starts_with_switch_case(stmts: &[Statement], is_label: fn(&str) -> bool) -> bool {
     let mut k = 0;
     while k < stmts.len() && matches!(stmts[k], Statement::Comment(_)) {
         k += 1;
     }
-    k < stmts.len() && is_c_case_or_meta_case(&stmts[k])
+    k < stmts.len() && is_switch_case_or_meta_case(&stmts[k], is_label)
 }
 
-fn is_c_case_or_meta_case(stmt: &Statement) -> bool {
-    if is_c_case_or_default(stmt) {
+fn is_switch_case_or_meta_case(stmt: &Statement, is_label: fn(&str) -> bool) -> bool {
+    if is_switch_case_or_default(stmt, is_label) {
         return true;
     }
     match stmt {
-        Statement::MetaFor { body, .. } => body_starts_with_c_case(body),
+        Statement::MetaFor { body, .. } => body_starts_with_switch_case(body, is_label),
         Statement::MetaIf(meta_if) => {
-            body_starts_with_c_case(&meta_if.first.body)
+            body_starts_with_switch_case(&meta_if.first.body, is_label)
                 || meta_if
                     .else_if
                     .iter()
-                    .any(|branch| body_starts_with_c_case(&branch.body))
+                    .any(|branch| body_starts_with_switch_case(&branch.body, is_label))
                 || meta_if
                     .otherwise
                     .as_deref()
-                    .is_some_and(body_starts_with_c_case)
+                    .is_some_and(|body| body_starts_with_switch_case(body, is_label))
         }
         _ => false,
     }
 }
 
-fn starts_c_case_run(stmts: &[Statement], start: usize) -> bool {
-    if is_c_case_or_default(&stmts[start]) {
+fn starts_switch_case_run(stmts: &[Statement], start: usize, is_label: fn(&str) -> bool) -> bool {
+    if is_switch_case_or_default(&stmts[start], is_label) {
         return true;
     }
     if !matches!(stmts[start], Statement::Comment(_)) {
@@ -87,23 +93,19 @@ fn starts_c_case_run(stmts: &[Statement], start: usize) -> bool {
     while k < stmts.len() && matches!(stmts[k], Statement::Comment(_)) {
         k += 1;
     }
-    k < stmts.len() && is_c_case_or_meta_case(&stmts[k])
+    k < stmts.len() && is_switch_case_or_meta_case(&stmts[k], is_label)
 }
 
-/// C (`clang-format` `IndentCaseLabels: false`): dedent `case ...:` / `default:`
-/// labels (including single-line terminated `case 1: return 1;`, immediately
-/// attached leading comments before `case`/`default` or case-emitting
-/// `$for`/`$if` blocks, stacked fallthrough labels, and braced `case N: { ... }`
-/// blocks) to the `switch` indent level while keeping case body statements
-/// indented one level deeper.
-pub(super) fn rewrite_c_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
+fn rewrite_switch_body(stmts: Vec<Statement>, is_label: fn(&str) -> bool) -> Vec<Statement> {
     let is_dedented: Vec<bool> = (0..stmts.len())
-        .map(|i| starts_c_case_run(&stmts, i))
+        .map(|i| starts_switch_case_run(&stmts, i, is_label))
         .collect();
     let rewritten: Vec<Statement> = stmts
         .into_iter()
         .map(|stmt| match stmt {
-            Statement::MetaIf(meta_if) => Statement::MetaIf(rewrite_c_switch_meta_if(meta_if)),
+            Statement::MetaIf(meta_if) => {
+                Statement::MetaIf(rewrite_switch_meta_if(meta_if, is_label))
+            }
             Statement::MetaFor {
                 pat,
                 iter_expr,
@@ -113,7 +115,7 @@ pub(super) fn rewrite_c_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
                 pat,
                 iter_expr,
                 separator,
-                body: rewrite_c_switch_body(body),
+                body: rewrite_switch_body(body, is_label),
             },
             other => other,
         })
@@ -136,6 +138,23 @@ pub(super) fn rewrite_c_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
     }
 
     out
+}
+
+/// C (`clang-format` `IndentCaseLabels: false`): dedent `case ...:` / `default:`
+/// labels (including single-line terminated `case 1: return 1;`, immediately
+/// attached leading comments before `case`/`default` or case-emitting
+/// `$for`/`$if` blocks, stacked fallthrough labels, and braced `case N: { ... }`
+/// blocks) to the `switch` indent level while keeping case body statements
+/// indented one level deeper.
+pub(super) fn rewrite_c_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
+    rewrite_switch_body(stmts, is_c_case_label_format)
+}
+
+/// Swift (`swift format` `indentSwitchCaseLabels: false`): dedent `case ...:`,
+/// `default:`, and `@unknown default:` labels (and immediately attached leading
+/// comments or case-emitting `$for`/`$if` blocks) to the `switch` indent level.
+pub(super) fn rewrite_swift_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
+    rewrite_switch_body(stmts, is_swift_case_label_format)
 }
 
 fn is_guard_format(format: &str) -> bool {

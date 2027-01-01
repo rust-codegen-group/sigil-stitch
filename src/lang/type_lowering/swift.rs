@@ -2,9 +2,10 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::CodeBlock;
 use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::swift::Swift;
+use crate::lang::swift_layout::{self, BodyEmptiness};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
@@ -84,55 +85,56 @@ pub(crate) fn lower(
     common::emit_doc(&mut block, lang, &type_);
     common::emit_structured_annotations(&mut block, &type_, "@", "")?;
     common::emit_raw_annotations(&mut block, &type_);
-    let mut format = String::new();
-    format.push_str(
+
+    let mut prefix = String::new();
+    prefix.push_str(
         lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
     );
-    format.push_str(match type_.kind() {
+    prefix.push_str(match type_.kind() {
         TypeKind::Class => "class ",
         TypeKind::Struct => "struct ",
         TypeKind::Interface | TypeKind::Trait => "protocol ",
         TypeKind::Enum => "enum ",
         TypeKind::TypeAlias | TypeKind::Newtype => unreachable!(),
     });
-    format.push_str(type_.name());
-    let mut arguments = Vec::new();
-    format.push_str(&type_parameters(&type_, &mut arguments));
+    prefix.push_str(type_.name());
+
     let bases: Vec<_> = type_
         .nominal_super_types()
         .iter()
         .chain(type_.implemented_types())
+        .cloned()
         .collect();
-    if !bases.is_empty() {
-        format.push_str(": ");
-        for (index, base) in bases.into_iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(base.clone()));
-        }
-    }
-    if !type_.where_constraints().is_empty() {
-        format.push_str(" where ");
-        for (constraint_index, constraint) in type_.where_constraints().iter().enumerate() {
-            if constraint_index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T: ");
-            arguments.push(Arg::TypeName(constraint.subject().clone()));
-            for (bound_index, bound) in constraint.bounds().iter().enumerate() {
-                if bound_index > 0 {
-                    format.push_str(" & ");
-                }
-                format.push_str("%T");
-                arguments.push(Arg::TypeName(bound.clone()));
-            }
-        }
-    }
-    format.push_str(" {");
-    block.add(&format, arguments);
+    let is_empty = type_
+        .variants()
+        .is_none_or(|variants| variants.variants().is_empty())
+        && type_
+            .fields()
+            .is_none_or(|fields| fields.fields().is_empty())
+        && type_.properties().is_empty()
+        && type_.methods().is_empty()
+        && type_.extra_members().is_empty();
+    let emptiness = if is_empty {
+        BodyEmptiness::Empty
+    } else {
+        BodyEmptiness::NonEmpty
+    };
+
+    block.push_nodes(
+        swift_layout::type_declaration_header(
+            prefix,
+            &type_.type_params(),
+            bases,
+            type_.where_constraints(),
+            emptiness,
+        )
+        .nodes,
+    );
     block.add_line();
+    if is_empty {
+        return Ok(vec![block.build()?]);
+    }
+
     block.add("%>", ());
     let variants = common::emit_variants(&mut block, lang, &type_)?;
     let fields = common::emit_fields(&mut block, lang, &type_)?;
@@ -150,29 +152,4 @@ pub(crate) fn lower(
     block.add("%<}", ());
     block.add_line();
     Ok(vec![block.build()?])
-}
-
-fn type_parameters(type_: &ValidatedType<'_>, arguments: &mut Vec<Arg>) -> String {
-    if type_.type_params().is_empty() {
-        return String::new();
-    }
-    let mut format = String::from("<");
-    for (index, parameter) in type_.type_params().iter().enumerate() {
-        if index > 0 {
-            format.push_str(", ");
-        }
-        format.push_str(parameter.name());
-        if !parameter.bounds().is_empty() {
-            format.push_str(": ");
-            for (bound_index, bound) in parameter.bounds().iter().enumerate() {
-                if bound_index > 0 {
-                    format.push_str(" & ");
-                }
-                format.push_str("%T");
-                arguments.push(Arg::TypeName(bound.clone()));
-            }
-        }
-    }
-    format.push('>');
-    format
 }

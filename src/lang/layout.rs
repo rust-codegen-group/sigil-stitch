@@ -198,6 +198,7 @@ fn prefer_inner_choice_with_fit(
 pub(crate) enum AttachedRhsPrefix {
     Equals,
     Colon,
+    Space,
 }
 
 impl AttachedRhsPrefix {
@@ -205,6 +206,7 @@ impl AttachedRhsPrefix {
         match self {
             Self::Equals => " = ",
             Self::Colon => ": ",
+            Self::Space => " ",
         }
     }
 
@@ -212,6 +214,7 @@ impl AttachedRhsPrefix {
         match self {
             Self::Equals => " =",
             Self::Colon => ":",
+            Self::Space => "",
         }
     }
 }

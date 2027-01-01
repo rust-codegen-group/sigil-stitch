@@ -59,7 +59,7 @@ fn validate_statement(statement: &Statement, enclosing_depth: usize) -> syn::Res
         }
         Statement::MetaFor { body, .. } => validate_sequence(body, enclosing_depth),
         Statement::InlineFor { body, .. } => validate_formatted(body, enclosing_depth),
-        Statement::ParenBlock { header, body } => {
+        Statement::ParenBlock { header, body } | Statement::BraceBlock { header, body } => {
             validate_formatted(header, enclosing_depth)?;
             validate_sequence(body, enclosing_depth)
         }
@@ -123,7 +123,7 @@ pub(crate) fn statement_is_fallible(statement: &Statement) -> bool {
         }
         Statement::MetaFor { body, .. } => body.iter().any(statement_is_fallible),
         Statement::InlineFor { body, .. } => body.args().iter().any(argument_is_fallible),
-        Statement::ParenBlock { header, body } => {
+        Statement::ParenBlock { header, body } | Statement::BraceBlock { header, body } => {
             header.args().iter().any(argument_is_fallible) || body.iter().any(statement_is_fallible)
         }
         Statement::BlankLine

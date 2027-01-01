@@ -286,6 +286,36 @@ through `src/lang/java_layout.rs` without rendering types to strings early:
   unit cases and three-tier `record` cases with cascaded `implements`, and
   import-only files end with one newline (`just google-java-format-java`).
 
+## Swift Declaration and Type Layout
+
+Swift declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/swift_layout.rs` without rendering types to strings early:
+
+- generic type applications (`Base<A, B>`), tuple types (`(A, B)`), and
+  parenthesized optional compositions/callables (`(A & B)?`, `((A) -> B)?`) use
+  coupled delimiters with `TrailingCommaPolicy::Never`; `&` protocol
+  compositions (`A & B`, `some A & B`, `any A & B`) use `HangingContinuation`;
+  shorthand `[T]` arrays hug inner types without outer bracket breaks; `[K: V]`
+  dictionaries break after `:`; and `(A, B) -> R` callables adopt their
+  parameter group with a wrappable `-> R` tail;
+- `class`, `struct`, `protocol`, and `enum` headers emit coupled `<T: A & B>`
+  type parameters, heritage `: Super, Proto1, Proto2` clauses that move `{`
+  onto its own line when heritage wraps, three-tier `where` clauses (inline
+  ` where ... {`, single-line `\nwhere ... {`, and multiline
+  `\nwhere\n    T: A,\n    U: B\n{` cascaded from wrapped heritage), and
+  single-line `{}` for empty bodies;
+- functions, methods, and `init`/`init?`/`init!` constructors emit `async`
+  before `throws`/suffixes, coupled `(...)` parameter lists with zero trailing
+  commas, single-indent wrapped parameter defaults, cascaded effect and return
+  clauses (adopting hanging-continuation `some`/`any` return compositions so
+  `& Bound` aligns with `->`), and clean `{}` empty bodies;
+- stored properties cascade broken `: Type` annotations into attached `= init`
+  initializers (`+2x` continuation indent) while preserving opaque multiline
+  initializers, computed properties move `{` onto its own line when `: Type`
+  wraps, enum variant and `ClosedSum` positional/record payloads wrap via
+  coupled `(...)` lists, and import-only files end with a single newline
+  (`just swift-format-swift`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

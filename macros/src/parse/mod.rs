@@ -23,6 +23,7 @@ mod spacing;
 mod statement_policy;
 mod statements;
 mod stmt_rewrite;
+mod swift_groups;
 mod util;
 
 pub(crate) use crate::ir::ParsedInput;

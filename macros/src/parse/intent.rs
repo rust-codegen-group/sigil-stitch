@@ -11,11 +11,16 @@ pub(super) fn classify_branch(tokens: &[TokenTree], lang: MacroLang) -> BranchIn
     match lang {
         MacroLang::Go => go_intent(tokens),
         MacroLang::Cpp => cpp_intent(tokens),
+        MacroLang::Swift => swift_intent(tokens),
         MacroLang::Haskell => haskell_intent(tokens),
         MacroLang::OCaml => ocaml_intent(tokens),
         MacroLang::Bash | MacroLang::Zsh => shell_intent(tokens),
         _ => common_intent(tokens),
     }
+}
+
+fn swift_intent(tokens: &[TokenTree]) -> BranchIntent {
+    common_intent(super::swift_groups::strip_swift_label(tokens))
 }
 
 fn go_intent(tokens: &[TokenTree]) -> BranchIntent {

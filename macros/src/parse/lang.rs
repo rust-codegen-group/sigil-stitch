@@ -97,6 +97,10 @@ impl MacroLang {
         matches!(self, Self::Lua)
     }
 
+    pub(crate) fn is_swift(self) -> bool {
+        matches!(self, Self::Swift)
+    }
+
     pub(crate) fn is_shell(self) -> bool {
         matches!(self, Self::Bash | Self::Zsh)
     }

@@ -637,6 +637,14 @@ impl CodeLang for Swift {
         matches!(name, "init" | "init?" | "init!")
     }
 
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
+    }
+
     fn render_imports(&self, imports: &ImportGroup) -> String {
         if imports.entries().is_empty() {
             return String::new();
