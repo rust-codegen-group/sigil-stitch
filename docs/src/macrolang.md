@@ -46,7 +46,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Haskell` | `sigil_quote!(Haskell { ... })` | `$$` dollar operator spacing |
 | `Java` | `sigil_quote!(Java { ... })` | Three-tier delimited lists/generics, dot type witnesses, two-tier annotations, `+1x` array initializers, varargs `...`, spaced `->` lambdas, attached assignment RHS, `try`/`catch`/`finally` and `do`/`while` chains, deferred inline `$comment` suffixes |
 | `JavaScript` | `sigil_quote!(JavaScript { ... })` | Structured delimiter groups, object/array call and single destructured parameter hugging, deferred inline `$comment` suffixes, no angle generics |
-| `Kotlin` | `sigil_quote!(Kotlin { ... })` | Postfix `?` nullable |
+| `Kotlin` | `sigil_quote!(Kotlin { ... })` | Postfix `?` nullable, tight `!!` not-null, coupled `IfBroken` lists/generics/annotations, `[...]` subscripts with attached `]`, spaced `->` and supertype/bound/`where`/delegation ` : `, tight `..<`, `@field:$T(...)`, `return@label`/`loop@`, `::$N(...)`, trailing lambdas + inline brace padding, `try`/`catch`/`finally` and `do`/`while` chains, attached `= rhs`, deferred inline `$comment` suffixes |
 | `Lua` | `sigil_quote!(Lua { ... })` | Structured calls/params (zero trailing commas), single-table hugging calls, `{ ... }` table constructors with `IfBroken` trailing commas, attached `= rhs`, `..` concat / `...` vararg / `~` XOR / unary `-` / `::label::` spacing, `repeat ... until`, deferred inline `$comment` suffixes, no angle generics |
 | `OCaml` | `sigil_quote!(OCaml { ... })` | Space before `:`, prefix `?` nullable |
 | `Php` | `sigil_quote!(Php { ... })` | Prefix `?` nullable |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, and `Swift` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, and `Kotlin` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -482,6 +482,59 @@ Rust's lexer rejects raw
 backslashes in macro token streams, author Swift KeyPaths such as `\.prop` with
 `$L("\\.prop")`. Opaque `$L` content and raw blocks remain caller-owned escape
 hatches.
+
+### Kotlin structured groups
+
+`sigil_quote!(Kotlin { ... })` carries a Kotlin-owned spacing and layout policy
+in `macros/src/parse/kotlin_groups.rs`:
+
+- **Coupled `(...)` and `<...>` lists**: Calls, function/constructor/lambda
+  parameters, `@Ann(...)` annotation arguments, and generic type parameters and
+  arguments (`<T : Comparable<T>>`, `Map<K, V>`) use coupled layouts with
+  `TrailingCommaPolicy::IfBroken`, matching `ktfmt 0.65.1`. Declaration
+  generics (`fun <T>`, `val <T>`, `var <T>`) keep a space before `<`, while
+  relational comparisons (`MAX < LIMIT && FOO > BAR`, `data < limit`,
+  `value < limit`) remain ordinary binary `<` / `>`.
+- **Subscripts `[...]`**: Index expressions (`items[a, b, c]`, including `$for`
+  loops) use a two-tier layout (`Flat` -> `+1x` broken with zero trailing comma
+  and `]` attached to the last item).
+- **Operators, colons, labels, and callable references**: Postfix `!!` stays
+  tight to its receiver (`name!!.length`, `x!! + 1`, `x!! as Int`,
+  `foo()!!.bar`) while prefix `!!flag` remains untouched; `->` is always spaced
+  (`x -> x + 1`, `(Int) -> Unit`); open-ended ranges `0..<n` and `0..<$N(limit)`
+  stay tight; supertypes (including `fun interface Predicate<T> : Base<T>` and
+  anonymous `object : Listener {}` inside calls/defaults/parentheses), generic
+  bounds, `where` clauses, and secondary constructor delegation emit spaced
+  ` : ` while all type annotations (including typed `for (item: String in items)`
+  headers and `val where: String`) stay `name: T`; use-site annotations
+  (`@field:$T(ann)("k")`), labels (`return@forEach`, `loop@ for`, `loop@ do`,
+  tight labeled lambdas `lit@{ ... }`), and unbound callable references
+  (`::$N(helper)`, `::helper`) preserve exact Kotlin spacing.
+- **Trailing lambdas, blocks, control flow, and attached `= rhs`**: Single-line
+  trailing lambdas, expression-body `fun`/`get` trailing lambdas, and inline
+  lambdas (`{ it * 2 }`, `{ x: Int -> x + 1 }`,
+  `items.filter { it > 0 }.map { it * 2 }`, `with(b) { append(1) }`,
+  `items.forEach lit@{ if (it == 0) return@lit }`) receive inline brace padding
+  while empty `{}` stays compact; multiline `with(b) { ... }`, `get() { ... }`,
+  `set(v) { ... }`, `constructor(x: Int) { ... }`, `val f = { ... }`, and
+  `when` branch blocks (`1 -> { log("one") }`, `else -> { log("other") }`)
+  lower as indented blocks; `try`/`catch`/`finally` and `do { ... } while (cond)`
+  (including labeled `loop@ do { ... } while (cond)`) chain cleanly; and
+  single-line `val`/`var`/`typealias`/`fun ... = rhs` statements (excluding
+  control flow and bare `$C`/`$L`) wrap after `=` via Kotlin's three-tier `+1x`
+  layout (with generic `typealias Name<A, B> = Target` cascading broken type
+  parameters into breaking after `=`).
+- **Deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to a
+  deferred single-space `LineSuffix` (`IgnoreWidth`; `BreakParent` inside
+  delimited layout groups and `KeepParent` on statements).
+
+The pinned `ktfmt 0.65.1` oracle (`just ktfmt-kotlin`) checks structured Kotlin
+declarations, types, properties, closed sums, and imports as fixed points
+across widths 45, 60, 80, and 100 and quoted statements, control flow, and
+inline comments across widths 60, 80, and 100 in both `--kotlinlang-style`
+(4-space) and `--google-style` (2-space) modes. Opaque `$L` content, raw
+blocks, dot-chain wrapping, inline lambda body reformatting, and unstructured
+braces remain caller-owned escape hatches.
 
 ### Haskell
 

@@ -77,6 +77,10 @@ stylua-lua:
 swift-format-swift:
     scripts/check-swift-format-swift.sh
 
+# Check generated Kotlin against the pinned ktfmt oracle
+ktfmt-kotlin:
+    scripts/check-ktfmt-kotlin.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

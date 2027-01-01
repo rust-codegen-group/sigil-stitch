@@ -1173,7 +1173,8 @@ fun work() {
 }
 ===== kotlin type zero width=12 =====
 internal class Box {
-    var value: Value
+    var value:
+        Value
 }
 ===== kotlin function zero width=12 =====
 fun work() {
@@ -1188,11 +1189,19 @@ fun <T> work(first: T): T {
     body
 }
 ===== kotlin type one width=12 =====
-internal class Box<T> {
-    var value: T
+internal class Box<
+    T,
+> {
+    var value:
+        T
 }
 ===== kotlin function one width=12 =====
-fun <T> work(first: T): T {
+fun <
+    T,
+> work(
+    first:
+        T,
+): T {
     body
 }
 ===== kotlin type many width=100 =====
@@ -1204,12 +1213,23 @@ fun <T, U> work(first: T, second: U): T {
     body
 }
 ===== kotlin type many width=12 =====
-internal class Box<T, U> {
-    var value: T
+internal class Box<
+    T,
+    U,
+> {
+    var value:
+        T
 }
 ===== kotlin function many width=12 =====
-fun <T, U> work(first: T,
-    second: U): T {
+fun <
+    T,
+    U,
+> work(
+    first:
+        T,
+    second:
+        U,
+): T {
     body
 }
 ===== kotlin type bounded width=100 =====
@@ -1221,11 +1241,19 @@ fun <T : Bound> work(first: T): T {
     body
 }
 ===== kotlin type bounded width=12 =====
-internal class Box<T : Bound> {
-    var value: T
+internal class Box<
+    T : Bound,
+> {
+    var value:
+        T
 }
 ===== kotlin function bounded width=12 =====
-fun <T : Bound> work(first: T): T {
+fun <
+    T : Bound,
+> work(
+    first:
+        T,
+): T {
     body
 }
 ===== kotlin type explicit-constraint width=100 =====
@@ -1233,8 +1261,13 @@ internal class Box<T> where T : Bound {
     var value: T
 }
 ===== kotlin type explicit-constraint width=12 =====
-internal class Box<T> where T : Bound {
-    var value: T
+internal class Box<
+    T,
+>
+    where
+        T : Bound {
+    var value:
+        T
 }
 ===== kotlin type context-bound width=100 =====
 ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "T", reason: "Kotlin type declarations do not support Scala-style context bounds" } }
@@ -1265,7 +1298,12 @@ fun <T : Bound> work(value: T): T {
     body
 }
 ===== kotlin function explicit-constraint width=12 =====
-fun <T : Bound> work(value: T): T {
+fun <
+    T : Bound,
+> work(
+    value:
+        T,
+): T {
     body
 }
 ===== kotlin type imported-constraints width=100 =====
@@ -1286,14 +1324,27 @@ fun <T : FirstConstraint, U : SecondConstraint> work(value: T): U {
 import alpha.FirstConstraint
 import beta.SecondConstraint
 
-internal class Box<T, U> where T : FirstConstraint, U : SecondConstraint {
-    var value: T
+internal class Box<
+    T,
+    U,
+>
+    where
+        T : FirstConstraint,
+        U : SecondConstraint {
+    var value:
+        T
 }
 ===== kotlin function imported-constraints width=12 =====
 import alpha.FirstConstraint
 import beta.SecondConstraint
 
-fun <T : FirstConstraint, U : SecondConstraint> work(value: T): U {
+fun <
+    T : FirstConstraint,
+    U : SecondConstraint,
+> work(
+    value:
+        T,
+): U {
     body
 }
 ===== lua type zero width=100 =====

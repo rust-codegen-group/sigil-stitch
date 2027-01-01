@@ -105,6 +105,18 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                                 out.push(' ');
                                 out.push_str(&flatten_layout_format(code));
                             }
+                            LayoutPlan::KotlinSubscript => {
+                                out.push('[');
+                                out.push_str(&flatten_layout_format(code));
+                                out.push(']');
+                            }
+                            LayoutPlan::KotlinAttachedEqualsRhs => {
+                                out.push_str(" = ");
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::KotlinCascadeBreakToTail => {
+                                out.push_str(&flatten_layout_format(code));
+                            }
                             LayoutPlan::TabRow { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
@@ -556,7 +568,7 @@ fn no_blank_line_for_same_line() {
 #[test]
 fn postfix_question_does_not_switch_following_colon_to_ternary() {
     assert_eq!(
-        fmt_lang("fun foo(x: Int?, y: String)", MacroLang::Kotlin),
+        fmt_flat_lang("fun foo(x: Int?, y: String)", MacroLang::Kotlin),
         "fun foo(x: Int?, y: String)"
     );
     assert_eq!(
@@ -619,7 +631,7 @@ fn postfix_decrement_and_generic_arrows_format_cleanly() {
         "case int? x: break;"
     );
     assert_eq!(
-        fmt_lang("val x: Int?=a ? b : c", MacroLang::Kotlin),
+        fmt_flat_lang("val x: Int?=a ? b : c", MacroLang::Kotlin),
         "val x: Int? = a ? b : c"
     );
     assert_eq!(
@@ -1044,7 +1056,13 @@ fn unary_and_postfix_bang_spacing_across_languages() {
     assert_eq!(fmt_lang("a!~b", MacroLang::Ruby), "a !~b");
     assert_eq!(
         fmt_lang("name!!.length", MacroLang::Kotlin),
-        "name !!.length"
+        "name!!.length"
+    );
+    assert_eq!(fmt_lang("x!! + 1", MacroLang::Kotlin), "x!! + 1");
+    assert_eq!(fmt_lang("x!! as Int", MacroLang::Kotlin), "x!! as Int");
+    assert_eq!(
+        fmt_flat_lang("foo()!!.bar", MacroLang::Kotlin),
+        "foo()!!.bar"
     );
 }
 
@@ -3348,4 +3366,432 @@ fn swift_attached_equals_and_layout_accumulate_multiple_errors() {
     };
     let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
     assert_eq!(messages.len(), 4, "{messages:?}");
+}
+
+#[test]
+fn kotlin_formatting_generics_operators_labels_colons_and_lambdas() {
+    // Supertype, generic bound, where, and constructor delegation ` : ` spacing.
+    assert_eq!(
+        fmt_flat_lang("class Child : Base(), Contract", MacroLang::Kotlin),
+        "class Child : Base(), Contract"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "data class Success<T>(val value: T) : Result<T>()",
+            MacroLang::Kotlin
+        ),
+        "data class Success<T>(val value: T) : Result<T>()"
+    );
+    assert_eq!(
+        fmt_flat_lang("object Singleton : Runnable", MacroLang::Kotlin),
+        "object Singleton : Runnable"
+    );
+    assert_eq!(
+        fmt_flat_lang("val r: Runnable = object : Runnable", MacroLang::Kotlin),
+        "val r: Runnable = object : Runnable"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "constructor(name: String) : this(name, 0)",
+            MacroLang::Kotlin
+        ),
+        "constructor(name: String) : this(name, 0)"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "fun <T : Comparable<T>, U> work(x: T): U where T : Serializable, U : Closeable",
+            MacroLang::Kotlin
+        ),
+        "fun <T : Comparable<T>, U> work(x: T): U where T : Serializable, U : Closeable"
+    );
+    assert_eq!(
+        fmt_flat_lang("fun <\nT : Bound\n> work(x: T): T", MacroLang::Kotlin),
+        "fun <T : Bound> work(x: T): T"
+    );
+    assert_eq!(
+        fmt_flat_lang("val <T> List<T>.lastIndex: Int", MacroLang::Kotlin),
+        "val <T> List<T>.lastIndex: Int"
+    );
+
+    // Kotlin modifiers before generic declarations and comparison downgrading.
+    for modifier in [
+        "operator", "infix", "tailrec", "external", "expect", "actual", "open", "inline", "suspend",
+    ] {
+        let src = format!("{modifier} fun <T> work(x: T): T");
+        assert_eq!(fmt_flat_lang(&src, MacroLang::Kotlin), src);
+    }
+    for modifier in ["data", "inner", "value", "enum", "annotation", "sealed"] {
+        let src = format!("{modifier} class Box<T>");
+        assert_eq!(fmt_flat_lang(&src, MacroLang::Kotlin), src);
+    }
+    assert_eq!(
+        fmt_flat_lang(
+            "inline fun <reified T> parse(raw: String): T",
+            MacroLang::Kotlin
+        ),
+        "inline fun <reified T> parse(raw: String): T"
+    );
+    assert_eq!(
+        fmt_flat_lang("val check = MAX < LIMIT && FOO > BAR", MacroLang::Kotlin),
+        "val check = MAX < LIMIT && FOO > BAR"
+    );
+    assert_eq!(
+        fmt_flat_lang("val cmp = MAX < 10 && FOO > 0", MacroLang::Kotlin),
+        "val cmp = MAX < 10 && FOO > 0"
+    );
+
+    // Tight `!!`, spaced `->`, tight `..<`, use-site `@field:$T(...)`, labels, and `::`.
+    assert_eq!(
+        fmt_flat_lang("val len = name!!.length", MacroLang::Kotlin),
+        "val len = name!!.length"
+    );
+    assert_eq!(
+        fmt_flat_lang("val next = x!! + 1", MacroLang::Kotlin),
+        "val next = x!! + 1"
+    );
+    assert_eq!(
+        fmt_flat_lang("val diff = x!! - 1", MacroLang::Kotlin),
+        "val diff = x!! - 1"
+    );
+    assert_eq!(
+        fmt_flat_lang("val cast = x!! as Int", MacroLang::Kotlin),
+        "val cast = x!! as Int"
+    );
+    assert_eq!(
+        fmt_flat_lang("val chained = foo()!!.bar", MacroLang::Kotlin),
+        "val chained = foo()!!.bar"
+    );
+    assert_eq!(
+        fmt_flat_lang("val negated = !!flag", MacroLang::Kotlin),
+        "val negated = !!flag"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "val fnType: (Int) -> Unit = { x->x + 1 }",
+            MacroLang::Kotlin
+        ),
+        "val fnType: (Int) -> Unit = { x -> x + 1 }"
+    );
+    assert_eq!(
+        fmt_flat_lang("val range = 0..<n", MacroLang::Kotlin),
+        "val range = 0..<n"
+    );
+    assert_eq!(
+        fmt_flat_lang("val dynRange = 0..<$N(limit)", MacroLang::Kotlin),
+        "val dynRange = 0..<%N"
+    );
+    assert_eq!(
+        fmt_flat_lang("@field:$T(ann)(\"id\") val id: String", MacroLang::Kotlin),
+        "@field:%T(\"id\") val id: String"
+    );
+    assert_eq!(
+        fmt_flat_lang("@pkg.Ann(\"a\", \"b\") fun f()", MacroLang::Kotlin),
+        "@pkg.Ann(\"a\", \"b\") fun f()"
+    );
+    assert_eq!(
+        fmt_flat_lang("return@forEach", MacroLang::Kotlin),
+        "return@forEach"
+    );
+    assert_eq!(
+        fmt_flat_lang("return@$N(label)", MacroLang::Kotlin),
+        "return@%N"
+    );
+    assert_eq!(
+        fmt_flat_lang("loop@ for (x in xs)", MacroLang::Kotlin),
+        "loop@ for (x in xs)"
+    );
+    assert_eq!(
+        fmt_flat_lang("$N(lbl)@ for (x in xs)", MacroLang::Kotlin),
+        "%N@ for (x in xs)"
+    );
+    assert_eq!(
+        fmt_flat_lang("val ref1 = ::helper", MacroLang::Kotlin),
+        "val ref1 = ::helper"
+    );
+    assert_eq!(
+        fmt_flat_lang("val ref2 = ::$N(helper)", MacroLang::Kotlin),
+        "val ref2 = ::%N"
+    );
+    assert_eq!(
+        fmt_flat_lang("val ref3 = String::length", MacroLang::Kotlin),
+        "val ref3 = String::length"
+    );
+
+    // Subscripts, trailing lambdas, and inline brace padding.
+    assert_eq!(
+        fmt_flat_lang("val cell = matrix[row, col]", MacroLang::Kotlin),
+        "val cell = matrix[row, col]"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "val evens = items.filter { it > 0 }.map { it * 2 }",
+            MacroLang::Kotlin
+        ),
+        "val evens = items.filter { it > 0 }.map { it * 2 }"
+    );
+    assert_eq!(
+        fmt_flat_lang("val empty = {}", MacroLang::Kotlin),
+        "val empty = {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("with(builder) { append(1) }", MacroLang::Kotlin),
+        "with(builder) { append(1) }"
+    );
+    assert_eq!(
+        fmt_flat_lang("val f = { x: Int -> x + 1 }", MacroLang::Kotlin),
+        "val f = { x: Int -> x + 1 }"
+    );
+    assert_eq!(
+        fmt_flat_lang("val alias = List<(Int) -> String>", MacroLang::Kotlin),
+        "val alias = List<(Int) -> String>"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "fun expr(a: Int, b: Int): Int = compute(a, b)",
+            MacroLang::Kotlin
+        ),
+        "fun expr(a: Int, b: Int): Int = compute(a, b)"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "typealias PairList<K, V> = Map<K, List<V>>",
+            MacroLang::Kotlin
+        ),
+        "typealias PairList<K, V> = Map<K, List<V>>"
+    );
+
+    // Control-flow and bare `$C`/`$L` RHS stay out of attached-equals wrapping.
+    for src in [
+        "Kotlin { val x = $C(expr) }",
+        "Kotlin { val x = $L(\"1\") }",
+        "Kotlin { val x = if (ok) 1 else 2 }",
+        "Kotlin { val x = when (k) { 0 -> 1 } }",
+        "Kotlin { try { work() } catch (e: IOException) { handle(e) } finally { cleanup() } }",
+        "Kotlin { do { step() } while (running) }",
+        "Kotlin { do { step() } while (running); }",
+        "Kotlin { with(b) {\n append(1)\n } }",
+        "Kotlin { get() {\n return 1\n } }",
+        "Kotlin { set(v) {\n field = v\n } }",
+        "Kotlin { constructor(x: Int) {\n value = x\n } }",
+        "Kotlin { val f = {\n val x = 1\n x + 2\n } }",
+        "Kotlin { fun noop() {} }",
+        "Kotlin { class Empty {} }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse Kotlin input: {src}"
+        );
+    }
+
+    // Missing `{` after Kotlin `catch`/`finally` reports a clear error.
+    for bad in [
+        "Kotlin { try { work() } catch (e: IOException) }",
+        "Kotlin { try { work() } finally }",
+    ] {
+        let input: TokenStream = bad.parse().unwrap();
+        let err = match super::super::parse_input(input) {
+            Ok(_) => panic!("expected parse error for {bad}"),
+            Err(err) => err,
+        };
+        assert!(
+            err.to_string()
+                .contains("expected `{` after `catch`/`finally`"),
+            "unexpected error for {bad}: {err}"
+        );
+    }
+}
+
+#[test]
+fn kotlin_attached_equals_and_layout_groups_accumulate_multiple_errors() {
+    let input: TokenStream =
+        "Kotlin { val $N(struct): Map<$T(let), $T(while)> = compute($L(enum), arr[$N(impl)]) $comment(for) }"
+            .parse()
+            .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected accumulated errors in Kotlin attached-equals statement"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 6, "{messages:?}");
+    assert!(
+        messages[0].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[1].contains("invalid $T expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[2].contains("invalid $T expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[3].contains("invalid $L expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[4].contains("invalid $N expression"),
+        "{messages:?}"
+    );
+    assert!(
+        messages[5].contains("invalid $comment expression"),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn kotlin_generic_validation_edge_cases_and_explicit_trailing_commas() {
+    // Explicit trailing commas in `(...)` and `<...>` stay single-comma.
+    assert_eq!(
+        fmt_flat_lang("foo(firstArg, secondArg,)", MacroLang::Kotlin),
+        "foo(firstArg, secondArg,)"
+    );
+    assert_eq!(
+        fmt_flat_lang("val m: Map<String, Int,> = emptyMap()", MacroLang::Kotlin),
+        "val m: Map<String, Int,> = emptyMap()"
+    );
+
+    // Interpolated function/type generic targets and complex valid generic args.
+    assert_eq!(
+        fmt_flat_lang("fun $N(fn_name)(a: Int, b: String) {}", MacroLang::Kotlin),
+        "fun %N(a: Int, b: String) {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("val a: $T(ty)<String> = x", MacroLang::Kotlin),
+        "val a: %T<String> = x"
+    );
+    assert_eq!(
+        fmt_flat_lang("val b = $N(make)<Int>()", MacroLang::Kotlin),
+        "val b = %N<Int>()"
+    );
+    assert_eq!(
+        fmt_flat_lang("val c: List<((Int) -> Unit)?> = xs", MacroLang::Kotlin),
+        "val c: List<((Int) -> Unit)?> = xs"
+    );
+    assert_eq!(
+        fmt_flat_lang("val d: List<@Ann(\"k\") String> = xs", MacroLang::Kotlin),
+        "val d: List<@Ann(\"k\") String> = xs"
+    );
+    assert_eq!(
+        fmt_flat_lang("val e: List<$W String> = xs", MacroLang::Kotlin),
+        "val e: List< String> = xs"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "@Suppress(\"UNUSED\") val x = compute(a, b)",
+            MacroLang::Kotlin
+        ),
+        "@Suppress(\"UNUSED\") val x = compute(a, b)"
+    );
+    assert_eq!(
+        fmt_flat_lang("val raw = foo@bar", MacroLang::Kotlin),
+        "val raw = foo @bar"
+    );
+
+    // Tight comparisons that must be downgraded from GenericOpen/GenericClose.
+    for expr in [
+        "a<1 && b>2",
+        "a<(b + c) && d>e",
+        "a<(b; c)->d && e>f",
+        "a<arr[0] && b>c",
+        "a<b + c && d>e",
+        "a<$S(x) && b>c",
+        "a<b<1> && c>d",
+    ] {
+        let input: TokenStream = format!("Kotlin {{ val ok = {expr} }}").parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "comparison must parse cleanly: {expr}"
+        );
+    }
+
+    // Valid `$for`/`$if` inside `<...>`, multiline `=` RHS, `$if` inside blocks,
+    // labeled single-line headers, `return if (...) { ... }`, and empty `{}` chains.
+    for src in [
+        "Kotlin { val t: Tuple<$for(t in ts) { $T(t) }> = make() }",
+        "Kotlin { val u: Box<$if(flag) { String }> = make() }",
+        "Kotlin { val multi =\n    compute(a, b) }",
+        "Kotlin { if (ok) { $if(flag) { val x = 1 } } }",
+        "Kotlin { if (a) {} else {} }",
+        "Kotlin { try {} catch (e: Exception) {} finally {} }",
+        "Kotlin { loop@ for (x in xs) { work(x) } }",
+        "Kotlin { return if (ok) { a } else { b } }",
+        "Kotlin { val chosen = if (ok) { a } else { b } }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse Kotlin edge case: {src}"
+        );
+    }
+
+    // Labeled lambdas (`lit@{ ... }`), typed `for` loops, `object :` inside
+    // calls/parens/defaults, `val where: String`, `fun interface : Base`,
+    // modifier-named comparisons (`data < limit`, `value < limit`), and
+    // expression-body `fun`/`get` trailing lambdas.
+    assert_eq!(
+        fmt_flat_lang(
+            "items.forEach lit@{ if (it == 0) return@lit }",
+            MacroLang::Kotlin
+        ),
+        "items.forEach lit@{ if (it == 0) return@lit }"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "items.forEach $N(lbl)@{ if (it == 0) return@$N(lbl) }",
+            MacroLang::Kotlin
+        ),
+        "items.forEach %N@{ if (it == 0) return@%N }"
+    );
+    assert_eq!(
+        fmt_flat_lang("for (item: String in items)", MacroLang::Kotlin),
+        "for (item: String in items)"
+    );
+    assert_eq!(
+        fmt_flat_lang("for ((k: String, v: Int) in map)", MacroLang::Kotlin),
+        "for ((k: String, v: Int) in map)"
+    );
+    assert_eq!(
+        fmt_flat_lang("register(object : Listener {})", MacroLang::Kotlin),
+        "register(object : Listener {})"
+    );
+    assert_eq!(
+        fmt_flat_lang("val grouped = (object : Listener {})", MacroLang::Kotlin),
+        "val grouped = (object : Listener {})"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "fun demo(l: Listener = object : Listener {}) {}",
+            MacroLang::Kotlin
+        ),
+        "fun demo(l: Listener = object : Listener {}) {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("val where: String = \"here\"", MacroLang::Kotlin),
+        "val where: String = \"here\""
+    );
+    assert_eq!(
+        fmt_flat_lang("fun interface Predicate<T> : Base<T>", MacroLang::Kotlin),
+        "fun interface Predicate<T> : Base<T>"
+    );
+    assert_eq!(
+        fmt_flat_lang("val ok = data < limit && value < limit", MacroLang::Kotlin),
+        "val ok = data < limit && value < limit"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "fun getEvens(items: List<Int>) = items.filter { it > 0 }.map { it * 2 }",
+            MacroLang::Kotlin
+        ),
+        "fun getEvens(items: List<Int>) = items.filter { it > 0 }.map { it * 2 }"
+    );
+    assert_eq!(
+        fmt_flat_lang("fun makeAdder() = { x: Int -> x + 1 }", MacroLang::Kotlin),
+        "fun makeAdder() = { x: Int -> x + 1 }"
+    );
+    assert_eq!(
+        fmt_flat_lang("get() = items.filter { it > 0 }", MacroLang::Kotlin),
+        "get() = items.filter { it > 0 }"
+    );
 }

@@ -71,6 +71,13 @@ pub(super) fn tokens_to_format_with_policy(
                 |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
             )
         }
+        MacroSpacingPolicy::Kotlin(context) => {
+            super::kotlin_groups::format_attached_equals_statement(
+                tokens,
+                context,
+                |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
+            )
+        }
         MacroSpacingPolicy::Python(_) => {
             super::python_expressions::format_expression(tokens, policy, |fragment| {
                 format_regular_tokens(fragment, lang, policy)
@@ -750,7 +757,7 @@ fn tokens_to_format_inner(
                 {
                     Some(ColonSpacing::Suppress)
                 } else {
-                    None
+                    policy.colon_spacing(tokens, annotations, pos)
                 };
 
                 let space_annotation = if ch == '<' {

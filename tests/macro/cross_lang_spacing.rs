@@ -228,18 +228,31 @@ fn test_kotlin_safe_call_chain() {
 
 #[test]
 fn test_kotlin_not_null_assert() {
-    // `!!` is a Kotlin-specific postfix operator. proc_macro2 sees two Joint `!`
-    // chars. The first `!` gets a space before it because it follows an Ident and
-    // is Joint (not Alone), so it isn't classified as MacroBang.
-    // Accepted limitation — use PropertySpec for null assertions.
     let block = sigil_quote!(Kotlin {
         val len = name!!.length;
+        val sum = x!! + 1;
+        val num = x!! as Int;
+        val bar = foo()!!.bar;
     })
     .unwrap();
 
     let output = render_kt(&block);
-    assert!(output.contains("!!."), "!! stays joint, got: {output}");
-    assert!(output.contains("length"), "got: {output}");
+    assert!(
+        output.contains("name!!.length"),
+        "not-null member access tight, got: {output}"
+    );
+    assert!(
+        output.contains("x!! + 1"),
+        "not-null before binary op tight, got: {output}"
+    );
+    assert!(
+        output.contains("x!! as Int"),
+        "not-null before keyword tight, got: {output}"
+    );
+    assert!(
+        output.contains("foo()!!.bar"),
+        "not-null after call tight, got: {output}"
+    );
 }
 
 #[test]

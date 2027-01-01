@@ -169,6 +169,15 @@ pub(crate) enum LayoutPlan {
     /// A Java `<op> rhs` assignment right-hand side lowered through
     /// `java_layout::attached_assignment_rhs`.
     JavaAttachedAssignmentRhs { operator: &'static str },
+    /// A Kotlin `[...]` subscript list lowered through
+    /// `kotlin_layout::subscript_nodes` (zero trailing commas, attached `]`).
+    KotlinSubscript,
+    /// A Kotlin 3-tier `= rhs` right-hand side (`Flat` -> `AllLinesFlat(+1x)`
+    /// -> `Fallback(+1x)`) lowered through `kotlin_layout::attached_equals_rhs`.
+    KotlinAttachedEqualsRhs,
+    /// Couple a leading Kotlin declaration group with a trailing `= rhs` choice
+    /// so breaking the leading group cascades into breaking after `=`.
+    KotlinCascadeBreakToTail,
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -222,7 +231,10 @@ impl LayoutPlan {
             | Self::LuaHuggingCall
             | Self::AttachedEqualsRhs
             | Self::JavaDelimited(_)
-            | Self::JavaAttachedAssignmentRhs { .. } => true,
+            | Self::JavaAttachedAssignmentRhs { .. }
+            | Self::KotlinSubscript
+            | Self::KotlinAttachedEqualsRhs
+            | Self::KotlinCascadeBreakToTail => true,
         }
     }
 }

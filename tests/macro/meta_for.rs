@@ -275,7 +275,7 @@ fn test_t_join_kotlin_supertypes() {
 
     let output = render_kt(&block);
     assert!(
-        output.contains("class User: Serializable, Parcelable"),
+        output.contains("class User : Serializable, Parcelable"),
         "got:\n{output}"
     );
     assert!(

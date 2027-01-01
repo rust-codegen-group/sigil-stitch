@@ -10,7 +10,8 @@ reviewing a PR. For general Rust rules, see the
 - **Gate tight spacing on span adjacency, not token kind alone.** Suppress
   space before `GroupOpen` only when span-adjacent to `prev_specifier_end` so
   explicit spaces like `$T(t) (x)` survive. Require span adjacency for
-  `MacroBang` (Swift `try!`/`as!`, TypeScript `ref!.`/`foo()!`),
+  `MacroBang` (Swift `try!`/`as!`, TypeScript `ref!.`/`foo()!`, Kotlin
+  `name!!`/`foo()!!`),
   `PostfixIncDec`, `$N(...)<` generics (excluding `<=`/`<<`), and odd-`$`-parity
   `$T(...)*` / `$T(...)&` (excluding `*=`/`&=`). Keep binary operator spacing
   after group closes (`(a+b)*c`, `arr[0]=1`, Lua `~=`, Ruby `!~`) without
@@ -43,18 +44,24 @@ reviewing a PR. For general Rust rules, see the
   members, `...`/`..<` ranges, compact `:` vs `#selector`/unapplied method
   labels, `try?` unary minus, spaced `->`, padded inline and multiline
   closures, `do`/`catch` + `repeat`/`while` chaining, and `switch` label
-  dedenting (`case`/`default`/`@unknown default`),
+  dedenting (`case`/`default`/`@unknown default`), Kotlin postfix `!!`,
+  spaced `->` lambdas and callable types, spaced supertype/bound/`where`/
+  delegation `:`, open-ended `..<` ranges, tight `@field:` / `return@label` /
+  `loop@` / `::` references, inline-padded trailing lambdas, three-tier
+  `=` RHS, and `try`/`catch`/`finally` + `do`/`while` chaining,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
   comma lists in Java; calls, parameters, and their `$for` loops in Lua;
-  non-collection lists and 1-item collections in Swift), and
+  non-collection lists and 1-item collections in Swift; `[...]` subscripts and
+  control headers in Kotlin), and
   non-brace control-flow chains such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
   [cpp_groups.rs](../macros/src/parse/cpp_groups.rs),
   [go_groups.rs](../macros/src/parse/go_groups.rs),
   [java_groups.rs](../macros/src/parse/java_groups.rs),
+  [kotlin_groups.rs](../macros/src/parse/kotlin_groups.rs),
   [lua_groups.rs](../macros/src/parse/lua_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
   [swift_groups.rs](../macros/src/parse/swift_groups.rs),

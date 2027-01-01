@@ -7,6 +7,7 @@ use super::cpp_groups::CppContext;
 use super::ecmascript_groups::{EcmaScriptContext, EcmaScriptDialect};
 use super::go_groups::GoContext;
 use super::java_groups::JavaContext;
+use super::kotlin_groups::KotlinContext;
 use super::lua_groups::LuaContext;
 use super::rust_groups::RustContext;
 use super::swift_groups::SwiftContext;
@@ -82,6 +83,7 @@ pub(super) enum MacroSpacingPolicy {
     Java(JavaContext),
     Lua(LuaContext),
     Swift(SwiftContext),
+    Kotlin(KotlinContext),
 }
 
 /// Deferred line-suffix policy selected for an inline `$comment(...)`.
@@ -144,6 +146,8 @@ impl MacroSpacingPolicy {
             Self::Lua(LuaContext::statement())
         } else if lang.is_swift() {
             Self::Swift(SwiftContext::statement())
+        } else if lang.is_kotlin() {
+            Self::Kotlin(KotlinContext::statement())
         } else {
             Self::Generic
         }
@@ -173,6 +177,8 @@ impl MacroSpacingPolicy {
             Self::Lua(LuaContext::control_header())
         } else if lang.is_swift() {
             Self::Swift(SwiftContext::control_header())
+        } else if lang.is_kotlin() {
+            Self::Kotlin(KotlinContext::control_header())
         } else {
             Self::for_language(lang)
         }
@@ -193,6 +199,7 @@ impl MacroSpacingPolicy {
             Self::Java(context) => Self::Java(context.with_layout()),
             Self::Lua(context) => Self::Lua(context.with_layout()),
             Self::Swift(context) => Self::Swift(context.with_layout()),
+            Self::Kotlin(context) => Self::Kotlin(context.with_layout()),
         }
     }
 
@@ -212,6 +219,7 @@ impl MacroSpacingPolicy {
                         | Self::Java(_)
                         | Self::Lua(_)
                         | Self::Swift(_)
+                        | Self::Kotlin(_)
                 ),
                 trailing_comma_cap: self.loop_trailing_comma_cap(body_tokens),
             };
@@ -227,6 +235,7 @@ impl MacroSpacingPolicy {
             Self::Cpp(_) | Self::Java(_) => LoopTrailingCommaCap::Forbidden,
             Self::Lua(context) => context.loop_trailing_comma_cap(),
             Self::Swift(context) => context.loop_trailing_comma_cap(),
+            Self::Kotlin(context) => context.loop_trailing_comma_cap(),
             Self::Generic | Self::Python(_) | Self::Go(_) => LoopTrailingCommaCap::Allowed,
         }
     }
@@ -252,6 +261,7 @@ impl MacroSpacingPolicy {
             Self::Java(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Lua(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Swift(context) => Some(context.inline_comment_suffix()),
+            Self::Kotlin(context) => Some(trailing_space_comment_suffix(context.in_layout())),
         }
     }
 
@@ -269,6 +279,12 @@ impl MacroSpacingPolicy {
                 TokenAnnotation::Normal
             }
             Self::Java(context)
+                if annotation == TokenAnnotation::GenericOpen
+                    && context.spaces_before_generic_open(tokens, pos) =>
+            {
+                TokenAnnotation::Normal
+            }
+            Self::Kotlin(context)
                 if annotation == TokenAnnotation::GenericOpen
                     && context.spaces_before_generic_open(tokens, pos) =>
             {
@@ -324,6 +340,14 @@ impl MacroSpacingPolicy {
                     layout,
                 } = context.match_angle_group(tokens, annotations, open_pos)?;
                 Some((close_pos, Self::Swift(child_policy), layout))
+            }
+            Self::Kotlin(context) => {
+                let AngleGroupMatch {
+                    close_pos,
+                    child_policy,
+                    layout,
+                } = context.match_angle_group(tokens, annotations, open_pos)?;
+                Some((close_pos, Self::Kotlin(child_policy), layout))
             }
             _ => None,
         }
@@ -406,6 +430,9 @@ impl MacroSpacingPolicy {
             }
             Self::Swift(parent) => {
                 return Self::Swift(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::Kotlin(parent) => {
+                return Self::Kotlin(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Python(parent) => parent,
             Self::Generic => return Self::Generic,
@@ -493,6 +520,9 @@ impl MacroSpacingPolicy {
             Self::Swift(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
+            Self::Kotlin(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
             Self::Python(context) => context,
             Self::Generic => return annotation,
         };
@@ -578,6 +608,19 @@ impl MacroSpacingPolicy {
             Self::Java(context) => context.break_after_comma(),
             Self::Lua(context) => context.break_after_comma(),
             Self::Swift(context) => context.break_after_comma(),
+            Self::Kotlin(context) => context.break_after_comma(),
+        }
+    }
+
+    pub(super) fn colon_spacing(
+        self,
+        tokens: &[TokenTree],
+        annotations: &[TokenAnnotation],
+        pos: usize,
+    ) -> Option<ColonSpacing> {
+        match self {
+            Self::Kotlin(context) => context.colon_spacing(tokens, annotations, pos),
+            _ => None,
         }
     }
 
@@ -605,6 +648,7 @@ impl MacroSpacingPolicy {
             Self::Rust(context) => context.pads_inline_braces(tokens, pos, group, inner),
             Self::Cpp(context) => context.pads_inline_braces(group, inner),
             Self::Swift(context) => context.pads_inline_braces(group, inner),
+            Self::Kotlin(context) => context.pads_inline_braces(group, inner),
             _ => false,
         }
     }
@@ -667,6 +711,7 @@ impl MacroSpacingPolicy {
             Self::Java(context) => return context.layout_spec(group, inner),
             Self::Lua(context) => return context.layout_spec(group, inner, open, close),
             Self::Swift(context) => return context.layout_spec(group, inner, open, close),
+            Self::Kotlin(context) => return context.layout_spec(group, inner, open, close),
             Self::Python(context) => context,
             Self::Generic => return None,
         };

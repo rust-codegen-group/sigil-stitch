@@ -704,6 +704,154 @@ fn lua_table_braces_stay_literal_while_functions_and_repeat_until_are_control_fl
     );
 }
 
+#[test]
+fn kotlin_try_catch_finally_do_while_and_multiline_blocks_parse_and_accumulate_errors() {
+    use crate::ir::ControlFlowEnding;
+
+    // try / catch / finally chains as one ControlFlow with 3 branches.
+    let try_stmt = parse_stmt_lang(
+        "try { work() } catch (e: IOException) { recover(e) } finally { cleanup() }",
+        MacroLang::Kotlin,
+    );
+    let Statement::ControlFlow { branches, ending } = try_stmt else {
+        panic!("expected ControlFlow for Kotlin try/catch/finally");
+    };
+    assert_eq!(branches.len(), 3);
+    assert!(matches!(ending, ControlFlowEnding::Default));
+
+    // do { ... } while (cond) attaches a TrailingClause without requiring `;`.
+    let do_stmt = parse_stmt_lang("do { step() } while (hasNext())", MacroLang::Kotlin);
+    let Statement::ControlFlow { branches, ending } = do_stmt else {
+        panic!("expected ControlFlow for Kotlin do/while");
+    };
+    assert_eq!(branches.len(), 1);
+    assert!(matches!(
+        ending,
+        ControlFlowEnding::TrailingClause(ref clause) if !clause.terminated
+    ));
+
+    // Multiline `with(b) { ... }`, `get() { ... }`, `set(v) { ... }`, `constructor(...) { ... }`,
+    // and multiline `val f = { ... }` classify as ControlFlow blocks (even with trailing `;`).
+    for src in [
+        "with(b) {\n append(1)\n }",
+        "with(b) {\n append(1)\n };",
+        "get() {\n return 1\n }",
+        "set(v) {\n field = v\n }",
+        "constructor(x: Int) {\n value = x\n }",
+        "val f = {\n val x = 1\n x + 2\n }",
+        "val f = {\n val x = 1\n x + 2\n };",
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::Kotlin);
+        assert!(
+            matches!(stmt, Statement::ControlFlow { .. }),
+            "expected ControlFlow for {src:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // Single-line trailing lambdas and empty `{}` declarations stay inline `Line`s.
+    for src in [
+        "val evens = items.filter { it > 0 }.map { it * 2 }",
+        "with(b) { append(1) }",
+        "fun noop() {}",
+        "class Empty {}",
+        "get() {}",
+        "val empty = {}",
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::Kotlin);
+        assert!(
+            matches!(stmt, Statement::Line(_)),
+            "expected Line for {src:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // Multi-error accumulation across Kotlin try/catch/finally and do/while.
+    let try_err: proc_macro2::TokenStream =
+        "Kotlin { try { $L(let) } catch (e: $T(struct)) { $N(enum) } finally { $L(impl) } }"
+            .parse()
+            .unwrap();
+    let err = match super::super::parse_input(try_err) {
+        Ok(_) => panic!("expected 4 accumulated errors in Kotlin try/catch/finally"),
+        Err(err) => err,
+    };
+    assert_eq!(err.into_iter().count(), 4);
+
+    let do_err: proc_macro2::TokenStream = "Kotlin { do { $L(let) } while ($N(struct)) }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(do_err) {
+        Ok(_) => panic!("expected 2 accumulated errors in Kotlin do/while"),
+        Err(err) => err,
+    };
+    assert_eq!(err.into_iter().count(), 2);
+
+    // Chained `else when` exercises the non-`if` `else` branch classification.
+    let chained = parse_stmt_lang(
+        "if (a) { b() } else when (c) { 1 -> d() }",
+        MacroLang::Kotlin,
+    );
+    let Statement::ControlFlow { branches, .. } = chained else {
+        panic!("expected ControlFlow for Kotlin if / else when");
+    };
+    assert_eq!(branches.len(), 2);
+
+    // Labeled `loop@ do { ... } while (cond)` and `$N(lbl)@ do { ... } while (cond)`
+    // classify as `BranchIntent::Do` and chain `while (cond)` onto `}`.
+    for src in [
+        "loop@ do { step() } while (hasNext())",
+        "$N(lbl)@ do { step() } while (hasNext())",
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::Kotlin);
+        let Statement::ControlFlow { branches, ending } = stmt else {
+            panic!("expected ControlFlow for {src:?}");
+        };
+        assert_eq!(branches.len(), 1, "{src}");
+        assert_eq!(branches[0].intent, crate::ir::BranchIntent::Do, "{src}");
+        assert!(
+            matches!(ending, ControlFlowEnding::TrailingClause(ref clause) if !clause.terminated),
+            "{src}"
+        );
+    }
+
+    // Expression-body `fun` / `get` with inline trailing lambdas or lambda
+    // literals stay inline `Line`s; `fun ... = if (...) { ... }` stays `ControlFlow`.
+    for src in [
+        "fun getEvens(items: List<Int>) = items.filter { it > 0 }.map { it * 2 }",
+        "fun makeAdder() = { x: Int -> x + 1 }",
+        "get() = items.filter { it > 0 }",
+        "items.forEach lit@{ if (it == 0) return@lit }",
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::Kotlin);
+        assert!(
+            matches!(stmt, Statement::Line(_)),
+            "expected Line for {src:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+    assert!(matches!(
+        parse_stmt_lang(
+            "fun choose(ok: Boolean) = if (ok) { 1 } else { 2 }",
+            MacroLang::Kotlin
+        ),
+        Statement::ControlFlow { .. }
+    ));
+
+    // Single-line `when` branch blocks expand cleanly without chaining `else ->`.
+    let when_stmt = parse_stmt_lang(
+        "when (x) {\n    1 -> { log(\"one\") }\n    2 -> log(\"two\")\n    else -> { log(\"other\") }\n}",
+        MacroLang::Kotlin,
+    );
+    let Statement::ControlFlow { branches, .. } = when_stmt else {
+        panic!("expected ControlFlow for when");
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].body.len(), 3);
+    assert!(matches!(branches[0].body[0], Statement::ControlFlow { .. }));
+    assert!(matches!(branches[0].body[1], Statement::Line(_)));
+    assert!(matches!(branches[0].body[2], Statement::ControlFlow { .. }));
+}
+
 fn stmt_kind(s: &Statement) -> &'static str {
     match s {
         Statement::Terminated(_) => "Statement",

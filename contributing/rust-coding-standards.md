@@ -183,7 +183,7 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
   `just book-test` (`cargo test --locked --manifest-path docs/Cargo.toml --doc`),
   keeping [docs/book_tests.rs](../docs/book_tests.rs) aligned with
   [docs/src/SUMMARY.md](../docs/src/SUMMARY.md).
-- **Keep UI, Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, and semver gates green.** Update `trybuild` fixtures under
+- **Keep UI, Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, and semver gates green.** Update `trybuild` fixtures under
   `tests/ui/` for macro or deprecation diagnostics, verify Python formatting
   changes with `just ruff-python`, verify JavaScript formatting changes with
   `just oxfmt-javascript`, verify TypeScript formatting changes with
@@ -193,7 +193,8 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
   changes with `just clang-format-cpp`, verify Java formatting changes with
   `just google-java-format-java`, verify Lua formatting changes with
   `just stylua-lua`, verify Swift formatting changes with
-  `just swift-format-swift`, and
+  `just swift-format-swift`, verify Kotlin formatting changes with
+  `just ktfmt-kotlin`, and
   verify public API changes against `just semver-check`.
 
 ## Enforcement and verification
@@ -217,6 +218,7 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
 | Java Google-java-format compatibility | `just google-java-format-java` |
 | Lua StyLua compatibility | `just stylua-lua` |
 | Swift `swift format` compatibility | `just swift-format-swift` |
+| Kotlin Ktfmt compatibility | `just ktfmt-kotlin` |
 | Minimum supported Rust version (`1.88.0`) | `cargo check --workspace` on Rust 1.88.0 |
 | Coverage (pooled profraw cleanup) | `just coverage-nextest` |
 | Ownership, API shape, error & lowering design | Code review against this document |

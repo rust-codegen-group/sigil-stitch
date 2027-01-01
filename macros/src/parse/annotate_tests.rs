@@ -767,19 +767,33 @@ fn macro_bang_requires_span_adjacency_and_preserves_unary_bang_after_keywords() 
         ("name!: string;", MacroLang::TypeScript, 1),
         ("foo!;", MacroLang::TypeScript, 1),
         (r#"println!$L("()")"#, MacroLang::Rust, 1),
+        ("name!!.length", MacroLang::Kotlin, 1),
+        ("name!!.length", MacroLang::Kotlin, 2),
+        ("x!! + 1", MacroLang::Kotlin, 1),
+        ("x!! + 1", MacroLang::Kotlin, 2),
+        ("foo()!!.bar", MacroLang::Kotlin, 2),
+        ("foo()!!.bar", MacroLang::Kotlin, 3),
+        ("arr[0]!!", MacroLang::Kotlin, 2),
+        ("arr[0]!!", MacroLang::Kotlin, 3),
+        ("List<String>!!", MacroLang::Kotlin, 4),
+        ("List<String>!!", MacroLang::Kotlin, 5),
     ] {
         let a = annotate_lang(src, lang);
         assert_eq!(ann_at(&a, idx), TokenAnnotation::MacroBang, "for {src}");
     }
 
-    // Compound operators and literals do not annotate as MacroBang.
+    // Compound operators, prefix `!!`, and literals do not annotate as MacroBang.
     for (src, lang, idx) in [
         ("a!=b", MacroLang::TypeScript, 1),
         ("a!==b", MacroLang::TypeScript, 1),
-        ("name!!.length", MacroLang::Kotlin, 1),
-        ("name!!.length", MacroLang::Kotlin, 2),
+        ("a!=b", MacroLang::Kotlin, 1),
+        ("a!==b", MacroLang::Kotlin, 1),
+        ("val y = !!flag", MacroLang::Kotlin, 3),
+        ("val y = !!flag", MacroLang::Kotlin, 4),
+        ("return !!flag", MacroLang::Kotlin, 1),
         ("a!~b", MacroLang::Ruby, 1),
         ("1!", MacroLang::Unaware, 1),
+        ("1!!", MacroLang::Kotlin, 1),
     ] {
         let a = annotate_lang(src, lang);
         assert_eq!(ann_at(&a, idx), TokenAnnotation::Normal, "for {src}");

@@ -659,7 +659,7 @@ fn test_kotlin_primary_constructor() {
             .unwrap(),
         &kt,
     );
-    assert!(output.contains("class Person(val name: String, val age: Int) {"));
+    assert!(output.contains("class Person(val name: String, val age: Int) {}"));
 }
 
 #[test]
@@ -684,7 +684,7 @@ fn test_kotlin_primary_constructor_with_super() {
             .unwrap(),
         &kt,
     );
-    assert!(output.contains("class Student(val name: String, val grade: Int) : Person() {"));
+    assert!(output.contains("class Student(val name: String, val grade: Int) : Person() {}"));
 }
 
 #[test]
@@ -736,7 +736,7 @@ fn test_kotlin_data_class_primary_constructor() {
             .unwrap(),
         &kt,
     );
-    assert!(output.contains("data class Point(val x: Int, val y: Int) {"));
+    assert!(output.contains("data class Point(val x: Int, val y: Int) {}"));
 }
 
 #[test]
@@ -766,26 +766,35 @@ fn test_kotlin_primary_constructor_storage_annotations_are_imported_and_placed()
         .build()
         .unwrap();
 
-    let output = FileSpec::builder_with("NamingConventionTest.kt", kt)
+    let file = FileSpec::builder_with("NamingConventionTest.kt", kt)
         .add_type(type_spec)
         .build()
-        .unwrap()
-        .render(100)
         .unwrap();
+    let wide = file.render(100).unwrap();
 
     assert!(
-        output.contains("import com.google.gson.annotations.SerializedName"),
-        "{output}"
+        wide.contains("import com.google.gson.annotations.SerializedName"),
+        "{wide}"
     );
     assert!(
-        output.contains(
-            "@field:SerializedName(\"snake_case_field\")\n    val snakeCaseField: String?"
+        wide.contains("@field:SerializedName(\"snake_case_field\") val snakeCaseField: String?,"),
+        "{wide}"
+    );
+    assert!(
+        wide.contains("@field:CustomMarker var mutableField: String,"),
+        "{wide}"
+    );
+
+    let narrow = file.render(45).unwrap();
+    assert!(
+        narrow.contains(
+            "@field:SerializedName(\"snake_case_field\")\n    val snakeCaseField: String?,"
         ),
-        "{output}"
+        "{narrow}"
     );
     assert!(
-        output.contains("@field:CustomMarker\n    var mutableField: String"),
-        "{output}"
+        narrow.contains("@field:CustomMarker\n    var mutableField: String,"),
+        "{narrow}"
     );
 }
 
@@ -1015,16 +1024,22 @@ fn test_kotlin_primary_constructor_storage_visibility_precedes_property_keyword(
         .build()
         .unwrap();
 
-    let output = FileSpec::builder_with("NamingConventionTest.kt", Kotlin::new())
+    let file = FileSpec::builder_with("NamingConventionTest.kt", Kotlin::new())
         .add_type(type_spec)
         .build()
-        .unwrap()
-        .render(100)
         .unwrap();
-
+    let wide = file.render(100).unwrap();
     assert!(
-        output.contains("@field:SerializedName\n    private val snakeCaseField: String?"),
-        "{output}"
+        wide.contains(
+            "data class NamingConventionTest(@field:SerializedName private val snakeCaseField: String?) {}"
+        ),
+        "{wide}"
+    );
+
+    let narrow = file.render(45).unwrap();
+    assert!(
+        narrow.contains("@field:SerializedName\n    private val snakeCaseField: String?,"),
+        "{narrow}"
     );
 }
 

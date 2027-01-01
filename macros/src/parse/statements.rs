@@ -127,12 +127,15 @@ pub(super) fn parse_one_statement(
             let is_swift_multiline_brace = lang.is_swift()
                 && !super::util::ends_with_sigil_directive(&collected)
                 && super::swift_groups::is_swift_multiline_brace_block(g);
+            let is_kotlin_multiline_block =
+                lang.is_kotlin() && super::kotlin_groups::is_kotlin_multiline_block(&collected, g);
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
                 && !is_cpp_block_decl_or_lambda
                 && !is_lua_control_flow_brace
                 && !is_swift_multiline_brace
+                && !is_kotlin_multiline_block
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
@@ -393,7 +396,8 @@ fn parse_control_flow(
 
     // Check for else / catch / finally chain.
     while pos < tokens.len() {
-        let is_else = is_ident(&tokens[pos], "else");
+        let is_else = is_ident(&tokens[pos], "else")
+            && !(lang.is_kotlin() && super::util::is_thin_arrow_at(tokens, pos + 1));
         let is_elseif = is_ident(&tokens[pos], "elseif");
         let is_elif = is_ident(&tokens[pos], "elif");
         let is_elsif = is_ident(&tokens[pos], "elsif");
@@ -403,8 +407,10 @@ fn parse_control_flow(
                 .is_some_and(|branch| branch.intent == BranchIntent::Try)
             && is_ident(&tokens[pos], "catch");
         let is_elif_like = is_elseif || is_elif || is_elsif;
-        let is_java_catch = lang.is_java() && is_ident(&tokens[pos], "catch");
-        let is_java_finally = lang.is_java() && is_ident(&tokens[pos], "finally");
+        let is_java_or_kotlin_catch =
+            (lang.is_java() || lang.is_kotlin()) && is_ident(&tokens[pos], "catch");
+        let is_java_or_kotlin_finally =
+            (lang.is_java() || lang.is_kotlin()) && is_ident(&tokens[pos], "finally");
         let is_swift_catch = lang.is_swift()
             && branches
                 .first()
@@ -414,8 +420,8 @@ fn parse_control_flow(
         if is_else
             || is_elif_like
             || is_cpp_catch
-            || is_java_catch
-            || is_java_finally
+            || is_java_or_kotlin_catch
+            || is_java_or_kotlin_finally
             || is_swift_catch
         {
             let kw_span = tokens[pos].span();
@@ -425,7 +431,7 @@ fn parse_control_flow(
             // For bare `else`/`finally` and bare Swift `catch` with no condition
             // tokens, use keyword as-is. For `elseif`/`elif`/`elsif`/patterned
             // `catch`, collect tokens until `{` as condition.
-            let is_bare_keyword = is_else || is_java_finally || is_swift_catch;
+            let is_bare_keyword = is_else || is_java_or_kotlin_finally || is_swift_catch;
 
             // Collect tokens until we find a brace group.
             let mut else_condition_tokens: Vec<TokenTree> = Vec::new();
@@ -476,19 +482,22 @@ fn parse_control_flow(
                         condition.format_mut().insert_str(0, &format!("{prefix} "));
                     }
 
-                    let branch_intent =
-                        if is_cpp_catch || is_java_catch || is_java_finally || is_swift_catch {
-                            BranchIntent::Generic
-                        } else if is_elif_like {
-                            BranchIntent::ElseIf
-                        } else if else_condition_tokens.is_empty() || bare_keyword_with_comments {
-                            BranchIntent::Else
-                        } else {
-                            match classify_branch(&normalized_condition_tokens, lang) {
-                                BranchIntent::If => BranchIntent::ElseIf,
-                                other => other,
-                            }
-                        };
+                    let branch_intent = if is_cpp_catch
+                        || is_java_or_kotlin_catch
+                        || is_java_or_kotlin_finally
+                        || is_swift_catch
+                    {
+                        BranchIntent::Generic
+                    } else if is_elif_like {
+                        BranchIntent::ElseIf
+                    } else if else_condition_tokens.is_empty() || bare_keyword_with_comments {
+                        BranchIntent::Else
+                    } else {
+                        match classify_branch(&normalized_condition_tokens, lang) {
+                            BranchIntent::If => BranchIntent::ElseIf,
+                            other => other,
+                        }
+                    };
 
                     branches.push(Branch {
                         condition,
@@ -504,7 +513,7 @@ fn parse_control_flow(
             }
 
             if !found_brace {
-                let message = if is_java_catch || is_java_finally {
+                let message = if is_java_or_kotlin_catch || is_java_or_kotlin_finally {
                     "expected `{` after `catch`/`finally`"
                 } else if is_cpp_catch || is_swift_catch {
                     "expected `{` after `catch`"
@@ -572,13 +581,13 @@ fn parse_control_flow(
             ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
             pos,
         )
-    } else if lang.is_java()
+    } else if (lang.is_java() || lang.is_kotlin())
         && branches.len() == 1
         && branches[0].intent == BranchIntent::Do
         && pos < tokens.len()
         && is_ident(&tokens[pos], "while")
     {
-        // Java `do { ... } while (cond);` trailing while-condition clause.
+        // Java / Kotlin `do { ... } while (cond)` trailing while-condition clause.
         let mut tail_tokens = Vec::new();
         let mut tail_prev_end_line: Option<usize> = None;
         let mut terminated = false;

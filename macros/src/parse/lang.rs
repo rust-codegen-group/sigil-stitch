@@ -101,6 +101,10 @@ impl MacroLang {
         matches!(self, Self::Swift)
     }
 
+    pub(crate) fn is_kotlin(self) -> bool {
+        matches!(self, Self::Kotlin)
+    }
+
     pub(crate) fn is_shell(self) -> bool {
         matches!(self, Self::Bash | Self::Zsh)
     }

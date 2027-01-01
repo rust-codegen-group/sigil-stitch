@@ -119,17 +119,23 @@ content and structure are not a portable cross-language program.
 
 The parser lowers its choices through a closed macro-owned `LayoutPlan` (`Inline`,
 `Delimited`, `HuggingChoice`, `LuaHuggingCall`, `AttachedEqualsRhs`,
-`JavaDelimited`, `JavaAttachedAssignmentRhs`, or `TabRow`) rather than passing
-independent layout booleans through codegen. Macro plans, tabular alignment
-markers, and inline `$comment` suffixes lower through hidden grammar-neutral
-`CodeBlock` helpers (`__sigil_layout_with_options`, `__sigil_hugging_layout`,
+`JavaDelimited`, `JavaAttachedAssignmentRhs`, `KotlinSubscript`,
+`KotlinAttachedEqualsRhs`, `KotlinCascadeBreakToTail`, or `TabRow`) rather than
+passing independent layout booleans through codegen. Macro plans, tabular
+alignment markers, and inline `$comment` suffixes lower through hidden
+grammar-neutral `CodeBlock` helpers (`__sigil_layout_with_options`,
+`__sigil_hugging_layout`,
 `__sigil_attached_equals_rhs`, `__sigil_line_suffix`,
 `__sigil_aligned_line_suffix`, `__sigil_tab_column`, `__sigil_tab_row`), while
 quoted TypeScript `type Name = $T(ty);` aliases reuse
 `lang::typescript::__sigil_type_alias_rhs`, quoted Java delimited lists and
 assignment right-hand sides reuse `lang::java::__sigil_delimited_list` and
-`lang::java::__sigil_attached_assignment_rhs`, and quoted single-table Lua calls
-reuse `lang::lua::__sigil_hugging_call` so the shared renderer never sees
+`lang::java::__sigil_attached_assignment_rhs`, quoted single-table Lua calls
+reuse `lang::lua::__sigil_hugging_call`, and quoted Kotlin subscripts, attached
+`= rhs` expressions, and cascaded generic `typealias` breaks reuse
+`lang::kotlin::__sigil_subscript`, `lang::kotlin::__sigil_attached_equals_rhs`,
+and `lang::kotlin::__sigil_cascade_break_to_tail` so the shared renderer never
+sees
 parser-owned language roles or separator expressions.
 
 `CodeNode::Layout(LayoutBlock)` is the shared structured carrier for a target-owned
@@ -144,11 +150,11 @@ column alignment (`TabColumn` and `TabRow`).
 Continuation scopes are interpreted only while the Layout group is active, so
 flat output remains unindented and nested groups do not inherit a leaked
 continuation depth. Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-and Swift lower their private declaration, type, macro group, and inline-comment
-policies into this carrier and validate structured output against the pinned
-Ruff, Oxfmt, Rustfmt Edition 2024, `gofmt`, `clang-format 23.1.8`,
-`google-java-format 2.0.0`, `stylua 2.7.0`, and `swift format 6.3.0`
-fixed-point oracles;
+Swift, and Kotlin lower their private declaration, type, macro group, and
+inline-comment policies into this carrier and validate structured output against
+the pinned Ruff, Oxfmt, Rustfmt Edition 2024, `gofmt`, `clang-format 23.1.8`,
+`google-java-format 2.0.0`, `stylua 2.7.0`, `swift format 6.3.0`, and
+`ktfmt 0.65.1` fixed-point oracles;
 other targets continue using their existing `Nested`, `Sequence`, and
 `SoftBreak` semantics. `TrailingCommaPolicy` records whether a comma is never emitted,
 emitted only on a broken path, or requires a broken path. Target-local comment

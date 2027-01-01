@@ -2,15 +2,17 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
+use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::capability::FunctionForm;
-use crate::lang::function_lowering::inline_default_value;
 use crate::lang::kotlin::Kotlin;
+use crate::lang::kotlin_layout::{self, BodyEmptiness, TypeHeaderParts};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::parameter_spec::ParameterSpec;
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
+use crate::type_name::TypeName;
 
 use super::common;
 
@@ -204,156 +206,166 @@ pub(crate) fn lower(
 ) -> Result<Vec<CodeBlock>, SigilStitchError> {
     if type_.kind() == TypeKind::TypeAlias {
         let mut block = CodeBlock::builder();
-        preamble(&mut block, lang, &type_)?;
-        let mut arguments = Vec::new();
-        let (params, deferred_bounds) = type_parameters(&type_, &mut arguments);
-        arguments.push(Arg::TypeName(
-            type_.target_type().expect("validated target").clone(),
-        ));
-        let mut format = format!(
-            "{}typealias {}{params} = %T",
+        common::emit_doc(&mut block, lang, &type_);
+        common::emit_structured_annotations(&mut block, &type_, "@", "")?;
+        common::emit_raw_annotations(&mut block, &type_);
+        let (type_params, deferred_bounds) = lower_type_parameters(&type_);
+        let where_constraints = collect_where_constraints(&type_, deferred_bounds);
+        let prefix = format!(
+            "{}typealias {}",
             lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
             type_.name()
         );
-        append_where_constraints(&mut format, &mut arguments, &type_, deferred_bounds);
-        block.add(&format, arguments);
+        block.push_nodes(
+            kotlin_layout::typealias_declaration(
+                prefix,
+                type_params,
+                type_.target_type().expect("validated target").clone(),
+                &where_constraints,
+            )
+            .nodes,
+        );
         block.add_line();
         return Ok(vec![block.build()?]);
     }
     if type_.kind() == TypeKind::Newtype {
         let mut block = CodeBlock::builder();
-        preamble(&mut block, lang, &type_)?;
-        let mut arguments = Vec::new();
-        let (params, deferred_bounds) = type_parameters(&type_, &mut arguments);
-        arguments.push(Arg::TypeName(
-            type_.target_type().expect("validated target").clone(),
-        ));
-        let mut format = format!(
-            "{}value class {}{params}(val value: %T)",
+        common::emit_doc(&mut block, lang, &type_);
+        let annotations =
+            kotlin_layout::collect_annotations(type_.annotation_specs(), type_.annotations(), "@")?;
+        let (type_params, deferred_bounds) = lower_type_parameters(&type_);
+        let where_constraints = collect_where_constraints(&type_, deferred_bounds);
+        let prefix = format!(
+            "{}value class {}",
             lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
             type_.name()
         );
-        append_where_constraints(&mut format, &mut arguments, &type_, deferred_bounds);
-        block.add(&format, arguments);
+        let decl = kotlin_layout::value_class_declaration(
+            prefix,
+            type_params,
+            type_.target_type().expect("validated target").clone(),
+            &where_constraints,
+        );
+        block.push_nodes(kotlin_layout::with_inline_annotations(annotations, decl).nodes);
         block.add_line();
         return Ok(vec![block.build()?]);
     }
+
     let mut block = CodeBlock::builder();
-    preamble(&mut block, lang, &type_)?;
-    let mut format = String::new();
-    format.push_str(
+    common::emit_doc(&mut block, lang, &type_);
+    let annotations =
+        kotlin_layout::collect_annotations(type_.annotation_specs(), type_.annotations(), "@")?;
+
+    let mut prefix = String::new();
+    prefix.push_str(
         lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
     );
     if type_.modifiers().is_abstract {
-        format.push_str("abstract ");
+        prefix.push_str("abstract ");
     }
-    format.push_str(match type_.kind() {
+    prefix.push_str(match type_.kind() {
         TypeKind::Class => "class ",
         TypeKind::Struct => "data class ",
         TypeKind::Interface | TypeKind::Trait => "interface ",
         TypeKind::Enum => "enum class ",
         TypeKind::TypeAlias | TypeKind::Newtype => unreachable!(),
     });
-    format.push_str(type_.name());
-    let mut arguments = Vec::new();
-    let (parameters, deferred_bounds) = type_parameters(&type_, &mut arguments);
-    format.push_str(&parameters);
-    if !type_.primary_constructor_parameters().is_empty() {
-        format.push_str("(%L)");
-        arguments.push(Arg::Code(primary_constructor(
-            lang,
-            type_.primary_constructor_parameters(),
-        )?));
+    prefix.push_str(type_.name());
+
+    let (type_params, deferred_bounds) = lower_type_parameters(&type_);
+    let where_constraints = collect_where_constraints(&type_, deferred_bounds);
+    let primary_ctor_params =
+        lower_primary_constructor(lang, type_.primary_constructor_parameters())?;
+    let supertypes = lower_supertypes(&type_);
+
+    let emptiness = if type_.variants().is_none()
+        && type_.fields().is_none()
+        && type_.properties().is_empty()
+        && type_.methods().is_empty()
+        && type_.extra_members().is_empty()
+    {
+        BodyEmptiness::Empty
+    } else {
+        BodyEmptiness::NonEmpty
+    };
+
+    let header = kotlin_layout::type_declaration_header(TypeHeaderParts {
+        prefix,
+        type_params,
+        primary_ctor_params,
+        supertypes,
+        where_constraints,
+        emptiness,
+    });
+
+    if emptiness == BodyEmptiness::Empty {
+        block.push_nodes(kotlin_layout::with_inline_annotations(annotations, header).nodes);
+        block.add_line();
+        return Ok(vec![block.build()?]);
     }
-    if !type_.nominal_super_types().is_empty() || !type_.implemented_types().is_empty() {
-        format.push_str(" : ");
-        let secondary_constructors_own_super_initialization =
-            type_.primary_constructor_parameters().is_empty()
-                && type_
-                    .methods()
-                    .iter()
-                    .any(|method| method.form() == FunctionForm::Constructor);
-        let mut index = 0;
-        for base in type_.nominal_super_types() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(base.clone()));
-            if matches!(type_.kind(), TypeKind::Class | TypeKind::Struct)
-                && !secondary_constructors_own_super_initialization
-            {
-                format.push_str("()");
-            }
-            index += 1;
-        }
-        for implemented in type_.implemented_types() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(implemented.clone()));
-            index += 1;
-        }
+
+    for annotation in annotations {
+        block.add_code(annotation);
+        block.add_line();
     }
-    append_where_constraints(&mut format, &mut arguments, &type_, deferred_bounds);
-    format.push_str(" {");
-    block.add(&format, arguments);
+    block.push_nodes(header.nodes);
     block.add_line();
     block.add("%>", ());
-    let variants = common::emit_variants(&mut block, lang, &type_)?;
-    let fields = common::emit_fields(&mut block, lang, &type_)?;
-    let properties = if (variants || fields) && !type_.properties().is_empty() {
-        block.add_line();
-        common::emit_properties(&mut block, lang, &type_)?
-    } else {
-        common::emit_properties(&mut block, lang, &type_)?
-    };
-    if (variants || fields || properties) && !type_.methods().is_empty() {
-        block.add_line();
+    let mut emitted_section = common::emit_variants(&mut block, lang, &type_)?;
+    if type_.fields().is_some() {
+        if emitted_section {
+            block.add_line();
+        }
+        emitted_section |= common::emit_fields(&mut block, lang, &type_)?;
     }
-    common::emit_methods(&mut block, lang, &type_)?;
-    common::emit_extra_members(&mut block, &type_);
+    if !type_.properties().is_empty() {
+        if emitted_section {
+            block.add_line();
+        }
+        emitted_section |= common::emit_properties(&mut block, lang, &type_)?;
+    }
+    if !type_.methods().is_empty() {
+        if emitted_section {
+            block.add_line();
+        }
+        emitted_section |= common::emit_methods(&mut block, lang, &type_)?;
+    }
+    if !type_.extra_members().is_empty() {
+        if emitted_section {
+            block.add_line();
+        }
+        common::emit_extra_members(&mut block, &type_);
+    }
     block.add("%<}", ());
     block.add_line();
     Ok(vec![block.build()?])
 }
 
-fn type_parameters(
-    type_: &ValidatedType<'_>,
-    arguments: &mut Vec<Arg>,
-) -> (String, Vec<(String, crate::type_name::TypeName)>) {
+fn lower_type_parameters(type_: &ValidatedType<'_>) -> (Vec<CodeBlock>, Vec<(String, TypeName)>) {
     if type_.type_params().is_empty() {
-        return (String::new(), Vec::new());
+        return (Vec::new(), Vec::new());
     }
-
-    let mut format = String::from("<");
+    let mut items = Vec::with_capacity(type_.type_params().len());
     let mut deferred = Vec::new();
-    for (index, parameter) in type_.type_params().iter().enumerate() {
-        if index > 0 {
-            format.push_str(", ");
-        }
-        format.push_str(parameter.name());
+    for parameter in type_.type_params() {
         if let Some((first, rest)) = parameter.bounds().split_first() {
-            format.push_str(" : %T");
-            arguments.push(Arg::TypeName(first.clone()));
+            items.push(kotlin_layout::type_parameter(parameter.name(), Some(first)));
             deferred.extend(
                 rest.iter()
                     .cloned()
                     .map(|bound| (parameter.name().to_string(), bound)),
             );
+        } else {
+            items.push(kotlin_layout::type_parameter(parameter.name(), None));
         }
     }
-    format.push('>');
-    (format, deferred)
+    (items, deferred)
 }
 
-fn append_where_constraints(
-    format: &mut String,
-    arguments: &mut Vec<Arg>,
+fn collect_where_constraints(
     type_: &ValidatedType<'_>,
-    deferred_bounds: Vec<(String, crate::type_name::TypeName)>,
-) {
+    deferred_bounds: Vec<(String, TypeName)>,
+) -> Vec<(String, TypeName)> {
     let explicit = type_.where_constraints().iter().flat_map(|constraint| {
         let subject = constraint
             .subject()
@@ -366,75 +378,71 @@ fn append_where_constraints(
             .cloned()
             .map(move |bound| (subject.clone(), bound))
     });
-    let constraints = deferred_bounds
-        .into_iter()
-        .chain(explicit)
-        .collect::<Vec<_>>();
-    if constraints.is_empty() {
-        return;
+    deferred_bounds.into_iter().chain(explicit).collect()
+}
+
+fn lower_supertypes(type_: &ValidatedType<'_>) -> Vec<CodeBlock> {
+    if type_.nominal_super_types().is_empty() && type_.implemented_types().is_empty() {
+        return Vec::new();
     }
-    format.push_str(" where ");
-    for (index, (subject, bound)) in constraints.into_iter().enumerate() {
-        if index > 0 {
-            format.push_str(", ");
+    let secondary_constructors_own_super_initialization =
+        type_.primary_constructor_parameters().is_empty()
+            && type_
+                .methods()
+                .iter()
+                .any(|method| method.form() == FunctionForm::Constructor);
+    let mut supertypes =
+        Vec::with_capacity(type_.nominal_super_types().len() + type_.implemented_types().len());
+    for base in type_.nominal_super_types() {
+        let mut nodes = vec![CodeNode::TypeRef(base.clone())];
+        if matches!(type_.kind(), TypeKind::Class | TypeKind::Struct)
+            && !secondary_constructors_own_super_initialization
+        {
+            nodes.push(CodeNode::Literal("()".to_owned()));
         }
-        format.push_str(&subject);
-        format.push_str(" : %T");
-        arguments.push(Arg::TypeName(bound));
+        supertypes.push(CodeBlock { nodes });
     }
+    for implemented in type_.implemented_types() {
+        supertypes.push(CodeBlock {
+            nodes: vec![CodeNode::TypeRef(implemented.clone())],
+        });
+    }
+    supertypes
 }
 
-fn preamble(
-    block: &mut CodeBlockBuilder,
-    lang: &Kotlin,
-    type_: &ValidatedType<'_>,
-) -> Result<(), SigilStitchError> {
-    common::emit_doc(block, lang, type_);
-    common::emit_structured_annotations(block, type_, "@", "")?;
-    common::emit_raw_annotations(block, type_);
-    Ok(())
-}
-
-fn primary_constructor(
+fn lower_primary_constructor(
     lang: &Kotlin,
     parameters: &[ParameterSpec],
-) -> Result<CodeBlock, SigilStitchError> {
-    let mut block = CodeBlock::builder();
-    block.add("%>", ());
-    for (index, parameter) in parameters.iter().enumerate() {
-        if index > 0 {
-            block.add(",%W", ());
-        }
-        for annotation in parameter.storage_annotation_specs() {
-            block.add_code(annotation.emit_with_syntax("@field:", "")?);
-            block.add_line();
-        }
-        for annotation in parameter.storage_annotations() {
-            block.add_code(annotation.clone());
-            block.add_line();
-        }
+) -> Result<Vec<CodeBlock>, SigilStitchError> {
+    let mut items = Vec::with_capacity(parameters.len());
+    for parameter in parameters {
+        let annotations = kotlin_layout::collect_annotations(
+            parameter.storage_annotation_specs(),
+            parameter.storage_annotations(),
+            "@field:",
+        )?;
+
+        let mut decl_prefix = String::new();
         if parameter.has_storage_visibility() {
-            block.add(
+            decl_prefix.push_str(
                 lang.render_visibility(parameter.storage_visibility(), DeclarationContext::Member),
-                (),
             );
         }
         if parameter.is_mutable_property() {
-            block.add("var ", ());
+            decl_prefix.push_str("var ");
         } else if parameter.is_property() {
-            block.add("val ", ());
+            decl_prefix.push_str("val ");
         }
-        block.add(
-            "%L: %T",
-            (
-                lang.escape_reserved(parameter.name()),
-                parameter.param_type().clone(),
-            ),
+        decl_prefix.push_str(&lang.escape_reserved(parameter.name()));
+
+        let decl = kotlin_layout::typed_binding(
+            CodeBlock {
+                nodes: vec![CodeNode::Literal(decl_prefix)],
+            },
+            Some(parameter.param_type().clone()),
+            parameter.default_value().cloned(),
         );
-        if let Some(default) = parameter.default_value() {
-            block.add(" = %L", inline_default_value(default));
-        }
+        items.push(kotlin_layout::with_inline_annotations(annotations, decl));
     }
-    block.add("%<", ());
-    block.build()
+    Ok(items)
 }

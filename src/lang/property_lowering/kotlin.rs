@@ -3,10 +3,12 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::kotlin::is_valid_identifier;
 use crate::lang::kotlin::Kotlin;
+use crate::lang::kotlin_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
@@ -123,21 +125,25 @@ pub(crate) fn lower(
         }
         PropertyContext::TypeMember(_) => DeclarationContext::Member,
     };
-    block.add("%L", visibility(property.modifiers().visibility, context));
-    block.add(
+    let prefix = format!(
+        "{}{}{}",
+        visibility(property.modifiers().visibility, context),
         if property.setter().is_some() {
             "var "
         } else {
             "val "
         },
-        (),
+        lang.escape_field_name(property.name()),
     );
-    block.add(
-        "%L: %T",
-        (
-            lang.escape_field_name(property.name()),
-            property.property_type().clone(),
-        ),
+    block.push_nodes(
+        kotlin_layout::typed_binding(
+            CodeBlock {
+                nodes: vec![CodeNode::Literal(prefix)],
+            },
+            Some(property.property_type().clone()),
+            None,
+        )
+        .nodes,
     );
     block.add_line();
     block.add("%>", ());
@@ -167,6 +173,11 @@ fn visibility(visibility: Visibility, context: DeclarationContext) -> &'static s
 }
 
 fn emit_body(block: &mut CodeBlockBuilder, body: &CodeBlock) {
+    if body.is_empty() {
+        block.add(" {}", ());
+        block.add_line();
+        return;
+    }
     block.add(" {", ());
     block.add_line();
     block.add("%>", ());
@@ -197,4 +208,19 @@ fn emit_preamble(
         block.add_line();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_accessor_body_collapses_to_single_line_braces() {
+        let kt = Kotlin::new();
+        let mut block = CodeBlock::builder();
+        block.add("get()", ());
+        emit_body(&mut block, &CodeBlock::builder().build().unwrap());
+        let rendered = block.build().unwrap().render_standalone(&kt, 80).unwrap();
+        assert_eq!(rendered, "get() {}\n");
+    }
 }

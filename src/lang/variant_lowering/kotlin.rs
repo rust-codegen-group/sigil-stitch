@@ -3,11 +3,13 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, VariantLoweringError};
 use crate::lang::kotlin::Kotlin;
+use crate::lang::kotlin_layout;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
 
-use super::{emit_doc, emit_raw_annotations, emit_structured_annotations};
+use super::emit_doc;
 
 pub(crate) fn validate(lang: &Kotlin, variants: VariantIntent<'_>) -> Result<(), SigilStitchError> {
     crate::lang::validation::first_error(|errors| collect_validation_errors(lang, variants, errors))
@@ -57,24 +59,30 @@ pub(crate) fn lower(
     let count = variants.variants().len();
     for (index, variant) in variants.variants().iter().enumerate() {
         emit_doc(&mut block, lang, variant);
-        emit_structured_annotations(&mut block, variant, "@", "")?;
-        emit_raw_annotations(&mut block, variant);
-        block.add("%L", variant.name());
+        let annotations = kotlin_layout::collect_annotations(
+            variant.annotation_specs(),
+            variant.annotations(),
+            "@",
+        )?;
+
+        let mut nodes = vec![CodeNode::Literal(variant.name().to_owned())];
         if !variant.constructor_arguments().is_empty() {
-            block.add("(", ());
-            for (argument_index, argument) in variant.constructor_arguments().iter().enumerate() {
-                if argument_index > 0 {
-                    block.add(", ", ());
-                }
-                block.add("%L", argument.clone());
-            }
-            block.add(")", ());
+            let args: Vec<CodeBlock> = variant
+                .constructor_arguments()
+                .iter()
+                .cloned()
+                .map(CodeBlock::for_inline_composition)
+                .collect();
+            nodes.extend(kotlin_layout::arguments(args).nodes);
         }
-        if index + 1 != count {
-            block.add(",", ());
-        } else if variants.has_non_variant_members() {
-            block.add(";", ());
+        if index + 1 != count || !variants.has_non_variant_members() {
+            nodes.push(CodeNode::Literal(",".to_owned()));
+        } else {
+            nodes.push(CodeNode::Literal(";".to_owned()));
         }
+        block.push_nodes(
+            kotlin_layout::with_inline_annotations(annotations, CodeBlock { nodes }).nodes,
+        );
         block.add_line();
     }
     block.build()

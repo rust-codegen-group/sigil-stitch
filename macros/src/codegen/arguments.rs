@@ -295,6 +295,31 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     })
                 }
             }
+            LayoutPlan::KotlinSubscript => {
+                if let Some(block) = generate_kotlin_subscript_loop(code, context) {
+                    return block;
+                }
+                let block = if code.args().iter().any(is_inline_soft_break_splice) {
+                    generate_delimited_mixed_result(code, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
+                quote! {
+                    #block.map(::sigil_stitch::lang::kotlin::__sigil_subscript)
+                }
+            }
+            LayoutPlan::KotlinAttachedEqualsRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::kotlin::__sigil_attached_equals_rhs)
+                }
+            }
+            LayoutPlan::KotlinCascadeBreakToTail => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::kotlin::__sigil_cascade_break_to_tail)
+                }
+            }
             LayoutPlan::TabRow { mode } => {
                 let block = generate_formatted_result(code, context);
                 let layout_block = context.ident("layout_block");
@@ -492,6 +517,24 @@ fn generate_java_delimited_loop(
             let pre_build = quote! { let _ = #request; };
             let wrap = quote! {
                 ::sigil_stitch::lang::java::__sigil_delimited_list(#children, #runtime_kind)
+            };
+            (pre_build, wrap)
+        },
+    ))
+}
+
+fn generate_kotlin_subscript_loop(
+    code: &FormattedCode,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info = extract_comma_for_loop(code)?;
+    Some(emit_comma_for_loop(
+        loop_info,
+        context,
+        |_builder, _count, children, request| {
+            let pre_build = quote! { let _ = #request; };
+            let wrap = quote! {
+                ::sigil_stitch::lang::kotlin::__sigil_subscript(#children)
             };
             (pre_build, wrap)
         },

@@ -447,6 +447,32 @@ imports, and across widths 60, 80, and 100 for `sigil_quote!` statements,
 closures, and control flow. Opaque `$L`, raw bodies, and runtime source remain
 caller-owned escape hatches.
 
+Kotlin's private layout planner (`src/lang/kotlin_layout.rs`) lowers structured
+type expressions (`Array<T>`, `List<T>`, `Map<K, V>`, generic applications,
+wildcards, and callable `(A, B) -> Ret` types), declaration headers (`class`,
+`data class`, `interface`, `enum class`, generic type parameters, primary
+constructor parameters with `@field:...` storage annotations, three-tier
+supertype lists, `where` clauses, and empty `{}` bodies), `typealias` and
+`value class` declarations, function/method/constructor signatures (including
+secondary constructor delegation and empty `{}` bodies), properties and fields
+(`: Type = init` cascades and inline-capable annotations), enum variant
+arguments (with trailing commas when no non-variant members follow), sealed
+`ClosedSum` declarations, and single-block alphabetically sorted imports into
+the same `LayoutBlock` carrier. Kotlin follows `ktfmt 0.65.1` rules—including
+`+1x` continuation indents, `IfBroken` trailing commas on `(...)`/`<...>` lists,
+zero trailing commas with attached `]` on `[...]` subscripts, and automatic
+scaling between Kotlinlang 4-space (`Kotlin::new()`) and Google 2-space
+(`Kotlin::new().with_indent("  ")`) styles—and is verified as a fixed point by
+the pinned `ktfmt 0.65.1` oracle (`just ktfmt-kotlin`) across widths 45, 60, 80,
+and 100 for structured builder/import suites and widths 60, 80, and 100 for
+`sigil_quote!(Kotlin { ... })` statements and control flow in both styles.
+`Kotlin::render_doc_comment` intentionally preserves multi-line KDoc
+(`/**\n * ...\n */`, matching `Java::render_doc_comment`) because
+`CodeLang::render_doc_comment` is width-agnostic; deeply nested generic return
+types inside callable types at narrow widths, dot-chain wrapping, inline lambda
+body reformatting, opaque `$L`, raw bodies, and runtime source remain
+caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

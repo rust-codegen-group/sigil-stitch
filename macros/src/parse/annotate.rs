@@ -299,6 +299,53 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         let bang_start = p.span().start();
                         let is_adjacent = prev_end.line == bang_start.line
                             && prev_end.column == bang_start.column;
+                        // Kotlin postfix not-null assertion `!!` (`name!!.length`,
+                        // `x!! + 1`, `x!! as Int`, `foo()!!.bar`). Both `!` tokens
+                        // stay tight to the receiver while leaving following binary
+                        // operators and keywords spaced.
+                        if lang == MacroLang::Kotlin
+                            && is_adjacent
+                            && p.spacing() == Spacing::Joint
+                            && let Some(TokenTree::Punct(next_p)) = tokens.get(i + 1)
+                            && next_p.as_char() == '!'
+                        {
+                            let followed_by_compound = next_p.spacing() == Spacing::Joint
+                                && matches!(
+                                    tokens.get(i + 2),
+                                    Some(TokenTree::Punct(after_p))
+                                        if matches!(after_p.as_char(), '=' | '!' | '~')
+                                );
+                            let after_is_adjacent_operand =
+                                tokens.get(i + 2).is_some_and(|after| {
+                                    matches!(after, TokenTree::Ident(_) | TokenTree::Literal(_))
+                                        && {
+                                            let second_end = next_p.span().end();
+                                            let after_start = after.span().start();
+                                            second_end.line == after_start.line
+                                                && second_end.column == after_start.column
+                                        }
+                                });
+                            let prev_allows_not_null = match &tokens[i - 1] {
+                                TokenTree::Ident(_) => !after_is_adjacent_operand,
+                                TokenTree::Group(g) => {
+                                    matches!(
+                                        g.delimiter(),
+                                        Delimiter::Parenthesis | Delimiter::Bracket
+                                    ) && !after_is_adjacent_operand
+                                }
+                                TokenTree::Punct(_) => {
+                                    annotations[i - 1] == TokenAnnotation::GenericClose
+                                        && !after_is_adjacent_operand
+                                }
+                                TokenTree::Literal(_) => false,
+                            };
+                            if !followed_by_compound && prev_allows_not_null {
+                                annotations[i] = TokenAnnotation::MacroBang;
+                                annotations[i + 1] = TokenAnnotation::MacroBang;
+                                i += 2;
+                                continue;
+                            }
+                        }
                         let is_compound_op = p.spacing() == Spacing::Joint
                             && matches!(
                                 tokens.get(i + 1),
@@ -404,9 +451,13 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                     '&' | '*' | '-' => {
                         // ArrowOp: `-` that forms `->` and is span-adjacent to
                         // preceding token (member access like `cfg->host`).
-                        // In Java and Swift, `->` is always a spaced arrow.
+                        // In Java, Swift, and Kotlin, `->` is always a spaced
+                        // arrow (lambda, switch/when, or function type).
                         if ch == '-'
-                            && !matches!(lang, MacroLang::Java | MacroLang::Swift)
+                            && !matches!(
+                                lang,
+                                MacroLang::Java | MacroLang::Swift | MacroLang::Kotlin
+                            )
                             && p.spacing() == Spacing::Joint
                             && i + 1 < tokens.len()
                             && matches!(&tokens[i + 1], TokenTree::Punct(np) if np.as_char() == '>')
@@ -1092,7 +1143,8 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                     match &tokens[i - 1] {
                         TokenTree::Ident(id) => {
                             let s = id.to_string();
-                            let is_keyword = CONTROL_FLOW_KEYWORDS.contains(&s.as_str())
+                            let is_keyword = (CONTROL_FLOW_KEYWORDS.contains(&s.as_str())
+                                && !(lang == MacroLang::Kotlin && s == "with"))
                                 || DECLARATION_KEYWORDS.contains(&s.as_str());
                             if !is_keyword {
                                 true

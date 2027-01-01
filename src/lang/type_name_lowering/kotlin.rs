@@ -2,36 +2,10 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::kotlin_layout;
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, literal, name, qualified, surround, terminal,
-};
-
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
-}
-
-fn generic_wrap(wrapper: &str, params: Vec<CodeBlock>, open: &str, close: &str) -> CodeBlock {
-    concat([
-        literal(wrapper),
-        delimited_soft(
-            if open.is_empty() && !wrapper.is_empty() {
-                " "
-            } else {
-                open
-            },
-            params,
-            ",",
-            close,
-        ),
-    ])
-}
+use crate::type_name_lowering::structure::{concat, literal, name, qualified, surround, terminal};
 
 fn prefix(prefix: &str, inner: CodeBlock) -> CodeBlock {
     concat([literal(prefix), inner])
@@ -39,10 +13,6 @@ fn prefix(prefix: &str, inner: CodeBlock) -> CodeBlock {
 
 fn postfix(inner: CodeBlock, suffix: &str) -> CodeBlock {
     concat([inner, literal(suffix)])
-}
-
-fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) -> CodeBlock {
-    surround(open, join(items, separator), close)
 }
 
 fn associated_dot(base: CodeBlock, member: &str) -> CodeBlock {
@@ -80,23 +50,28 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             terminal(type_name)
         }
         TypeName::Parameter(value) => literal(value.clone()),
-        TypeName::Array(inner) => generic_wrap("Array", vec![lower(inner)?], "<", ">"),
-        TypeName::ReadonlyArray(inner) => generic_wrap("List", vec![lower(inner)?], "<", ">"),
-        TypeName::Application { base, arguments } => generic_delimited(
+        TypeName::Array(inner) => concat([
+            literal("Array"),
+            kotlin_layout::type_arguments(vec![lower(inner)?]),
+        ]),
+        TypeName::ReadonlyArray(inner) => concat([
+            literal("List"),
+            kotlin_layout::type_arguments(vec![lower(inner)?]),
+        ]),
+        TypeName::Application { base, arguments } => concat([
             lower(base)?,
-            lower_application_arguments(arguments)?,
-            "<",
-            ">",
-        ),
+            kotlin_layout::type_arguments(lower_application_arguments(arguments)?),
+        ]),
         TypeName::Union(_) => Err(unsupported("Kotlin has no union type expression"))?,
         TypeName::Intersection(_) => Err(unsupported(
             "Kotlin has no general intersection type expression",
         ))?,
         TypeName::Pointer(_) => Err(unsupported("Kotlin has no pointer type expression"))?,
         TypeName::Slice(_) => Err(unsupported("Kotlin has no slice type expression"))?,
-        TypeName::Map { key, value } => {
-            generic_wrap("Map", vec![lower(key)?, lower(value)?], "<", ">")
-        }
+        TypeName::Map { key, value } => concat([
+            literal("Map"),
+            kotlin_layout::type_arguments(vec![lower(key)?, lower(value)?]),
+        ]),
         TypeName::Optional(inner) if matches!(inner.as_ref(), TypeName::Callable { .. }) => {
             postfix(surround("(", lower(inner)?, ")"), "?")
         }
@@ -106,11 +81,10 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Callable {
             parameters,
             returns,
-        } => concat([
-            delimited("(", lower_callable_parameters(parameters)?, ", ", ")"),
-            literal(" -> "),
+        } => kotlin_layout::callable(
+            lower_callable_parameters(parameters)?,
             lower_callable_returns(returns)?,
-        ]),
+        ),
         TypeName::AssociatedType {
             base,
             qualifier: None,

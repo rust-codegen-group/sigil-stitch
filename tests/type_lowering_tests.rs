@@ -448,7 +448,7 @@ fn kotlin_initializes_header_owned_superclasses_but_not_implemented_contracts() 
         .unwrap();
     let output = render_type(sigil_stitch::lang::kotlin::Kotlin::new(), "Child.kt", type_);
     assert!(
-        output.contains("class Child : Base(), Contract {"),
+        output.contains("class Child : Base(), Contract {}"),
         "{output}"
     );
 }
