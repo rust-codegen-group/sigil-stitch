@@ -372,6 +372,24 @@ inline comments are verified as a fixed point across widths and 4-space,
 (`just clang-format-c`). Opaque `$L`, raw bodies, and runtime source remain
 caller-owned escape hatches.
 
+C++'s private layout planner (`src/lang/cpp_layout.rs`) lowers structured
+`template <...>` headers (consistently spaced across types and functions),
+template argument lists (preserving empty `<>` and leaf single arguments inline,
+using ordered choices for compound single arguments such as
+`std::vector<Pair<K, V>>`, and wrapping multi-argument `<K, V>` and
+`std::function<Ret(Params...)>` callables without trailing commas), four-tier
+`using Alias = Target;` right-hand sides, class inheritance lists
+(`BreakInheritanceList: AfterColon`), function/constructor/destructor parameter
+lists, cascading constructor initializer lists
+(`BreakConstructorInitializers: AfterColon`,
+`PackConstructorInitializers: CurrentLine`), empty bodies (`{\n}`), and
+printed-path-sorted `#include` blocks into the shared `LayoutBlock` carrier.
+Structured C++ declarations, types, imports, quoted calls, braced initializers,
+control-flow chains, and aligned inline comments are verified as a fixed point
+across 4-space, 2-space, and tab indentation and widths 40, 60, 80, and 100 by
+the pinned `clang-format 23.1.8` oracle (`just clang-format-cpp`). Opaque `$L`,
+raw bodies, and runtime source remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

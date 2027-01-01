@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, and `C`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, and `Cpp`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -538,13 +538,14 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 `# A` in Python) to `a,` and break the enclosing list cleanly. Statement-end
-comments in JavaScript, TypeScript, Rust, Go, and C do not charge against the
-preceding code width; in Go, inline comments align in columns across adjacent
-statements, calls, composite literals, type arguments, and paren-block entries
-while staying single-space separated in function/type-parameter/return lists; in
-C, inline comments align across adjacent statements, calls, braced initializers,
-and parameter lists; in Python, `# type: ignore` and `# noqa` pragmas ignore
-width while ordinary inline comments count toward the line width.
+comments in JavaScript, TypeScript, Rust, Go, C, and C++ do not charge against
+the preceding code width; in Go, inline comments align in columns across
+adjacent statements, calls, composite literals, type arguments, and paren-block
+entries while staying single-space separated in function/type-parameter/return
+lists; in C and C++, inline comments align across adjacent statements, calls,
+braced initializers, and parameter lists; in Python, `# type: ignore` and
+`# noqa` pragmas ignore width while ordinary inline comments count toward the
+line width.
 
 #### `@{expr}` interpolation
 
@@ -1613,10 +1614,11 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, and Go structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, and C++ structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
-`sigil_quote!(Rust { ... })`, and `sigil_quote!(Go { ... })` follow the same
+`sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
+`sigil_quote!(C { ... })`, and `sigil_quote!(Cpp { ... })` follow the same
 language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
@@ -1645,6 +1647,22 @@ language-owned macro policy seam:
   alignment, tight composite braces/`chan<-`/slices/variadics, and deferred
   inline `$comment(...)` suffixes are verified against `gofmt`
   (`just gofmt-go`).
+- **C**: Delimited calls, function/function-pointer parameters, positional and
+  designated braced initializers and compound literals, four-tier `=` braced
+  initializer assignments, tight `#include <...>` and unwrapped preprocessor
+  directives, chained `int***` pointer stars and cast unary spacing, semicolon
+  type blocks / `typedef struct ... Name;` / `do ... while` / `switch` case
+  dedent, and alignable deferred inline `$comment(...)` suffixes are verified
+  against the pinned `clang-format 23.1.8` oracle (`just clang-format-c`).
+- **C++**: Delimited calls, function/lambda parameters, `template <...>` and
+  multi-argument template instantiations, tight C++11 braced initializers with
+  designated `.field` spacing and explicit trailing-comma preservation,
+  parameter packs (`typename... Ts`, `sizeof...(Ts)`), semicolon-terminated
+  `class`/`struct`/`union`/`enum` blocks, `do { ... } while (...);` and
+  `try { ... } catch (...) { ... }` chains, parameterless and C++20 templated
+  lambdas, unwrapped preprocessor directives, and alignable deferred inline
+  `$comment(...)` suffixes are verified against the pinned `clang-format 23.1.8`
+  oracle (`just clang-format-cpp`).
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

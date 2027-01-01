@@ -27,7 +27,7 @@ fn go_intent(tokens: &[TokenTree]) -> BranchIntent {
 }
 
 fn cpp_intent(tokens: &[TokenTree]) -> BranchIntent {
-    if looks_like_lambda(tokens) {
+    if super::cpp_groups::is_cpp_lambda_header(tokens) {
         BranchIntent::Lambda
     } else {
         common_intent(tokens)
@@ -151,36 +151,4 @@ fn contains_ident(tokens: &[TokenTree], expected: &str) -> bool {
         }
         _ => false,
     })
-}
-
-fn looks_like_lambda(tokens: &[TokenTree]) -> bool {
-    for (index, token) in tokens.iter().enumerate() {
-        let TokenTree::Group(capture) = token else {
-            continue;
-        };
-        if capture.delimiter() != Delimiter::Bracket {
-            continue;
-        }
-        let has_params = matches!(
-            tokens.get(index + 1),
-            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-        );
-        if !has_params {
-            continue;
-        }
-        let after_assignment = index > 0
-            && matches!(
-                tokens.get(index - 1),
-                Some(TokenTree::Punct(p)) if p.as_char() == '='
-            );
-        let after_return = index > 0
-            && matches!(
-                tokens.get(index - 1),
-                Some(TokenTree::Ident(id)) if *id == "return"
-            );
-        if index == 0 || after_assignment || after_return {
-            return true;
-        }
-    }
-    false
 }

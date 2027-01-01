@@ -331,6 +331,162 @@ fn go_func_and_cpp_lambda_carry_function_intents() {
     };
     assert_eq!(branches[0].intent, BranchIntent::If);
 
+    // Parameterless, attributed, static, co_yield, `match`-named, and C++20 templated
+    // lambdas carry Lambda intent and never set ControlFlowEnding::Semicolon.
+    for src in [
+        "auto fn = [&] { return 1; };",
+        "auto fn = [&] mutable { return 1; };",
+        "auto fn = [&] [[nodiscard]] mutable {};",
+        "auto fn = [] static {};",
+        "auto match = [&](int x) { return x + 1; };",
+        "auto fn = [&] noexcept(true) -> int { return 1; };",
+        "auto fn = [&]<typename T>(T x) -> T { return x; };",
+        "return [&] { return 1; };",
+        "co_return [&](int x) { return x; };",
+        "co_yield [&] { return 1; };",
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::Cpp);
+        let Statement::ControlFlow { branches, ending } = stmt else {
+            panic!("expected ControlFlow for {src}, got {:?}", stmt_kind(&stmt));
+        };
+        assert_eq!(branches[0].intent, BranchIntent::Lambda, "{src}");
+        assert!(
+            matches!(ending, crate::ir::ControlFlowEnding::Default),
+            "lambda must use ControlFlowEnding::Default: {src}"
+        );
+    }
+
+    // `[[nodiscard]]` attribute before a function is NOT classified as a lambda.
+    let attr_fn = parse_stmt_lang(
+        "[[nodiscard]] int work(int x) { return x; }",
+        MacroLang::Cpp,
+    );
+    let Statement::ControlFlow { branches, .. } = attr_fn else {
+        panic!("expected ControlFlow");
+    };
+    assert_ne!(branches[0].intent, BranchIntent::Lambda);
+
+    // C++ type declarations preserve trailing `;`, whereas C-style struct-returning functions do not.
+    for (src, expected_semi) in [
+        ("class Foo { int x; };", true),
+        ("struct Point { int x; };", true),
+        ("struct alignas(16) Aligned { int x; };", true),
+        ("struct alignas(16) Empty {};", true),
+        ("union Data { int i; };", true),
+        ("enum class Color { Red, Blue };", true),
+        ("enum : uint8_t { A, B };", true),
+        ("template <typename T> class Box { T v; };", true),
+        (
+            "struct Point make_point(int x) { return Point{x}; };",
+            false,
+        ),
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::Cpp);
+        let Statement::ControlFlow { ending, .. } = stmt else {
+            panic!("expected ControlFlow for {src}, got {:?}", stmt_kind(&stmt));
+        };
+        assert_eq!(
+            matches!(ending, crate::ir::ControlFlowEnding::Semicolon),
+            expected_semi,
+            "{src}"
+        );
+    }
+
+    // Semicolon block with trailing inline `$comment(...)` before `;` preserves both.
+    let commented_struct = parse_stmt_lang(
+        "struct Point { int x; } $comment(\"note\");",
+        MacroLang::Cpp,
+    );
+    let Statement::ControlFlow { ending, .. } = commented_struct else {
+        panic!("expected ControlFlow");
+    };
+    let crate::ir::ControlFlowEnding::TrailingClause(clause) = ending else {
+        panic!("expected TrailingClause for commented semicolon block");
+    };
+    assert!(clause.terminated);
+    assert_eq!(clause.code.format(), "%L");
+
+    // Preprocessor `#define` lines containing `;` or `{ ... }` stay single Line statements.
+    for macro_src in [
+        "#define ASSIGN_PAIR(a, b) a = 1; b = 2",
+        "#define DO_STEP(x) do { step(x); } while (0)",
+    ] {
+        let stmt = parse_stmt_lang(macro_src, MacroLang::Cpp);
+        assert!(
+            matches!(stmt, Statement::Line(_)),
+            "expected single Line for {macro_src}, got {:?}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // C++ `try { ... } catch (...) { ... }` and `do { ... } while (...);` chain cleanly.
+    let try_stmt = parse_stmt_lang(
+        "try { risky(); } catch (const std::exception& e) { handle(e); } catch (...) { fallback(); }",
+        MacroLang::Cpp,
+    );
+    let Statement::ControlFlow { branches, .. } = try_stmt else {
+        panic!("expected ControlFlow");
+    };
+    assert_eq!(branches.len(), 3);
+    assert_eq!(branches[0].intent, BranchIntent::Try);
+    assert!(branches[1].condition.format().starts_with("catch "));
+    assert!(branches[2].condition.format().starts_with("catch "));
+
+    let do_while = parse_stmt_lang("do { step(); } while (running);", MacroLang::Cpp);
+    let Statement::ControlFlow { branches, ending } = do_while else {
+        panic!("expected ControlFlow");
+    };
+    assert_eq!(branches[0].intent, BranchIntent::Do);
+    let crate::ir::ControlFlowEnding::TrailingClause(clause) = ending else {
+        panic!("do-while must carry TrailingClause");
+    };
+    assert!(clause.terminated);
+    assert_eq!(clause.code.format(), " while (running)");
+
+    // Next-line standalone `$comment(...)` after `do { ... } while (cond)` is NOT stolen.
+    let do_next_line_comment: TokenStream =
+        "Cpp {\n    do { step(); } while (running)\n    $comment(\"next\")\n    next();\n}"
+            .parse()
+            .unwrap();
+    let parsed = super::super::parse_input(do_next_line_comment).unwrap();
+    assert_eq!(parsed.statements.len(), 3);
+    assert!(matches!(parsed.statements[1], Statement::Comment(_)));
+
+    // Error accumulation across `if`, `do`/`while`, and `try`/`catch` reports ALL errors in source order.
+    for (src, expected_count) in [
+        ("Cpp { if ($L(let)) { $N(struct); } }", 2),
+        ("Cpp { do { $N(struct); } while ($L(let)); }", 2),
+        ("Cpp { try { ok(); } catch ($T(if) e) { $L(while); } }", 2),
+        (
+            "Cpp { try { $N(struct); } catch ($T(if) e) { $L(while); } }",
+            3,
+        ),
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        let err = match super::super::parse_input(input) {
+            Ok(_) => panic!("expected accumulated errors for {src}"),
+            Err(err) => err,
+        };
+        let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+        assert_eq!(messages.len(), expected_count, "for {src}: {messages:?}");
+    }
+
+    // Missing `{` after `catch` fails closed with a clear diagnostic.
+    let bad_catch: Vec<TokenTree> = "try { risky(); } catch (int e)"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let Err(err) = parse_one_statement(
+        &bad_catch,
+        0,
+        MacroLang::Cpp,
+        MacroSpacingPolicy::for_language(MacroLang::Cpp),
+    ) else {
+        panic!("expected error for missing brace after catch");
+    };
+    assert!(err.error.to_string().contains("catch"), "{}", err.error);
+
     let stmt = parse_stmt_lang("if fn.String() != \"func\" { body(); }", MacroLang::Go);
     let Statement::ControlFlow { branches, .. } = stmt else {
         panic!("expected ControlFlow");
@@ -433,13 +589,14 @@ fn ecmascript_expression_blocks_preserve_trailing_semicolon_only_for_expressions
         ),
     ] {
         let stmt = parse_stmt_lang(src, lang);
-        let Statement::ControlFlow {
-            trailing_semicolon, ..
-        } = stmt
-        else {
+        let Statement::ControlFlow { ending, .. } = stmt else {
             panic!("expected ControlFlow for {src}, got {:?}", stmt_kind(&stmt));
         };
-        assert_eq!(trailing_semicolon, expected, "{src}");
+        assert_eq!(
+            matches!(ending, crate::ir::ControlFlowEnding::Semicolon),
+            expected,
+            "{src}"
+        );
     }
 }
 

@@ -600,7 +600,7 @@ impl CodeLang for Cpp {
         }
 
         system_headers.sort_by_key(|e| &e.module);
-        local_headers.sort_by_key(|e| &e.module);
+        local_headers.sort_by_key(|e| strip_local_prefix(&e.module));
 
         let mut lines: Vec<String> = Vec::new();
 
@@ -620,6 +620,10 @@ impl CodeLang for Cpp {
         }
 
         lines.join("\n")
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
@@ -710,6 +714,42 @@ mod tests {
             is_wildcard: false,
         }]);
         assert_eq!(cpp.render_imports(&imports), "#include \"myclass.hpp\"");
+    }
+
+    #[test]
+    fn test_render_imports_local_sorted_by_printed_path() {
+        let cpp = Cpp::new();
+        let imports = ImportGroup::from(vec![
+            ImportEntry {
+                module: "./z_local.hpp".into(),
+                name: "Z".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "../parent.hpp".into(),
+                name: "Parent".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "./a_local.hpp".into(),
+                name: "A".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+        ]);
+        assert_eq!(
+            cpp.render_imports(&imports),
+            "#include \"../parent.hpp\"\n#include \"a_local.hpp\"\n#include \"z_local.hpp\""
+        );
+        assert_eq!(cpp.import_only_file_suffix(), "");
     }
 
     #[test]

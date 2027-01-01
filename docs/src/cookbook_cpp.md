@@ -185,3 +185,50 @@ int square(int x) {
 
 } // namespace math
 ```
+
+## Width-aware layout and `clang-format` compatibility
+
+C++ specs and `sigil_quote!(Cpp { ... })` lower template headers, inheritance
+lists, constructor initializers, calls, braced initializers, and aligned
+trailing comments into structured `LayoutBlock` capsules so rendered C++ matches
+the pinned `clang-format 23.1.8` profile across narrow and wide widths:
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::lang::cpp::Cpp;
+# use sigil_stitch::prelude::*;
+# fn main() -> Result<(), SigilStitchError> {
+let entry = TypeSpec::builder("MapEntry", TypeKind::Class)
+    .add_generic_param(GenericParamSpec::single("FirstKey")?)
+    .add_generic_param(GenericParamSpec::single("SecondValue")?)
+    .extends(TypeName::primitive("BaseEntity"))
+    .extends(TypeName::primitive("Serializable"))
+    .build()?;
+
+let body = sigil_quote!(Cpp {
+    auto cfg = Config{.host_name = "localhost", .port_number = 8080};
+    int a = 1 $comment("short");
+    int longer_name = 2 $comment("aligned");
+})?;
+
+let init = FunSpec::builder("init_service")
+    .returns(vec![TypeName::primitive("void")])
+    .body(body)
+    .build()?;
+
+let output = FileSpec::builder_with("entry.hpp", Cpp::header())
+    .add_type(entry)
+    .add_function(init)
+    .build()?
+    .render(40)?;
+assert!(output.contains("template <\n    typename FirstKey,\n    typename SecondValue\n>"));
+assert!(output.contains("class MapEntry :\n    public BaseEntity,\n    public Serializable {"));
+assert!(output.contains("int a = 1;           // short"));
+assert!(output.contains("int longer_name = 2; // aligned"));
+# Ok(())
+# }
+```
+
+Verify structured C++ fixtures against the pinned `clang-format 23.1.8` oracle
+with `just clang-format-cpp`. Opaque `$L` content, raw blocks, and unstructured
+braces remain caller-owned escape hatches.

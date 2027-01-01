@@ -5,9 +5,8 @@
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::lang::cpp::Cpp;
-use crate::lang::function_lowering::{
-    SignatureBuilder, inline_default_value, tupled_parameter_list,
-};
+use crate::lang::cpp_layout;
+use crate::lang::function_lowering::{SignatureBuilder, inline_default_value};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
@@ -39,22 +38,21 @@ pub(crate) fn lower(
     validate_returns(lang, *function)?;
     let mut block = CodeBlock::builder();
     emit_preamble(&mut block, lang, function)?;
-    if function.generic_params().next().is_some() {
-        block.add("template<", ());
-        for (index, parameter) in function.generic_params().enumerate() {
-            if index > 0 {
-                block.add(", ", ());
-            }
+    let template_params: Vec<CodeBlock> = function
+        .generic_params()
+        .map(|parameter| {
             let pack = matches!(
                 parameter.domain().as_ref(),
                 crate::spec::where_spec::GenericParamDomain::Pack { .. }
             );
-            block.add(
+            CodeBlock::of(
                 if pack { "class... %L" } else { "class %L" },
                 parameter.name(),
-            );
-        }
-        block.add(">", ());
+            )
+        })
+        .collect::<Result<_, _>>()?;
+    if !template_params.is_empty() {
+        block.add_code(cpp_layout::template_declaration(template_params));
         block.add_line();
     }
 
@@ -76,19 +74,23 @@ pub(crate) fn lower(
     }
 
     signature.push_literal(function.name());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
-    append_suffixes(&mut signature, function);
-    if let Some(delegation) = function.delegation() {
-        signature.push_literal(" : ");
-        signature.push_code(delegation.clone());
-    }
+    let params: Vec<CodeBlock> = function
+        .parameters()
+        .iter()
+        .map(|parameter| emit_parameter(lang, parameter))
+        .collect::<Result<_, _>>()?;
+    let suffixes = collect_suffixes(function);
+    let (tail, has_body) = match function.delegation() {
+        Some(delegation) => (
+            cpp_layout::CppSignatureTail::ConstructorInitializers(delegation.clone()),
+            true,
+        ),
+        None if function.body().is_some() => (cpp_layout::CppSignatureTail::OpenBrace, true),
+        None => (cpp_layout::CppSignatureTail::Semicolon, false),
+    };
+    signature.push_code(cpp_layout::parameters_with_tail(params, &suffixes, tail));
 
-    finish(&mut block, signature, function)?;
+    finish(&mut block, signature, function, has_body);
     block.build()
 }
 
@@ -113,7 +115,8 @@ fn emit_preamble(
     Ok(())
 }
 
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Cpp, parameter: &ParameterSpec) {
+fn emit_parameter(lang: &Cpp, parameter: &ParameterSpec) -> Result<CodeBlock, SigilStitchError> {
+    let mut block = CodeBlock::builder();
     if !parameter.param_type().is_empty() {
         block.add("%T ", parameter.param_type().clone());
     }
@@ -121,9 +124,11 @@ fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Cpp, parameter: &Paramete
     if let Some(default) = parameter.default_value() {
         block.add(" = %L", inline_default_value(default));
     }
+    block.build()
 }
 
-fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
+fn collect_suffixes(function: ValidatedFunction<'_>) -> Vec<String> {
+    let mut suffixes = Vec::new();
     let mut override_pending = function.modifiers().is_override
         && !function
             .suffixes()
@@ -131,35 +136,33 @@ fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction
             .any(|suffix| suffix.trim() == "override");
     for suffix in function.suffixes() {
         if override_pending && suffix.trim_start().starts_with('=') {
-            signature.push_literal(" override");
+            suffixes.push("override".to_owned());
             override_pending = false;
         }
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
+        suffixes.push(suffix.clone());
     }
     if override_pending {
-        signature.push_literal(" override");
+        suffixes.push("override".to_owned());
     }
+    suffixes
 }
 
 fn finish(
     block: &mut CodeBlockBuilder,
-    mut signature: SignatureBuilder,
+    signature: SignatureBuilder,
     function: ValidatedFunction<'_>,
-) -> Result<(), SigilStitchError> {
-    let needs_body = function.body().is_some() || function.delegation().is_some();
-    if !needs_body {
-        signature.push_literal(";");
-        signature.append_to(block);
-        block.add_line();
-        return Ok(());
-    }
-
-    signature.push_literal(" {");
+    has_body: bool,
+) {
     signature.append_to(block);
     block.add_line();
+    if !has_body {
+        return;
+    }
+
     block.add("%>", ());
-    if let Some(body) = function.body() {
+    if let Some(body) = function.body()
+        && !body.is_empty()
+    {
         block.add_code(body.clone());
         if !body.ends_with_newline_or_block_close() {
             block.add_line();
@@ -167,5 +170,4 @@ fn finish(
     }
     block.add("%<}", ());
     block.add_line();
-    Ok(())
 }

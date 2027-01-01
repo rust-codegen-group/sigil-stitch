@@ -836,7 +836,7 @@ fn cpp_function_templates_preserve_multiple_independent_packs() {
         .render(120)
         .unwrap();
     assert!(
-        output.contains("template<class... As, class... Bs>"),
+        output.contains("template <class... As, class... Bs>"),
         "{output}"
     );
     assert!(

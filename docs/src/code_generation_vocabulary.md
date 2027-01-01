@@ -139,10 +139,10 @@ suffix flush boundaries (`LineSuffixBoundary`), and grammar-neutral tabular
 column alignment (`TabColumn` and `TabRow`).
 Continuation scopes are interpreted only while the Layout group is active, so
 flat output remains unindented and nested groups do not inherit a leaked
-continuation depth. Python, JavaScript, TypeScript, Rust, Go, and C lower their
-private declaration, type, macro group, and inline-comment policies into this
-carrier and validate structured output against the pinned Ruff, Oxfmt, Rustfmt
-Edition 2024, `gofmt`, and `clang-format 23.1.8` fixed-point oracles;
+continuation depth. Python, JavaScript, TypeScript, Rust, Go, C, and C++ lower
+their private declaration, type, macro group, and inline-comment policies into
+this carrier and validate structured output against the pinned Ruff, Oxfmt,
+Rustfmt Edition 2024, `gofmt`, and `clang-format 23.1.8` fixed-point oracles;
 other targets continue using their existing `Nested`, `Sequence`, and
 `SoftBreak` semantics. `TrailingCommaPolicy` records whether a comma is never emitted,
 emitted only on a broken path, or requires a broken path. Target-local comment

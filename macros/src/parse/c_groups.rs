@@ -22,9 +22,10 @@ use super::util::{
     strip_trailing_inline_comments,
 };
 use crate::ir::{
-    BranchIntent, DelimitedLayout, DelimitedLoopLayout, FormattedCode, LayoutEdgesPlan,
-    LayoutForceBreak, LayoutPlan, LineSuffixBreakPolicy, LineSuffixWidthMode, LoopTrailingCommaCap,
-    SingleItemTrailingComma, SingletonCommaPolicy, TrailingCommaPolicy,
+    BranchIntent, ControlFlowEnding, DelimitedLayout, DelimitedLoopLayout, FormattedCode,
+    LayoutEdgesPlan, LayoutForceBreak, LayoutPlan, LineSuffixBreakPolicy, LineSuffixWidthMode,
+    LoopTrailingCommaCap, SingleItemTrailingComma, SingletonCommaPolicy, TrailingCommaPolicy,
+    TrailingControlClause,
 };
 
 /// Active C syntactic context threaded through `MacroSpacingPolicy`.
@@ -421,7 +422,7 @@ pub(super) fn parse_c_trailing_clause(
     policy: MacroSpacingPolicy,
     format_fragment: impl Fn(&[TokenTree], MacroSpacingPolicy) -> syn::Result<FormattedCode>,
     errors: &mut Option<syn::Error>,
-) -> (Option<FormattedCode>, usize) {
+) -> (ControlFlowEnding, usize) {
     // C `do { ... } while (cond);` chains the trailing `while (...)` clause
     // onto the closing brace instead of starting a new statement.
     if branch_intent == BranchIntent::Do
@@ -435,18 +436,24 @@ pub(super) fn parse_c_trailing_clause(
     {
         let clause_end =
             skip_same_line_inline_comments(tokens, pos + 2, while_paren.span().end().line);
-        let clause = match format_fragment(&tokens[pos..clause_end], header_policy) {
-            Ok(mut clause) => {
-                clause.format_mut().insert(0, ' ');
-                Some(clause)
+        let terminated = clause_end < tokens.len() && is_semicolon(&tokens[clause_end]);
+        let next_pos = if terminated {
+            clause_end + 1
+        } else {
+            clause_end
+        };
+        let ending = match format_fragment(&tokens[pos..clause_end], header_policy) {
+            Ok(mut code) => {
+                code.format_mut().insert(0, ' ');
+                ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated })
             }
             Err(error) => {
                 combine(errors, error);
-                None
+                ControlFlowEnding::Default
             }
         };
-        pos = clause_end;
-        return (clause, pos);
+        pos = next_pos;
+        return (ending, pos);
     }
 
     // C `typedef struct ... { ... } Name;`, `typedef enum ... { ... } Name;`,
@@ -458,23 +465,26 @@ pub(super) fn parse_c_trailing_clause(
         && let Some(semi_pos) = find_same_line_semicolon(tokens, pos, first_brace.span().end().line)
     {
         let clause_tokens = &tokens[pos..semi_pos];
-        let clause = match format_fragment(clause_tokens, policy) {
-            Ok(mut clause) => {
+        let ending = match format_fragment(clause_tokens, policy) {
+            Ok(mut code) => {
                 if !is_only_inline_comments(clause_tokens) {
-                    clause.format_mut().insert(0, ' ');
+                    code.format_mut().insert(0, ' ');
                 }
-                Some(clause)
+                ControlFlowEnding::TrailingClause(TrailingControlClause {
+                    code,
+                    terminated: true,
+                })
             }
             Err(error) => {
                 combine(errors, error);
-                None
+                ControlFlowEnding::Default
             }
         };
-        pos = semi_pos;
-        return (clause, pos);
+        pos = semi_pos + 1;
+        return (ending, pos);
     }
 
-    (None, pos)
+    (ControlFlowEnding::Default, pos)
 }
 
 fn skip_same_line_inline_comments(

@@ -69,6 +69,17 @@ pub(super) fn classify(
         return BraceKind::Literal;
     }
 
+    // C++ braced initializers (`Config{.host = "a"}`, `std::vector<int>{1, 2}`,
+    // `int a[]{1, 2}`, `$T(ty){...}`, `{1, 2}`) stay part of the statement even
+    // when multiline or followed by `.method()`, `;`, `+`, or `,`.
+    if lang.is_cpp()
+        && !should_be_block(group)
+        && !has_statement_marker(group)
+        && super::cpp_groups::is_cpp_braced_initializer(prefix_tokens, group, after_tokens)
+    {
+        return BraceKind::Literal;
+    }
+
     if looks_like_control_flow_header(prefix_tokens, lang) {
         // Don't intercept `$if(cond) { ... }` or `$for(pat in expr) { ... }`
         // — these are inline meta directives, not target-language control flow.
