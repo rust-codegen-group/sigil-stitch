@@ -103,7 +103,7 @@ pub(super) fn classify(
 
     // Don't intercept `$if(cond) { ... }`, `$for(pat in expr) { ... }`,
     // `$else_if(cond) { ... }`, or `$else { ... }` — these are inline meta
-    // directives, not target-language control flow or Swift multiline closures.
+    // directives, not target-language control flow or Swift/Kotlin closures.
     if ends_with_sigil_directive(prefix_tokens) {
         return BraceKind::Literal;
     }
@@ -113,6 +113,13 @@ pub(super) fn classify(
     // or `let f = { ... }`) is a block rather than a flattened inline closure.
     if lang.is_swift() && super::swift_groups::is_swift_multiline_brace_block(group) {
         return BraceKind::ControlFlow;
+    }
+
+    // Kotlin classifies trailing lambdas, empty single-line `{}`, and multiline
+    // blocks (`with(b) { ... }`, `get() { ... }`, `set(v) { ... }`,
+    // `constructor(...) { ... }`, multiline `val f = { ... }`) explicitly.
+    if lang.is_kotlin() {
+        return super::kotlin_groups::classify_kotlin_brace(prefix_tokens, group, after_tokens);
     }
     if looks_like_control_flow_header(prefix_tokens, lang) {
         return BraceKind::ControlFlow;

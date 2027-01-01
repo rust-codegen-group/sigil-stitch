@@ -17,7 +17,7 @@ use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 /// Kotlin-specific behaviors:
 /// - Name-before-type declarations (`count: Int`, not `Int count`)
 /// - `fun` function keyword, `suspend` for coroutines
-/// - `import pkg.Class` with kotlin/java/third-party grouping (no semicolons)
+/// - `import pkg.Class` sorted alphabetically in one deduplicated block (no semicolons)
 /// - No semicolons
 /// - `class`, `data class`, `enum class`, `interface` keywords
 /// - Single `:` for both extends and implements
@@ -122,6 +122,28 @@ impl Kotlin {
     }
 }
 
+/// Build a Kotlin `[...]` subscript argument list authored inside
+/// `sigil_quote!(Kotlin { ... })`.
+#[doc(hidden)]
+pub fn __sigil_subscript(children: CodeBlock) -> CodeBlock {
+    crate::lang::kotlin_layout::subscript_nodes(children.nodes)
+}
+
+/// Build the structured `= rhs` layout of a Kotlin binding, alias, or
+/// expression-body function authored inside `sigil_quote!(Kotlin { ... })`.
+#[doc(hidden)]
+pub fn __sigil_attached_equals_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::kotlin_layout::attached_equals_rhs(rhs)
+}
+
+/// Couple a leading Kotlin declaration group with a trailing `= rhs` layout
+/// authored inside `sigil_quote!(Kotlin { ... })` so breaking the leading
+/// group cascades into breaking after `=`.
+#[doc(hidden)]
+pub fn __sigil_cascade_break_to_tail(block: CodeBlock) -> CodeBlock {
+    crate::lang::kotlin_layout::cascade_break_to_tail(block)
+}
+
 #[rustfmt::skip]
 const KOTLIN_RESERVED: &[&str] = &[
     // Hard keywords
@@ -140,22 +162,6 @@ const KOTLIN_RESERVED: &[&str] = &[
     "open", "operator", "out", "override", "private", "protected",
     "public", "reified", "sealed", "suspend", "tailrec", "vararg",
 ];
-
-/// Classify an import module into a group for ordering.
-/// 0 = kotlin.*, 1 = kotlinx.*, 2 = java.*, 3 = javax.*, 4 = everything else.
-fn import_group_order(module: &str) -> u8 {
-    if module.starts_with("kotlin.") || module == "kotlin" {
-        0
-    } else if module.starts_with("kotlinx.") || module == "kotlinx" {
-        1
-    } else if module.starts_with("java.") {
-        2
-    } else if module.starts_with("javax.") {
-        3
-    } else {
-        4
-    }
-}
 
 #[deny(deprecated)]
 impl RendererLang for Kotlin {
@@ -233,9 +239,13 @@ impl RendererLang for Kotlin {
     fn render_block_open(
         &self,
         _intent: crate::code_node::BlockIntent,
-        _condition: &str,
+        condition: &str,
     ) -> Result<&str, crate::error::SigilStitchError> {
-        Ok(" {")
+        if condition.ends_with('@') {
+            Ok("{")
+        } else {
+            Ok(" {")
+        }
     }
 
     fn render_block_close(
@@ -669,67 +679,21 @@ impl CodeLang for Kotlin {
             return String::new();
         }
 
-        // Collect unique fully-qualified imports, grouped by category.
-        let mut kotlin_imports: Vec<String> = Vec::new();
-        let mut kotlinx_imports: Vec<String> = Vec::new();
-        let mut java_imports: Vec<String> = Vec::new();
-        let mut javax_imports: Vec<String> = Vec::new();
-        let mut other_imports: Vec<String> = Vec::new();
-
-        let mut seen = std::collections::BTreeSet::new();
+        // ktfmt merges all Kotlin imports into a single alphabetically sorted,
+        // deduplicated block with no blank lines between package prefixes.
+        let mut lines = std::collections::BTreeSet::new();
         for entry in imports.entries() {
-            let line = if entry.is_wildcard {
-                let fqn = format!("{}.*", entry.module);
-                if !seen.insert(fqn.clone()) {
-                    continue;
-                }
-                format!("import {fqn}")
+            if entry.is_wildcard {
+                lines.insert(format!("import {}.*", entry.module));
             } else if entry.is_side_effect {
                 // Kotlin has no side-effect imports; skip.
                 continue;
             } else {
-                let fqn = format!("{}.{}", entry.module, entry.name);
-                if !seen.insert(fqn.clone()) {
-                    continue;
-                }
-                format!("import {fqn}")
-            };
-
-            match import_group_order(&entry.module) {
-                0 => kotlin_imports.push(line),
-                1 => kotlinx_imports.push(line),
-                2 => java_imports.push(line),
-                3 => javax_imports.push(line),
-                _ => other_imports.push(line),
+                lines.insert(format!("import {}.{}", entry.module, entry.name));
             }
         }
 
-        kotlin_imports.sort();
-        kotlinx_imports.sort();
-        java_imports.sort();
-        javax_imports.sort();
-        other_imports.sort();
-
-        let groups: Vec<&Vec<String>> = [
-            &kotlin_imports,
-            &kotlinx_imports,
-            &java_imports,
-            &javax_imports,
-            &other_imports,
-        ]
-        .into_iter()
-        .filter(|g| !g.is_empty())
-        .collect();
-
-        let mut lines = Vec::new();
-        for (i, group) in groups.iter().enumerate() {
-            if i > 0 {
-                lines.push(String::new());
-            }
-            lines.extend(group.iter().cloned());
-        }
-
-        lines.join("\n")
+        lines.into_iter().collect::<Vec<_>>().join("\n")
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
@@ -766,6 +730,14 @@ impl CodeLang for Kotlin {
             // Interface members are implicitly public in Kotlin — no visibility modifier.
             DeclarationContext::InterfaceMember => "",
         }
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
     }
 }
 
@@ -812,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_imports_grouped() {
+    fn test_render_imports_sorted_single_block() {
         let kt = Kotlin::new();
         let imports = ImportGroup::from(vec![
             ImportEntry {
@@ -841,12 +813,10 @@ mod tests {
             },
         ]);
         let output = kt.render_imports(&imports);
-        let lines: Vec<&str> = output.lines().collect();
-        assert_eq!(lines[0], "import kotlin.collections.List");
-        assert_eq!(lines[1], "");
-        assert_eq!(lines[2], "import java.util.UUID");
-        assert_eq!(lines[3], "");
-        assert_eq!(lines[4], "import com.example.model.User");
+        assert_eq!(
+            output,
+            "import com.example.model.User\nimport java.util.UUID\nimport kotlin.collections.List"
+        );
     }
 
     #[test]
@@ -980,19 +950,24 @@ mod tests {
     }
 
     #[test]
-    fn test_import_group_order() {
-        assert_eq!(import_group_order("kotlin.collections"), 0);
-        assert_eq!(import_group_order("kotlinx.coroutines"), 1);
-        assert_eq!(import_group_order("java.util"), 2);
-        assert_eq!(import_group_order("javax.inject"), 3);
-        assert_eq!(import_group_order("com.example.model"), 4);
-        assert_eq!(import_group_order("io.ktor.server"), 4);
-    }
-
-    #[test]
     fn test_kotlin_builder_fluent() {
         let kt = Kotlin::new().with_indent("  ").with_extension("kts");
         assert_eq!(kt.file_extension(), "kts");
         assert_eq!(kt.indent_unit(), "  ");
+    }
+
+    #[test]
+    fn test_render_block_open_attaches_brace_to_labeled_lambda() {
+        let kt = Kotlin::new();
+        assert_eq!(
+            kt.render_block_open(crate::code_node::BlockIntent::Generic, "items.forEach lit@")
+                .unwrap(),
+            "{"
+        );
+        assert_eq!(
+            kt.render_block_open(crate::code_node::BlockIntent::If, "if (ok)")
+                .unwrap(),
+            " {"
+        );
     }
 }

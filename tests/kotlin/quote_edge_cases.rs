@@ -68,7 +68,16 @@ fn test_sealed_class() {
         }
     })
     .unwrap();
-    golden::assert_golden("kotlin/quote_sealed_class.kt", &render(&block));
+    let output = render(&block);
+    assert!(
+        output.contains("data class Success<T>(val value: T) : Result<T>()"),
+        "expected spaced supertype colon, got:\n{output}"
+    );
+    assert!(
+        output.contains("data class Error(val message: String) : Result<Nothing>()"),
+        "expected spaced supertype colon, got:\n{output}"
+    );
+    golden::assert_golden("kotlin/quote_sealed_class.kt", &output);
 }
 
 #[test]

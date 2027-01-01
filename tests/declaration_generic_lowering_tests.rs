@@ -379,6 +379,10 @@ fn narrow_function_fragment(language: &str, count: usize) -> &'static str {
         }
         ("swift", 1) => "func work<\n    T\n>",
         ("swift", 2) => "func work<\n    T,\n    U\n>",
+        ("kotlin", 1) => "fun <\n    T,\n> work(\n    first:\n        T,\n): T {",
+        ("kotlin", 2) => {
+            "fun <\n    T,\n    U,\n> work(\n    first:\n        T,\n    second:\n        U,\n): T {"
+        }
         ("typescript", 1) => "function work<\n  T,\n>",
         ("typescript", 2) => "function work<\n  T,\n  U,\n>",
         ("rust", 2) => "fn work<\n    T,\n    U,\n>",

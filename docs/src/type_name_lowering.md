@@ -316,6 +316,33 @@ through `src/lang/swift_layout.rs` without rendering types to strings early:
   coupled `(...)` lists, and import-only files end with a single newline
   (`just swift-format-swift`).
 
+## Kotlin Declaration and Type Layout
+
+Kotlin declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/kotlin_layout.rs` without rendering types to strings early:
+
+- generic type arguments (`Array<T>`, `List<T>`, `Map<K, V>`, and generic
+  applications), declaration type parameters (`<T, U : Bound>`), and callable
+  `(A, B) -> Ret` parameter lists use coupled layouts with
+  `TrailingCommaPolicy::IfBroken` at `+1x` continuation indent;
+- class, data class, interface, and enum headers collapse empty bodies to `{}`,
+  wrap primary constructor parameters (with inline-capable `@field:...` storage
+  annotations), use three-tier `: Base(), Iface` supertype lists and three-tier
+  `where` clauses (cascading multi-line broken supertypes into `where`), and
+  lower `typealias` and `value class` declarations with attached `=` / inline
+  `@JvmInline` wrapping;
+- function, method, and secondary constructor signatures collapse empty bodies
+  to `{}`, adopt return types and constructor delegations onto non-empty
+  parameter lists (or wrap `: ReturnType` / `: super(...)` at `+1x` when
+  parameters are empty), and wrap `where` clauses cleanly;
+- fields and computed properties cascade `: Type` into `= init` at `+1x`,
+  collapse empty accessor bodies to `{}`, enum variants wrap constructor
+  arguments with `for_inline_composition()` and emit a trailing comma when no
+  non-variant members follow, sealed `ClosedSum` declarations collapse empty
+  bodies to `{}` and wrap `data class` payload parameters cleanly, and imports
+  render as one alphabetically sorted, deduplicated block with no trailing blank
+  line on import-only files (`just ktfmt-kotlin`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

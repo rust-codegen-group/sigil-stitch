@@ -20,6 +20,10 @@ fn test_function_with_imports() {
         .unwrap();
     let output = file.render(80).unwrap();
 
+    assert!(
+        output.starts_with("import com.example.model.User\nimport kotlin.collections.List\n\n"),
+        "expected single alphabetically sorted import block, got:\n{output}"
+    );
     golden::assert_golden("kotlin/function_with_imports.kt", &output);
 }
 
@@ -46,5 +50,16 @@ fn test_import_grouping() {
         .unwrap();
     let output = file.render(80).unwrap();
 
+    assert!(
+        output.starts_with(
+            "import com.example.model.User\n\
+             import io.ktor.server.Application\n\
+             import java.util.UUID\n\
+             import javax.inject.Inject\n\
+             import kotlin.collections.List\n\
+             import kotlinx.coroutines.CoroutineScope\n\n"
+        ),
+        "expected single alphabetically sorted import block, got:\n{output}"
+    );
     golden::assert_golden("kotlin/import_grouping.kt", &output);
 }

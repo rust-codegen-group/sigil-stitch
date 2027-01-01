@@ -66,6 +66,7 @@ mod java_layout;
 mod javascript_function_lowering;
 mod javascript_layout;
 mod kotlin_function_lowering;
+mod kotlin_layout;
 pub(crate) mod layout;
 mod lua_function_lowering;
 mod lua_layout;

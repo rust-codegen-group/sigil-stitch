@@ -12,6 +12,7 @@ pub(super) fn classify_branch(tokens: &[TokenTree], lang: MacroLang) -> BranchIn
         MacroLang::Go => go_intent(tokens),
         MacroLang::Cpp => cpp_intent(tokens),
         MacroLang::Swift => swift_intent(tokens),
+        MacroLang::Kotlin => kotlin_intent(tokens),
         MacroLang::Haskell => haskell_intent(tokens),
         MacroLang::OCaml => ocaml_intent(tokens),
         MacroLang::Bash | MacroLang::Zsh => shell_intent(tokens),
@@ -21,6 +22,19 @@ pub(super) fn classify_branch(tokens: &[TokenTree], lang: MacroLang) -> BranchIn
 
 fn swift_intent(tokens: &[TokenTree]) -> BranchIntent {
     common_intent(super::swift_groups::strip_swift_label(tokens))
+}
+
+fn kotlin_intent(tokens: &[TokenTree]) -> BranchIntent {
+    let start = if let Some(after_ident) = super::util::consume_ident_or_name_interp(tokens, 0)
+        && matches!(
+            tokens.get(after_ident),
+            Some(TokenTree::Punct(p)) if p.as_char() == '@'
+        ) {
+        after_ident + 1
+    } else {
+        0
+    };
+    common_intent(&tokens[start..])
 }
 
 fn go_intent(tokens: &[TokenTree]) -> BranchIntent {

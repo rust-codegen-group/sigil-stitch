@@ -54,7 +54,7 @@ let type_spec = TypeSpec::builder("Color", TypeKind::Enum)
 internal enum class Color {
     RED,
     GREEN,
-    BLUE
+    BLUE,
 }
 ```
 
@@ -137,3 +137,47 @@ internal suspend fun fetchUser(id: String): User {
     return api.fetchUser(id)
 }
 ```
+
+## Width-aware layout and `ktfmt` compatibility
+
+Kotlin declarations, type expressions, properties, sealed closed sums, imports,
+and `sigil_quote!(Kotlin { ... })` structured forms lower into grammar-neutral
+layout capsules so rendered Kotlin code matches `ktfmt 0.65.1` in both
+`--kotlinlang-style` (`Kotlin::new()`, 4-space indent) and `--google-style`
+(`Kotlin::new().with_indent("  ")`, 2-space indent), verified as fixed points
+across widths 45, 60, 80, and 100 for builder/import suites and widths 60, 80,
+and 100 for quoted statements and control flow:
+
+- **Coupled lists with `IfBroken` trailing commas**: Function, method,
+  constructor, primary-constructor, and closed-sum parameters, generic type
+  arguments/parameters, callable `(A, B) -> Ret` parameters, enum constructor
+  arguments, and quoted calls/annotations wrap cleanly at `+1x` indent with a
+  trailing comma only when broken.
+- **Headers, clauses, annotations, and empty bodies**: Supertype lists
+  (`: Base(), Iface`), `where` clauses, `: Type`, and `= init` use three-tier
+  `+1x` wrapping; empty `class`/`data class`/`interface`/`enum`/`fun`/`sealed class`
+  bodies collapse to `{}`; single-line-capable annotations (`@field:...`,
+  `@JvmInline`, annotated fields/variants) stay inline when they fit and break
+  cleanly on overflow; and imports emit one alphabetically sorted, deduplicated
+  block.
+- **Quoted Kotlin syntax**: `sigil_quote!(Kotlin { ... })` handles `[...]`
+  subscripts (zero trailing comma, `]` attached to the last item), tight `!!`
+  and `0..<n`, spaced `->` and supertype/bound/`where`/delegation/`object :`
+  spacing (while keeping typed `for (item: String in items)` and
+  `val where: String` compact), `@field:$T(...)`, `return@forEach` / `loop@` /
+  `lit@{ ... }` labels, `::$N(...)` callable references, trailing lambdas and
+  expression-body `fun`/`get` lambdas with inline brace padding, multiline
+  `with(b) { ... }` / `get() { ... }` / `set(v) { ... }` / `constructor(...) { ... }` /
+  `val f = { ... }` / `when` branch blocks, `try`/`catch`/`finally` and
+  `do`/`while` (including `loop@ do { ... } while (...)`) chaining, attached
+  `= rhs` (including generic `typealias` cascading), and deferred inline
+  `$comment(...)` suffixes.
+- **Intentional boundaries**: `Kotlin::render_doc_comment` preserves multi-line
+  KDoc (`/**\n * ...\n */`, matching `Java::render_doc_comment`) because
+  `CodeLang::render_doc_comment` is width-agnostic; deeply nested generic return
+  types inside narrow callable types, dot-chain wrapping, inline lambda body
+  reformatting, and opaque `$L` / raw blocks remain caller-owned.
+
+Verify structured Kotlin fixtures against the pinned `ktfmt 0.65.1` oracle with
+`just ktfmt-kotlin`. Opaque `$L` fragments and raw blocks remain caller-owned
+escape hatches and are never reparsed or reformatted.

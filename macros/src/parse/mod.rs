@@ -13,6 +13,7 @@ mod format;
 mod go_groups;
 mod intent;
 mod java_groups;
+mod kotlin_groups;
 mod lang;
 mod lua_groups;
 mod python_expressions;

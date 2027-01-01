@@ -3,13 +3,16 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
+use crate::lang::field_lowering::kotlin::record_payload_items;
 use crate::lang::kotlin::Kotlin;
+use crate::lang::kotlin_layout::{self, BodyEmptiness};
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
 use crate::spec::modifiers::{DeclarationContext, Visibility};
 
-use super::{emit_annotations, emit_case_annotations, emit_case_doc, emit_doc};
+use super::{emit_case_doc, emit_doc};
 
 pub(crate) fn validate(lang: &Kotlin, sum: ClosedSumIntent<'_>) -> Result<(), SigilStitchError> {
     if !matches!(
@@ -57,42 +60,65 @@ pub(crate) fn lower(
 ) -> Result<Vec<CodeBlock>, SigilStitchError> {
     let mut block = CodeBlock::builder();
     emit_doc(&mut block, lang, sum.intent());
-    emit_annotations(&mut block, sum.intent(), "@", "")?;
-    block.add(
-        &format!(
-            "{}sealed class {} private constructor() {{",
-            lang.render_visibility(sum.visibility(), DeclarationContext::TopLevel),
-            sum.name()
-        ),
-        (),
+    let root_annotations = kotlin_layout::collect_annotations(
+        sum.intent().annotation_specs(),
+        sum.intent().annotations(),
+        "@",
+    )?;
+
+    let visibility = lang.render_visibility(sum.visibility(), DeclarationContext::TopLevel);
+    let cases: Vec<_> = sum.cases().collect();
+    if cases.is_empty() {
+        let header = kotlin_layout::closed_sum_header(visibility, sum.name(), BodyEmptiness::Empty);
+        block.push_nodes(kotlin_layout::with_inline_annotations(root_annotations, header).nodes);
+        block.add_line();
+        return Ok(vec![block.build()?]);
+    }
+
+    for annotation in root_annotations {
+        block.add_code(annotation);
+        block.add_line();
+    }
+    block.push_nodes(
+        kotlin_layout::closed_sum_header(visibility, sum.name(), BodyEmptiness::NonEmpty).nodes,
     );
     block.add_line();
     block.add("%>", ());
-    for (index, case) in sum.cases().enumerate() {
+    for (index, case) in cases.into_iter().enumerate() {
         if index > 0 {
             block.add_line();
         }
         emit_case_doc(&mut block, lang, case.intent());
-        emit_case_annotations(&mut block, case.intent(), "@", "")?;
-        if case.positional_payload().is_empty() && case.record_payload().is_none() {
-            block.add(
-                &format!("data object {} : {}()", case.name(), sum.name()),
-                (),
-            );
+        let case_annotations = kotlin_layout::collect_annotations(
+            case.intent().annotation_specs(),
+            case.intent().annotations(),
+            "@",
+        )?;
+
+        let payload_params = if !case.positional_payload().is_empty() {
+            Some(
+                case.positional_payload()
+                    .iter()
+                    .enumerate()
+                    .map(|(payload_index, payload)| {
+                        kotlin_layout::typed_binding(
+                            CodeBlock {
+                                nodes: vec![CodeNode::Literal(format!("val value{payload_index}"))],
+                            },
+                            Some(payload.clone()),
+                            None,
+                        )
+                    })
+                    .collect(),
+            )
         } else {
-            block.add(&format!("data class {}(", case.name()), ());
-            if !case.positional_payload().is_empty() {
-                for (payload_index, payload) in case.positional_payload().iter().enumerate() {
-                    if payload_index > 0 {
-                        block.add(", ", ());
-                    }
-                    block.add(&format!("val value{payload_index}: %T"), payload.clone());
-                }
-            } else if let Some(fields) = case.record_payload() {
-                block.add_code(lang.lower_fields(fields.clone())?);
-            }
-            block.add(&format!(") : {}()", sum.name()), ());
-        }
+            case.record_payload()
+                .map(|fields| record_payload_items(lang, fields.clone()))
+        };
+
+        let case_block = kotlin_layout::closed_sum_case(case.name(), payload_params, sum.name());
+        block
+            .push_nodes(kotlin_layout::with_inline_annotations(case_annotations, case_block).nodes);
         block.add_line();
     }
     block.add("%<}", ());

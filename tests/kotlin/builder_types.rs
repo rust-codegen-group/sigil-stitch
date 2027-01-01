@@ -84,6 +84,10 @@ fn test_data_class() {
         .unwrap();
     let output = file.render(80).unwrap();
 
+    assert!(
+        output.contains("data class User(val name: String, val age: Int, val email: String) {}"),
+        "empty data class body should collapse to {{}}, got:\n{output}"
+    );
     golden::assert_golden("kotlin/data_class.kt", &output);
 }
 
@@ -205,6 +209,10 @@ fn test_enum_class() {
         .unwrap();
     let output = file.render(80).unwrap();
 
+    assert!(
+        output.contains("    RED,\n    GREEN,\n    BLUE,\n}"),
+        "enum without non-variant members should include trailing comma, got:\n{output}"
+    );
     golden::assert_golden("kotlin/enum_class.kt", &output);
 }
 
