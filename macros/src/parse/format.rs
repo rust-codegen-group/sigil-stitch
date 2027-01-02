@@ -93,6 +93,11 @@ pub(super) fn tokens_to_format_with_policy(
             context,
             |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
         ),
+        MacroSpacingPolicy::Shell(context) => {
+            super::shell_groups::format_special(tokens, context, |fragment, fragment_policy| {
+                format_regular_tokens(fragment, lang, fragment_policy)
+            })
+        }
         MacroSpacingPolicy::Python(_) => {
             super::python_expressions::format_expression(tokens, policy, |fragment| {
                 format_regular_tokens(fragment, lang, policy)
@@ -948,19 +953,7 @@ fn tokens_to_format_inner(
                     Delimiter::Brace => ("{", "}"),
                     Delimiter::None => ("", ""),
                 };
-                let shell_bracket = lang.is_shell()
-                    && g.delimiter() == Delimiter::Bracket
-                    && annotation != TokenAnnotation::CallOpen;
-                // For `[[ ... ]]`, proc_macro2 nests as Bracket(Bracket(...)).
-                // The outer bracket should NOT add inner spaces — only the
-                // innermost bracket (which contains the actual tokens) should.
-                let is_double_bracket_outer = shell_bracket
-                    && {
-                        let inner_tokens: Vec<TokenTree> = g.stream().into_iter().collect();
-                        inner_tokens.len() == 1
-                            && matches!(&inner_tokens[0], TokenTree::Group(ig) if ig.delimiter() == Delimiter::Bracket)
-                    };
-                let add_bracket_spaces = shell_bracket && !is_double_bracket_outer;
+                let add_bracket_spaces = policy.pads_shell_test_bracket(tokens, pos, g, annotation);
                 let group_start = g.span().start();
                 let adjacent_to_prev_specifier = prev_specifier_end.is_some_and(|(line, col)| {
                     group_start.line == line && group_start.column == col
@@ -1001,6 +994,28 @@ fn tokens_to_format_inner(
                 if let MacroSpacingPolicy::Dart(dart_ctx) = group_policy
                     && let Some(special_group) = super::dart_groups::format_special_group(
                         dart_ctx,
+                        g,
+                        &inner,
+                        |fragment, fragment_policy| {
+                            format_regular_tokens(fragment, lang, fragment_policy)
+                        },
+                    )
+                {
+                    match special_group {
+                        Ok(arg) => formatted.push_argument(arg),
+                        Err(error) => combine(&mut errors, error),
+                    }
+                    state.colon_ctx = saved_ctx;
+                    state.ternary_depth = saved_ternary_depth;
+                    state.prev = prev_after_group_close(tokens, annotations, pos, g, lang);
+                    state.prev_specifier_end = None;
+                    pos += 1;
+                    continue;
+                }
+
+                if let MacroSpacingPolicy::Shell(shell_ctx) = group_policy
+                    && let Some(special_group) = super::shell_groups::format_special_group(
+                        shell_ctx,
                         g,
                         &inner,
                         |fragment, fragment_policy| {

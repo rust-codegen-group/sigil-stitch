@@ -229,6 +229,12 @@ pub(crate) enum LayoutPlan {
     /// A Dart cascade section (`..foo()` / `?..foo()`) lowered through
     /// `lang::dart::__sigil_cascade`.
     DartCascade { force_break: LayoutForceBreak },
+    /// A Bash/Zsh space-separated array literal (`(a b c)` flat or multiline
+    /// with zero commas) lowered through `lang::bash::__sigil_array`.
+    ShellArray { force_break: LayoutForceBreak },
+    /// A Bash/Zsh width-aware pipeline (`|`, `|&`) or logical (`&&`, `||`)
+    /// command chain lowered through `lang::bash::__sigil_command_chain`.
+    ShellCommandChain,
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -299,7 +305,9 @@ impl LayoutPlan {
             | Self::DartAttachedBlockEqualsRhs
             | Self::DartAttachedArrowRhs
             | Self::DartAttachedBlockArrowRhs
-            | Self::DartCascade { .. } => true,
+            | Self::DartCascade { .. }
+            | Self::ShellArray { .. }
+            | Self::ShellCommandChain => true,
         }
     }
 }
@@ -535,6 +543,7 @@ pub(crate) enum SeparatorIntent {
         inline_soft_break: bool,
         trailing_comma_cap: LoopTrailingCommaCap,
     },
+    Space,
 }
 
 pub(crate) struct LoopSeparator {

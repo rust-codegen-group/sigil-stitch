@@ -83,6 +83,7 @@ mod rust_function_lowering;
 mod rust_layout;
 mod scala_function_lowering;
 mod scala_layout;
+mod shell_layout;
 mod swift_function_lowering;
 mod swift_layout;
 pub(crate) mod type_lowering;

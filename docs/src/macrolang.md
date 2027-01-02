@@ -37,7 +37,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | Variant | Recognized from | Tokenizer behavior |
 |---------|-----------------|-------------------|
 | `Unaware` | Custom external languages | Universal heuristics only |
-| `Bash` | `sigil_quote!(Bash { ... })` | Shell-specific (see below) |
+| `Bash` | `sigil_quote!(Bash { ... })` | Structured space-separated arrays (zero commas) and width-aware `\|`/`\|&`/`&&`/`\|\|` command chains, leading `/path` spacing, tight FD redirections (`2>&1`, `>/dev/null`, `2>\|`, `exec 3>&- 4>&-`, `<<<`), spaced `[[ $a =~ foo ]]`, tight `+=` and associative `[k]=v` keys vs padded `[ ... ]`/`[[ ... ]]`, compact `${...}` parameter expansions, POSIX `foo()`/`my-func()` functions and standalone `{ ... }` command groups, `while`/`until`/`select`/`case` (`;;`/`;&`/`;;&`), aligned deferred inline `$comment`, no angle generics |
 | `C` | `sigil_quote!(C { ... })` | Structured calls/params/braced initializers, tight `#include <...>` and no-wrap preprocessor guard, designated `.field`, chained `int***` and cast unary spacing, semicolon type blocks / `typedef struct ... Name;` / `do ... while` / `switch` case dedent, alignable inline `$comment`, no angle generics |
 | `Cpp` | `sigil_quote!(Cpp { ... })` | Structured delimiter/template/braced-initializer groups, angle-bracket validation, tight C++11 braced lists, `.field` designated spacing, parameter packs `...`, prefix keywords, preprocessor guards, semicolon type blocks, `do-while`/`try-catch` chains, aligned deferred `$comment` suffixes, postfix `*`/`&` |
 | `CSharp` | `sigil_quote!(CSharp { ... })` | Postfix `*`/`?`/`!`, coupled `(...)`/`<...>`/`for` lists (zero trailing comma, open `<,>`), `[...]` collection/attribute/rank/indexer disambiguation, single-collection hugging calls, Allman `{ ... }` initializers + generic cascade, 4-tier `= rhs` / 3-tier `=> rhs`, `+1x` `: base`/`: this`, `catch ... when`, unary `^1`/`..`/`?.`/`?[`/`??=`/`global::`/`->`/`@ident`, contextual ` : ` vs `: `, Allman `try`/`catch`/`finally` + `do`/`while` + `switch` indentation, single-line auto-properties, deferred inline `$comment` suffixes |
@@ -56,7 +56,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Scala` | `sigil_quote!(Scala { ... })` | Structured `+1x` callSite / `+2x` defnSite groups (including tuple types and `.{A, B}` import selectors, zero trailing commas), tight `private[pkg]`/`protected[pkg]`/`@ann`/vararg `_*` & `xs*`, spaced `::`/`:::`/`:+`/`+:`/pattern `binder @ pat`, trailing-`_` `name_ : Type` vs compact `_: Type`, `?` wildcards, inline-padded vs multiline block lambdas, `try`/`catch`/`finally` and `for { ... } yield`, `TabRow`-aligned `case ... =>`, 4-tier `=`/`<-` and 2-tier `=>` RHS, deferred inline `$comment(...)`, no angle generics |
 | `Swift` | `sigil_quote!(Swift { ... })` | Postfix `?` nullable |
 | `TypeScript` | `sigil_quote!(TypeScript { ... })` | Structured delimiter/generic groups, object/array call hugging, deferred inline `$comment` suffixes, postfix `?` nullable |
-| `Zsh` | `sigil_quote!(Zsh { ... })` | Shell-specific (same as Bash) |
+| `Zsh` | `sigil_quote!(Zsh { ... })` | Shared shell policy with Bash plus Zsh-gated anonymous `() { ... }` functions (alongside shared compact `${(L)var}` / `${(j:,:)arr}` / `${~pat}` parameter flags, `typeset -A`, and `;\|` case terminators) |
 
 ### Gated annotations (language-aware)
 
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, and `Dart` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, `Dart`, and `Shell` (`Bash` and `Zsh`) each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -206,16 +206,71 @@ remain caller-owned escape hatches.
 
 ### Shell Languages (Bash, Zsh)
 
-These share a common `is_shell()` check and enable:
+`sigil_quote!(Bash { ... })` and `sigil_quote!(Zsh { ... })` share
+`macros/src/parse/shell_groups.rs` via `MacroSpacingPolicy::Shell(ShellContext)`
+(explicitly tagged with `ShellDialect::{Bash, Zsh}`) alongside the shared
+`is_shell()` annotations:
 
-- **DashSep downgrade**: `-- file.txt` — the second `-` of `--` is downgraded from `PrefixOp`
-  to `Normal` when NOT span-adjacent to the next token, preserving the separator space.
-  `--amend` (flag, adjacent) stays tight.
-- **SlashSep leading path**: `/usr/local/bin` — allows `SlashSep` annotation with no left
-  neighbor (relaxes the `i > 0` requirement for shell mode).
-- **DotArg**: `find .`, `cd ..` — standalone `.` or `..` not span-adjacent to the previous
-  token is marked as a shell argument, not member access. Space is preserved on both sides.
-  Guard: if the dot is adjacent to the *next* token (`.gitignore`), it stays as `Normal`.
+- **Structured space-separated arrays (`(...)`)**: Array assignments
+  (`ITEMS=(a b c)`, `local -a ITEMS=(...)`, `declare -a`, `typeset -a`,
+  `ARR+=(...)`) lower through `LayoutPlan::ShellArray` ->
+  `lang::bash::__sigil_array` with zero commas, staying flat when they fit and
+  breaking to one indented element per line when overflowing or explicitly
+  multiline (including `$for(...; separator = " ")` loops and mixed static +
+  dynamic items). Associative array keys (`declare -A MAP=([k]=v)`,
+  `typeset -A MAP=([k]=v)`) keep `[k]=v` compact while test brackets
+  (`[ -f x ]`, `[[ "$a" == "$b" ]]`) stay padded.
+- **Width-aware pipelines and logical chains**: Statement-level and
+  `if`/`elif`/`while`/`until`-header pipelines (`|`, `|&`) and logical lists
+  (`&&`, `||`) lower through `LayoutPlan::ShellCommandChain` ->
+  `lang::bash::__sigil_command_chain` with `+1x` hanging continuation indent
+  (`cmd1 |\n    cmd2`, `cmd1 &&\n    cmd2`, without trailing backslashes).
+  Chains inside `[[ ... ]]`, `(( ... ))`, `[ ... ]`, or statements with bare
+  `$C`/`$L` splices remain conservatively unwrapped.
+- **Paths, flags, redirections, assignments, and parameter expansions**:
+  - **Leading `/path`**: A leading `/` not span-adjacent to the preceding token
+    is annotated as `PrefixOp` so `ls /usr/local/bin` and `cat /etc/hosts`
+    retain the command separator while `/usr/local/bin`, `./lib.sh`, `a/b/c`,
+    `>/dev/null`, and `#!/usr/bin/env bash` stay tight.
+  - **DashSep downgrade & DotArg**: `-- file.txt` preserves the separator space
+    while `--amend` stays tight; standalone `.` and `..` (`find .`, `cd ..`)
+    keep spaces on both sides while `.gitignore` stays tight.
+  - **Redirections, `+=`, arithmetic, & regex match**: File-descriptor redirections (`2>&1`,
+    `1>&2`, `>&2`, `2>/dev/null`, `2>err.txt`, `&>/dev/null`, `>>file`, `2>|file.txt`,
+    `>|file.txt`, `<<<$S("hi")`, `exec 3>&- 4>&-`, `diff <(cat a) <(cat b)`) stay tight
+    while preserving command separation (`echo "hi" >/dev/null`, `echo "hi" 2>&1`,
+    `exec 3>&- 4>&-`). Both `=` and `+=` stay tight (`VAR=1`, `ARR+=(x)`),
+    while `=`, `+=`, and `/` inside span-adjacent arithmetic `((...))` / `$((...))`
+    retain binary spaces (`$((a / b))`), spaced `$( (x=1) )` stays a subshell,
+    and `=~` inside `[[ ... ]]` keeps a trailing space (`[[ $a =~ foo ]]`).
+  - **Compact `${...}` parameter expansions & brace expansions**: Bare `$${...}`
+    classifies as `BraceKind::Literal` (including inside `elif` headers alongside
+    `file_{a,b}`), single-line `{a,b}` stays tight, and span-adjacent operators
+    inside `${...}` (`${foo:-bar}`, `${foo:+alt}`, `${foo:=bar}`, `${foo:?msg}`,
+    `${arr:0:3}`, `${#arr[@]}`, `${!arr[@]}`, `${var/old/new}`, and Zsh
+    `${(L)var}` / `${(j:,:)arr}` / `${~pat}`) stay compact without altering
+    standalone `:` commands.
+- **Control flow, POSIX/Zsh functions, command groups, `case`, and aligned inline `$comment(...)`**:
+  `while`, `until`, and `select` headers keep `;` inside the header (`while [ -f x ]; { ... }`,
+  `select item in a b; { ... }`); POSIX `foo() { ... }`, hyphenated `my-func() { ... }`,
+  `function foo { ... }`, and Zsh-only anonymous `() { ... }` functions classify as
+  `BraceKind::ControlFlow` (`BlockIntent::Function`), and standalone `{ cmd1; cmd2; }`
+  command groups emit `{` without a leading space; `case ... in { ... }` dedents
+  POSIX `(pat)` / `$L("pat)")` arm labels and leading comments to `+0x` while indenting
+  bodies and `;;`/`;&`/`;;&`/Zsh `;|` terminators to `+1x` (matching default `shfmt`
+  without `-ci`); `render_block_open` strips trailing `%L` comment placeholders so
+  `; then`, `; do`, and ` {` land before deferred `#` comments; and inline
+  `$comment(...)` lowers to an alignable deferred `LineSuffix` (`IgnoreWidth`;
+  `BreakParent` inside layout groups, `KeepParent` on statements and control-flow
+  headers).
+
+The pinned `shfmt v3.15.0` oracle (`just shfmt-shell`) checks structured Bash
+(`-ln bash`) and Zsh (`-ln zsh`) functions, imports, arrays, associative maps,
+pipelines, logical chains, redirections, parameter expansions, control flow,
+and aligned inline comments as fixed points across 4-space (`-i 4`), 2-space
+(`-i 2`), and tab (`-i 0`) indentation and widths 40, 60, 80, and 100. Opaque
+`$L` content, raw blocks, and unstructured braces remain caller-owned escape
+hatches.
 
 ### Go
 

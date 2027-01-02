@@ -149,6 +149,12 @@ pub(super) fn classify(
     if lang.is_ruby() {
         return super::ruby_groups::classify_ruby_brace(prefix_tokens, group, after_tokens);
     }
+    // Bash/Zsh classify parameter expansions (`$${var:-default}`), POSIX
+    // functions (`foo() { ... }`, `my-func() { ... }`, Zsh anonymous
+    // `() { ... }`), control-flow blocks, and brace expansions explicitly.
+    if lang.is_shell() {
+        return super::shell_groups::classify_shell_brace(prefix_tokens, group, after_tokens, lang);
+    }
     if looks_like_control_flow_header(prefix_tokens, lang) {
         return BraceKind::ControlFlow;
     }

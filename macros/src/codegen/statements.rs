@@ -406,6 +406,7 @@ fn generate_inline_for(
                 };
                 (quote! { #builder.add(",%W", ()); }, add_trailing)
             }
+            SeparatorIntent::Space => (quote! { #builder.add("%W", ()); }, TokenStream::new()),
             SeparatorIntent::Verbatim
             | SeparatorIntent::CommaSpace {
                 inline_soft_break: false,

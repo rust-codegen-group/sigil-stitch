@@ -84,18 +84,28 @@ pub(super) fn parse_one_statement(
             && let TokenTree::Ident(id) = tt
         {
             let s = id.to_string();
-            if matches!(s.as_str(), "if" | "for" | "switch") {
+            if matches!(s.as_str(), "if" | "for" | "switch")
+                || (lang.is_shell() && matches!(s.as_str(), "while" | "until" | "select"))
+            {
                 in_cf_header = true;
             }
         }
 
         // Check for `;` — statement terminator, unless inside a CF header, a
-        // Ruby `do |x; tmp|` block-local parameter list, or a C/C++
-        // preprocessor directive line (e.g. `#define ASSIGN(a, b) a = 1; b = 2`).
+        // Ruby `do |x; tmp|` block-local parameter list, a C/C++ preprocessor
+        // directive line (e.g. `#define ASSIGN(a, b) a = 1; b = 2`), or a
+        // Bash/Zsh `case` terminator (`;;`, `;&`, `;;&`, Zsh `;|`).
         // (Any trailing `$+` in collected is handled by tokens_to_format_inner.)
         let in_ruby_do_block_params =
             lang.is_ruby() && super::ruby_groups::is_ruby_do_param_semicolon(tokens, start, pos);
-        if is_semicolon(tt) && !in_cf_header && !in_preprocessor && !in_ruby_do_block_params {
+        let in_shell_case_terminator =
+            lang.is_shell() && super::shell_groups::is_shell_case_terminator(tokens, pos);
+        if is_semicolon(tt)
+            && !in_cf_header
+            && !in_preprocessor
+            && !in_ruby_do_block_params
+            && !in_shell_case_terminator
+        {
             let formatted = tokens_to_format_with_policy(&collected, lang, policy)?;
             return Ok((Statement::Terminated(formatted), pos + 1));
         }
@@ -155,6 +165,12 @@ pub(super) fn parse_one_statement(
             let is_dart_expression_block = lang.is_dart()
                 && !is_dart_collection_semi
                 && super::dart_groups::is_dart_expression_block(&collected, g);
+            let is_shell_param_expansion = lang.is_shell()
+                && super::shell_groups::is_shell_param_expansion_brace(&collected, g);
+            let is_shell_control_flow_brace = lang.is_shell()
+                && !is_shell_param_expansion
+                && !super::util::ends_with_sigil_directive(&collected)
+                && super::shell_groups::is_shell_control_flow_header(&collected, lang);
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
@@ -166,7 +182,9 @@ pub(super) fn parse_one_statement(
                 && !is_scala_multiline_block
                 && !is_csharp_block_semi
                 && !is_dart_expression_block
-                && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
+                && !is_shell_control_flow_brace
+                && (is_shell_param_expansion
+                    || !brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
                     || is_lua_table_semi
@@ -456,6 +474,8 @@ fn parse_control_flow(
         body = super::stmt_rewrite::rewrite_dart_switch_body(body);
     } else if lang.is_ruby() && super::ruby_groups::is_ruby_case_header(&normalized_condition) {
         body = super::stmt_rewrite::rewrite_ruby_case_body(body);
+    } else if lang.is_shell() && intent == BranchIntent::Case {
+        body = super::stmt_rewrite::rewrite_shell_case_body(body);
     }
 
     let mut branches = vec![Branch {
@@ -554,6 +574,12 @@ fn parse_control_flow(
             while pos < tokens.len() {
                 if let TokenTree::Group(g) = &tokens[pos]
                     && g.delimiter() == Delimiter::Brace
+                    && !(lang.is_shell()
+                        && super::shell_groups::is_shell_branch_header_literal_brace(
+                            &else_condition_tokens,
+                            g,
+                            &tokens[pos + 1..],
+                        ))
                 {
                     if lang.is_ruby()
                         && super::ruby_groups::is_ruby_branch_condition_brace(

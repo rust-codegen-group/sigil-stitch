@@ -96,10 +96,11 @@ use proc_macro::TokenStream;
 ///
 /// ## Context-Aware Block Delimiters
 ///
-/// By default, `{ ... }` uses the language's `block_syntax().block_open`. Language
-/// backends can override the opener and closer per condition via `block_open_for`
-/// and `block_close_for`. For example, Bash maps `if` → `then`/`fi` and
-/// `for` → `do`/`done`, while Haskell maps `class` → `where`:
+/// By default, `{ ... }` uses the language's `RendererLang::render_block_open`
+/// and `RendererLang::render_block_close` hooks driven by `BlockIntent`. For
+/// example, Bash and Zsh map `if` → `; then`/`fi`, `for`/`while`/`until`/
+/// `select` → `; do`/`done`, and `case` → ` in`/`esac`, while Haskell maps
+/// `class` → ` where`:
 ///
 /// ```ignore
 /// sigil_quote!(Bash {
@@ -114,8 +115,7 @@ use proc_macro::TokenStream;
 ///
 /// - `//` comments are invisible to proc macros; use `$comment("text")` instead
 /// - Single-quoted strings (`'hello'`) tokenize as Rust lifetimes; use `$S("hello")`
-/// - No space is inserted before `(` after identifiers: `if(x)` not `if (x)`
-/// - Template literals (`` `${expr}` ``) aren't supported; use `$L(expr)`
+/// - Template literals (`` `${expr}` ``) aren't supported; use `$V(expr)` or `$L(expr)`
 ///
 /// See the full guide at `docs/src/sigil_quote.md` for more details and examples.
 ///

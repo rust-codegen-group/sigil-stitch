@@ -24,6 +24,7 @@ mod ruby_groups;
 mod rust_groups;
 mod rust_interpolation;
 mod scala_groups;
+mod shell_groups;
 mod spacing;
 mod statement_policy;
 mod statements;
