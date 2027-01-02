@@ -163,7 +163,7 @@ protocol Repository<T> {
 ## Structured `sigil_quote!(Swift { ... })`, closures, control flow, and KeyPaths
 
 `sigil_quote!(Swift { ... })` applies Swift formatting policies compatible with
-`swift format 6.3.0` (`just swift-format-swift`), including leading-dot implicit
+`swift format 6.4.4` (`just swift-format-swift`), including leading-dot implicit
 members, range operators (`0..<10`, `0...10`, `...10`, `..<10`), padded inline
 closures, multiline closures, `do`/`catch`, `repeat`/`while`, dedented `switch`
 labels (`case`, `default`, `@unknown default`), multi-element collection

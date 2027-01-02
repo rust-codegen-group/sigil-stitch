@@ -1,0 +1,3 @@
+# Send only files copied into .github/docker/oracle-formatters.Dockerfile.
+*
+!scripts/verify-oracle-env.sh

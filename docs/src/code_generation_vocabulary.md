@@ -185,7 +185,7 @@ Ruby, Swift, Kotlin, Scala, C#, Dart, Bash, Zsh, and PHP lower their private
 declaration, type, macro group, and inline-comment policies into this carrier
 and validate structured output against the pinned Ruff, Oxfmt, Rustfmt Edition
 2024, `gofmt`, `clang-format 23.1.8`, `google-java-format 2.0.0`,
-`stylua 2.7.0`, `rubyfmt 0.14.1`, `swift format 6.3.0`, `ktfmt 0.65.1`,
+`stylua 2.7.0`, `rubyfmt 0.14.1`, `swift format 6.4.4`, `ktfmt 0.65.1`,
 `scalafmt 3.11.5`, `CSharpier 1.4.3`, `dart format` (Dart SDK `3.14.5`),
 `shfmt v3.15.0`, and `mago 1.74.1` fixed-point oracles;
 other targets continue using their existing `Nested`, `Sequence`, and

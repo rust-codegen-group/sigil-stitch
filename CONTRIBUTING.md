@@ -85,6 +85,12 @@ just coverage-lcov     # LCOV output for CI/editors
 just coverage-nextest  # LCOV from the nextest test suite
 just semver-check      # verify the active patch compatibility delta
 
+# Oracle formatter compatibility (prebuilt linux/amd64 container)
+just oracle-docker           # run all pinned oracle formatter suites in Docker
+just oracle-docker dart      # filter to one language's oracle suite in Docker
+just oracle-docker-build     # build the oracle formatter image locally
+just oracle-image-tag        # print the content-addressed GHCR image tag
+
 # Documentation
 just doc               # cargo doc --no-deps --open
 just book              # mdbook build docs
@@ -93,8 +99,20 @@ just book-serve        # mdbook serve with live reload
 ```
 
 CI runs formatting, clippy, documentation, mdBook, semver, example-smoke,
-nextest, MSRV, and coverage jobs on every PR. The local equivalents are the
-recipes listed above; the test and coverage jobs use `cargo-nextest`.
+oracle formatter compatibility, nextest, MSRV, and coverage jobs on every PR.
+The local equivalents are the recipes listed above; the test, coverage, and
+containerized oracle jobs use `cargo-nextest`.
+
+**Oracle formatter environment:** CI builds and caches a content-addressed
+`linux/amd64` container image (`ghcr.io/rust-codegen-group/sigil-stitch-oracle`)
+from `.github/docker/oracle-formatters.Dockerfile` and
+`scripts/verify-oracle-env.sh` in the `oracle-image` stage, then runs all
+pinned oracle compatibility suites together in one `oracle-formatters` job.
+To add or bump a formatter in CI, update `.github/docker/oracle-formatters.Dockerfile`
+and `scripts/verify-oracle-env.sh`; external workflows can reuse the published
+image directly via `container: ghcr.io/rust-codegen-group/sigil-stitch-oracle:latest`
+(or a content-addressed `:sha-<hash>` tag). Per-language `just <tool>-<lang>`
+recipes remain available for running a single oracle natively.
 
 ## Code Style and Error Handling
 

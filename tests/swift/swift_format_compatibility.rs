@@ -30,8 +30,8 @@ fn run_swift_format(source: &str, width: usize, lang: &Swift) -> Output {
         let stdout = String::from_utf8_lossy(&version.stdout);
         let trimmed = stdout.trim();
         assert!(
-            trimmed.starts_with("6.3."),
-            "expected swift format 6.3.x, found `{trimmed}`"
+            trimmed.starts_with("6.4."),
+            "expected swift format 6.4.x, found `{trimmed}`"
         );
     });
 
@@ -93,7 +93,7 @@ fn assert_swift_format_all_styles(widths: &[usize], build_file: impl Fn(Swift) -
 }
 
 #[test]
-#[ignore = "requires Swift 6.3 (swift format 6.3.0); run scripts/check-swift-format-swift.sh"]
+#[ignore = "requires Swift 6.4 (swift format 6.4.4); run scripts/check-swift-format-swift.sh"]
 fn imports_and_type_names_are_swift_format_fixed_points() {
     // Import-only file (single trailing newline, Apple frameworks before third-party).
     assert_swift_format_all_styles(&SPEC_ORACLE_WIDTHS, |lang| {
@@ -274,7 +274,7 @@ fn imports_and_type_names_are_swift_format_fixed_points() {
 }
 
 #[test]
-#[ignore = "requires Swift 6.3 (swift format 6.3.0); run scripts/check-swift-format-swift.sh"]
+#[ignore = "requires Swift 6.4 (swift format 6.4.4); run scripts/check-swift-format-swift.sh"]
 fn type_declarations_heritage_where_and_properties_are_swift_format_fixed_points() {
     assert_swift_format_all_styles(&SPEC_ORACLE_WIDTHS, |lang| {
         let empty_struct = TypeSpec::builder("EmptyStruct", TypeKind::Struct)
@@ -455,7 +455,7 @@ fn type_declarations_heritage_where_and_properties_are_swift_format_fixed_points
 }
 
 #[test]
-#[ignore = "requires Swift 6.3 (swift format 6.3.0); run scripts/check-swift-format-swift.sh"]
+#[ignore = "requires Swift 6.4 (swift format 6.4.4); run scripts/check-swift-format-swift.sh"]
 fn functions_enums_and_closed_sums_are_swift_format_fixed_points() {
     assert_swift_format_all_styles(&SPEC_ORACLE_WIDTHS, |lang| {
         let async_throws = FunSpec::builder("synchronizeRemoteSnapshot")
@@ -576,7 +576,7 @@ fn functions_enums_and_closed_sums_are_swift_format_fixed_points() {
 }
 
 #[test]
-#[ignore = "requires Swift 6.3 (swift format 6.3.0); run scripts/check-swift-format-swift.sh"]
+#[ignore = "requires Swift 6.4 (swift format 6.4.4); run scripts/check-swift-format-swift.sh"]
 fn sigil_quote_statements_collections_closures_and_control_flow_are_swift_format_fixed_points() {
     assert_swift_format_all_styles(&QUOTED_ORACLE_WIDTHS, |lang| {
         let single_item = ["singleEntry"];

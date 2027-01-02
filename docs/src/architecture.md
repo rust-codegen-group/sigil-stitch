@@ -436,12 +436,12 @@ hanging-continuation return compositions, and empty `{}` bodies), stored and
 computed properties (`: Type` + `= init` indent cascades and `{` placement on
 wrapped computed property types), enum variant and `ClosedSum` positional/record
 payloads, and single-newline import-only file endings into the same
-`LayoutBlock` carrier. Swift follows `swift format 6.3.0` rules across both
+`LayoutBlock` carrier. Swift follows `swift format 6.4.4` rules across both
 4-space (`Swift::new()`) and 2-space (`Swift::new().with_indent("  ")`)
 indentation—with `multiElementCollectionTrailingCommas: true`,
 `indentSwitchCaseLabels: false`, `spacesBeforeEndOfLineComments: 2`, and
 `spacesAroundRangeFormationOperators: false` enabled—and is verified as a fixed
-point by the pinned Swift 6.3 oracle (`just swift-format-swift`) across widths
+point by the pinned Swift 6.4 oracle (`just swift-format-swift`) across widths
 40, 60, 80, and 100 for spec-lowered declarations, types, closed sums, and
 imports, and across widths 60, 80, and 100 for `sigil_quote!` statements,
 closures, and control flow. Opaque `$L`, raw bodies, and runtime source remain

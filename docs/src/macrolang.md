@@ -528,7 +528,7 @@ lowering to `CodeNode::Layout`:
   layout / `KeepParent` on statements, matching
   `spacesBeforeEndOfLineComments: 2`).
 
-The pinned `swift format 6.3.0` oracle (`just swift-format-swift`) checks
+The pinned `swift format 6.4.4` oracle (`just swift-format-swift`) checks
 structured Swift declarations, types, closed sums, and imports as fixed points
 across 40, 60, 80, and 100 columns—and quoted statements, closures, control
 flow, and inline comments across 60, 80, and 100 columns—in both 4-space
