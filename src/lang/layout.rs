@@ -7,8 +7,8 @@
 
 use crate::code_block::CodeBlock;
 use crate::code_node::{
-    CandidateEdgeWrap, ChoiceRecipe, CodeNode, CoupledEdgeShape, FallbackTemplate, LayoutBlock,
-    LayoutBreakMode, LayoutForceBreak, LayoutGroupMode, LeadingCandidateFit,
+    CandidateEdgeWrap, ChoiceRecipe, CodeNode, CoupledEdgeShape, FallbackTemplate, GroupBinding,
+    LayoutBlock, LayoutBreakMode, LayoutForceBreak, LayoutGroupMode, LeadingCandidateFit,
     LeadingCandidateTemplate, SuffixBreakPolicy, SuffixWidthMode, TabColumnKind, TabRowMode,
     TrailingCommaPolicy,
 };
@@ -307,6 +307,25 @@ pub(crate) fn coupled_with_shape(
         nodes,
     )
     .with_coupled_shape(shape);
+    CodeBlock {
+        nodes: vec![CodeNode::Layout(layout)],
+    }
+}
+
+/// Couple an already-grouped leading fragment with a trailing layout choice so
+/// breaking the leading group cascades into breaking the tail.
+pub(crate) fn cascade_break_to_tail(block: CodeBlock) -> CodeBlock {
+    let mut nodes = Vec::new();
+    for node in block.nodes {
+        match node {
+            CodeNode::Nested(inner) if !inner.contains_opaque_multiline() => {
+                nodes.extend(inner.nodes);
+            }
+            other => nodes.push(other),
+        }
+    }
+    let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", nodes)
+        .with_group_binding(GroupBinding::CascadeBreakToTail);
     CodeBlock {
         nodes: vec![CodeNode::Layout(layout)],
     }

@@ -40,7 +40,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Bash` | `sigil_quote!(Bash { ... })` | Shell-specific (see below) |
 | `C` | `sigil_quote!(C { ... })` | Structured calls/params/braced initializers, tight `#include <...>` and no-wrap preprocessor guard, designated `.field`, chained `int***` and cast unary spacing, semicolon type blocks / `typedef struct ... Name;` / `do ... while` / `switch` case dedent, alignable inline `$comment`, no angle generics |
 | `Cpp` | `sigil_quote!(Cpp { ... })` | Structured delimiter/template/braced-initializer groups, angle-bracket validation, tight C++11 braced lists, `.field` designated spacing, parameter packs `...`, prefix keywords, preprocessor guards, semicolon type blocks, `do-while`/`try-catch` chains, aligned deferred `$comment` suffixes, postfix `*`/`&` |
-| `CSharp` | `sigil_quote!(CSharp { ... })` | Postfix `*` pointer, postfix `?` nullable |
+| `CSharp` | `sigil_quote!(CSharp { ... })` | Postfix `*`/`?`/`!`, coupled `(...)`/`<...>`/`for` lists (zero trailing comma, open `<,>`), `[...]` collection/attribute/rank/indexer disambiguation, single-collection hugging calls, Allman `{ ... }` initializers + generic cascade, 4-tier `= rhs` / 3-tier `=> rhs`, `+1x` `: base`/`: this`, `catch ... when`, unary `^1`/`..`/`?.`/`?[`/`??=`/`global::`/`->`/`@ident`, contextual ` : ` vs `: `, Allman `try`/`catch`/`finally` + `do`/`while` + `switch` indentation, single-line auto-properties, deferred inline `$comment` suffixes |
 | `Dart` | `sigil_quote!(Dart { ... })` | Postfix `?` nullable |
 | `Go` | `sigil_quote!(Go { ... })` | Structured delimiter/generic/composite-literal groups, call hugging, tabular alignment in literals/paren blocks, tight composite braces, `<-`/`chan<-`, variadics, slice colons, deferred inline `$comment` suffixes |
 | `Haskell` | `sigil_quote!(Haskell { ... })` | `$$` dollar operator spacing |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, and `Kotlin` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, `Scala`, and `CSharp` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -575,11 +575,11 @@ in `macros/src/parse/scala_groups.rs`:
   chain as branches while `for { ... } yield expr` attaches via
   `ControlFlowEnding::TrailingClause`; consecutive `case ... =>` clauses wrap
   in `TabRow(FlushAfterMultiline)` with a `TabColumn` before `=>` (matching
-  `scalafmt 3.11.5`'s default `align.preset = some`) and 4-tier `=> rhs`
+  `scalafmt 3.11.5`'s default `align.preset = some`) and 2-tier `=> rhs`
   wrapping; `for`-comprehension generators (`x <- expr`) wrap via 4-tier
   `<- rhs`; and single-line `val`/`var`/`type`/`def ... = rhs` statements
   (excluding control flow, bare `{ ... }` blocks, and bare `$C`/`$L`) wrap via
-  4-tier `LayoutPlan::AttachedEqualsRhs`.
+  4-tier `LayoutPlan::ScalaAttachedOperatorRhs { operator: "=" }`.
 - **Deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to a
   deferred single-space `LineSuffix` (`IgnoreWidth`; `BreakParent` inside
   delimited layout groups and `KeepParent` on statements).
@@ -591,6 +591,73 @@ flow, and inline comments across widths 60, 80, and 100 in both 2-space default
 (`Scala::new()`) and 4-space (`Scala::new().with_indent("    ")`) styles.
 Opaque `$L` content, raw blocks, dot-chain wrapping, and unstructured braces
 remain caller-owned escape hatches.
+
+### C# structured groups
+
+`sigil_quote!(CSharp { ... })` carries a C#-owned spacing and layout policy in
+`macros/src/parse/csharp_groups.rs`:
+
+- **Coupled `(...)`, `<...>`, and `for` headers**: Calls, method and lambda
+  parameters, tuples, attribute argument lists, control headers (`if`/`foreach`/
+  `while`/`switch`/`using`/`lock`/`fixed`/`catch`/`when`, enforcing a space
+  before `(` while keeping `typeof(...)`/`sizeof(...)`/`nameof(...)`/`default(...)`
+  tight), `for (init; cond; post)` headers (breaking after `;`), and multi-item
+  or nested generic `<...>` lists (with relational comparison downgrading,
+  `in`/`out` variance, and tight open `<,>` / `<,,>` generics) wrap coupled with
+  `TrailingCommaPolicy::Never`. Single-collection calls (`Process([...])`) hug
+  `([` via `lang::csharp::__sigil_hugging_call`.
+- **`[...]` disambiguation**: Attributes (`[Attr]`, `[Attr(a, b)]`,
+  `[return: NotNull]`, parameter attributes `[NotNullWhen(true)] out string? v`),
+  array/rank brackets (`int[]`, `int[,]`, `int[,,]` with
+  zero comma spaces), indexers (`arr[i, j]`, wrapping coupled on overflow with
+  zero trailing comma), and `[1, 2, 3]` / `[.. first, .. second]` collection
+  expressions (with `IfBroken` trailing commas, including `$for` loops, `+0x`
+  `\n[` alignment directly after `=` or `return`, and `+1x` indentation after
+  `=>`) are disambiguated by syntactic role.
+- **Allman initializers and generic cascade**: Object, collection, array,
+  `with`, and anonymous initializers (`new User { ... }`, `new[] { ... }`,
+  `u with { ... }`, `new { ... }`) lower through
+  `lang::csharp::__sigil_attached_initializer` (` { ... }` flat vs Allman
+  `\n{\n    ...\n}` broken with `IfBroken` trailing commas). Object, anonymous,
+  and dictionary initializers with 3+ assignment or nested-brace entries force
+  multiline expansion (`LayoutForceBreak::Forced`), and generic initializers
+  (`new Dictionary<K, V> { ... }`) couple `<...>` to `{ ... }` via
+  `lang::csharp::__sigil_cascade_break_to_tail` so `{ ... }` breaks before
+  `<...>` when the header fits and breaking `<...>` cascades into `{ ... }`.
+- **Operators, colons, `=`/`=>`, and constructor delegation**: Unary `^1`
+  index-from-end (`arr[^1]`, `arr[1..^1]`), range `..` (`..5`, `1..^1`), tight
+  `?.`, `?[`, postfix `!` (`user!.Name`, `default!`), postfix `?`, postfix `*`,
+  `->`, `global::`, `??`, `??=` (excluded from `is_single_equals`), and
+  `@ident` / `@"..."` follow C# token spacing. Contextual `:` emits spaced
+  ` : ` for type inheritance (`class A : B`, `enum E : byte`) and `where`
+  constraints while keeping named arguments (`host: "x"`), `case`/`default`,
+  attribute targets (`[return: NotNull]`), labels, and property patterns
+  (`{ Length: > 0 }`) compact (`: `). Top-level `=` uses 4-tier wrapping
+  (`Flat` -> `AdaptiveFirstLine` -> `AllLinesFlat` -> `Fallback`; 3-tier without
+  `AdaptiveFirstLine` for empty-arg generic `new Dict<K, V>()`), `=>` uses
+  3-tier wrapping, and constructor `: base(...)` / `: this(...)` delegation
+  always places the initializer on its own `+1x`-indented line.
+- **Control flow, `switch`, auto-properties, and inline `$comment(...)`**:
+  `foreach`, `using`, `lock`, `fixed`, `checked`, `unchecked`, and `unsafe`
+  blocks classify as Allman control flow; `try` / `catch (...)` /
+  `catch (...) when (...)` (`lang::csharp::__sigil_catch_when`) / `finally`
+  chain after `}\n`; `do { ... } while (cond);` attaches `} while (cond);`;
+  empty blocks collapse to ` { }`; block lambdas (`Action a = () => { ... };`)
+  and `switch` expressions (`var r = x switch { ... };`) preserve trailing `;`;
+  `switch (x)` statements indent `case`/`default` labels at `+1x` and case
+  bodies at `+2x`; single-line auto-properties (`{ get; set; }`,
+  `{ get; init; } = "";`) stay inline with `{ ... }` padding while multiline
+  accessors become Allman blocks; and inline `$comment(...)` lowers to a
+  deferred single-space `LineSuffix` (`IgnoreWidth`; `BreakParent` inside
+  delimited groups, `KeepParent` on statements and control-flow headers).
+
+The pinned `CSharpier 1.4.3` oracle (`just csharpier-csharp`) checks structured
+C# declarations, types, methods, constructors, fields, enums, imports, quoted
+control flow, `switch` statements, initializers, collections, properties,
+operators, and inline comments as fixed points across widths 45, 60, 80, and
+100 in both 4-space (`CSharp::new()`) and 2-space
+(`CSharp::new().with_indent("  ")`) styles. Opaque `$L` content, raw blocks,
+and unstructured braces remain caller-owned escape hatches.
 
 ### Haskell
 

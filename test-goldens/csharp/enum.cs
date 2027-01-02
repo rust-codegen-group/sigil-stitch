@@ -1,6 +1,7 @@
-public enum Direction {
+public enum Direction
+{
     North,
     South = 1,
     East = 2,
-    West = 3
+    West = 3,
 }

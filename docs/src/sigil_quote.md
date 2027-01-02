@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, and `Scala`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, `Scala`, and `CSharp`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -539,7 +539,7 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 `# A` in Python, `-- A` in Lua) to `a,` and break the enclosing list cleanly.
 Statement-end comments in JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-Swift, Kotlin, and Scala do not charge against the preceding code width; Swift uses a
+Swift, Kotlin, Scala, and C# do not charge against the preceding code width; Swift uses a
 two-space separator (`spacesBeforeEndOfLineComments: 2`), while in Go, inline
 comments align in columns across adjacent statements, calls, composite literals,
 type arguments, and paren-block entries while staying single-space separated in
@@ -1615,12 +1615,15 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, and Scala structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, and C# structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
 `sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
 `sigil_quote!(C { ... })`, `sigil_quote!(Cpp { ... })`,
-`sigil_quote!(Java { ... })`, `sigil_quote!(Lua { ... })`, `sigil_quote!(Swift { ... })`, `sigil_quote!(Kotlin { ... })`, and `sigil_quote!(Scala { ... })` follow the same
+`sigil_quote!(Java { ... })`, `sigil_quote!(Lua { ... })`,
+`sigil_quote!(Swift { ... })`, `sigil_quote!(Kotlin { ... })`,
+`sigil_quote!(Scala { ... })`, and `sigil_quote!(CSharp { ... })` follow the
+same
 language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
@@ -1721,9 +1724,25 @@ language-owned macro policy seam:
   `_*` and `xs*` varargs, inline-padded `{ x => x + 1 }` and multiline
   `list.map { x => ... }` lambdas, `try`/`catch`/`finally` and `for`/`yield`
   chaining, tabular-aligned `case ... =>` match/catch clauses, 4-tier attached
-  `= rhs` / `<- rhs` / `=> rhs` wrapping, and deferred inline `$comment(...)`
-  suffixes are verified against the pinned `scalafmt 3.11.5` oracle
-  (`just scalafmt-scala`) in both 2-space default and 4-space styles.
+  `= rhs` / `<- rhs` and 2-tier `=> rhs` wrapping, and deferred inline
+  `$comment(...)` suffixes are verified against the pinned `scalafmt 3.11.5`
+  oracle (`just scalafmt-scala`) in both 2-space default and 4-space styles.
+- **C#**: Coupled calls, parameters, tuples, attributes, `for` headers, and
+  angle generics with zero trailing commas (including comparison downgrading
+  and open `<,>`), `[...]` collection/attribute/rank/indexer disambiguation,
+  single-collection hugging calls (`Process([...])`), Allman `{ ... }`
+  initializers with 3+-entry assignment/nested-brace forced breaks and generic
+  `new Dict<K, V> { ... }` break cascading, 4-tier `= rhs` and 3-tier `=> rhs`
+  wrapping, `+1x` constructor `: base(...)` / `: this(...)` delegation,
+  `catch (...) when (...)` continuations, Allman `try`/`catch`/`finally` and
+  `foreach`/`using`/`lock`/`fixed`/`checked`/`unchecked`/`unsafe` blocks,
+  `do { ... } while (cond);` trailing clauses, `switch` statement `+1x` `case:` /
+  `+2x` body indentation (distinct from semicolon-preserving `switch`
+  expressions and block lambdas), single-line `{ get; set; }` auto-properties,
+  unary `^1` / `..` / `?.` / `?[` / `!` / `??=` / `global::` / `->` / `@ident`,
+  and deferred inline `$comment(...)` suffixes are verified against the pinned
+  `CSharpier 1.4.3` oracle (`just csharpier-csharp`) across widths 45, 60, 80,
+  and 100 in both 4-space and 2-space indentation styles.
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

@@ -274,52 +274,74 @@ ERROR: FileSpecValidation { filename: "bounds.cpp", errors: [TypeDeclaration { s
 ===== cpp function imported-constraints width=12 =====
 ERROR: FileSpecValidation { filename: "bounds.cpp", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "cpp", function_name: "work", context: TopLevel, form: Function, capabilities: [BoundedPolymorphism] } }] }
 ===== csharp type zero width=100 =====
-internal class Box {
+internal class Box
+{
     Value @value;
 }
 ===== csharp function zero width=100 =====
-Value work() {
+Value work()
+{
     body
 }
 ===== csharp type zero width=12 =====
-internal class Box {
+internal class Box
+{
     Value @value;
 }
 ===== csharp function zero width=12 =====
-Value work() {
+Value work()
+{
     body
 }
 ===== csharp type one width=100 =====
-internal class Box<T> {
+internal class Box<T>
+{
     T @value;
 }
 ===== csharp function one width=100 =====
-T work<T>(T first) {
+T work<T>(T first)
+{
     body
 }
 ===== csharp type one width=12 =====
-internal class Box<T> {
+internal class Box<T>
+{
     T @value;
 }
 ===== csharp function one width=12 =====
-T work<T>(T first) {
+T work<T>(
+    T first
+)
+{
     body
 }
 ===== csharp type many width=100 =====
-internal class Box<T, U> {
+internal class Box<T, U>
+{
     T @value;
 }
 ===== csharp function many width=100 =====
-T work<T, U>(T first, U second) {
+T work<T, U>(T first, U second)
+{
     body
 }
 ===== csharp type many width=12 =====
-internal class Box<T, U> {
+internal class Box<
+    T,
+    U
+>
+{
     T @value;
 }
 ===== csharp function many width=12 =====
-T work<T, U>(T first,
-    U second) {
+T work<
+    T,
+    U
+>(
+    T first,
+    U second
+)
+{
     body
 }
 ===== csharp type bounded width=100 =====
@@ -341,7 +363,9 @@ internal class Box<T>
     T @value;
 }
 ===== csharp function bounded width=12 =====
-T work<T>(T first)
+T work<T>(
+    T first
+)
     where T : Bound
 {
     body
@@ -385,7 +409,9 @@ Value work<T>(Value @value)
     body
 }
 ===== csharp function context-bound width=12 =====
-Value work<T>(Value @value)
+Value work<T>(
+    Value @value
+)
     where T : Context
 {
     body
@@ -405,7 +431,9 @@ T work<T>(T @value)
     body
 }
 ===== csharp function explicit-constraint width=12 =====
-T work<T>(T @value)
+T work<T>(
+    T @value
+)
     where T : Bound
 {
     body
@@ -424,7 +452,8 @@ internal class Box<T, U>
 using alpha;
 using beta;
 
-internal class Bounds {
+internal class Bounds
+{
     U work<T, U>(T @value)
         where T : FirstConstraint
         where U : SecondConstraint
@@ -436,7 +465,10 @@ internal class Bounds {
 using alpha;
 using beta;
 
-internal class Box<T, U>
+internal class Box<
+    T,
+    U
+>
     where T : FirstConstraint
     where U : SecondConstraint
 {
@@ -446,8 +478,14 @@ internal class Box<T, U>
 using alpha;
 using beta;
 
-internal class Bounds {
-    U work<T, U>(T @value)
+internal class Bounds
+{
+    U work<
+        T,
+        U
+    >(
+        T @value
+    )
         where T : FirstConstraint
         where U : SecondConstraint
     {

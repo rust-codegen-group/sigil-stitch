@@ -4,9 +4,9 @@ use syn::spanned::Spanned;
 
 use crate::guard_plan::argument_is_fallible;
 use crate::ir::{
-    DelimitedLayout, FormattedCode, LayoutEdgesPlan, LayoutForceBreak, LayoutPlan, LoopSeparator,
-    LoopTrailingCommaCap, QuoteArg, SeparatorIntent, SingleItemTrailingComma, SingletonCommaPolicy,
-    Statement, StringValue, TrailingCommaPolicy,
+    CSharpInitializerBreakPolicy, DelimitedLayout, FormattedCode, LayoutEdgesPlan,
+    LayoutForceBreak, LayoutPlan, LoopSeparator, LoopTrailingCommaCap, QuoteArg, SeparatorIntent,
+    SingleItemTrailingComma, SingletonCommaPolicy, Statement, StringValue, TrailingCommaPolicy,
 };
 
 use super::context::GenerateContext;
@@ -356,6 +356,76 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     })
                 }
             }
+            LayoutPlan::CSharpAttachedEqualsRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::csharp::__sigil_attached_equals_rhs)
+                }
+            }
+            LayoutPlan::CSharpAttachedEqualsNoInline => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::csharp::__sigil_attached_equals_no_inline)
+                }
+            }
+            LayoutPlan::CSharpAttachedArrowRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::csharp::__sigil_attached_arrow_rhs)
+                }
+            }
+            LayoutPlan::CSharpHuggingCall => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::csharp::__sigil_hugging_call)
+                }
+            }
+            LayoutPlan::CSharpCatchWhen => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::csharp::__sigil_catch_when)
+                }
+            }
+            LayoutPlan::CSharpAttachedInitializer {
+                trailing_comma,
+                force_break,
+            } => {
+                if let Some(block) =
+                    generate_csharp_attached_initializer_loop(code, *force_break, context)
+                {
+                    return block;
+                }
+                let block = if code.args().iter().any(is_inline_soft_break_splice) {
+                    generate_delimited_mixed_result(code, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
+                let layout_block = context.ident("layout_block");
+                let runtime_comma = trailing_comma.runtime_value();
+                let runtime_force = match force_break {
+                    CSharpInitializerBreakPolicy::Forced => LayoutForceBreak::Forced,
+                    CSharpInitializerBreakPolicy::Automatic
+                    | CSharpInitializerBreakPolicy::ForceIfAtLeastThree => {
+                        LayoutForceBreak::Automatic
+                    }
+                }
+                .runtime_value();
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::csharp::__sigil_attached_initializer(
+                            #layout_block,
+                            #runtime_comma,
+                            #runtime_force,
+                        )
+                    })
+                }
+            }
+            LayoutPlan::CSharpCascadeBreakToTail => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::csharp::__sigil_cascade_break_to_tail)
+                }
+            }
             LayoutPlan::TabRow { mode } => {
                 let block = generate_formatted_result(code, context);
                 let layout_block = context.ident("layout_block");
@@ -444,7 +514,7 @@ fn emit_comma_for_loop(
                                 #builder.add(",%W", ());
                             }
                             #builder.add_code(#item);
-                            #count = (#count + 1).min(2);
+                            #count = #count.saturating_add(1);
                         }
                     }
                     ::std::result::Result::Err(#captured) => {
@@ -599,6 +669,49 @@ fn generate_scala_defn_delimited_loop(
     ))
 }
 
+fn generate_csharp_attached_initializer_loop(
+    code: &FormattedCode,
+    force_break: CSharpInitializerBreakPolicy,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info = extract_comma_for_loop(code)?;
+    let comma = context.ident("loop_comma");
+    let force_ident = context.ident("loop_force");
+    let never = TrailingCommaPolicy::Never.runtime_value();
+    let if_broken = TrailingCommaPolicy::IfBroken.runtime_value();
+    let automatic = LayoutForceBreak::Automatic.runtime_value();
+    let forced = LayoutForceBreak::Forced.runtime_value();
+    Some(emit_comma_for_loop(
+        loop_info,
+        context,
+        |_builder, count, children, _request| {
+            let force_expr = match force_break {
+                CSharpInitializerBreakPolicy::Automatic => automatic.clone(),
+                CSharpInitializerBreakPolicy::Forced => forced.clone(),
+                CSharpInitializerBreakPolicy::ForceIfAtLeastThree => {
+                    quote! { if #count >= 3 { #forced } else { #automatic } }
+                }
+            };
+            let pre_build = quote! {
+                let #comma = if #count >= 1 {
+                    #if_broken
+                } else {
+                    #never
+                };
+                let #force_ident = #force_expr;
+            };
+            let wrap = quote! {
+                ::sigil_stitch::lang::csharp::__sigil_attached_initializer(
+                    #children,
+                    #comma,
+                    #force_ident,
+                )
+            };
+            (pre_build, wrap)
+        },
+    ))
+}
+
 fn generate_layout_call(
     spec: &DelimitedLayout,
     edges_plan: LayoutEdgesPlan,
@@ -609,14 +722,7 @@ fn generate_layout_call(
     let flat_suffix = Literal::string(&spec.flat_suffix);
     let broken_prefix = Literal::string(&spec.broken_prefix);
     let broken_suffix = Literal::string(&spec.broken_suffix);
-    let force_break = match spec.force_break {
-        LayoutForceBreak::Automatic => {
-            quote! { ::sigil_stitch::code_node::LayoutForceBreak::Automatic }
-        }
-        LayoutForceBreak::Forced => {
-            quote! { ::sigil_stitch::code_node::LayoutForceBreak::Forced }
-        }
-    };
+    let force_break = spec.force_break.runtime_value();
     let edges = match edges_plan {
         LayoutEdgesPlan::WithBreaks => {
             quote! { ::sigil_stitch::code_node::LayoutEdgeMode::WithBreaks }

@@ -45,6 +45,22 @@ pub(crate) fn merged_constraint_bounds(
     bounds
 }
 
+/// Collect ordered `(subject, bounds)` `where` clauses for all constrained
+/// type parameters on a C# type or function declaration.
+pub(crate) fn collect_where_constraints(
+    type_params: &[GenericParamView<'_>],
+    constraints: &[WhereConstraint],
+) -> Vec<(String, Vec<TypeName>)> {
+    let mut clauses = Vec::new();
+    for type_param in type_params {
+        let bounds = merged_constraint_bounds(type_param, constraints);
+        if !bounds.is_empty() {
+            clauses.push((type_param.name().to_owned(), bounds));
+        }
+    }
+    clauses
+}
+
 fn invalid_function_parameter(
     language: &str,
     function_name: &str,

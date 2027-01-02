@@ -127,6 +127,32 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                                 out.push(' ');
                                 out.push_str(&flatten_layout_format(code));
                             }
+                            LayoutPlan::CSharpAttachedEqualsRhs
+                            | LayoutPlan::CSharpAttachedEqualsNoInline => {
+                                out.push_str(" = ");
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::CSharpAttachedArrowRhs => {
+                                out.push_str(" => ");
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::CSharpHuggingCall => {
+                                out.push('(');
+                                out.push_str(&flatten_layout_format(code));
+                                out.push(')');
+                            }
+                            LayoutPlan::CSharpCatchWhen => {
+                                out.push(' ');
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::CSharpAttachedInitializer { .. } => {
+                                out.push_str(" { ");
+                                out.push_str(&flatten_layout_format(code));
+                                out.push_str(" }");
+                            }
+                            LayoutPlan::CSharpCascadeBreakToTail => {
+                                out.push_str(&flatten_layout_format(code));
+                            }
                             LayoutPlan::TabRow { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
@@ -4116,4 +4142,551 @@ fn scala_special_statements_accumulate_multiple_errors() {
 
     let gen_rhs_only: TokenStream = "Scala { ok <- $L(let); }".parse().unwrap();
     assert!(super::super::parse_input(gen_rhs_only).is_err());
+}
+
+#[test]
+fn csharp_spacing_generics_brackets_colons_and_error_accumulation() {
+    // Delimiters, operators, unary caret, ranges, nullability, null-forgiving,
+    // `??=`, `global::`, pointer `->`, verbatim `@`, `typeof`/`sizeof`/`nameof`/`default`.
+    assert_eq!(fmt_flat_lang("arr[^1]", MacroLang::CSharp), "arr[^1]");
+    assert_eq!(fmt_flat_lang("arr[1..^1]", MacroLang::CSharp), "arr[1..^1]");
+    assert_eq!(
+        fmt_flat_lang("var r = ..5", MacroLang::CSharp),
+        "var r = ..5"
+    );
+    assert_eq!(
+        fmt_flat_lang("var x = a ^ b", MacroLang::CSharp),
+        "var x = a ^ b"
+    );
+    assert_eq!(fmt_flat_lang("a ^= b", MacroLang::CSharp), "a ^= b");
+    assert_eq!(
+        fmt_flat_lang("name ??= \"fallback\"", MacroLang::CSharp),
+        "name ??= \"fallback\""
+    );
+    assert_eq!(
+        fmt_flat_lang("user?.Profile?.Name", MacroLang::CSharp),
+        "user?.Profile?.Name"
+    );
+    assert_eq!(fmt_flat_lang("arr?[0]", MacroLang::CSharp), "arr?[0]");
+    assert_eq!(fmt_flat_lang("user!.Name", MacroLang::CSharp), "user!.Name");
+    assert_eq!(fmt_flat_lang("default!", MacroLang::CSharp), "default!");
+    assert_eq!(
+        fmt_flat_lang("global::System.Console.WriteLine(x)", MacroLang::CSharp),
+        "global::System.Console.WriteLine(x)"
+    );
+    assert_eq!(fmt_flat_lang("ptr->Value", MacroLang::CSharp), "ptr->Value");
+    assert_eq!(
+        fmt_flat_lang("var @class = 1", MacroLang::CSharp),
+        "var @class = 1"
+    );
+    assert_eq!(
+        fmt_flat_lang("typeof(Dictionary<,>)", MacroLang::CSharp),
+        "typeof(Dictionary<,>)"
+    );
+    assert_eq!(
+        fmt_flat_lang("typeof(ValueTuple<,,>)", MacroLang::CSharp),
+        "typeof(ValueTuple<,,>)"
+    );
+    assert_eq!(
+        fmt_flat_lang("sizeof(int)", MacroLang::CSharp),
+        "sizeof(int)"
+    );
+    assert_eq!(
+        fmt_flat_lang("nameof(Foo)", MacroLang::CSharp),
+        "nameof(Foo)"
+    );
+    assert_eq!(
+        fmt_flat_lang("default(int)", MacroLang::CSharp),
+        "default(int)"
+    );
+    assert_eq!(
+        fmt_flat_lang("int[,] grid = new int[2, 3]", MacroLang::CSharp),
+        "int[,] grid = new int[2, 3]"
+    );
+    assert_eq!(
+        fmt_flat_lang("int[,,] cube = new int[1, 2, 3]", MacroLang::CSharp),
+        "int[,,] cube = new int[1, 2, 3]"
+    );
+
+    // Contextual `:` spacing (` : ` for inheritance, `where`, `: base`/`: this`;
+    // compact `: ` for named args, `case`, `default`, attributes, property patterns).
+    assert_eq!(
+        fmt_flat_lang("public class Derived : Base, IService", MacroLang::CSharp),
+        "public class Derived : Base, IService"
+    );
+    assert_eq!(
+        fmt_flat_lang("public enum Mode : byte", MacroLang::CSharp),
+        "public enum Mode : byte"
+    );
+    assert_eq!(
+        fmt_flat_lang("where T : IComparable<T>, new()", MacroLang::CSharp),
+        "where T : IComparable<T>, new()"
+    );
+    assert_eq!(
+        fmt_flat_lang("public Derived(int x) : base(x)", MacroLang::CSharp),
+        "public Derived(int x)%>\n: base(x)%<"
+    );
+    assert_eq!(
+        fmt_flat_lang("public Derived() : this(0)", MacroLang::CSharp),
+        "public Derived()%>\n: this(0)%<"
+    );
+    assert_eq!(
+        fmt_flat_lang("Connect(host:\"x\", port:80)", MacroLang::CSharp),
+        "Connect(host: \"x\", port: 80)"
+    );
+    assert_eq!(
+        fmt_flat_lang("[return:NotNull]", MacroLang::CSharp),
+        "[return: NotNull]"
+    );
+    assert_eq!(
+        fmt_flat_lang("obj is { Length: > 0 }", MacroLang::CSharp),
+        "obj is { Length: > 0 }"
+    );
+    assert_eq!(fmt_flat_lang("case 1:", MacroLang::CSharp), "case 1:");
+    assert_eq!(fmt_flat_lang("default:", MacroLang::CSharp), "default:");
+
+    // Space before `(` after C# control keywords even when written adjacent.
+    for kw in ["foreach", "using", "lock", "fixed"] {
+        assert_eq!(
+            fmt_flat_lang(&format!("{kw}(x)"), MacroLang::CSharp),
+            format!("{kw} (x)")
+        );
+    }
+    // Member calls named like keywords stay tight.
+    assert_eq!(
+        fmt_flat_lang("builder.using(x)", MacroLang::CSharp),
+        "builder.using(x)"
+    );
+
+    // Relational comparisons downgrade from GenericOpen/GenericClose while
+    // valid generics (including variance, tuples, arrays, global::, `$T`, `$N`) stay generic.
+    assert_eq!(
+        fmt_flat_lang("var ok = MAX < LIMIT && FOO > BAR", MacroLang::CSharp),
+        "var ok = MAX < LIMIT && FOO > BAR"
+    );
+    assert_eq!(
+        fmt_flat_lang("var bad = a<1 && b>2", MacroLang::CSharp),
+        "var bad = a < 1 && b > 2"
+    );
+    assert_eq!(
+        fmt_flat_lang("var t = $T(list)<string>", MacroLang::CSharp),
+        "var t = %T<string>"
+    );
+    assert_eq!(
+        fmt_flat_lang("var m = $N(call)<int, string>(1)", MacroLang::CSharp),
+        "var m = %N<int, string>(1)"
+    );
+    assert_eq!(
+        fmt_flat_lang("List<global::System.String?> xs", MacroLang::CSharp),
+        "List<global::System.String?> xs"
+    );
+    assert_eq!(
+        fmt_flat_lang("List<(int, string[])> pairs", MacroLang::CSharp),
+        "List<(int, string[])> pairs"
+    );
+    assert_eq!(
+        fmt_flat_lang("interface IRepo<in TIn, out TOut>", MacroLang::CSharp),
+        "interface IRepo<in TIn, out TOut>"
+    );
+
+    // LayoutPlan::owns_open_delimiter for all C# layout plans.
+    assert!(LayoutPlan::CSharpAttachedEqualsRhs.owns_open_delimiter());
+    assert!(LayoutPlan::CSharpAttachedEqualsNoInline.owns_open_delimiter());
+    assert!(LayoutPlan::CSharpAttachedArrowRhs.owns_open_delimiter());
+    assert!(LayoutPlan::CSharpHuggingCall.owns_open_delimiter());
+    assert!(LayoutPlan::CSharpCatchWhen.owns_open_delimiter());
+    assert!(
+        LayoutPlan::CSharpAttachedInitializer {
+            trailing_comma: crate::ir::TrailingCommaPolicy::IfBroken,
+            force_break: crate::ir::CSharpInitializerBreakPolicy::Automatic,
+        }
+        .owns_open_delimiter()
+    );
+    assert!(LayoutPlan::CSharpCascadeBreakToTail.owns_open_delimiter());
+
+    // Multi-error accumulation across attached `=`, generic `new Dict<...> { ... }`
+    // cascade, attached `=>`, and trailing inline `$comment(...)`.
+    let toks =
+        |src: &str| -> Vec<TokenTree> { src.parse::<TokenStream>().unwrap().into_iter().collect() };
+
+    let eq_err = tokens_to_format(
+        &toks("var $N(let) = Foo($L(struct)) $comment(enum)"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected 3 accumulated errors in C# attached `=`");
+    assert_eq!(eq_err.into_iter().count(), 3);
+
+    let cascade_err = tokens_to_format(
+        &toks("var $N(let) = new Dict<$T(struct), int> { A = $L(enum) }"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected 3 accumulated errors in C# generic initializer cascade");
+    assert_eq!(cascade_err.into_iter().count(), 3);
+
+    let arrow_err = tokens_to_format(
+        &toks("public int $N(let)() => Bar($L(struct)) $comment(enum)"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected 3 accumulated errors in C# attached `=>`");
+    assert_eq!(arrow_err.into_iter().count(), 3);
+
+    let when_err = super::tokens_to_format_with_policy(
+        &toks("($T(let) ex) when ($L(struct)) $comment(enum)"),
+        MacroLang::CSharp,
+        crate::parse::spacing::MacroSpacingPolicy::for_language(MacroLang::CSharp)
+            .for_control_header(MacroLang::CSharp),
+    )
+    .err()
+    .expect("expected 3 accumulated errors in C# catch-when header");
+    assert_eq!(when_err.into_iter().count(), 3);
+
+    let ctor_err = tokens_to_format(
+        &toks("public $N(let)(int x) : base($L(struct)) { } $comment(enum)"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected 3 accumulated errors in C# constructor delegation");
+    assert_eq!(ctor_err.into_iter().count(), 3);
+}
+
+#[test]
+fn csharp_layout_edge_cases_and_bailouts() {
+    let toks =
+        |src: &str| -> Vec<TokenTree> { src.parse::<TokenStream>().unwrap().into_iter().collect() };
+
+    // Explicit trailing commas in initializers and collection expressions clamp
+    // `TrailingCommaPolicy` to `Never` so duplicate commas are never emitted.
+    assert_eq!(
+        fmt_flat_lang("var a = new User { A = 1, B = 2, }", MacroLang::CSharp),
+        "var a = new User { A = 1, B = 2, }"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "var d = new Dictionary<string, int> { { \"a\", 1 }, { \"b\", 2 }, }",
+            MacroLang::CSharp
+        ),
+        "var d = new Dictionary<string, int> { { \"a\", 1 }, { \"b\", 2 }, }"
+    );
+    assert_eq!(
+        fmt_flat_lang("int[] xs = [1, 2,]", MacroLang::CSharp),
+        "int[] xs = [1, 2,]"
+    );
+
+    // Inline `$comment` after `;` in a `for` header defers the `;` soft break.
+    let for_header = tokens_to_format(
+        &toks("for (var i = 0; $comment(\"init\") i < n; i++)"),
+        MacroLang::CSharp,
+    )
+    .unwrap();
+    assert_eq!(
+        flatten_layout_format(&for_header),
+        "for (var i = 0;%L i < n; i++)"
+    );
+
+    // Standalone attributes, member-qualified calls, operators, and `where` colon guards.
+    assert_eq!(
+        fmt_flat_lang("[Attr] int x", MacroLang::CSharp),
+        "[Attr] int x"
+    );
+    assert_eq!(
+        fmt_flat_lang("[$L(a)] int x", MacroLang::CSharp),
+        "[%L] int x"
+    );
+    assert_eq!(
+        fmt_flat_lang("var ok = a.b(c) + (1) ^ 2", MacroLang::CSharp),
+        "var ok = a.b(c) + (1) ^ 2"
+    );
+    assert_eq!(
+        fmt_flat_lang("var xor = 1 ^ 2", MacroLang::CSharp),
+        "var xor = 1 ^ 2"
+    );
+    assert_eq!(
+        fmt_flat_lang("var r1 = start..end", MacroLang::CSharp),
+        "var r1 = start..end"
+    );
+    assert_eq!(
+        fmt_flat_lang("var r2 = (a)..(b)", MacroLang::CSharp),
+        "var r2 = (a)..(b)"
+    );
+    assert_eq!(
+        fmt_flat_lang("var r3 = a!..b", MacroLang::CSharp),
+        "var r3 = a!..b"
+    );
+    assert_eq!(
+        fmt_flat_lang("var c = Foo(a: 1)", MacroLang::CSharp),
+        "var c = Foo(a: 1)"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "where T : IComparable; var k = Foo(a: 1)",
+            MacroLang::CSharp
+        ),
+        "where T : IComparable; var k = Foo(a: 1)"
+    );
+
+    // Generic validation edge cases (comparisons, `$if`/`$for`/`$W`, invalid tokens).
+    assert_eq!(
+        fmt_flat_lang("var x = (a)<b && c>d", MacroLang::CSharp),
+        "var x = (a) < b && c > d"
+    );
+    assert_eq!(
+        fmt_flat_lang("var x = a<int[0]>b", MacroLang::CSharp),
+        "var x = a < int[0] > b"
+    );
+    assert_eq!(
+        fmt_flat_lang("var x = a<()>b", MacroLang::CSharp),
+        "var x = a < () > b"
+    );
+    assert_eq!(
+        fmt_flat_lang("var x = a<{ 1 }>b", MacroLang::CSharp),
+        "var x = a < { 1 } > b"
+    );
+    assert_eq!(
+        fmt_flat_lang("var x = a<b: c>d", MacroLang::CSharp),
+        "var x = a < b: c > d"
+    );
+    assert_eq!(
+        fmt_flat_lang("var x = a<b + c>d", MacroLang::CSharp),
+        "var x = a < b + c > d"
+    );
+    assert_eq!(
+        fmt_lang("List<$W int> xs", MacroLang::CSharp),
+        "List<%Wint> xs"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "Dict<$for(t in ts; separator = \", \") { $T(t) }> d",
+            MacroLang::CSharp
+        ),
+        "Dict<%L> d"
+    );
+    assert_eq!(
+        fmt_flat_lang("List<$if(flag) { string }> xs", MacroLang::CSharp),
+        "List<%L> xs"
+    );
+    assert!(
+        fmt_flat_lang(
+            "var d = new Dictionary<string, int> { $W A = 1 }",
+            MacroLang::CSharp
+        )
+        .contains("new Dictionary<string, int>")
+    );
+    assert_eq!(
+        fmt_flat_lang("var d = new User { A = 1, , B = 2 }", MacroLang::CSharp),
+        "var d = new User { A = 1, , B = 2 }"
+    );
+
+    // `[Attr] => 1` and `[Attr] = 1` bail out of attached `=>`/`=` matching.
+    let attr_arrow = tokens_to_format(&toks("[Attr] => 1"), MacroLang::CSharp).unwrap();
+    assert!(
+        !attr_arrow.args().iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::CSharpAttachedArrowRhs,
+                ..
+            }
+        )),
+        "leading [Attr] must bail out of CSharpAttachedArrowRhs"
+    );
+    let attr_eq = tokens_to_format(&toks("[Attr] = 1"), MacroLang::CSharp).unwrap();
+    assert!(
+        !attr_eq.args().iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::CSharpAttachedEqualsRhs
+                    | LayoutPlan::CSharpAttachedEqualsNoInline,
+                ..
+            }
+        )),
+        "leading [Attr] must bail out of CSharpAttachedEquals*"
+    );
+
+    // C# 12 spreads, verbatim/member keyword calls, empty-clause `for`,
+    // expression-bodied constructor delegation, return generic initializer,
+    // parameter attributes, auto-property initializers, and single-arg generic
+    // nullable/member rules.
+    assert_eq!(
+        fmt_flat_lang("int[] xs = [.. first, .. second, third]", MacroLang::CSharp),
+        "int[] xs = [.. first, .. second, third]"
+    );
+    assert_eq!(
+        fmt_flat_lang("var u = @using(x)", MacroLang::CSharp),
+        "var u = @using(x)"
+    );
+    assert_eq!(
+        fmt_flat_lang("var p = ptr->lock(x)", MacroLang::CSharp),
+        "var p = ptr->lock(x)"
+    );
+    assert_eq!(fmt_flat_lang("for (;;)", MacroLang::CSharp), "for (; ; )");
+    assert_eq!(
+        fmt_flat_lang("for (var i = 0; i < 10; )", MacroLang::CSharp),
+        "for (var i = 0; i < 10; )"
+    );
+    assert_eq!(
+        fmt_flat_lang("public Ctor(int a) : base(a) => Init(a)", MacroLang::CSharp),
+        "public Ctor(int a)%>\n: base(a)%< => Init(a)"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "return new Dictionary<string, int> { { \"a\", 1 }, { \"b\", 2 } }",
+            MacroLang::CSharp
+        ),
+        "return new Dictionary<string, int> { { \"a\", 1 }, { \"b\", 2 } }"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "yield return new Dictionary<string, int> { { \"a\", 1 } }",
+            MacroLang::CSharp
+        ),
+        "yield return new Dictionary<string, int> { { \"a\", 1 } }"
+    );
+    assert_eq!(
+        fmt_flat_lang("[Color.Red, Color.Green, Color.Blue]", MacroLang::CSharp),
+        "[Color.Red, Color.Green, Color.Blue]"
+    );
+    assert_eq!(
+        fmt_flat_lang("[Create(1), Create(2)]", MacroLang::CSharp),
+        "[Create(1), Create(2)]"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "public string LongInit { get; init; } = Compute(a, b)",
+            MacroLang::CSharp
+        ),
+        "public string LongInit { get; init; } = Compute(a, b)"
+    );
+    assert_eq!(
+        fmt_flat_lang("public int[] ArrowCol => [a, b, c]", MacroLang::CSharp),
+        "public int[] ArrowCol => [a, b, c]"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "catch (InvalidOperationException ex) when (ex.Message.Length > 0) { }",
+            MacroLang::CSharp
+        ),
+        "catch (InvalidOperationException ex) when (ex.Message.Length > 0) { }"
+    );
+    // Single generic args with trailing `?` or `.Inner` do NOT get outer layout groups.
+    let nullable_gen =
+        tokens_to_format(&toks("Task<IReadOnlyList<VeryLong>?> t"), MacroLang::CSharp).unwrap();
+    assert!(
+        nullable_gen.args().is_empty(),
+        "Task<IReadOnlyList<VeryLong>?> should stay flat without outer angle layout"
+    );
+    let inner_gen =
+        tokens_to_format(&toks("List<Outer<VeryLong>.Inner> xs"), MacroLang::CSharp).unwrap();
+    assert!(
+        inner_gen.args().is_empty(),
+        "List<Outer<VeryLong>.Inner> should stay flat without outer angle layout"
+    );
+    // Parameter attribute multi-error accumulation, consecutive attributes, and `$comment` bypass.
+    let ctrl_policy = crate::parse::spacing::MacroSpacingPolicy::for_language(MacroLang::CSharp)
+        .for_control_header(MacroLang::CSharp);
+    let param_attr_ok = super::tokens_to_format_with_policy(
+        &toks("public bool TryGet([NotNullWhen(true)] out string? val, [A] [B] int x)"),
+        MacroLang::CSharp,
+        ctrl_policy,
+    )
+    .unwrap();
+    assert_eq!(
+        flatten_layout_format(&param_attr_ok),
+        "public bool TryGet([NotNullWhen(true)] out string? val, [A] [B] int x)"
+    );
+    let _ = super::tokens_to_format_with_policy(
+        &toks("public void M([Attr] int a, $comment(\"note\") int b)"),
+        MacroLang::CSharp,
+        ctrl_policy,
+    )
+    .unwrap();
+    let param_attr_err = super::tokens_to_format_with_policy(
+        &toks("public bool TryGet([$L(let)] $T(struct) val, int $N(enum))"),
+        MacroLang::CSharp,
+        ctrl_policy,
+    )
+    .err()
+    .expect("expected 3 accumulated errors in attributed C# parameters");
+    assert_eq!(param_attr_err.into_iter().count(), 3);
+    let single_head_err = tokens_to_format(
+        &toks("var x = new Dict<$T(let), int> { A = 1 }"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected head-only error in generic initializer cascade");
+    assert_eq!(single_head_err.into_iter().count(), 1);
+    let single_init_err = tokens_to_format(
+        &toks("var x = new Dict<string, int> { A = $L(let) }"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected init-only error in generic initializer cascade");
+    assert_eq!(single_init_err.into_iter().count(), 1);
+    let ret_err = tokens_to_format(
+        &toks("return new Dict<$T(let), int> { A = $L(struct) } $comment(enum)"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected 3 accumulated errors in return generic initializer");
+    assert_eq!(ret_err.into_iter().count(), 3);
+    let ctor_arrow_err = tokens_to_format(
+        &toks("public $N(let)(int x) : base($L(struct)) => Init($L(enum))"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected 3 accumulated errors in expression-bodied constructor delegation");
+    assert_eq!(ctor_arrow_err.into_iter().count(), 3);
+    let where_err = tokens_to_format(
+        &toks("public class $N(let)<T> where T : $T(struct) $comment(enum)"),
+        MacroLang::CSharp,
+    )
+    .err()
+    .expect("expected 3 accumulated errors in quoted C# where clause");
+    assert_eq!(where_err.into_iter().count(), 3);
+
+    // Special-matcher bailout paths (`=`, `=>`, `catch ... when`, multiline RHS,
+    // `$C`/`$L` splices, `switch`, attributes, empty/leading `=`/`=>`).
+    for src in [
+        "=> 1",
+        "int X => $W 1",
+        "int X =>\n    1",
+        "int X => $C(body)",
+        "= 1",
+        "var x = $W 1",
+        "var x =\n    1",
+        "var x = new User\n{\n    A = 1\n}",
+        "var x = $L(raw)",
+        "var x = v switch { 1 => 2 }",
+        "var x = new Foo",
+        "var x = new Dictionary<string, int> { A = 1,\n\n    B = 2 }",
+        "var x = new Dictionary<string, int> { { \"a\", 1,\n\n    2 } }",
+        "var x = new global::Ns.Dict<string, int>(10) { A = 1 }",
+        "var x = new @model { A = 1 }",
+        "var x = new @1 { A = 1 }",
+        "var x = new $T(ty) { A = 1 }",
+        "var x = new $S(\"a\") { A = 1 }",
+        "var x = new 1 { A = 1 }",
+        "var x = new Foo<int { A = 1 }",
+        "var x = new[][] { new[] { 1 } }",
+        "new void Work() { }",
+        "var x = new string?[] { \"a\" }",
+        "public int Prop { get { return 1; } } = 2",
+        "public Ctor(int a) : base(a) =>\n    Init(a)",
+        "var q = from a in xs where a : b",
+        "return new Dictionary<string, int>()",
+        "return new Dict<string, int> { $W A = 1 }",
+    ] {
+        let _ = tokens_to_format(&toks(src), MacroLang::CSharp).unwrap();
+    }
+
+    // `when` guard without preceding catch or without `(cond)` stays plain.
+    let _ = super::tokens_to_format_with_policy(&toks("when (x)"), MacroLang::CSharp, ctrl_policy)
+        .unwrap();
+    let _ = super::tokens_to_format_with_policy(
+        &toks("catch (Ex e) when x"),
+        MacroLang::CSharp,
+        ctrl_policy,
+    )
+    .unwrap();
 }

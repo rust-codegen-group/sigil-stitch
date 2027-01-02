@@ -52,6 +52,11 @@ pub(super) fn tokens_to_format_with_policy(
                 format_regular_tokens(fragment, lang, fragment_policy)
             })
         }
+        MacroSpacingPolicy::CSharp(context) => {
+            super::csharp_groups::format_special(tokens, context, |fragment, fragment_policy| {
+                format_regular_tokens(fragment, lang, fragment_policy)
+            })
+        }
         MacroSpacingPolicy::Java(context) => {
             super::java_groups::format_attached_assignment_statement(
                 tokens,
@@ -133,7 +138,7 @@ fn tokens_to_format_inner(
     let mut pos = 0;
     let mut errors = None;
     let mut prev_end_line: Option<usize> = None;
-    let mut pending_comma_break = false;
+    let mut pending_separator_break = false;
     let base_column = tokens
         .first()
         .map(|tt| tt.span().start().column)
@@ -611,14 +616,14 @@ fn tokens_to_format_inner(
                     // position, so preserve `state.prev` unless flushing a
                     // deferred comma soft break.
                     formatted.push_argument(arg);
-                    if pending_comma_break {
+                    if pending_separator_break {
                         if pos + 1 < tokens.len() && !starts_inline_comment(tokens, pos + 1) {
                             formatted.push_marker(NoArgMarker::SoftBreak);
                             state.prev = PrevTokenKind::SoftBreak;
                             state.prev_specifier_end = None;
-                            pending_comma_break = false;
+                            pending_separator_break = false;
                         } else if pos + 1 >= tokens.len() {
-                            pending_comma_break = false;
+                            pending_separator_break = false;
                         }
                     }
                     pos += 1;
@@ -784,14 +789,16 @@ fn tokens_to_format_inner(
                 } else {
                     formatted.format_mut().push(ch);
                 }
-                let deferred_comma_break = ch == ','
-                    && policy.break_after_comma()
+                let is_layout_separator =
+                    (ch == ',' && policy.break_after_comma() && pos + 1 < tokens.len())
+                        || (ch == ';' && policy.break_after_semicolon());
+                let deferred_sep_break = is_layout_separator
                     && pos + 1 < tokens.len()
                     && policy.inline_comment_suffix().is_some()
                     && starts_inline_comment(tokens, pos + 1);
-                if ch == ',' && policy.break_after_comma() && pos + 1 < tokens.len() {
-                    if deferred_comma_break {
-                        pending_comma_break = true;
+                if is_layout_separator {
+                    if deferred_sep_break {
+                        pending_separator_break = true;
                     } else {
                         formatted.push_marker(NoArgMarker::SoftBreak);
                     }
@@ -819,7 +826,7 @@ fn tokens_to_format_inner(
                 }
                 policy = policy.after_punctuation(ch);
                 // Set prev based on annotation.
-                state.prev = if ch == ',' && policy.break_after_comma() && !deferred_comma_break {
+                state.prev = if is_layout_separator && !deferred_sep_break {
                     PrevTokenKind::SoftBreak
                 } else if is_ternary_q {
                     PrevTokenKind::Punct('?', Spacing::Alone)
@@ -1037,7 +1044,7 @@ fn tokens_to_format_inner(
 
                 state.colon_ctx = saved_ctx;
                 state.ternary_depth = saved_ternary_depth;
-                if add_bracket_spaces || pad_inline_braces {
+                if add_bracket_spaces || (pad_inline_braces && !inner.is_empty()) {
                     formatted.format_mut().push(' ');
                 }
                 formatted.format_mut().push_str(close);

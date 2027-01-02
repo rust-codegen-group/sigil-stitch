@@ -205,6 +205,22 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: scripts/check-scalafmt-scala.sh
 
+  csharpier-csharp:
+    name: CSharpier C# compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/sigil-stitch
+          key: csharpier-${{ runner.os }}-${{ hashFiles('scripts/check-csharpier-csharp.sh') }}
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/check-csharpier-csharp.sh
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -269,7 +285,7 @@ jobs:
   basics:
     name: Basics
     runs-on: ubuntu-latest
-    needs: [fmt, clippy, doc, semver, examples, ruff-python, oxfmt-javascript, oxfmt-typescript, rustfmt-rust, gofmt-go, clang-format-c, clang-format-cpp, google-java-format-java, stylua-lua, swift-format-swift, ktfmt-kotlin, scalafmt-scala]
+    needs: [fmt, clippy, doc, semver, examples, ruff-python, oxfmt-javascript, oxfmt-typescript, rustfmt-rust, gofmt-go, clang-format-c, clang-format-cpp, google-java-format-java, stylua-lua, swift-format-swift, ktfmt-kotlin, scalafmt-scala, csharpier-csharp]
     steps:
       - run: exit 0
 

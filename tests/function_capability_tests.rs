@@ -1119,7 +1119,10 @@ fn csharp_static_constructors_enforce_language_rules() {
         .unwrap()
         .render(80)
         .unwrap();
-    assert!(output.contains("\n    static Widget() {\n"), "{output}");
+    assert!(
+        output.contains("\n    static Widget()\n    {\n"),
+        "{output}"
+    );
     assert!(!output.contains("internal static Widget()"), "{output}");
 
     let parameter = ParameterSpec::builder("value", TypeName::primitive("int"))

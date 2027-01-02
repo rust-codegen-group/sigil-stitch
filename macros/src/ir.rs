@@ -189,6 +189,31 @@ pub(crate) enum LayoutPlan {
     /// `lang::scala::__sigil_attached_operator_rhs` (with opaque-multiline
     /// preservation).
     ScalaAttachedOperatorRhs { operator: &'static str },
+    /// A C# 4-tier `= rhs` right-hand side (`Flat` -> `AdaptiveFirstLine` ->
+    /// `AllLinesFlat(+1x)` -> `Fallback(+1x)`) lowered through
+    /// `csharp_layout::attached_equals_rhs`.
+    CSharpAttachedEqualsRhs,
+    /// A C# 3-tier `= rhs` right-hand side for generic `new T<...>()` expressions
+    /// (`Flat` -> `AllLinesFlat(+1x)` -> `Fallback(+1x)`).
+    CSharpAttachedEqualsNoInline,
+    /// A C# 3-tier `=> rhs` expression body (`Flat` -> `AllLinesFlat(+1x)` ->
+    /// `Fallback(+1x)`) lowered through `csharp_layout::attached_arrow_rhs`.
+    CSharpAttachedArrowRhs,
+    /// A single-collection C# hugging call (`Process([...])`) lowered through
+    /// `csharp_layout::hugging_call`.
+    CSharpHuggingCall,
+    /// A C# `catch (...) when (...)` filter clause lowered through
+    /// `csharp_layout::catch_when_clause`.
+    CSharpCatchWhen,
+    /// An attached C# `{ ... }` initializer lowered through
+    /// `csharp_layout::attached_initializer` (` { ... }` flat, `\n{\n ...,\n}` broken).
+    CSharpAttachedInitializer {
+        trailing_comma: TrailingCommaPolicy,
+        force_break: CSharpInitializerBreakPolicy,
+    },
+    /// Couple a leading C# generic `new Type<...>` group with a trailing
+    /// attached initializer so breaking `<...>` cascades into breaking `{ ... }`.
+    CSharpCascadeBreakToTail,
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -247,7 +272,14 @@ impl LayoutPlan {
             | Self::KotlinAttachedEqualsRhs
             | Self::KotlinCascadeBreakToTail
             | Self::ScalaDefnDelimited { .. }
-            | Self::ScalaAttachedOperatorRhs { .. } => true,
+            | Self::ScalaAttachedOperatorRhs { .. }
+            | Self::CSharpAttachedEqualsRhs
+            | Self::CSharpAttachedEqualsNoInline
+            | Self::CSharpAttachedArrowRhs
+            | Self::CSharpHuggingCall
+            | Self::CSharpCatchWhen
+            | Self::CSharpAttachedInitializer { .. }
+            | Self::CSharpCascadeBreakToTail => true,
         }
     }
 }
@@ -300,6 +332,28 @@ pub(crate) enum LayoutEdgesPlan {
 pub(crate) enum LayoutForceBreak {
     Automatic,
     Forced,
+}
+
+impl LayoutForceBreak {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let value = match self {
+            Self::Automatic => "Automatic",
+            Self::Forced => "Forced",
+        };
+        let ident = proc_macro2::Ident::new(value, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::code_node::LayoutForceBreak::#ident)
+    }
+}
+
+/// Break policy for a C# attached `{ ... }` initializer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CSharpInitializerBreakPolicy {
+    /// Width-adaptive (`u with { ... }`, plain value lists `new[] { 1, 2, 3 }`).
+    Automatic,
+    /// Always multiline (static 3+ assignment or nested-brace entries).
+    Forced,
+    /// Multiline when a `$for` loop produces 3+ assignment or nested-brace entries at runtime.
+    ForceIfAtLeastThree,
 }
 
 /// Complete grammar-neutral recipe for one delimiter layout.

@@ -504,6 +504,30 @@ types on `val`/`var` fields with initializers when even `+2x` overflows,
 dot-chain wrapping, opaque `$L`, raw bodies, and runtime source remain
 caller-owned escape hatches.
 
+C#'s private layout planner (`src/lang/csharp_layout.rs`) lowers structured
+type expressions (`List<T>`, `IReadOnlyList<T>`, generic applications, and
+tuples), declaration headers (`class`, `struct`, `interface`, `enum`, coupled
+type parameters, `+1x`/`+2x` base lists, `+1x`/`+2x` `where` constraint clauses
+respecting `lang.indent_unit()`, Allman `\n{` braces, and collapsed `{ }` empty
+bodies), method and constructor signatures (with coupled parameters, inline
+defaults, `where` clauses, and collapsed `{ }` empty bodies), field initializers
+(with 4-tier `= rhs` attachment and bare `[...]` collection alignment), and enum
+variants (with trailing commas and blank-line separation before annotated or
+documented entries) into the same `LayoutBlock` carrier, while
+`CSharp::render_imports` formats contiguous `System`-first `using` directives
+(with `import_only_file_suffix() == ""` and `trim_trailing_blank_lines() == true`). C# follows `CSharpier 1.4.3` rules across
+both 4-space (`CSharp::new()`) and 2-space (`CSharp::new().with_indent("  ")`)
+indentation—including Allman braces (`render_block_open() -> "\n{"`,
+`render_branch_transition() -> "}\n"`), `do ... while` closing braces,
+`switch` statement `+1x` `case:` / `+2x` body indentation, Allman
+object/collection/array/`with`/anonymous initializers, single-collection hugging
+calls, 4-tier `= rhs` / 3-tier `=> rhs` attachment, `+1x` constructor
+`: base(...)`/`: this(...)` delegation, and `catch (...) when (...)`
+continuations—and is verified as a fixed point across widths 45, 60, 80, and
+100 in both styles by the pinned `CSharpier 1.4.3` oracle
+(`just csharpier-csharp`). Opaque `$L`, raw bodies, and runtime source remain
+caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

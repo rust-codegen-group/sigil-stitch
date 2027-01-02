@@ -18,7 +18,9 @@ use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 /// C#-specific behaviors:
 /// - Type-before-name declarations (`int count`, not `count: int`)
 /// - Return type as prefix (`int Add(int a, int b)`)
-/// - `using Namespace;` with System/Microsoft/third-party grouping
+/// - `using Namespace;` sorted with `System` / `System.*` first, then other
+///   namespaces alphabetically in one contiguous block
+/// - Allman opening braces (`\n{`) and collapsed empty bodies (`{ }`)
 /// - Semicolons after statements
 /// - No function keyword
 /// - `class`, `struct`, `interface`, `enum`, `record` keywords
@@ -47,7 +49,7 @@ use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 /// let tb = TypeSpec::builder("Foo", TypeKind::Class)
 ///     .extends(TypeName::primitive("BaseClass"))
 ///     .implements(TypeName::primitive("ISerializable"));
-/// // Emits: class Foo : BaseClass, ISerializable {
+/// // Emits: class Foo : BaseClass, ISerializable\n{
 /// ```
 #[derive(Debug, Clone)]
 pub struct CSharp {
@@ -83,6 +85,68 @@ impl CSharp {
         self.extension = s.to_string();
         self
     }
+}
+
+/// Build the structured `= rhs` layout of a C# declaration or assignment
+/// authored inside `sigil_quote!(CSharp { ... })`.
+#[doc(hidden)]
+pub fn __sigil_attached_equals_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::csharp_layout::attached_equals_rhs(
+        rhs,
+        crate::lang::csharp_layout::EqualsInlineBreak::AllowFirstLine,
+    )
+}
+
+/// Build the 3-tier `= rhs` layout for a C# generic `new T<...>()` expression
+/// authored inside `sigil_quote!(CSharp { ... })` that breaks after `=` before
+/// wrapping `<...>`.
+#[doc(hidden)]
+pub fn __sigil_attached_equals_no_inline(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::csharp_layout::attached_equals_rhs(
+        rhs,
+        crate::lang::csharp_layout::EqualsInlineBreak::BreakAfterEqualsFirst,
+    )
+}
+
+/// Build the 3-tier `=> rhs` layout of a C# expression-bodied member or lambda
+/// authored inside `sigil_quote!(CSharp { ... })`.
+#[doc(hidden)]
+pub fn __sigil_attached_arrow_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::csharp_layout::attached_arrow_rhs(rhs)
+}
+
+/// Build a single-collection C# hugging call (`Process([...])`) authored inside
+/// `sigil_quote!(CSharp { ... })`.
+#[doc(hidden)]
+pub fn __sigil_hugging_call(children: CodeBlock) -> CodeBlock {
+    crate::lang::csharp_layout::hugging_call(children)
+}
+
+/// Build a C# `catch (...) when (...)` filter clause authored inside
+/// `sigil_quote!(CSharp { ... })`.
+#[doc(hidden)]
+pub fn __sigil_catch_when(clause: CodeBlock) -> CodeBlock {
+    crate::lang::csharp_layout::catch_when_clause(clause)
+}
+
+/// Build an attached C# object/collection/array/`with`/anonymous initializer
+/// (` { ... }` flat, `\n{\n    ...,\n}` broken) authored inside
+/// `sigil_quote!(CSharp { ... })`.
+#[doc(hidden)]
+pub fn __sigil_attached_initializer(
+    children: CodeBlock,
+    trailing_comma: crate::code_node::TrailingCommaPolicy,
+    force_break: crate::code_node::LayoutForceBreak,
+) -> CodeBlock {
+    crate::lang::csharp_layout::attached_initializer(children, trailing_comma, force_break)
+}
+
+/// Couple a leading C# generic `new Type<...>` prefix with a trailing attached
+/// initializer authored inside `sigil_quote!(CSharp { ... })` so breaking
+/// `<...>` cascades into breaking `{ ... }`.
+#[doc(hidden)]
+pub fn __sigil_cascade_break_to_tail(block: CodeBlock) -> CodeBlock {
+    crate::lang::csharp_layout::cascade_break_to_tail(block)
 }
 
 #[rustfmt::skip]
@@ -122,16 +186,10 @@ pub(super) fn identifier_key(name: &str) -> String {
         .collect()
 }
 
-/// Classify an import namespace into a group for ordering.
-/// 0 = System.*, 1 = Microsoft.*, 2 = everything else.
-fn import_group_order(module: &str) -> u8 {
-    if module.starts_with("System.") || module == "System" {
-        0
-    } else if module.starts_with("Microsoft.") || module == "Microsoft" {
-        1
-    } else {
-        2
-    }
+/// Return whether an import namespace belongs to the leading `System` group
+/// prioritized by `CSharpier 1.4.3`.
+fn is_system_namespace(module: &str) -> bool {
+    module == "System" || module.starts_with("System.")
 }
 
 #[deny(deprecated)]
@@ -184,7 +242,7 @@ impl RendererLang for CSharp {
         _intent: crate::code_node::BlockIntent,
         _condition: &str,
     ) -> Result<&str, crate::error::SigilStitchError> {
-        Ok(" {")
+        Ok("\n{")
     }
 
     fn render_block_close(
@@ -200,7 +258,7 @@ impl RendererLang for CSharp {
         _intent: crate::code_node::BlockIntent,
         _condition: &str,
     ) -> Result<String, crate::error::SigilStitchError> {
-        Ok("} ".to_string())
+        Ok("}\n".to_string())
     }
 }
 
@@ -586,48 +644,51 @@ impl CodeLang for CSharp {
             return String::new();
         }
 
-        let mut system_imports: Vec<String> = Vec::new();
-        let mut microsoft_imports: Vec<String> = Vec::new();
-        let mut other_imports: Vec<String> = Vec::new();
-
+        // CSharpier sorts `System` / `System.*` namespaces first and all other
+        // namespaces second (case-insensitive alphabetical) in one contiguous
+        // block with no blank lines between directives.
+        let mut system_namespaces: Vec<&str> = Vec::new();
+        let mut other_namespaces: Vec<&str> = Vec::new();
         let mut seen = std::collections::BTreeSet::new();
+
         for entry in imports.entries() {
             if entry.is_side_effect {
                 continue;
             }
-
-            let ns = &entry.module;
-            if !seen.insert(ns.clone()) {
+            let ns = entry.module.as_str();
+            if !seen.insert(ns) {
                 continue;
             }
-
-            let line = format!("using {ns};");
-
-            match import_group_order(ns) {
-                0 => system_imports.push(line),
-                1 => microsoft_imports.push(line),
-                _ => other_imports.push(line),
+            if is_system_namespace(ns) {
+                system_namespaces.push(ns);
+            } else {
+                other_namespaces.push(ns);
             }
         }
 
-        system_imports.sort();
-        microsoft_imports.sort();
-        other_imports.sort();
+        // Match `CSharpier 1.4.3` (.NET invariant-culture case-insensitive sort),
+        // which places `_` before `.` before digits and letters (`Foo_Bar` before
+        // `Foo.Bar` before `FooBar`), with deterministic ordinal tie-breaking.
+        let namespace_sort_byte = |b: u8| match b {
+            b'_' => (0u8, b'_'),
+            b'.' => (1u8, b'.'),
+            _ => (2u8, b.to_ascii_lowercase()),
+        };
+        let cmp_namespace = |left: &&str, right: &&str| {
+            left.bytes()
+                .map(namespace_sort_byte)
+                .cmp(right.bytes().map(namespace_sort_byte))
+                .then_with(|| left.cmp(right))
+        };
+        system_namespaces.sort_by(cmp_namespace);
+        other_namespaces.sort_by(cmp_namespace);
 
-        let groups: Vec<&Vec<String>> = [&system_imports, &microsoft_imports, &other_imports]
+        system_namespaces
             .into_iter()
-            .filter(|g| !g.is_empty())
-            .collect();
-
-        let mut lines = Vec::new();
-        for (i, group) in groups.iter().enumerate() {
-            if i > 0 {
-                lines.push(String::new());
-            }
-            lines.extend(group.iter().cloned());
-        }
-
-        lines.join("\n")
+            .chain(other_namespaces)
+            .map(|ns| format!("using {ns};"))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
@@ -657,6 +718,14 @@ impl CodeLang for CSharp {
                 _ => "internal ",
             },
         }
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
     }
 }
 
@@ -719,8 +788,24 @@ mod tests {
                 is_wildcard: false,
             },
             ImportEntry {
+                module: "System".into(),
+                name: "IDisposable".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
                 module: "Microsoft.Extensions.Logging".into(),
                 name: "ILogger".into(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
+            ImportEntry {
+                module: "Alpha.Core".into(),
+                name: "Item".into(),
                 alias: None,
                 is_type_only: false,
                 is_side_effect: false,
@@ -729,11 +814,16 @@ mod tests {
         ]);
         let output = cs.render_imports(&imports);
         let lines: Vec<&str> = output.lines().collect();
-        assert_eq!(lines[0], "using System.Collections.Generic;");
-        assert_eq!(lines[1], "");
-        assert_eq!(lines[2], "using Microsoft.Extensions.Logging;");
-        assert_eq!(lines[3], "");
-        assert_eq!(lines[4], "using MyApp.Models;");
+        assert_eq!(
+            lines,
+            vec![
+                "using System;",
+                "using System.Collections.Generic;",
+                "using Alpha.Core;",
+                "using Microsoft.Extensions.Logging;",
+                "using MyApp.Models;",
+            ]
+        );
     }
 
     #[test]
@@ -847,13 +937,34 @@ mod tests {
     }
 
     #[test]
-    fn test_import_group_order() {
-        assert_eq!(import_group_order("System.Collections.Generic"), 0);
-        assert_eq!(import_group_order("System.Linq"), 0);
-        assert_eq!(import_group_order("System"), 0);
-        assert_eq!(import_group_order("Microsoft.Extensions.Logging"), 1);
-        assert_eq!(import_group_order("MyApp.Models"), 2);
-        assert_eq!(import_group_order("Newtonsoft.Json"), 2);
+    fn test_is_system_namespace() {
+        assert!(is_system_namespace("System.Collections.Generic"));
+        assert!(is_system_namespace("System.Linq"));
+        assert!(is_system_namespace("System"));
+        assert!(!is_system_namespace("SystemX"));
+        assert!(!is_system_namespace("Microsoft.Extensions.Logging"));
+        assert!(!is_system_namespace("MyApp.Models"));
+        assert!(!is_system_namespace("Newtonsoft.Json"));
+    }
+
+    #[test]
+    fn test_allman_block_events() {
+        let cs = CSharp::new();
+        assert_eq!(
+            cs.render_block_open(crate::code_node::BlockIntent::If, "if (ok)")
+                .unwrap(),
+            "\n{"
+        );
+        assert_eq!(
+            cs.render_block_close(crate::code_node::BlockIntent::If, "if (ok)")
+                .unwrap(),
+            "}"
+        );
+        assert_eq!(
+            cs.render_branch_transition(crate::code_node::BlockIntent::If, "if (ok)")
+                .unwrap(),
+            "}\n"
+        );
     }
 
     #[test]

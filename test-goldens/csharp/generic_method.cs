@@ -1,4 +1,5 @@
-public class Utils {
+public class Utils
+{
     public static T Max<T>(T a, T b)
         where T : IComparable<T>
     {

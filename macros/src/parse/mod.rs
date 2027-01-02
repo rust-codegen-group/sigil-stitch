@@ -7,6 +7,7 @@ mod annotate;
 mod brace_classifier;
 mod c_groups;
 mod cpp_groups;
+mod csharp_groups;
 mod directives;
 mod ecmascript_groups;
 mod format;

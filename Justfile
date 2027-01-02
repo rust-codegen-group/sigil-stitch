@@ -85,6 +85,10 @@ ktfmt-kotlin:
 scalafmt-scala:
     scripts/check-scalafmt-scala.sh
 
+# Check generated C# against the pinned CSharpier oracle
+csharpier-csharp:
+    scripts/check-csharpier-csharp.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

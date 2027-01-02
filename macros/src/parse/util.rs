@@ -294,6 +294,18 @@ pub(super) fn is_single_equals(tokens: &[TokenTree], pos: usize) -> bool {
     {
         return false;
     }
+    if pos >= 2
+        && matches!(
+            &tokens[pos - 1],
+            TokenTree::Punct(prev) if prev.as_char() == '?' && prev.spacing() == Spacing::Joint
+        )
+        && matches!(
+            &tokens[pos - 2],
+            TokenTree::Punct(prev2) if prev2.as_char() == '?' && prev2.spacing() == Spacing::Joint
+        )
+    {
+        return false;
+    }
     true
 }
 

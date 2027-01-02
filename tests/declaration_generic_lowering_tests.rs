@@ -372,6 +372,8 @@ fn narrow_function_fragment(language: &str, count: usize) -> &'static str {
     match (language, count) {
         ("cpp", 1) => "template <\n    class T\n>\nT work(",
         ("cpp", 2) => "template <\n    class T,\n    class U\n>\nT work(",
+        ("csharp", 1) => "T work<T>(\n    T first\n)\n{",
+        ("csharp", 2) => "T work<\n    T,\n    U\n>(\n    T first,\n    U second\n)\n{",
         ("go", 1) => "func work[\n\tT any,\n]",
         ("go", 2) => "func work[\n\tT any,\n\tU any,\n]",
         ("java", 2) => {
@@ -1099,7 +1101,7 @@ fn csharp_type_constraints_deduplicate_semantic_imports() {
             .unwrap()
             .render(100)
             .unwrap(),
-        "using constraints;\n\ninternal class Box<T>\n    where T : Bound\n{\n}\n"
+        "using constraints;\n\ninternal class Box<T>\n    where T : Bound { }\n"
     );
 }
 
@@ -1134,7 +1136,7 @@ fn csharp_function_constraints_deduplicate_semantic_imports() {
                 .unwrap()
                 .render(width)
                 .unwrap(),
-            "using constraints;\n\ninternal class Owner {\n    void Work<T>()\n        where T : Bound\n    {\n        body\n    }\n}\n"
+            "using constraints;\n\ninternal class Owner\n{\n    void Work<T>()\n        where T : Bound\n    {\n        body\n    }\n}\n"
         );
     }
 }
@@ -1169,7 +1171,7 @@ fn csharp_constraint_deduplication_preserves_qualified_references() {
                 .unwrap()
                 .render(width)
                 .unwrap(),
-            "internal class Box<T>\n    where T : constraints.Container<models.Item>\n{\n}\n"
+            "internal class Box<T>\n    where T : constraints.Container<models.Item> { }\n"
         );
     }
 }
@@ -1192,7 +1194,7 @@ fn csharp_constraints_deduplicate_equivalent_terminal_spellings() {
 
     assert_eq!(
         render_type("csharp", &type_, 100).unwrap(),
-        "internal class Box<T>\n    where T : IDisposable\n{\n}\n"
+        "internal class Box<T>\n    where T : IDisposable { }\n"
     );
 }
 
@@ -1221,7 +1223,7 @@ fn csharp_constraint_sources_share_target_order() {
 
     assert_eq!(
         render_type("csharp", &type_, 100).unwrap(),
-        "internal class Box<T>\n    where T : class, IDisposable, new()\n{\n}\n"
+        "internal class Box<T>\n    where T : class, IDisposable, new() { }\n"
     );
     assert_eq!(
         render_function("csharp", &function, 100).unwrap(),

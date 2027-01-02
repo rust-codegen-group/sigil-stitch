@@ -89,6 +89,10 @@ impl MacroLang {
         matches!(self, Self::Cpp)
     }
 
+    pub(crate) fn is_csharp(self) -> bool {
+        matches!(self, Self::CSharp)
+    }
+
     pub(crate) fn is_java(self) -> bool {
         matches!(self, Self::Java)
     }

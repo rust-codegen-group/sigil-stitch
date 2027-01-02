@@ -131,6 +131,8 @@ pub(super) fn parse_one_statement(
                 lang.is_kotlin() && super::kotlin_groups::is_kotlin_multiline_block(&collected, g);
             let is_scala_multiline_block =
                 lang.is_scala() && super::scala_groups::is_scala_multiline_block(&collected, g);
+            let is_csharp_block_semi = lang.is_csharp()
+                && super::csharp_groups::is_csharp_block_before_semicolon(&collected, g);
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
@@ -139,6 +141,7 @@ pub(super) fn parse_one_statement(
                 && !is_swift_multiline_brace
                 && !is_kotlin_multiline_block
                 && !is_scala_multiline_block
+                && !is_csharp_block_semi
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
@@ -207,6 +210,18 @@ pub(super) fn parse_one_statement(
             match brace_classifier::classify(&collected, g, &tokens[pos + 1..], lang) {
                 BraceKind::Literal => {
                     collected.push(tt.clone());
+                    if lang.is_csharp() && g.stream().is_empty() {
+                        let comment_end =
+                            skip_inline_comments_same_line(tokens, pos + 1, tt.span().end().line);
+                        if super::csharp_groups::is_csharp_empty_branch_before_chain(
+                            &collected,
+                            &tokens[comment_end..],
+                        ) {
+                            collected.extend_from_slice(&tokens[pos + 1..comment_end]);
+                            let formatted = tokens_to_format_with_policy(&collected, lang, policy)?;
+                            return Ok((Statement::Line(formatted), comment_end));
+                        }
+                    }
                     prev_end_line = Some(tt.span().end().line);
                     pos += 1;
                     continue;
@@ -248,6 +263,8 @@ pub(super) fn parse_one_statement(
                         || (lang.is_ecmascript()
                             && is_ecmascript_expression_control_flow(&collected))
                         || (lang.is_c() && super::c_groups::is_c_type_def_header(&collected))
+                        || (lang.is_csharp()
+                            && super::csharp_groups::is_csharp_expression_control_flow(&collected))
                         || (lang.is_java() && is_java_expression_control_flow(&collected))
                 };
             let close_line = tokens[next_pos - 1].span().end().line;
@@ -394,6 +411,10 @@ fn parse_control_flow(
     } else if lang.is_swift() && super::swift_groups::is_swift_switch_header(&normalized_condition)
     {
         body = super::stmt_rewrite::rewrite_swift_switch_body(body);
+    } else if lang.is_csharp()
+        && super::csharp_groups::is_csharp_switch_statement_header(&normalized_condition)
+    {
+        body = super::stmt_rewrite::rewrite_csharp_switch_body(body);
     }
 
     let mut branches = vec![Branch {
@@ -417,10 +438,12 @@ fn parse_control_flow(
                 .is_some_and(|branch| branch.intent == BranchIntent::Try)
             && is_ident(&tokens[pos], "catch");
         let is_elif_like = is_elseif || is_elif || is_elsif;
-        let is_try_catch_clause = (lang.is_java() || lang.is_kotlin() || lang.is_scala())
-            && is_ident(&tokens[pos], "catch");
-        let is_finally_clause = (lang.is_java() || lang.is_kotlin() || lang.is_scala())
-            && is_ident(&tokens[pos], "finally");
+        let is_try_catch_clause =
+            (lang.is_java() || lang.is_kotlin() || lang.is_scala() || lang.is_csharp())
+                && is_ident(&tokens[pos], "catch");
+        let is_finally_clause =
+            (lang.is_java() || lang.is_kotlin() || lang.is_scala() || lang.is_csharp())
+                && is_ident(&tokens[pos], "finally");
         let is_scala_yield_block = lang.is_scala()
             && branches.len() == 1
             && super::scala_groups::is_scala_for_header(&normalized_condition)
@@ -435,6 +458,13 @@ fn parse_control_flow(
                 .is_some_and(|branch| branch.intent == BranchIntent::Do)
             && is_ident(&tokens[pos], "catch");
 
+        if lang.is_csharp()
+            && (is_else || is_try_catch_clause || is_finally_clause)
+            && super::csharp_groups::next_branch_brace_is_empty(tokens, pos + 1)
+        {
+            break;
+        }
+
         if is_else
             || is_elif_like
             || is_cpp_catch
@@ -447,14 +477,14 @@ fn parse_control_flow(
             let keyword: String = tokens[pos].to_string();
             pos += 1; // consume keyword
 
-            // For bare `else`/`finally`, bare Swift/Scala `catch`, and Scala
+            // For bare `else`/`finally`, bare Swift/Scala/C# `catch`, and Scala
             // `for { ... } yield { ... }` with no condition tokens, use keyword
             // as-is. For `elseif`/`elif`/`elsif`/patterned `catch`, collect
             // tokens until `{` as condition.
             let is_bare_keyword = is_else
                 || is_finally_clause
                 || is_swift_catch
-                || (lang.is_scala() && is_try_catch_clause)
+                || ((lang.is_scala() || lang.is_csharp()) && is_try_catch_clause)
                 || is_scala_yield_block;
 
             // Collect tokens until we find a brace group.
@@ -606,13 +636,13 @@ fn parse_control_flow(
             ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
             pos,
         )
-    } else if (lang.is_java() || lang.is_kotlin())
+    } else if (lang.is_java() || lang.is_kotlin() || lang.is_csharp())
         && branches.len() == 1
         && branches[0].intent == BranchIntent::Do
         && pos < tokens.len()
         && is_ident(&tokens[pos], "while")
     {
-        // Java / Kotlin `do { ... } while (cond)` trailing while-condition clause.
+        // Java / Kotlin / C# `do { ... } while (cond)` trailing while-condition clause.
         let mut tail_tokens = Vec::new();
         let mut tail_prev_end_line: Option<usize> = None;
         let mut terminated = false;

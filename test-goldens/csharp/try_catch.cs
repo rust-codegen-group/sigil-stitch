@@ -1,7 +1,12 @@
-try {
+try
+{
     DoRiskyOperation();
-} catch (Exception ex) {
+}
+catch (Exception ex)
+{
     Logger.Error(ex.Message);
-} finally {
+}
+finally
+{
     Cleanup();
 }

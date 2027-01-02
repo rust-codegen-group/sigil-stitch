@@ -88,4 +88,35 @@ mod tests {
         assert!(generated.contains("nested_builder"));
         assert!(generated.contains("__sigil_layout_with_options"));
     }
+
+    #[test]
+    fn lowers_csharp_layout_plans_including_for_loop_and_forced_initializer() {
+        let input = parse_input(quote! {
+            CSharp {
+                var a = new User { A = 1, B = 2, C = 3 };
+                var b = new User { $for((k, v) in items; separator = ", ") { $N(k) = $L(v) } };
+                var b_plain = new int[] { $for(item in items; separator = ", ") { $L(item) } };
+                var b_mixed = new User { Id = 1, $for((k, v) in items; separator = ", ") { $N(k) = $L(v) } };
+                var c = new Dictionary<string, int> { { "a", 1 }, { "b", 2 } };
+                var d = new Dictionary<string, int>();
+                Process([first, second]);
+                public int Arrow(int x) => Compute(x);
+                try {
+                    Work();
+                } catch (Exception ex) when (ex.Message.Length > 0) {
+                    Log(ex);
+                }
+            }
+        })
+        .unwrap();
+        let generated = generate(input).to_string();
+        assert!(generated.contains("__sigil_attached_initializer"));
+        assert!(generated.contains("LayoutForceBreak :: Forced"));
+        assert!(generated.contains(">= 3"));
+        assert!(generated.contains("__sigil_cascade_break_to_tail"));
+        assert!(generated.contains("__sigil_attached_equals_no_inline"));
+        assert!(generated.contains("__sigil_hugging_call"));
+        assert!(generated.contains("__sigil_attached_arrow_rhs"));
+        assert!(generated.contains("__sigil_catch_when"));
+    }
 }

@@ -17,7 +17,10 @@ use crate::code_node::{
     LayoutForceBreak, LeadingCandidateFit, LeadingCandidateTemplate, TrailingCommaPolicy,
 };
 use crate::error::SigilStitchError;
-use crate::lang::layout::{LayoutDelimiters, comma_separated, delimited_coupled, ordered_choice};
+use crate::lang::layout::{
+    LayoutDelimiters, cascade_break_to_tail as shared_cascade_break_to_tail, comma_separated,
+    delimited_coupled, ordered_choice,
+};
 use crate::spec::annotation_spec::AnnotationSpec;
 use crate::type_name::TypeName;
 
@@ -133,20 +136,7 @@ pub(crate) fn collect_annotations(
 /// breaking the leading group cascades into breaking the tail (used for quoted
 /// generic `typealias Name<A, B> = Target` declarations).
 pub(crate) fn cascade_break_to_tail(block: CodeBlock) -> CodeBlock {
-    let mut nodes = Vec::new();
-    for node in block.nodes {
-        match node {
-            CodeNode::Nested(inner) if !inner.contains_opaque_multiline() => {
-                nodes.extend(inner.nodes);
-            }
-            other => nodes.push(other),
-        }
-    }
-    let layout = LayoutBlock::consistent(LayoutBreakMode::Space, "", "", "", "", nodes)
-        .with_group_binding(GroupBinding::CascadeBreakToTail);
-    CodeBlock {
-        nodes: vec![CodeNode::Layout(layout)],
-    }
+    shared_cascade_break_to_tail(block)
 }
 
 /// Build a Kotlin `<...>` generic type argument list (`Map<K, V>`, `Array<T>`)
