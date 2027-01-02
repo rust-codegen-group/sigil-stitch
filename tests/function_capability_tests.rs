@@ -1600,7 +1600,7 @@ fn incompatible_method_modifiers_fail_closed_by_profile() {
         &Php::new(),
         DeclarationContext::Member,
     );
-    assert_eq!(php, "public abstract static function work();\n");
+    assert_eq!(php, "abstract public static function work();\n");
 }
 
 #[test]
@@ -1611,7 +1611,7 @@ fn php_supports_abstract_constructor_contracts() {
         .build()
         .unwrap();
     let output = render_function(&constructor, &Php::new(), DeclarationContext::Member);
-    assert_eq!(output, "public abstract function __construct();\n");
+    assert_eq!(output, "abstract public function __construct();\n");
 
     let interface_constructor = FunSpec::builder("__construct")
         .is_constructor()

@@ -18,6 +18,7 @@ mod java_groups;
 mod kotlin_groups;
 mod lang;
 mod lua_groups;
+mod php_groups;
 mod python_expressions;
 mod recovery;
 mod ruby_groups;

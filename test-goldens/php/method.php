@@ -1,3 +1,4 @@
-function getName(): string {
+function getName(): string
+{
     return "Name: " . $this->name;
 }

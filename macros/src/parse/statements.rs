@@ -171,6 +171,8 @@ pub(super) fn parse_one_statement(
                 && !is_shell_param_expansion
                 && !super::util::ends_with_sigil_directive(&collected)
                 && super::shell_groups::is_shell_control_flow_header(&collected, lang);
+            let is_php_block_semi =
+                lang.is_php() && super::php_groups::is_php_block_before_semicolon(&collected, g);
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
@@ -183,6 +185,7 @@ pub(super) fn parse_one_statement(
                 && !is_csharp_block_semi
                 && !is_dart_expression_block
                 && !is_shell_control_flow_brace
+                && !is_php_block_semi
                 && (is_shell_param_expansion
                     || !brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
@@ -280,6 +283,42 @@ pub(super) fn parse_one_statement(
                 BraceKind::ControlFlow => {}
             }
 
+            // PHP type declarations (`class`, `interface`, `trait`, `enum`)
+            // and named functions/methods use PER-CS 2.0 Allman / multiline-K&R
+            // opening braces via `Statement::BraceBlock`, keeping `Php::render_block_open`
+            // on K&R ` {` for control flow, closures, and anonymous classes.
+            if lang.is_php() && super::php_groups::is_php_allman_declaration_header(&collected) {
+                let mut errors = None;
+                let header = match super::php_groups::format_declaration_header(
+                    &collected,
+                    |fragment, fragment_policy| {
+                        tokens_to_format_with_policy(fragment, lang, fragment_policy)
+                    },
+                ) {
+                    Ok(header) => header,
+                    Err(error) => {
+                        combine(&mut errors, error);
+                        crate::ir::FormattedCode::new()
+                    }
+                };
+                let body_tokens: Vec<TokenTree> = g.stream().into_iter().collect();
+                let body = match parse_body(&body_tokens, lang, policy) {
+                    Ok(body) => body,
+                    Err(error) => {
+                        combine(&mut errors, error);
+                        Vec::new()
+                    }
+                };
+                let mut next_pos = pos + 1;
+                if next_pos < tokens.len() && is_semicolon(&tokens[next_pos]) {
+                    next_pos += 1;
+                }
+                if let Some(error) = errors {
+                    return Err(StatementRecoveryOutcome::recovered(error, next_pos));
+                }
+                return Ok((Statement::BraceBlock { header, body }, next_pos));
+            }
+
             // Control flow detected (if/for/while/function/class).
             let (stmt, mut next_pos) =
                 parse_control_flow(tokens, &collected, g, pos, lang, policy)?;
@@ -308,6 +347,8 @@ pub(super) fn parse_one_statement(
                     super::cpp_groups::is_cpp_type_declaration_header(&collected)
                 } else if lang.is_dart() {
                     super::dart_groups::is_dart_expression_control_flow(&collected)
+                } else if lang.is_php() {
+                    super::php_groups::is_php_expression_control_flow(&collected)
                 } else {
                     collected
                         .iter()
@@ -476,6 +517,10 @@ fn parse_control_flow(
         body = super::stmt_rewrite::rewrite_ruby_case_body(body);
     } else if lang.is_shell() && intent == BranchIntent::Case {
         body = super::stmt_rewrite::rewrite_shell_case_body(body);
+    } else if lang.is_php()
+        && super::php_groups::is_php_switch_statement_header(&normalized_condition)
+    {
+        body = super::stmt_rewrite::rewrite_php_switch_body(body);
     }
 
     let mut branches = vec![Branch {
@@ -499,12 +544,18 @@ fn parse_control_flow(
                 .is_some_and(|branch| branch.intent == BranchIntent::Try)
             && is_ident(&tokens[pos], "catch");
         let is_elif_like = is_elseif || is_elif || is_elsif;
-        let is_try_catch_clause =
-            (lang.is_java() || lang.is_kotlin() || lang.is_scala() || lang.is_csharp())
-                && is_ident(&tokens[pos], "catch");
-        let is_finally_clause =
-            (lang.is_java() || lang.is_kotlin() || lang.is_scala() || lang.is_csharp())
-                && is_ident(&tokens[pos], "finally");
+        let is_try_catch_clause = (lang.is_java()
+            || lang.is_kotlin()
+            || lang.is_scala()
+            || lang.is_csharp()
+            || lang.is_php())
+            && is_ident(&tokens[pos], "catch");
+        let is_finally_clause = (lang.is_java()
+            || lang.is_kotlin()
+            || lang.is_scala()
+            || lang.is_csharp()
+            || lang.is_php())
+            && is_ident(&tokens[pos], "finally");
         let is_scala_yield_block = lang.is_scala()
             && branches.len() == 1
             && super::scala_groups::is_scala_for_header(&normalized_condition)
@@ -598,13 +649,18 @@ fn parse_control_flow(
                     let bare_keyword_with_comments = is_bare_keyword
                         && !else_condition_tokens.is_empty()
                         && is_only_inline_comments(&else_condition_tokens);
+                    let branch_header_policy = if lang.is_php() && is_try_catch_clause {
+                        MacroSpacingPolicy::for_php_catch_header()
+                    } else {
+                        header_policy
+                    };
                     let mut condition = if normalized_condition_tokens.is_empty() {
                         crate::ir::FormattedCode::new()
                     } else {
                         match tokens_to_format_with_policy(
                             &normalized_condition_tokens,
                             lang,
-                            header_policy,
+                            branch_header_policy,
                         ) {
                             Ok(condition) => condition,
                             Err(error) => {
@@ -743,13 +799,17 @@ fn parse_control_flow(
             ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
             pos,
         )
-    } else if (lang.is_java() || lang.is_kotlin() || lang.is_csharp() || lang.is_dart())
+    } else if (lang.is_java()
+        || lang.is_kotlin()
+        || lang.is_csharp()
+        || lang.is_dart()
+        || lang.is_php())
         && branches.len() == 1
         && branches[0].intent == BranchIntent::Do
         && pos < tokens.len()
         && is_ident(&tokens[pos], "while")
     {
-        // Java / Kotlin / C# `do { ... } while (cond)` trailing while-condition clause.
+        // Java / Kotlin / C# / Dart / PHP `do { ... } while (cond)` trailing while-condition clause.
         let mut tail_tokens = Vec::new();
         let mut tail_prev_end_line: Option<usize> = None;
         let mut terminated = false;

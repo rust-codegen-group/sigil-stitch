@@ -1581,17 +1581,17 @@ ERROR: FileSpecValidation { filename: "bounds.ml", errors: [TypeDeclaration { so
 ===== ocaml function imported-constraints width=12 =====
 ERROR: FileSpecValidation { filename: "bounds.ml", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism] } }] }
 ===== php type zero width=100 =====
-class Box {
-}
+class Box {}
 ===== php function zero width=100 =====
-function work() {
+function work()
+{
     body
 }
 ===== php type zero width=12 =====
-class Box {
-}
+class Box {}
 ===== php function zero width=12 =====
-function work() {
+function work()
+{
     body
 }
 ===== php type one width=100 =====

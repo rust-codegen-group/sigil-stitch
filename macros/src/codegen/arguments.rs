@@ -186,6 +186,57 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                 }
             }
         }
+        QuoteArg::PhpFunctionTail {
+            params,
+            tail,
+            force_break,
+            trailing_comma,
+            body_shape,
+        } => {
+            if let Some(block) =
+                generate_php_function_tail_loop(params, tail, *force_break, *body_shape, context)
+            {
+                return block;
+            }
+            let params_block = if params.args().iter().any(is_inline_soft_break_splice) {
+                generate_delimited_mixed_result(params, context)
+            } else {
+                generate_formatted_result(params, context)
+            };
+            let tail_block = generate_formatted_result(tail, context);
+            let params_ident = context.ident("php_params");
+            let tail_ident = context.ident("php_tail");
+            let err_ident = context.ident("php_fn_err");
+            let effective_comma = if has_unclassified_or_forbidden_splice(params) {
+                TrailingCommaPolicy::Never
+            } else {
+                *trailing_comma
+            };
+            let force_break = force_break.runtime_value();
+            let trailing_comma = effective_comma.runtime_value();
+            let body_shape = body_shape.runtime_value();
+            quote! {
+                match #params_block {
+                    ::std::result::Result::Ok(#params_ident) => match #tail_block {
+                        ::std::result::Result::Ok(#tail_ident) => ::std::result::Result::Ok(
+                            ::sigil_stitch::lang::php::__sigil_function_tail(
+                                #params_ident,
+                                #tail_ident,
+                                #force_break,
+                                #trailing_comma,
+                                #body_shape,
+                            ),
+                        ),
+                        ::std::result::Result::Err(#err_ident) => {
+                            ::std::result::Result::Err(#err_ident)
+                        }
+                    },
+                    ::std::result::Result::Err(#err_ident) => {
+                        ::std::result::Result::Err(#err_ident)
+                    }
+                }
+            }
+        }
         QuoteArg::Join { separator, iter } => {
             let items = context.ident("join_items");
             let item = context.ident("join_item");
@@ -241,30 +292,7 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     generate_formatted_result(code, context)
                 };
                 let layout_block = context.ident("layout_block");
-                // An unclassified splice (or an inline `$for` with an explicit
-                // `trailing` clause or forbidden trailing-comma cap) may supply
-                // or forbid its own terminal separator. Keep the enclosing
-                // group's `trailing_comma` when every splice is an allowed
-                // comma-separated `$for` without an explicit `trailing` clause.
-                let has_unclassified_or_forbidden_splice =
-                    code.args().iter().any(|arg| match arg {
-                        QuoteArg::ParsedSplice(statements) => !matches!(
-                            statements.as_slice(),
-                            [Statement::InlineFor {
-                                separator: Some(LoopSeparator {
-                                    intent: SeparatorIntent::CommaSpace {
-                                        inline_soft_break: true,
-                                        trailing_comma_cap: LoopTrailingCommaCap::Allowed,
-                                    },
-                                    trailing: None,
-                                    ..
-                                }),
-                                ..
-                            }]
-                        ),
-                        _ => false,
-                    });
-                let trailing_comma = if has_unclassified_or_forbidden_splice {
+                let trailing_comma = if has_unclassified_or_forbidden_splice(code) {
                     TrailingCommaPolicy::Never
                 } else {
                     layout.trailing_comma
@@ -525,6 +553,58 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     #block.map(::sigil_stitch::lang::bash::__sigil_command_chain)
                 }
             }
+            LayoutPlan::PhpAttachedEqualsRhs(style) => {
+                let block = generate_formatted_result(code, context);
+                let layout_block = context.ident("php_eq_rhs");
+                let style = style.runtime_value();
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::php::__sigil_attached_equals_rhs(
+                            #layout_block,
+                            #style,
+                        )
+                    })
+                }
+            }
+            LayoutPlan::PhpAttachedMatchArrowRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::php::__sigil_attached_match_arrow_rhs)
+                }
+            }
+            LayoutPlan::PhpHuggingCall => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::php::__sigil_hugging_call)
+                }
+            }
+            LayoutPlan::PhpHeaderClause {
+                leading_keyword,
+                trailing_text,
+            } => {
+                if let Some(block) =
+                    generate_php_header_clause_loop(code, leading_keyword, trailing_text, context)
+                {
+                    return block;
+                }
+                let block = if code.args().iter().any(is_inline_soft_break_splice) {
+                    generate_delimited_mixed_result(code, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
+                let layout_block = context.ident("php_clause_block");
+                let leading_keyword = Literal::string(leading_keyword);
+                let trailing_text = Literal::string(trailing_text);
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::php::__sigil_header_clause(
+                            #leading_keyword,
+                            #layout_block,
+                            #trailing_text,
+                        )
+                    })
+                }
+            }
             LayoutPlan::TabRow { mode } => {
                 let block = generate_formatted_result(code, context);
                 let layout_block = context.ident("layout_block");
@@ -723,6 +803,115 @@ fn generate_delimited_loop(
             (pre_build, wrap)
         },
     ))
+}
+
+fn generate_php_function_tail_loop(
+    params: &FormattedCode,
+    tail: &FormattedCode,
+    force_break: crate::ir::LayoutForceBreak,
+    body_shape: crate::ir::PhpFunctionBodyShapePlan,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info = extract_comma_for_loop(params)?;
+    let comma = context.ident("php_loop_comma");
+    let tail_block = generate_formatted_result(tail, context);
+    let tail_ident = context.ident("php_loop_tail");
+    let err_ident = context.ident("php_loop_tail_err");
+    let never = TrailingCommaPolicy::Never.runtime_value();
+    let if_broken = TrailingCommaPolicy::IfBroken.runtime_value();
+    let force_break = force_break.runtime_value();
+    let body_shape = body_shape.runtime_value();
+
+    let params_stream =
+        emit_comma_for_loop(loop_info, context, |_builder, count, children, request| {
+            // Preserve `bool` type-checking of `trailing = expr` while following
+            // PER-CS 2.0 / `mago 1.74.1`: omit trailing commas on flat lists and
+            // emit exactly one trailing comma when the parameter list breaks.
+            let pre_build = quote! {
+                let #comma = {
+                    let _ = #request;
+                    if #count >= 1 {
+                        #if_broken
+                    } else {
+                        #never
+                    }
+                };
+            };
+            let wrap = quote! { (#children, #comma) };
+            (pre_build, wrap)
+        });
+    let pair_ident = context.ident("php_loop_pair");
+    Some(quote! {
+        match #params_stream {
+            ::std::result::Result::Ok(#pair_ident) => match #tail_block {
+                ::std::result::Result::Ok(#tail_ident) => ::std::result::Result::Ok(
+                    ::sigil_stitch::lang::php::__sigil_function_tail(
+                        #pair_ident.0,
+                        #tail_ident,
+                        #force_break,
+                        #pair_ident.1,
+                        #body_shape,
+                    ),
+                ),
+                ::std::result::Result::Err(#err_ident) => {
+                    ::std::result::Result::Err(#err_ident)
+                }
+            },
+            ::std::result::Result::Err(#err_ident) => {
+                ::std::result::Result::Err(#err_ident)
+            }
+        }
+    })
+}
+
+fn generate_php_header_clause_loop(
+    code: &FormattedCode,
+    leading_keyword: &str,
+    trailing_text: &str,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info = extract_comma_for_loop(code)?;
+    let leading_keyword = Literal::string(leading_keyword);
+    let trailing_text = Literal::string(trailing_text);
+    Some(emit_comma_for_loop(
+        loop_info,
+        context,
+        |_builder, _count, children, request| {
+            // Preserve `bool` type-checking of `trailing = expr` while enforcing
+            // PHP's grammar cap (extends/implements clauses forbid trailing commas).
+            let pre_build = quote! { let _ = #request; };
+            let wrap = quote! {
+                ::sigil_stitch::lang::php::__sigil_header_clause(
+                    #leading_keyword,
+                    #children,
+                    #trailing_text,
+                )
+            };
+            (pre_build, wrap)
+        },
+    ))
+}
+
+/// Return whether `code` contains an unclassified splice or an inline `$for`
+/// with an explicit `trailing` clause or forbidden trailing-comma cap.
+fn has_unclassified_or_forbidden_splice(code: &FormattedCode) -> bool {
+    code.args().iter().any(|arg| match arg {
+        QuoteArg::ParsedSplice(statements) => !matches!(
+            statements.as_slice(),
+            [Statement::InlineFor {
+                separator: Some(LoopSeparator {
+                    intent: SeparatorIntent::CommaSpace {
+                        inline_soft_break: true,
+                        trailing_comma_cap: LoopTrailingCommaCap::Allowed,
+                    },
+                    trailing: None,
+                    ..
+                }),
+                ..
+            }]
+        ),
+        _ => false,
+    })
 }
 
 fn generate_java_delimited_loop(

@@ -5,9 +5,10 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::lang::php::Php;
+use crate::lang::php_layout;
 use crate::spec::enum_variant_spec::ValidatedVariants;
 
-use super::{emit_doc, emit_raw_annotations, emit_structured_annotations};
+use super::{emit_doc, emit_raw_annotations};
 
 pub(crate) fn lower(
     lang: &Php,
@@ -16,7 +17,7 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     for variant in variants.variants() {
         emit_doc(&mut block, lang, variant);
-        emit_structured_annotations(&mut block, variant, "#[", "]")?;
+        php_layout::emit_annotations(&mut block, variant.annotation_specs());
         emit_raw_annotations(&mut block, variant);
         block.add(&format!("case {};", variant.name()), ());
         block.add_line();

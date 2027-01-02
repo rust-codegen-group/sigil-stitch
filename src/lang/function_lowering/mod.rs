@@ -55,22 +55,6 @@ impl SignatureBuilder {
     }
 }
 
-pub(crate) fn tupled_parameter_list(
-    parameters: &[ParameterSpec],
-    mut emit_parameter: impl FnMut(&mut CodeBlockBuilder, &ParameterSpec),
-) -> Result<CodeBlock, SigilStitchError> {
-    let mut block = CodeBlock::builder();
-    block.add("%>", ());
-    for (index, parameter) in parameters.iter().enumerate() {
-        if index > 0 {
-            block.add(",%W", ());
-        }
-        emit_parameter(&mut block, parameter);
-    }
-    block.add("%<", ());
-    block.build()
-}
-
 pub(crate) fn curried_parameter_list(
     parameters: &[ParameterSpec],
     mut emit_parameter: impl FnMut(&mut CodeBlockBuilder, &ParameterSpec),

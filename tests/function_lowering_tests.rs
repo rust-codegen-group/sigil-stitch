@@ -1568,7 +1568,7 @@ fn javascript_ocaml_php_and_python_lower_reachable_function_features() {
     );
     assert!(
         php.contains(
-            "#[Raw]\n#[Override]\npublic function work(Value $value = null) /* tail */: Result {"
+            "#[Raw]\n#[Override]\npublic function work(Value $value = null) /* tail */: Result\n{"
         ),
         "{php}"
     );

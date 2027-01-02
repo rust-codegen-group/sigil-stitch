@@ -1,4 +1,5 @@
 #[Override]
-function toString(): string {
+function toString(): string
+{
     return $this->name;
 }

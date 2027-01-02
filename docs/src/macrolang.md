@@ -49,7 +49,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Kotlin` | `sigil_quote!(Kotlin { ... })` | Postfix `?` nullable, tight `!!` not-null, coupled `IfBroken` lists/generics/annotations, `[...]` subscripts with attached `]`, spaced `->` and supertype/bound/`where`/delegation ` : `, tight `..<`, `@field:$T(...)`, `return@label`/`loop@`, `::$N(...)`, trailing lambdas + inline brace padding, `try`/`catch`/`finally` and `do`/`while` chains, attached `= rhs`, deferred inline `$comment` suffixes |
 | `Lua` | `sigil_quote!(Lua { ... })` | Structured calls/params (zero trailing commas), single-table hugging calls, `{ ... }` table constructors with `IfBroken` trailing commas, attached `= rhs`, `..` concat / `...` vararg / `~` XOR / unary `-` / `::label::` spacing, `repeat ... until`, deferred inline `$comment` suffixes, no angle generics |
 | `OCaml` | `sigil_quote!(OCaml { ... })` | Space before `:`, prefix `?` nullable |
-| `Php` | `sigil_quote!(Php { ... })` | Prefix `?` nullable |
+| `Php` | `sigil_quote!(Php { ... })` | Prefix `?` nullable, compact union/intersection/DNF in type slots vs spaced bitwise `\|`/`&`, `.` concat / `.=` / `...` / `?->` / `declare(strict_types=1)` / `(int) $x` casts, Allman declarations & single-line functions vs K&R multiline-param functions & control flow, collapsed empty `{}`, coupled `(...)`/`[...]`/`#[Attr(...)]` with `IfBroken` trailing commas, single-arg hugging calls, `try`/`catch`/`finally` + `do`/`while` + `switch` `+1x`/`+2x` vs `match` expressions, semicolon-preserving closures/anon classes, attached `=`/`=>` rhs, deferred inline `$comment` suffixes, no angle generics |
 | `Python` | `sigil_quote!(Python { ... })` | Structured delimiter groups, contextual keyword/default `=` spacing, deferred inline `$comment` suffixes, relative-import dot argument |
 | `Ruby` | `sigil_quote!(Ruby { ... })` | Coupled calls/params/lambdas/arrays/subscripts/hashes (zero trailing commas), tight `{k: v}` hashes vs padded `{ \|x\| ... }` / `{ }` inline blocks, predicate `ident?`, spaced `=~`/`!~` vs unary `~`, tight `&.` and `::Foo`, beginless `..10`/`...10`, `key: val` / `&:sym`, `-> (x)` lambdas, `and`/`or`/`not` spacing, `begin`/`def`/`class`/`module`/`do` + `rescue`/`else`/`ensure`, `case`/`when`/`in`/`else` dedenting, deferred inline `$comment(...)`, no angle generics |
 | `Rust` | `sigil_quote!(Rust { ... })` | Structured delimiter/generic/turbofish groups, struct/array/`vec!` call hugging, four-tier `=` RHS wrapping, closure pipe and inline-brace spacing, deferred inline `$comment` suffixes, postfix `?` try operator |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, `Dart`, and `Shell` (`Bash` and `Zsh`) each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, `Dart`, `Shell` (`Bash` and `Zsh`), and `Php` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -763,6 +763,59 @@ parameters, cascades, control flow, and inline comments across widths 60, 80,
 and 100. Opaque `$L` content, raw blocks, dot-chain wrapping, and unstructured
 braces remain caller-owned escape hatches.
 
+### PHP structured groups
+
+`sigil_quote!(Php { ... })` carries a PHP-owned spacing and layout policy in
+`macros/src/parse/php_groups.rs`:
+
+- **Coupled `(...)`, `[...]`, and `#[Attr(...)]` lists**: Calls, function and
+  closure parameter lists, `#[Attr(...)]` attributes, and `[...]` arrays
+  (preserving multiline source arrays and associative `['k' => 'v']` entries)
+  use coupled layouts with `TrailingCommaPolicy::IfBroken`. Single-argument
+  compound calls (`dispatch(["a", "b"])`) hug the opening parenthesis via
+  `LayoutPlan::PhpHuggingCall` -> `lang::php::__sigil_hugging_call`; promoted
+  constructor parameter lists force multiline layout matching `mago`'s
+  `break-promoted-properties-list = true`; and `extends` / `implements` header
+  clauses wrap independently at `+1x` via `LayoutPlan::PhpHeaderClause` ->
+  `lang::php::__sigil_header_clause` with zero trailing commas.
+- **PER-CS 2.0 braces, declarations, control flow, and `switch` vs `match`**:
+  Non-empty `class`, `interface`, `trait`, `enum`, and named `function`/method
+  declarations lower to `Statement::BraceBlock` (Allman `\n{` when parameters
+  stay single-line, K&R ` {` when function parameters break across lines via
+  `lang::php::__sigil_function_tail`), while empty declarations, closures, and
+  anonymous classes collapse to ` {}`. Control-flow blocks (`if`/`elseif`/
+  `else`/`foreach`/`for`/`while`/`do`/`try`/`catch`/`finally`/`switch`), `match`
+  expressions, closures (`function (...) use (...) { ... };`), and anonymous
+  classes (`new class { ... };`) use K&R ` {` and preserve trailing `;` on
+  expression blocks. `try`/`catch`/`finally` (with compact union exception types
+  in `catch (A|B $e)`) and `do { ... } while (...);` chain cleanly, and `switch`
+  statement bodies indent `case:`/`default:` at `+1x` and case body statements
+  at `+2x` separately from `match` expressions.
+- **PHP operators, type-position `|`/`&`, casts, `declare`, and attached `=`/`=>`**:
+  Binary concatenation `.` spaces on both sides (`$a . $b`), `.=` attaches
+  (`$a .= $b`), variadic/unpack/callable `...` formats contextually (`int
+  ...$args`, `call($a, ...$rest)`, `strlen(...)`), nullsafe `?->` stays tight
+  (`$a?->b()`), `declare(strict_types=1);` keeps tight `declare(` and `=`,
+  casts force a trailing space (`(int) $x`), `&$x`/`@fn()`/`??`/`??=`/`<=>`/
+  `::` format per PER-CS 2.0, `foreach (`/`elseif (`/`function (`/`use (` space
+  before `(` while `fn(`/`new class(` stay tight, `for (;;)` and named
+  arguments inside `for (...)` avoid `ColonContext::ForRange`, and compact
+  `|`/`&`/DNF `(A&B)|null` apply strictly in PHP type positions while bitwise
+  `$a | $b` and `FLAG_A & FLAG_B` remain spaced. Single-line `= rhs`
+  assignments (excluding `.=`, `??=`, control flow, scalar/array/non-`new` call
+  RHS, and bare `$C`/`$L` splices) and `match` arm `=> rhs` values wrap via
+  `lang::php::__sigil_attached_equals_rhs` and
+  `lang::php::__sigil_attached_match_arrow_rhs`; inline `$comment(...)` lowers
+  to a deferred single-space `LineSuffix`.
+
+The pinned `mago 1.74.1` oracle (`just mago-php`) checks structured PHP
+declarations, types, union/intersection/DNF, fields, properties, attributes,
+enums, newtypes, imports, quoted statements, control flow, `switch`/`match`,
+closures, arrays, operators, and inline comments as fixed points across widths
+45, 60, 80, and 100 in both 4-space (`Php::new()`) and 2-space
+(`Php::new().with_indent("  ")`) styles. Opaque `$L` content, raw blocks, and
+unstructured braces remain caller-owned escape hatches.
+
 ### Haskell
 
 - **`$$` dollar operator**: The `$$` escape normally sets `PrevTokenKind::DollarLiteral`, which
@@ -848,11 +901,11 @@ indentation), while non-ignored layout tests verify the same wrapping rules
 across 40, 60, 80, and 120 columns. Opaque `$L` content, raw blocks, and
 unstructured braces remain caller-owned escape hatches.
 
-### PHP / OCaml
+### OCaml (and shared nullable prefix)
 
 - **Nullable prefix (`?User`)**: `?` span-adjacent to the following ident gets `NullablePrefix`
-  annotation — suppressing space on both sides: `?string`, `?User`.
-- **No angle generics**: Both are excluded from `has_angle_generics()`.
+  annotation — suppressing space on both sides: `?string`, `?User` (shared by `Php` and `OCaml`).
+- **No angle generics**: Both `Php` and `OCaml` are excluded from `has_angle_generics()`.
 
 ### C
 

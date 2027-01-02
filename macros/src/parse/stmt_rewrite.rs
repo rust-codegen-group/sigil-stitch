@@ -244,6 +244,18 @@ pub(super) fn rewrite_csharp_switch_body(stmts: Vec<Statement>) -> Vec<Statement
     )
 }
 
+/// PHP (`mago 1.74.1`): keep `case ...:` / `default:` labels (and leading
+/// comments) at `+1x` inside `switch`, while indenting case body statements one
+/// level deeper (`+2x`). PHP 8 `match` expressions have no `case:`/`default:`
+/// labels and are handled separately.
+pub(super) fn rewrite_php_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
+    rewrite_switch_body(
+        stmts,
+        is_c_case_label_format,
+        SwitchLabelIndentMode::IndentCaseBodies,
+    )
+}
+
 /// Dart (`dart format`): keep `case ...:` and `default:` labels at the `switch`
 /// body's `+1x` indent level and indent each case's body statements one level
 /// deeper (`+2x`). Dart 3 `switch` expressions (`pattern => expr,`) have no

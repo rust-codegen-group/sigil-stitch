@@ -93,6 +93,107 @@ impl Php {
     }
 }
 
+/// Wrapping style of a quoted PHP `= rhs` assignment lowered from
+/// `sigil_quote!(Php { ... })`.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhpEqualsWrapStyle {
+    /// 4-tier `Flat` -> `AdaptiveFirstLine` -> `AllLinesFlat(+1x)` -> `Fallback(+1x)`.
+    Standard,
+    /// 3-tier `Flat` -> `AllLinesFlat(+1x)` -> `Fallback(+1x)` for binary
+    /// expressions containing calls (`$a - veryLongCall(...)`).
+    BreakAfterEquals,
+}
+
+/// Build the `= rhs` layout of a PHP assignment or property initializer
+/// authored inside `sigil_quote!(Php { ... })`.
+#[doc(hidden)]
+pub fn __sigil_attached_equals_rhs(rhs: CodeBlock, style: PhpEqualsWrapStyle) -> CodeBlock {
+    let wrap_style = match style {
+        PhpEqualsWrapStyle::Standard => crate::lang::php_layout::RhsWrapStyle::Standard,
+        PhpEqualsWrapStyle::BreakAfterEquals => {
+            crate::lang::php_layout::RhsWrapStyle::BreakAfterEquals
+        }
+    };
+    crate::lang::php_layout::attached_equals_rhs(rhs, wrap_style)
+}
+
+/// Build a PHP `match` arm `=> rhs` attachment authored inside
+/// `sigil_quote!(Php { ... })`.
+#[doc(hidden)]
+pub fn __sigil_attached_match_arrow_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::php_layout::attached_match_arrow_rhs(rhs)
+}
+
+/// Build a PHP single-compound-argument hugging call (`process([...])`,
+/// `outer(inner(...))`) authored inside `sigil_quote!(Php { ... })`.
+#[doc(hidden)]
+pub fn __sigil_hugging_call(children: CodeBlock) -> CodeBlock {
+    crate::lang::php_layout::hugging_call(children)
+}
+
+/// Build one PHP `extends` or `implements` header clause authored inside
+/// `sigil_quote!(Php { ... })`.
+#[doc(hidden)]
+pub fn __sigil_header_clause(
+    leading_keyword: &str,
+    items: CodeBlock,
+    trailing_text: &str,
+) -> CodeBlock {
+    crate::lang::php_layout::header_clause(leading_keyword, items, trailing_text)
+}
+
+/// Body termination shape of a quoted PHP function, method, or constructor
+/// lowered from `sigil_quote!(Php { ... })`.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhpFunctionBodyShape {
+    /// Bodyless interface or abstract signature terminated with `;`.
+    SignatureOnly,
+    /// Empty declaration body collapsed onto the signature tail as ` {}`.
+    EmptyBody,
+    /// Non-empty declaration body using Allman `\n{` for single-line parameters
+    /// and K&R ` {` for multiline parameters.
+    NonEmptyBody,
+}
+
+/// Build the parameter list, return-type tail, and opening brace (or `;` /
+/// ` {}`) for a quoted PHP function, method, or constructor authored inside
+/// `sigil_quote!(Php { ... })`.
+#[doc(hidden)]
+pub fn __sigil_function_tail(
+    params_inner: CodeBlock,
+    tail: CodeBlock,
+    force_break: crate::code_node::LayoutForceBreak,
+    trailing_comma: crate::code_node::TrailingCommaPolicy,
+    body_shape: PhpFunctionBodyShape,
+) -> CodeBlock {
+    let param_break = match force_break {
+        crate::code_node::LayoutForceBreak::Automatic => {
+            crate::lang::php_layout::ParameterListBreak::Automatic
+        }
+        crate::code_node::LayoutForceBreak::Forced => {
+            crate::lang::php_layout::ParameterListBreak::Forced
+        }
+    };
+    let body = match body_shape {
+        PhpFunctionBodyShape::SignatureOnly => {
+            crate::lang::php_layout::FunctionBodyShape::SignatureOnly
+        }
+        PhpFunctionBodyShape::EmptyBody => crate::lang::php_layout::FunctionBodyShape::EmptyBody,
+        PhpFunctionBodyShape::NonEmptyBody => {
+            crate::lang::php_layout::FunctionBodyShape::NonEmptyBody
+        }
+    };
+    crate::lang::php_layout::quoted_function_tail(
+        params_inner,
+        tail,
+        param_break,
+        trailing_comma,
+        body,
+    )
+}
+
 #[rustfmt::skip]
 const PHP_RESERVED: &[&str] = &[
     // Strict keywords
@@ -513,7 +614,7 @@ impl CodeLang for Php {
         }
 
         let mut seen = std::collections::BTreeSet::new();
-        let mut lines = Vec::new();
+        let mut entries: Vec<(String, Option<String>)> = Vec::new();
 
         for entry in imports.entries() {
             // PHP has no side-effect or wildcard imports.
@@ -527,19 +628,33 @@ impl CodeLang for Php {
                 format!("{}\\{}", entry.module, entry.name)
             };
 
-            if !seen.insert(fqn.clone()) {
+            if !seen.insert((fqn.clone(), entry.alias.clone())) {
                 continue;
             }
 
-            lines.push(if let Some(alias) = &entry.alias {
-                format!("use {} as {};", fqn, alias)
-            } else {
-                format!("use {};", fqn)
-            });
+            entries.push((fqn, entry.alias.clone()));
         }
 
-        lines.sort();
-        lines.join("\n")
+        // Match `mago 1.74.1` `sort-uses = "alphanumeric-ascending"`, which
+        // compares FQNs case-insensitively in ASCII byte order (`0-9` < `\` <
+        // `_` < `a-z`), with deterministic ordinal and alias tie-breaking.
+        entries.sort_by(|(left_fqn, left_alias), (right_fqn, right_alias)| {
+            left_fqn
+                .bytes()
+                .map(|b| b.to_ascii_lowercase())
+                .cmp(right_fqn.bytes().map(|b| b.to_ascii_lowercase()))
+                .then_with(|| left_fqn.cmp(right_fqn))
+                .then_with(|| left_alias.cmp(right_alias))
+        });
+
+        entries
+            .into_iter()
+            .map(|(fqn, alias)| match alias {
+                Some(alias) => format!("use {fqn} as {alias};"),
+                None => format!("use {fqn};"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
@@ -573,6 +688,14 @@ impl CodeLang for Php {
                 _ => "",
             },
         }
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
     }
 }
 

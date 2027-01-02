@@ -12,6 +12,7 @@ This chapter collects practical, copy-paste-ready recipes for each supported lan
 - [Kotlin](cookbook_kotlin.md) -- data class, enum, interface, suspend function
 - [Swift](cookbook_swift.md) -- struct with protocol conformance, enum, enum with associated values, protocol
 - [Dart](cookbook_dart.md) -- class with constructor, enum, generic typedef, async function, sealed closed sum
+- [PHP](cookbook_php.md) -- class with attributes and properties, interface, enum, newtype, union/intersection/DNF types, `sigil_quote!`
 - [C++](cookbook_cpp.md) -- class with template, using alias, enum class, virtual method, namespace wrapping
 - [C](cookbook_c.md) -- typedef, struct with fields, function declaration, enum
 - [C#](cookbook_csharp.md) -- class with XML doc, interface, enum, record with imports
@@ -34,6 +35,7 @@ different language adapters:
 | Go         | `type Point struct { X float64; Y float64 }` |
 | Python     | `class Point: x: float; y: float` |
 | Dart       | `class Point { double x; double y; }` |
+| PHP        | `class Point { public float $x; public float $y; }` |
 | C#         | `public class Point { public double X; public double Y; }` |
 | Lua        | (no type system -- use `CodeBlock` directly for table constructors) |
 | Ruby       | `class Point` with methods and `attr_reader` (no static field types) |

@@ -109,6 +109,10 @@ impl MacroLang {
         matches!(self, Self::Ruby)
     }
 
+    pub(crate) fn is_php(self) -> bool {
+        matches!(self, Self::Php)
+    }
+
     pub(crate) fn is_swift(self) -> bool {
         matches!(self, Self::Swift)
     }

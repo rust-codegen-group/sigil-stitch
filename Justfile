@@ -101,6 +101,10 @@ rubyfmt-ruby:
 shfmt-shell:
     scripts/check-shfmt-shell.sh
 
+# Check generated PHP against the pinned Mago oracle
+mago-php:
+    scripts/check-mago-php.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script
