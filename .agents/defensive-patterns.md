@@ -49,12 +49,20 @@ reviewing a PR. For general Rust rules, see the
   delegation `:`, open-ended `..<` ranges, tight `@field:` / `return@label` /
   `loop@` / `::` references, inline-padded trailing lambdas, three-tier
   `=` RHS, and `try`/`catch`/`finally` + `do`/`while` chaining,
+  Scala zero-trailing-comma `callSite`/`defnSite` lists, tight `private[pkg]` /
+  `protected[pkg]` / `@ann` / `.{A, B}` import selectors vs spaced `::` / `:::` /
+  `:+` / `+:` / pattern `binder @ pat`, trailing-`_` colon spacing (`x_ : Type`,
+  keeping standalone `_: Type` compact), `?` wildcards (excluded from ternary
+  `?` detection), `=>`/`=>>`/`<:`/`>:`/`=:=`/`<:<` / `: => T` by-name / `_*` &
+  `xs*` varargs, inline-padded vs multiline lambdas, `try`/`catch`/`finally` and
+  `for { ... } yield` (both trailing-clause and chained-block), `case ... =>`
+  tab-aligned rows with two-tier `=>` RHS, and four-tier `=` / `<-` RHS wrapping,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
   comma lists in Java; calls, parameters, and their `$for` loops in Lua;
   non-collection lists and 1-item collections in Swift; `[...]` subscripts and
-  control headers in Kotlin), and
+  control headers in Kotlin; all comma lists and `$for` loops in Scala), and
   non-brace control-flow chains such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
@@ -64,6 +72,7 @@ reviewing a PR. For general Rust rules, see the
   [kotlin_groups.rs](../macros/src/parse/kotlin_groups.rs),
   [lua_groups.rs](../macros/src/parse/lua_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
+  [scala_groups.rs](../macros/src/parse/scala_groups.rs),
   [swift_groups.rs](../macros/src/parse/swift_groups.rs),
   [ecmascript_groups.rs](../macros/src/parse/ecmascript_groups.rs), and
   [statements.rs](../macros/src/parse/statements.rs).

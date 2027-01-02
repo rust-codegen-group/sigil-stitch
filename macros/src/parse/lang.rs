@@ -105,6 +105,10 @@ impl MacroLang {
         matches!(self, Self::Kotlin)
     }
 
+    pub(crate) fn is_scala(self) -> bool {
+        matches!(self, Self::Scala)
+    }
+
     pub(crate) fn is_shell(self) -> bool {
         matches!(self, Self::Bash | Self::Zsh)
     }

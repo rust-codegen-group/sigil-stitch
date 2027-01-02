@@ -1119,3 +1119,189 @@ fn swift_control_flow_and_closures_accumulate_multiple_errors() {
         "{messages:?}"
     );
 }
+
+#[test]
+fn scala_control_flow_braces_and_lambdas_classify_accurately() {
+    // Parameterless `def foo: Int = { ... }` is a control-flow block.
+    let def_stmt = parse_stmt_lang("def foo: Int = {\n  val a = 1\n  a\n}", MacroLang::Scala);
+    assert!(matches!(def_stmt, Statement::ControlFlow { .. }));
+
+    // Empty `{}` on `class Empty {}`, `def noop(): Unit = {}`, `list.map {}` stays inline.
+    for inline_src in [
+        "class Empty {}",
+        "def noop(): Unit = {}",
+        "val x = list.map {}",
+        "val y = list.map { x => x + 1 }",
+        "val z = items.filter { x => x > 0 }.map { x => x * 2 }",
+    ] {
+        let stmt = parse_stmt_lang(inline_src, MacroLang::Scala);
+        assert!(
+            matches!(stmt, Statement::Line(_) | Statement::Terminated(_)),
+            "expected inline statement for `{inline_src}`"
+        );
+    }
+
+    // Multiline block lambda keeps opening-line `x =>` on the `{` header.
+    let lambda_stmt = parse_stmt_lang(
+        "val ys = list.map { x =>\n  val y = x + 1\n  y * 2\n}",
+        MacroLang::Scala,
+    );
+    assert!(matches!(lambda_stmt, Statement::BraceBlock { .. }));
+
+    // `try { ... } catch { ... } finally { ... }` chains into 3 branches.
+    let try_stmt = parse_stmt_lang(
+        "try { risky() } catch { case e: Exception => handle(e) } finally { cleanup() }",
+        MacroLang::Scala,
+    );
+    let Statement::ControlFlow { branches, .. } = try_stmt else {
+        panic!("expected ControlFlow for try/catch/finally");
+    };
+    assert_eq!(branches.len(), 3);
+    assert_eq!(branches[1].condition.format(), "catch");
+    assert_eq!(branches[2].condition.format(), "finally");
+
+    // `for { ... } yield (a, b)` attaches a `TrailingClause`.
+    let for_yield_expr = parse_stmt_lang(
+        "val pairs = for {\n  a <- xs\n} yield (a, a)",
+        MacroLang::Scala,
+    );
+    let Statement::ControlFlow { branches, ending } = for_yield_expr else {
+        panic!("expected ControlFlow for for-yield expr");
+    };
+    assert_eq!(branches.len(), 1);
+    assert!(matches!(
+        ending,
+        crate::ir::ControlFlowEnding::TrailingClause(_)
+    ));
+
+    // `for { ... } yield { ... }` chains `yield` as a second branch.
+    let for_yield_block = parse_stmt_lang(
+        "val pairs = for {\n  a <- xs\n} yield {\n  a * 2\n}",
+        MacroLang::Scala,
+    );
+    let Statement::ControlFlow { branches, .. } = for_yield_block else {
+        panic!("expected ControlFlow for for-yield block");
+    };
+    assert_eq!(branches.len(), 2);
+    assert_eq!(branches[1].condition.format(), "yield");
+
+    // Semicolon-free `for { ... } yield expr` splits cleanly at the next statement line.
+    let ts: TokenStream = "Scala { val pairs = for {\n  a <- xs\n} yield a\nval next = 1 }"
+        .parse()
+        .unwrap();
+    let parsed = super::super::parse_input(ts).unwrap();
+    assert_eq!(parsed.statements.len(), 2);
+    assert!(matches!(
+        parsed.statements[0],
+        Statement::ControlFlow {
+            ending: crate::ir::ControlFlowEnding::TrailingClause(_),
+            ..
+        }
+    ));
+
+    // Standalone multiline lambda with empty prefix, empty chained try/catch,
+    // single-line non-lambda blocks (`if`, `case class`, `case object`),
+    // bare blocks, annotation-only blocks, partial-function blocks, and `$for`.
+    let standalone_lambda = parse_stmt_lang("{ x =>\n  x + 1\n}", MacroLang::Scala);
+    assert!(matches!(standalone_lambda, Statement::BraceBlock { .. }));
+
+    let empty_try = parse_stmt_lang("try {} catch { case _ => () }", MacroLang::Scala);
+    assert!(matches!(empty_try, Statement::ControlFlow { .. }));
+
+    let single_if = parse_stmt_lang("if (cond) { work() }", MacroLang::Scala);
+    assert!(matches!(single_if, Statement::ControlFlow { .. }));
+
+    let single_case_class =
+        parse_stmt_lang("case class Foo(x: Int) { def y = x }", MacroLang::Scala);
+    assert!(matches!(single_case_class, Statement::ControlFlow { .. }));
+
+    let single_case_obj = parse_stmt_lang("case object Bar { val x = 1 }", MacroLang::Scala);
+    assert!(matches!(single_case_obj, Statement::ControlFlow { .. }));
+
+    let bare_block = parse_stmt_lang("{\n  val x = 1\n}", MacroLang::Scala);
+    assert!(matches!(bare_block, Statement::ControlFlow { .. }));
+
+    let ann_block = parse_stmt_lang("@ann {\n  1\n}", MacroLang::Scala);
+    assert!(matches!(ann_block, Statement::ControlFlow { .. }));
+
+    let pf_next_line = parse_stmt_lang("items.map {\n  case 1 => 2\n}", MacroLang::Scala);
+    assert!(matches!(pf_next_line, Statement::ControlFlow { .. }));
+
+    let pf_same_line = parse_stmt_lang("items.map { case 1 =>\n  2\n}", MacroLang::Scala);
+    assert!(matches!(pf_same_line, Statement::ControlFlow { .. }));
+
+    let for_dir = parse_stmt_lang("$for(x in xs) { val y = $N(x); }", MacroLang::Scala);
+    assert!(matches!(for_dir, Statement::MetaFor { .. }));
+
+    // Multiline inline `$if`/`$else` directive inside a Scala statement.
+    let inline_if = parse_stmt_lang(
+        "val x = $if(flag) {\n  1\n} $else {\n  2\n};",
+        MacroLang::Scala,
+    );
+    assert!(matches!(inline_if, Statement::Terminated(_)));
+}
+
+#[test]
+fn scala_control_flow_and_lambdas_accumulate_multiple_errors() {
+    // Missing `{` after `catch` combines with earlier errors inside `try` body.
+    let try_input: TokenStream = "Scala { try { val x = $L(let) } catch broken }"
+        .parse()
+        .unwrap();
+    let try_err = match super::super::parse_input(try_input) {
+        Ok(_) => panic!("expected Scala try/catch errors"),
+        Err(err) => err,
+    };
+    let try_messages: Vec<String> = try_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(try_messages.len(), 2, "{try_messages:?}");
+    assert!(
+        try_messages[0].contains("invalid $L expression"),
+        "{try_messages:?}"
+    );
+    assert!(
+        try_messages[1].contains("expected `{` after `catch`/`finally`"),
+        "{try_messages:?}"
+    );
+
+    // `for { ... } yield ...` combines body and trailing yield clause errors.
+    let for_input: TokenStream = "Scala { val res = for {\n  x <- $L(let)\n} yield $N(struct) }"
+        .parse()
+        .unwrap();
+    let for_err = match super::super::parse_input(for_input) {
+        Ok(_) => panic!("expected Scala for/yield errors"),
+        Err(err) => err,
+    };
+    let for_messages: Vec<String> = for_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(for_messages.len(), 2, "{for_messages:?}");
+    assert!(
+        for_messages[0].contains("invalid $L expression"),
+        "{for_messages:?}"
+    );
+    assert!(
+        for_messages[1].contains("invalid $N expression"),
+        "{for_messages:?}"
+    );
+
+    // Multiline block lambda combines prefix, opening-line signature, and body errors.
+    let lambda_input: TokenStream =
+        "Scala { val $N(struct) = items.map { $N(enum) =>\n  $L(let)\n} }"
+            .parse()
+            .unwrap();
+    let lambda_err = match super::super::parse_input(lambda_input) {
+        Ok(_) => panic!("expected Scala multiline lambda errors"),
+        Err(err) => err,
+    };
+    let lambda_messages: Vec<String> = lambda_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(lambda_messages.len(), 3, "{lambda_messages:?}");
+    assert!(
+        lambda_messages[0].contains("invalid $N expression"),
+        "{lambda_messages:?}"
+    );
+    assert!(
+        lambda_messages[1].contains("invalid $N expression"),
+        "{lambda_messages:?}"
+    );
+    assert!(
+        lambda_messages[2].contains("invalid $L expression"),
+        "{lambda_messages:?}"
+    );
+}

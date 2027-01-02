@@ -2,32 +2,10 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::scala_layout;
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, join_soft, literal, name, qualified, surround, terminal,
-};
-
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
-}
-
-fn generic_wrap(wrapper: &str, params: Vec<CodeBlock>) -> CodeBlock {
-    concat([literal(wrapper), delimited_soft("[", params, ",", "]")])
-}
-
-fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) -> CodeBlock {
-    surround(open, join(items, separator), close)
-}
-
-fn infix(items: Vec<CodeBlock>, separator: &str) -> CodeBlock {
-    join_soft(items, separator.trim_start())
-}
+use crate::type_name_lowering::structure::{concat, literal, name, qualified, terminal};
 
 fn associated_dot(base: CodeBlock, member: &str) -> CodeBlock {
     concat([base, literal("."), name(member)])
@@ -50,103 +28,141 @@ fn integer_literal(value: &str) -> Result<CodeBlock, SigilStitchError> {
     })
 }
 
-fn parenthesized(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    Ok(surround("(", lower(type_name)?, ")"))
-}
-
-fn union_member(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+fn union_member(type_name: &TypeName, indent_unit: &str) -> Result<CodeBlock, SigilStitchError> {
     if matches!(type_name, TypeName::Callable { .. }) {
-        parenthesized(type_name)
+        Ok(scala_layout::parenthesized_callable_type(
+            lower_with_indent(type_name, indent_unit)?,
+        ))
     } else {
-        lower(type_name)
+        lower_with_indent(type_name, indent_unit)
     }
 }
 
-fn intersection_member(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
-    if matches!(type_name, TypeName::Union(_) | TypeName::Callable { .. }) {
-        parenthesized(type_name)
-    } else {
-        lower(type_name)
+fn intersection_member(
+    type_name: &TypeName,
+    indent_unit: &str,
+) -> Result<CodeBlock, SigilStitchError> {
+    match type_name {
+        TypeName::Union(_) => Ok(scala_layout::parenthesized_union_type(lower_with_indent(
+            type_name,
+            indent_unit,
+        )?)),
+        TypeName::Callable { .. } => Ok(scala_layout::parenthesized_callable_type(
+            lower_with_indent(type_name, indent_unit)?,
+        )),
+        _ => lower_with_indent(type_name, indent_unit),
     }
 }
 
-pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+#[cfg(test)]
+fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+    lower_with_indent(type_name, "  ")
+}
+
+pub(crate) fn lower_with_indent(
+    type_name: &TypeName,
+    indent_unit: &str,
+) -> Result<CodeBlock, SigilStitchError> {
     Ok(match type_name {
-        TypeName::Importable { module, name, qualified: true, .. } => qualified(module, ".", name),
-        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => terminal(type_name),
+        TypeName::Importable {
+            module,
+            name,
+            qualified: true,
+            ..
+        } => qualified(module, ".", name),
+        TypeName::Importable { .. } | TypeName::Primitive(_) | TypeName::Raw(_) => {
+            terminal(type_name)
+        }
         TypeName::Parameter(value) => literal(value.clone()),
-        TypeName::Application { arguments, .. } if arguments.is_empty() =>
-            return Err(unsupported("Scala type argument lists must not be empty")),
-        TypeName::Array(inner) => generic_wrap("Array", vec![lower(inner)?]),
-        TypeName::ReadonlyArray(inner) => generic_wrap("IArray", vec![lower(inner)?]),
-        TypeName::Application { base, arguments } => generic_delimited(
-            lower(base)?,
+        TypeName::Application { arguments, .. } if arguments.is_empty() => {
+            return Err(unsupported("Scala type argument lists must not be empty"));
+        }
+        TypeName::Array(inner) => {
+            scala_layout::type_wrapper("Array", vec![lower_with_indent(inner, indent_unit)?])
+        }
+        TypeName::ReadonlyArray(inner) => {
+            scala_layout::type_wrapper("IArray", vec![lower_with_indent(inner, indent_unit)?])
+        }
+        TypeName::Application { base, arguments } => scala_layout::type_application(
+            lower_with_indent(base, indent_unit)?,
             arguments
                 .iter()
                 .map(|argument| match argument {
-                    TypeArgument::Single(value) => lower(value),
+                    TypeArgument::Single(value) => lower_with_indent(value, indent_unit),
                     TypeArgument::Expansion { .. } => Err(unsupported(
                         "Scala type applications do not express argument-pack expansion",
                     )),
                 })
                 .collect::<Result<_, _>>()?,
-            "[",
-            "]",
         ),
-        TypeName::Callable { parameters, returns } => concat([
-            delimited(
-                "(",
-                parameters
-                    .iter()
-                    .map(|parameter| match parameter {
-                        CallableParam::Single {
-                            name: None,
-                            type_name,
-                            presence: CallableParamPresence::Required,
-                        } => lower(type_name),
-                        CallableParam::Single { .. }
-                        | CallableParam::Repeated { .. }
-                        | CallableParam::Expansion { .. } => Err(unsupported(
-                            "Scala function types cannot preserve this labelled, optional, repeated, or expanded parameter",
-                        )),
-                    })
-                    .collect::<Result<_, _>>()?,
-                ", ",
-                ")",
-            ),
-            literal(" => "),
-            match returns.as_slice() {
+        TypeName::Callable {
+            parameters,
+            returns,
+        } => {
+            let params = parameters
+                .iter()
+                .map(|parameter| match parameter {
+                    CallableParam::Single {
+                        name: None,
+                        type_name,
+                        presence: CallableParamPresence::Required,
+                    } => lower_with_indent(type_name, indent_unit),
+                    CallableParam::Single { .. }
+                    | CallableParam::Repeated { .. }
+                    | CallableParam::Expansion { .. } => Err(unsupported(
+                        "Scala function types cannot preserve this labelled, optional, repeated, or expanded parameter",
+                    )),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let return_block = match returns.as_slice() {
                 [] => literal("Unit"),
-                [return_type] => lower(return_type)?,
-                _ => return Err(unsupported("Scala supports at most one callable return slot")),
-            },
-        ]),
-        TypeName::Union(members) => infix(
-            members.iter().map(union_member).collect::<Result<_, _>>()?,
-            " | ",
-        ),
-        TypeName::Intersection(members) => infix(
+                [return_type] => lower_with_indent(return_type, indent_unit)?,
+                _ => {
+                    return Err(unsupported(
+                        "Scala supports at most one callable return slot",
+                    ));
+                }
+            };
+            scala_layout::callable_type(params, return_block, indent_unit)
+        }
+        TypeName::Union(members) => scala_layout::infix_type(
             members
                 .iter()
-                .map(intersection_member)
+                .map(|member| union_member(member, indent_unit))
                 .collect::<Result<_, _>>()?,
-            " & ",
+            "|",
+        ),
+        TypeName::Intersection(members) => scala_layout::infix_type(
+            members
+                .iter()
+                .map(|member| intersection_member(member, indent_unit))
+                .collect::<Result<_, _>>()?,
+            "&",
         ),
         TypeName::Pointer(_) => Err(unsupported("Scala has no pointer type expression"))?,
         TypeName::Slice(_) => Err(unsupported(
             "Scala has no slice type that preserves slice semantics",
         ))?,
-        TypeName::Map { key, value } => generic_wrap("Map", vec![lower(key)?, lower(value)?]),
-        TypeName::Optional(inner) => generic_wrap("Option", vec![lower(inner)?]),
-        TypeName::Tuple(elements) if elements.is_empty() => literal("Unit"),
-        TypeName::Tuple(elements) if elements.len() == 1 => {
-            generic_wrap("Tuple1", vec![lower(&elements[0])?])
+        TypeName::Map { key, value } => scala_layout::type_wrapper(
+            "Map",
+            vec![
+                lower_with_indent(key, indent_unit)?,
+                lower_with_indent(value, indent_unit)?,
+            ],
+        ),
+        TypeName::Optional(inner) => {
+            scala_layout::type_wrapper("Option", vec![lower_with_indent(inner, indent_unit)?])
         }
-        TypeName::Tuple(elements) => delimited(
-            "(",
-            elements.iter().map(lower).collect::<Result<_, _>>()?,
-            ", ",
-            ")",
+        TypeName::Tuple(elements) if elements.is_empty() => literal("Unit"),
+        TypeName::Tuple(elements) if elements.len() == 1 => scala_layout::type_wrapper(
+            "Tuple1",
+            vec![lower_with_indent(&elements[0], indent_unit)?],
+        ),
+        TypeName::Tuple(elements) => scala_layout::tuple_type(
+            elements
+                .iter()
+                .map(|element| lower_with_indent(element, indent_unit))
+                .collect::<Result<_, _>>()?,
         ),
         TypeName::Reference { .. } => Err(unsupported(
             "Scala has no reference modifier that preserves shared, mutable, and lifetime intent",
@@ -155,7 +171,7 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             base,
             qualifier: None,
             member,
-        } => associated_dot(lower(base)?, member),
+        } => associated_dot(lower_with_indent(base, indent_unit)?, member),
         TypeName::AssociatedType {
             qualifier: Some(_), ..
         } => Err(unsupported(
@@ -169,8 +185,12 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             upper_bound,
             lower_bound,
         } => match (upper_bound, lower_bound) {
-            (Some(bound), None) => concat([literal("? <: "), lower(bound)?]),
-            (None, Some(bound)) => concat([literal("? >: "), lower(bound)?]),
+            (Some(bound), None) => {
+                concat([literal("? <: "), lower_with_indent(bound, indent_unit)?])
+            }
+            (None, Some(bound)) => {
+                concat([literal("? >: "), lower_with_indent(bound, indent_unit)?])
+            }
             (None, None) => literal("?"),
             (Some(_), Some(_)) => unreachable!("intrinsic validation rejects dual bounds"),
         },

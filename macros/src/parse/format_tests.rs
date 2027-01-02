@@ -117,6 +117,16 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                             LayoutPlan::KotlinCascadeBreakToTail => {
                                 out.push_str(&flatten_layout_format(code));
                             }
+                            LayoutPlan::ScalaDefnDelimited { open, close } => {
+                                out.push_str(open);
+                                out.push_str(&flatten_layout_format(code));
+                                out.push_str(close);
+                            }
+                            LayoutPlan::ScalaAttachedOperatorRhs { operator } => {
+                                out.push_str(operator);
+                                out.push(' ');
+                                out.push_str(&flatten_layout_format(code));
+                            }
                             LayoutPlan::TabRow { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
@@ -3794,4 +3804,316 @@ fn kotlin_generic_validation_edge_cases_and_explicit_trailing_commas() {
         fmt_flat_lang("get() = items.filter { it > 0 }", MacroLang::Kotlin),
         "get() = items.filter { it > 0 }"
     );
+}
+
+#[test]
+fn scala_policy_handles_operators_colons_groups_and_attached_statements() {
+    for (src, expected) in [
+        (
+            "private[pkg] val hidden: Int = 1",
+            "private[pkg] val hidden: Int = 1",
+        ),
+        (
+            "protected[this] var x_ : Int = 2",
+            "protected[this] var x_ : Int = 2",
+        ),
+        (
+            "type Applied = [X] =>> List[X]",
+            "type Applied = [X] =>> List[X]",
+        ),
+        (
+            "type Wild = Map[? >: String, ? <: AnyRef]",
+            "type Wild = Map[? >: String, ? <: AnyRef]",
+        ),
+        (
+            "def byName(block: => Int): Int = block",
+            "def byName(block: => Int): Int = block",
+        ),
+        (
+            "def ev[A, B](a: A =:= B, b: A <:< AnyVal): Unit = {}",
+            "def ev[A, B](a: A =:= B, b: A <:< AnyVal): Unit = {}",
+        ),
+        ("val cons = 1 :: 2 :: Nil", "val cons = 1 :: 2 :: Nil"),
+        (
+            "val compactCons = 1::2::Nil",
+            "val compactCons = 1 :: 2 :: Nil",
+        ),
+        ("val concat = xs ::: ys", "val concat = xs ::: ys"),
+        (
+            "val compactConcat = xs:::ys",
+            "val compactConcat = xs ::: ys",
+        ),
+        ("val appended = init :+ last", "val appended = init :+ last"),
+        (
+            "val prepended = head +: tail",
+            "val prepended = head +: tail",
+        ),
+        ("val pair = k->v", "val pair = k -> v"),
+        ("val spread2 = foo(xs: _*)", "val spread2 = foo(xs: _*)"),
+        ("val spread3 = foo(xs*)", "val spread3 = foo(xs*)"),
+        ("val spreadMid = foo(xs*, y)", "val spreadMid = foo(xs*, y)"),
+        ("val mul = a * b", "val mul = a * b"),
+        (
+            "val neg = if cond then -x else -y",
+            "val neg = if cond then -x else -y",
+        ),
+        (
+            "val inlineLambda = list.map { x => x + 1 }",
+            "val inlineLambda = list.map { x => x + 1 }",
+        ),
+        (
+            "val emptyLambda = list.map {}",
+            "val emptyLambda = list.map {}",
+        ),
+        (
+            "case list @ head :: tail => list",
+            "case list @ head :: tail => list",
+        ),
+        (
+            "@tailrec def loop(n: Int): Int = n",
+            "@tailrec def loop(n: Int): Int = n",
+        ),
+        (
+            "@JsonCodec(a, b) case class User(name: String, age: Int)",
+            "@JsonCodec(a, b) case class User(name: String, age: Int)",
+        ),
+        ("for (x: Int <- xs)", "for (x: Int <- xs)"),
+        ("for (x_ : Int <- xs)", "for (x_ : Int <- xs)"),
+        (
+            "def curried(a: Int)(b: String): Unit = {}",
+            "def curried(a: Int)(b: String): Unit = {}",
+        ),
+        (
+            "case Completed(id: String, count: Int)",
+            "case Completed(id: String, count: Int)",
+        ),
+        ("val tuple = (a, b, c)", "val tuple = (a, b, c)"),
+        (
+            "val fn = (a: Int, b: String) => a",
+            "val fn = (a: Int, b: String) => a",
+        ),
+        ("x <- fetchX()", "x <- fetchX()"),
+        ("val x = $C(body)", "val x = %L"),
+        ("val x = $L(\"1\")", "val x = %L"),
+        ("val x = if (c) 1 else 2", "val x = if (c) 1 else 2"),
+        (
+            "val x = a match { case 1 => 2 }",
+            "val x = a match { case 1 => 2 }",
+        ),
+        ("val x = { y => y }", "val x = { y => y }"),
+        ("case 1 =>", "case 1 =>"),
+        ("case 1 => $C(body)", "case 1 => %L"),
+        ("val grouped = (a + b)", "val grouped = (a + b)"),
+        ("val product = a*b", "val product = a * b"),
+        ("* 2", "*2"),
+        (
+            "@scala.annotation.tailrec def f(x: Int): Int = x",
+            "@scala.annotation.tailrec def f(x: Int): Int = x",
+        ),
+        (
+            "@com.example.Ann(\"a\") class C",
+            "@com.example.Ann(\"a\") class C",
+        ),
+        (
+            "private[pkg] def scoped(x: Int): Int = x",
+            "private[pkg] def scoped(x: Int): Int = x",
+        ),
+        ("a == b", "a == b"),
+        ("case [X] =>> List[X] => ok", "case [X] =>> List[X] => ok"),
+        ("val x = a $W b", "val x = a b"),
+        ("val x =\n  1", "val x = 1"),
+        ("val x =", "val x ="),
+        ("x <- a $W b", "x <- a b"),
+        ("x <-\n  xs", "x <- xs"),
+        ("x <-", "x <-"),
+        ("val x = a <- b", "val x = a <- b"),
+        ("def ()", "def ()"),
+        ("case _: String => 1", "case _: String => 1"),
+        ("(_: Int) + 1", "(_: Int) + 1"),
+        ("(_: Int) => 1", "(_: Int) => 1"),
+        ("for (_: Int <- xs)", "for (_: Int <- xs)"),
+        (
+            "import scala.collection.mutable.{ListBuffer, ArrayBuffer}",
+            "import scala.collection.mutable.{ListBuffer, ArrayBuffer}",
+        ),
+        ("foo(xs* $comment(\"spread\"), y)", "foo(xs*%L, y)"),
+        ("foo(xs: _* $comment(\"spread\"))", "foo(xs: _*%L)"),
+        ("val x = a + $C(body)", "val x = a + %L"),
+        ("type T = $L(\"Int\")", "type T = %L"),
+        ("case 1 => if (c) 1 else 2", "case 1 => if (c) 1 else 2"),
+        (
+            "case 1 => x match { case 0 => 0 }",
+            "case 1 => x match { case 0 => 0 }",
+        ),
+        (
+            "x <- y match { case 0 => Nil }",
+            "x <- y match { case 0 => Nil }",
+        ),
+        ("val consTuple = 1 :: (a, b)", "val consTuple = 1 :: (a, b)"),
+        (
+            "type Unsplit = (A, B) | $L(\"C\")",
+            "type Unsplit = (A, B) | %L",
+        ),
+    ] {
+        assert_eq!(fmt_flat_lang(src, MacroLang::Scala), expected, "{src}");
+    }
+
+    // Verify defnSite (`ScalaDefnDelimited`) vs callSite (`Delimited`) plan selection.
+    let def_ts: TokenStream = "def work[T, U](a: T, b: U): Unit = {}".parse().unwrap();
+    let def_tokens: Vec<TokenTree> = def_ts.into_iter().collect();
+    let (_, def_args) = tokens_to_format(&def_tokens, MacroLang::Scala)
+        .unwrap()
+        .into_parts();
+    assert!(
+        def_args.iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::ScalaDefnDelimited {
+                    open: "[",
+                    close: "]"
+                },
+                ..
+            }
+        )),
+        "expected ScalaDefnDelimited for def type params"
+    );
+    assert!(
+        def_args.iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::ScalaDefnDelimited {
+                    open: "(",
+                    close: ")"
+                },
+                ..
+            }
+        )),
+        "expected ScalaDefnDelimited for def params"
+    );
+
+    let call_ts: TokenStream = "create[A, B](x, y)".parse().unwrap();
+    let call_tokens: Vec<TokenTree> = call_ts.into_iter().collect();
+    let (_, call_args) = tokens_to_format(&call_tokens, MacroLang::Scala)
+        .unwrap()
+        .into_parts();
+    assert_eq!(
+        call_args
+            .iter()
+            .filter(|arg| matches!(
+                arg,
+                QuoteArg::Layout {
+                    spec: LayoutPlan::Delimited(_),
+                    ..
+                }
+            ))
+            .count(),
+        2
+    );
+
+    // `@$T(ann) def foo(a: Int, b: Int)` classifies `(a: Int, b: Int)` as `ScalaDefnDelimited`.
+    let ann_def_ts: TokenStream = "@$T(ann) def foo(a: Int, b: Int): Unit = {}"
+        .parse()
+        .unwrap();
+    let ann_def_tokens: Vec<TokenTree> = ann_def_ts.into_iter().collect();
+    let (_, ann_def_args) = tokens_to_format(&ann_def_tokens, MacroLang::Scala)
+        .unwrap()
+        .into_parts();
+    assert!(
+        ann_def_args.iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::ScalaDefnDelimited {
+                    open: "(",
+                    close: ")"
+                },
+                ..
+            }
+        )),
+        "expected ScalaDefnDelimited after @$T(ann) def"
+    );
+
+    // Quoted tuple types use `ScalaDefnDelimited` (`+2x`) while tuple values use `Delimited` (`+1x`).
+    let tuple_type_ts: TokenStream = "val pair: (A, B) = (a, b)".parse().unwrap();
+    let tuple_type_tokens: Vec<TokenTree> = tuple_type_ts.into_iter().collect();
+    let (_, tuple_type_args) = tokens_to_format(&tuple_type_tokens, MacroLang::Scala)
+        .unwrap()
+        .into_parts();
+    assert!(
+        tuple_type_args.iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::ScalaDefnDelimited {
+                    open: "(",
+                    close: ")"
+                },
+                ..
+            }
+        )),
+        "expected ScalaDefnDelimited for tuple type annotation"
+    );
+    assert!(
+        tuple_type_args.iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::ScalaAttachedOperatorRhs { operator: "=" },
+                ..
+            }
+        )),
+        "expected ScalaAttachedOperatorRhs for Scala val = rhs"
+    );
+}
+
+#[test]
+fn scala_special_statements_accumulate_multiple_errors() {
+    // Attached `=` statement accumulates LHS, RHS, and trailing `$comment` errors.
+    let eq_input: TokenStream = "Scala { val $N(struct) = compute($L(let)) $comment(enum); }"
+        .parse()
+        .unwrap();
+    let eq_err = match super::super::parse_input(eq_input) {
+        Ok(_) => panic!("expected accumulated errors in Scala val = rhs"),
+        Err(err) => err,
+    };
+    let eq_messages: Vec<String> = eq_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(eq_messages.len(), 3, "{eq_messages:?}");
+    assert!(
+        eq_messages[0].contains("invalid $N expression"),
+        "{eq_messages:?}"
+    );
+    assert!(
+        eq_messages[1].contains("invalid $L expression"),
+        "{eq_messages:?}"
+    );
+    assert!(
+        eq_messages[2].contains("invalid $comment expression"),
+        "{eq_messages:?}"
+    );
+
+    // `for`-generator `<-` accumulates LHS, RHS, and trailing `$comment` errors.
+    let gen_input: TokenStream = "Scala { $N(struct) <- fetch($L(let)) $comment(enum); }"
+        .parse()
+        .unwrap();
+    let gen_err = match super::super::parse_input(gen_input) {
+        Ok(_) => panic!("expected accumulated errors in Scala generator"),
+        Err(err) => err,
+    };
+    let gen_messages: Vec<String> = gen_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(gen_messages.len(), 3, "{gen_messages:?}");
+
+    // `case ... => ...` accumulates LHS, RHS, and trailing `$comment` errors.
+    let case_input: TokenStream = "Scala { case $N(struct) => handle($L(let)) $comment(enum); }"
+        .parse()
+        .unwrap();
+    let case_err = match super::super::parse_input(case_input) {
+        Ok(_) => panic!("expected accumulated errors in Scala case clause"),
+        Err(err) => err,
+    };
+    let case_messages: Vec<String> = case_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(case_messages.len(), 3, "{case_messages:?}");
+
+    // RHS-only errors preserve LHS formatting and report the RHS diagnostic.
+    let eq_rhs_only: TokenStream = "Scala { val ok = $L(let); }".parse().unwrap();
+    assert!(super::super::parse_input(eq_rhs_only).is_err());
+
+    let gen_rhs_only: TokenStream = "Scala { ok <- $L(let); }".parse().unwrap();
+    assert!(super::super::parse_input(gen_rhs_only).is_err());
 }

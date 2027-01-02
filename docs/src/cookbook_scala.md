@@ -28,8 +28,7 @@ let type_spec = TypeSpec::builder("User", TypeKind::Struct)
 /**
  * A user case class.
  */
-case class User(name: String, age: Int, email: String) {
-}
+case class User(name: String, age: Int, email: String) {}
 ```
 
 ## Read fields named `using` and `macro`
@@ -127,9 +126,9 @@ let type_spec = TypeSpec::builder("Color", TypeKind::Enum)
  * Supported colors.
  */
 enum Color {
-  Red,
-  Green,
-  Blue
+  case Red
+  case Green
+  case Blue
 }
 ```
 
@@ -218,3 +217,73 @@ canonical decimal text without an `L` suffix. Values outside the native range
 return `UnsupportedTypeName`, not a primitive or BigInt fallback. See
 [integer literal types](type_name.md#integer-literal-types) for the shared
 validation and exact-value contract.
+
+## Context bounds and structured layout
+
+Scala declarations, type expressions, and `sigil_quote!(Scala { ... })` blocks
+wrap automatically at narrow widths following `scalafmt 3.11.5` (`+1x`
+call-site indentation, `+2x` definition-site and `extends`/`with` indentation,
+compact `[T: Ordering]` context bounds, and collapsed `{}` empty bodies):
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::lang::scala::Scala;
+# use sigil_stitch::prelude::*;
+# fn main() -> Result<(), SigilStitchError> {
+let fun = FunSpec::builder("sortedPair")
+    .add_generic_param(
+        GenericParamSpec::single("T")?
+            .with_context_bound(TypeName::primitive("Ordering"))?,
+    )
+    .add_param(ParameterSpec::new("firstValue", TypeName::parameter("T"))?)
+    .add_param(ParameterSpec::new("secondValue", TypeName::parameter("T"))?)
+    .returns(vec![TypeName::tuple(vec![
+        TypeName::parameter("T"),
+        TypeName::parameter("T"),
+    ])])
+    .body(CodeBlock::of("(firstValue, secondValue)", ())?)
+    .build()?;
+
+let narrow = FileSpec::builder_with("Sorted.scala", Scala::new())
+    .add_function(fun)
+    .build()?
+    .render(45)?;
+assert!(narrow.contains("def sortedPair[T: Ordering]("));
+assert!(narrow.contains("\n    firstValue: T,\n    secondValue: T\n): (T, T) = {"));
+# Ok(())
+# }
+```
+
+## Quoted `for`/`yield`, `try`/`catch`/`finally`, and `match`
+
+`sigil_quote!(Scala { ... })` chains `try`/`catch`/`finally` and `for { ... }
+yield ...` / `yield { ... }`, aligns consecutive `case ... =>` arrows inside
+`match` and `catch` blocks, and preserves Scala operators (`::`, `:::`, `:+`,
+`+:`, `@`, `_*`, `xs*`, `private[pkg]`, `name_ : Type`):
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::lang::scala::Scala;
+# use sigil_stitch::prelude::*;
+# fn main() -> Result<(), SigilStitchError> {
+let block = sigil_quote!(Scala {
+    val pairs = for {
+        x <- fetchX();
+        y <- fetchY(x);
+    } yield (x, y);
+
+    val label = x match {
+        case list @ head :: tail => list;
+        case Nil => Nil;
+    }
+})?;
+
+let rendered = FileSpec::builder_with("Flow.scala", Scala::new())
+    .add_code(block)
+    .build()?
+    .render(80)?;
+assert!(rendered.contains("} yield (x, y)"));
+assert!(rendered.contains("case Nil                 => Nil"));
+# Ok(())
+# }
+```

@@ -343,6 +343,38 @@ through `src/lang/kotlin_layout.rs` without rendering types to strings early:
   render as one alphabetically sorted, deduplicated block with no trailing blank
   line on import-only files (`just ktfmt-kotlin`).
 
+## Scala Declaration and Type Layout
+
+Scala declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/scala_layout.rs` without rendering types to strings early:
+
+- generic type applications (`Array[T]`, `IArray[T]`, `Map[K, V]`, `Option[T]`,
+  `Tuple1[T]`, `Base[A, B]`) and structured `@Name(...)` annotation arguments
+  use `+1x` (`indent.callSite`) coupled layouts with zero trailing commas,
+  while tuple types `(A, B)`, callable `(A, B) => Ret` parameter lists,
+  declaration `[...]` type parameters, and `(...)` parameter/case-payload lists
+  use `+2x` (`indent.defnSite`) indentation with zero trailing commas;
+- union (`A | B`) and intersection (`A & B`) types use `+1x` greedy line
+  packing (`LayoutGroupMode::Independent`) breaking after the operator
+  (`First |\n  Second | Third`), with `+1x` parenthesized `(A | B)` inside `&`
+  and `+2x` parenthesized `((A, B) => R)` inside `|`/`&`;
+- class, case class, trait, and enum headers collapse empty bodies to `{}`,
+  format context bounds compactly (`[T: Ordering: Numeric]`, preserving
+  `T_ : Ordering` for trailing underscores), wrap primary constructor
+  parameters with 4-tier attached `= default`, and keep `extends Base` attached
+  to broken `)`/`]` delimiters with `+2x` (`indent.extendSite`) indentation for
+  generic base arguments and `with Trait` lines;
+- function, method, and auxiliary-constructor (`def this(...)`) signatures
+  collapse empty bodies to `= {}`, adopt `: ReturnType` onto non-empty
+  parameter lists, and wrap `: ReturnType` before `:` at `+2x` on zero-parameter
+  `def`s and parameterless property getters;
+- member `val`/`var` fields use 4-tier `: Type` (preserving `name_ : Type` for
+  trailing underscores) plus 4-tier attached `= rhs`, `ClosedSum`
+  positional/record cases wrap payloads at `+2x` (ordinary Scala
+  `TypeKind::Enum` variants support `@Name(...)` annotations), and 3-group
+  blank-line-separated imports (`scala.*` / `java.*` / third-party) end with a
+  single newline on import-only files (`just scalafmt-scala`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

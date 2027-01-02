@@ -6,7 +6,8 @@ use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::scala::is_valid_identifier;
-use crate::lang::scala::{Scala, emit_name_and_type, getter_conflict};
+use crate::lang::scala::{Scala, getter_conflict};
+use crate::lang::scala_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
@@ -89,49 +90,41 @@ pub(crate) fn lower(
 ) -> Result<Vec<CodeBlock>, SigilStitchError> {
     let property = intent.property();
     let mut blocks = Vec::new();
+    let prefix =
+        lang.render_visibility(property.modifiers().visibility, DeclarationContext::Member);
     if let Some(body) = property.getter() {
         let mut block = CodeBlock::builder();
-        emit_preamble(&mut block, lang, property)?;
-        emit_prefix(&mut block, lang, property);
-        block.add("def ", ());
-        emit_name_and_type(
-            &mut block,
+        emit_preamble(&mut block, lang, property);
+        let sig = scala_layout::property_getter_signature(
+            prefix.to_owned(),
             lang.escape_field_name(property.name()),
             property.property_type(),
         );
-        block.add(" =", ());
+        block.push_nodes(sig.nodes);
         emit_body(&mut block, body);
         blocks.push(block.build()?);
     }
     if let Some(setter) = property.setter() {
         let mut block = CodeBlock::builder();
         if property.getter().is_none() {
-            emit_preamble(&mut block, lang, property)?;
+            emit_preamble(&mut block, lang, property);
         }
-        emit_prefix(&mut block, lang, property);
         // The suffix is part of the identifier: `type_=` is not a keyword.
-        block.add("def %L_=(", property.name());
-        emit_name_and_type(
-            &mut block,
+        let sig = scala_layout::property_setter_signature(
+            prefix.to_owned(),
+            property.name(),
             lang.escape_parameter_name(setter.param_name(), true),
-            property.property_type(),
+            property.property_type().clone(),
+            lang.indent_unit(),
         );
-        block.add("): Unit =", ());
+        block.push_nodes(sig.nodes);
         emit_body(&mut block, setter.body());
         blocks.push(block.build()?);
     }
     Ok(blocks)
 }
 
-fn emit_prefix(block: &mut CodeBlockBuilder, lang: &Scala, property: &PropertySpec) {
-    block.add(
-        "%L",
-        lang.render_visibility(property.modifiers().visibility, DeclarationContext::Member),
-    );
-}
-
 fn emit_body(block: &mut CodeBlockBuilder, body: &CodeBlock) {
-    block.add(" {", ());
     block.add_line();
     block.add("%>", ());
     block.add_code(body.clone());
@@ -142,23 +135,15 @@ fn emit_body(block: &mut CodeBlockBuilder, body: &CodeBlock) {
     block.add_line();
 }
 
-fn emit_preamble(
-    block: &mut CodeBlockBuilder,
-    lang: &Scala,
-    property: &PropertySpec,
-) -> Result<(), SigilStitchError> {
+fn emit_preamble(block: &mut CodeBlockBuilder, lang: &Scala, property: &PropertySpec) {
     if !property.doc().is_empty() {
         let lines: Vec<&str> = property.doc().iter().map(String::as_str).collect();
         block.add("%L", lang.render_doc_comment(&lines));
         block.add_line();
     }
-    for annotation in property.annotation_specs() {
-        block.add_code(annotation.emit_with_syntax("@", "")?);
-        block.add_line();
-    }
+    scala_layout::emit_annotations(block, property.annotation_specs());
     for annotation in property.annotations() {
         block.add_code(annotation.clone());
         block.add_line();
     }
-    Ok(())
 }

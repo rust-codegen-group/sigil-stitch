@@ -129,6 +129,8 @@ pub(super) fn parse_one_statement(
                 && super::swift_groups::is_swift_multiline_brace_block(g);
             let is_kotlin_multiline_block =
                 lang.is_kotlin() && super::kotlin_groups::is_kotlin_multiline_block(&collected, g);
+            let is_scala_multiline_block =
+                lang.is_scala() && super::scala_groups::is_scala_multiline_block(&collected, g);
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
@@ -136,6 +138,7 @@ pub(super) fn parse_one_statement(
                 && !is_lua_control_flow_brace
                 && !is_swift_multiline_brace
                 && !is_kotlin_multiline_block
+                && !is_scala_multiline_block
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
@@ -191,6 +194,13 @@ pub(super) fn parse_one_statement(
                 && !super::util::ends_with_sigil_directive(&collected)
                 && let Some((stmt, next_pos)) =
                     try_parse_swift_multiline_closure(&collected, g, pos, tokens, lang, policy)?
+            {
+                return Ok((stmt, next_pos));
+            }
+            if lang.is_scala()
+                && !super::util::ends_with_sigil_directive(&collected)
+                && let Some((stmt, next_pos)) =
+                    try_parse_scala_multiline_lambda(&collected, g, pos, tokens, lang, policy)?
             {
                 return Ok((stmt, next_pos));
             }
@@ -407,10 +417,18 @@ fn parse_control_flow(
                 .is_some_and(|branch| branch.intent == BranchIntent::Try)
             && is_ident(&tokens[pos], "catch");
         let is_elif_like = is_elseif || is_elif || is_elsif;
-        let is_java_or_kotlin_catch =
-            (lang.is_java() || lang.is_kotlin()) && is_ident(&tokens[pos], "catch");
-        let is_java_or_kotlin_finally =
-            (lang.is_java() || lang.is_kotlin()) && is_ident(&tokens[pos], "finally");
+        let is_try_catch_clause = (lang.is_java() || lang.is_kotlin() || lang.is_scala())
+            && is_ident(&tokens[pos], "catch");
+        let is_finally_clause = (lang.is_java() || lang.is_kotlin() || lang.is_scala())
+            && is_ident(&tokens[pos], "finally");
+        let is_scala_yield_block = lang.is_scala()
+            && branches.len() == 1
+            && super::scala_groups::is_scala_for_header(&normalized_condition)
+            && is_ident(&tokens[pos], "yield")
+            && matches!(
+                tokens.get(skip_inline_comments(tokens, pos + 1)),
+                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace
+            );
         let is_swift_catch = lang.is_swift()
             && branches
                 .first()
@@ -420,18 +438,24 @@ fn parse_control_flow(
         if is_else
             || is_elif_like
             || is_cpp_catch
-            || is_java_or_kotlin_catch
-            || is_java_or_kotlin_finally
+            || is_try_catch_clause
+            || is_finally_clause
+            || is_scala_yield_block
             || is_swift_catch
         {
             let kw_span = tokens[pos].span();
             let keyword: String = tokens[pos].to_string();
             pos += 1; // consume keyword
 
-            // For bare `else`/`finally` and bare Swift `catch` with no condition
-            // tokens, use keyword as-is. For `elseif`/`elif`/`elsif`/patterned
-            // `catch`, collect tokens until `{` as condition.
-            let is_bare_keyword = is_else || is_java_or_kotlin_finally || is_swift_catch;
+            // For bare `else`/`finally`, bare Swift/Scala `catch`, and Scala
+            // `for { ... } yield { ... }` with no condition tokens, use keyword
+            // as-is. For `elseif`/`elif`/`elsif`/patterned `catch`, collect
+            // tokens until `{` as condition.
+            let is_bare_keyword = is_else
+                || is_finally_clause
+                || is_swift_catch
+                || (lang.is_scala() && is_try_catch_clause)
+                || is_scala_yield_block;
 
             // Collect tokens until we find a brace group.
             let mut else_condition_tokens: Vec<TokenTree> = Vec::new();
@@ -483,8 +507,9 @@ fn parse_control_flow(
                     }
 
                     let branch_intent = if is_cpp_catch
-                        || is_java_or_kotlin_catch
-                        || is_java_or_kotlin_finally
+                        || is_try_catch_clause
+                        || is_finally_clause
+                        || is_scala_yield_block
                         || is_swift_catch
                     {
                         BranchIntent::Generic
@@ -513,7 +538,7 @@ fn parse_control_flow(
             }
 
             if !found_brace {
-                let message = if is_java_or_kotlin_catch || is_java_or_kotlin_finally {
+                let message = if is_try_catch_clause || is_finally_clause {
                     "expected `{` after `catch`/`finally`"
                 } else if is_cpp_catch || is_swift_catch {
                     "expected `{` after `catch`"
@@ -674,27 +699,7 @@ fn parse_control_flow(
         && is_ident(&tokens[pos], "while")
     {
         // Swift `repeat { ... } while cond` trailing while-condition clause.
-        let mut tail_tokens = Vec::new();
-        let mut tail_prev_end_line: Option<usize> = None;
-        let mut terminated = false;
-        while pos < tokens.len() {
-            if is_semicolon(&tokens[pos]) {
-                terminated = true;
-                pos += 1;
-                break;
-            }
-            match line_boundary(tokens, pos, &tail_tokens, tail_prev_end_line) {
-                LineBoundary::Continue => {}
-                LineBoundary::ContinueWithoutMarker => {
-                    tail_tokens.pop();
-                    tail_tokens.pop();
-                }
-                LineBoundary::Split => break,
-            }
-            tail_prev_end_line = Some(tokens[pos].span().end().line);
-            tail_tokens.push(tokens[pos].clone());
-            pos += 1;
-        }
+        let (tail_tokens, terminated, next_pos) = collect_trailing_clause_tokens(tokens, pos);
         let mut code = match tokens_to_format_with_policy(&tail_tokens, lang, header_policy) {
             Ok(code) => code,
             Err(error) => {
@@ -705,7 +710,32 @@ fn parse_control_flow(
         code.format_mut().insert(0, ' ');
         (
             ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
-            pos,
+            next_pos,
+        )
+    } else if lang.is_scala()
+        && branches.len() == 1
+        && super::scala_groups::is_scala_for_header(&normalized_condition)
+        && pos < tokens.len()
+        && is_ident(&tokens[pos], "yield")
+    {
+        // Scala `for { ... } yield <expr>` trailing yield clause emitted on the
+        // closing-brace line.
+        let (mut tail_tokens, _terminated, next_pos) = collect_trailing_clause_tokens(tokens, pos);
+        strip_trailing_continuation(&mut tail_tokens);
+        let mut code = match tokens_to_format_with_policy(&tail_tokens, lang, header_policy) {
+            Ok(code) => code,
+            Err(error) => {
+                combine(&mut errors, error);
+                crate::ir::FormattedCode::new()
+            }
+        };
+        code.format_mut().insert(0, ' ');
+        (
+            ControlFlowEnding::TrailingClause(TrailingControlClause {
+                code,
+                terminated: false,
+            }),
+            next_pos,
         )
     } else {
         (ControlFlowEnding::Default, pos)
@@ -1214,24 +1244,48 @@ fn parse_paren_block(
     Ok((Statement::ParenBlock { header, body }, paren_pos + 1))
 }
 
-/// Parse a multiline Swift closure whose opening line carries a signature
-/// ending in `in` (such as `let f = { (x: Int) -> Int in\n    return x * 2\n}`
-/// or `fetch(url: url) { response in\n    print(response)\n}`).
-fn try_parse_swift_multiline_closure(
+/// Collect tokens belonging to a single-line trailing control-flow clause
+/// (such as Swift `while <cond>` or Scala `yield <expr>`) until `;` or a line
+/// split, returning `(tail_tokens, saw_semicolon, next_pos)`.
+fn collect_trailing_clause_tokens(
+    tokens: &[TokenTree],
+    mut pos: usize,
+) -> (Vec<TokenTree>, bool, usize) {
+    let mut tail_tokens = Vec::new();
+    let mut tail_prev_end_line: Option<usize> = None;
+    let mut terminated = false;
+    while pos < tokens.len() {
+        if is_semicolon(&tokens[pos]) {
+            terminated = true;
+            pos += 1;
+            break;
+        }
+        match line_boundary(tokens, pos, &tail_tokens, tail_prev_end_line) {
+            LineBoundary::Continue => {}
+            LineBoundary::ContinueWithoutMarker => {
+                tail_tokens.pop();
+                tail_tokens.pop();
+            }
+            LineBoundary::Split => break,
+        }
+        tail_prev_end_line = Some(tokens[pos].span().end().line);
+        tail_tokens.push(tokens[pos].clone());
+        pos += 1;
+    }
+    (tail_tokens, terminated, pos)
+}
+
+/// Format a multiline closure/lambda whose opening line carries a header
+/// signature (Swift `... in`, Scala `... =>`) and remaining body statements.
+fn parse_multiline_block_with_opening_header(
     prefix_tokens: &[TokenTree],
-    brace_group: &proc_macro2::Group,
+    header_tokens: &[TokenTree],
+    body_tokens: &[TokenTree],
     brace_pos: usize,
     tokens: &[TokenTree],
     lang: MacroLang,
     policy: MacroSpacingPolicy,
-) -> syn::Result<Option<(Statement, usize)>> {
-    let inner: Vec<TokenTree> = brace_group.stream().into_iter().collect();
-    let Some(split) =
-        super::swift_groups::split_swift_multiline_closure(prefix_tokens, brace_group, &inner)
-    else {
-        return Ok(None);
-    };
-
+) -> syn::Result<(Statement, usize)> {
     let mut errors = None;
     let header_policy = policy.for_control_header(lang);
     let mut header = if prefix_tokens.is_empty() {
@@ -1250,12 +1304,12 @@ fn try_parse_swift_multiline_closure(
     } else {
         header.format_mut().push_str(" { ");
     }
-    match tokens_to_format_with_policy(split.header_tokens, lang, header_policy) {
+    match tokens_to_format_with_policy(header_tokens, lang, header_policy) {
         Ok(signature) => header.append(signature),
         Err(error) => combine(&mut errors, error),
     }
 
-    let body = match parse_body(split.body_tokens, lang, policy) {
+    let body = match parse_body(body_tokens, lang, policy) {
         Ok(body) => body,
         Err(error) => {
             combine(&mut errors, error);
@@ -1272,7 +1326,65 @@ fn try_parse_swift_multiline_closure(
         return Err(error);
     }
 
-    Ok(Some((Statement::BraceBlock { header, body }, next_pos)))
+    Ok((Statement::BraceBlock { header, body }, next_pos))
+}
+
+/// Parse a multiline Swift closure whose opening line carries a signature
+/// ending in `in` (such as `let f = { (x: Int) -> Int in\n    return x * 2\n}`
+/// or `fetch(url: url) { response in\n    print(response)\n}`).
+fn try_parse_swift_multiline_closure(
+    prefix_tokens: &[TokenTree],
+    brace_group: &proc_macro2::Group,
+    brace_pos: usize,
+    tokens: &[TokenTree],
+    lang: MacroLang,
+    policy: MacroSpacingPolicy,
+) -> syn::Result<Option<(Statement, usize)>> {
+    let inner: Vec<TokenTree> = brace_group.stream().into_iter().collect();
+    let Some(split) =
+        super::swift_groups::split_swift_multiline_closure(prefix_tokens, brace_group, &inner)
+    else {
+        return Ok(None);
+    };
+    parse_multiline_block_with_opening_header(
+        prefix_tokens,
+        split.header_tokens,
+        split.body_tokens,
+        brace_pos,
+        tokens,
+        lang,
+        policy,
+    )
+    .map(Some)
+}
+
+/// Parse a multiline Scala block lambda whose opening line carries a parameter
+/// signature ending in `=>` (such as `list.map { x =>\n  val y = x + 1\n  y * 2\n}`
+/// or `val f = { x: Int =>\n  x + 1\n}`).
+fn try_parse_scala_multiline_lambda(
+    prefix_tokens: &[TokenTree],
+    brace_group: &proc_macro2::Group,
+    brace_pos: usize,
+    tokens: &[TokenTree],
+    lang: MacroLang,
+    policy: MacroSpacingPolicy,
+) -> syn::Result<Option<(Statement, usize)>> {
+    let inner: Vec<TokenTree> = brace_group.stream().into_iter().collect();
+    let Some(split) =
+        super::scala_groups::split_scala_multiline_lambda(prefix_tokens, brace_group, &inner)
+    else {
+        return Ok(None);
+    };
+    parse_multiline_block_with_opening_header(
+        prefix_tokens,
+        split.header_tokens,
+        split.body_tokens,
+        brace_pos,
+        tokens,
+        lang,
+        policy,
+    )
+    .map(Some)
 }
 
 #[cfg(test)]

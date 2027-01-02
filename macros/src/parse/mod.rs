@@ -20,6 +20,7 @@ mod python_expressions;
 mod recovery;
 mod rust_groups;
 mod rust_interpolation;
+mod scala_groups;
 mod spacing;
 mod statement_policy;
 mod statements;

@@ -81,6 +81,10 @@ swift-format-swift:
 ktfmt-kotlin:
     scripts/check-ktfmt-kotlin.sh
 
+# Check generated Scala against the pinned scalafmt oracle
+scalafmt-scala:
+    scripts/check-scalafmt-scala.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

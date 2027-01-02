@@ -386,6 +386,7 @@ fn narrow_function_fragment(language: &str, count: usize) -> &'static str {
         ("typescript", 1) => "function work<\n  T,\n>",
         ("typescript", 2) => "function work<\n  T,\n  U,\n>",
         ("rust", 2) => "fn work<\n    T,\n    U,\n>",
+        ("scala", 2) => "def work[\n    T,\n    U\n](\n    first: T,\n    second: U\n): T = {",
         _ => function_fragment(language, count),
     }
 }
@@ -742,7 +743,7 @@ fn function_type_parameter_semantics_are_lowered_or_rejected() {
             }
             "scala" => assert_eq!(
                 context_result.unwrap(),
-                "def work[T : Context](value: Value): Value = {\n  body\n}\n"
+                "def work[T: Context](value: Value): Value = {\n  body\n}\n"
             ),
             _ => assert_invalid_function_type_parameter(language, context_result),
         }
@@ -1763,7 +1764,7 @@ fn lifetimes_kinds_context_bounds_and_where_constraints_remain_target_local() {
         .unwrap();
     let output = render_type("scala", &scala, 100).unwrap();
     assert!(
-        output.contains("class Context[F[_], T : Ordering]"),
+        output.contains("class Context[F[_], T: Ordering]"),
         "{output}"
     );
 

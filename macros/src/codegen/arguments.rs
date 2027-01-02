@@ -320,6 +320,42 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     #block.map(::sigil_stitch::lang::kotlin::__sigil_cascade_break_to_tail)
                 }
             }
+            LayoutPlan::ScalaDefnDelimited { open, close } => {
+                if let Some(block) = generate_scala_defn_delimited_loop(code, open, close, context)
+                {
+                    return block;
+                }
+                let block = if code.args().iter().any(is_inline_soft_break_splice) {
+                    generate_delimited_mixed_result(code, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
+                let layout_block = context.ident("layout_block");
+                let open = Literal::string(open);
+                let close = Literal::string(close);
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::scala::__sigil_defn_delimited(
+                            #layout_block,
+                            #open,
+                            #close,
+                        )
+                    })
+                }
+            }
+            LayoutPlan::ScalaAttachedOperatorRhs { operator } => {
+                let block = generate_formatted_result(code, context);
+                let layout_block = context.ident("layout_block");
+                let operator = Literal::string(operator);
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::scala::__sigil_attached_operator_rhs(
+                            #operator,
+                            #layout_block,
+                        )
+                    })
+                }
+            }
             LayoutPlan::TabRow { mode } => {
                 let block = generate_formatted_result(code, context);
                 let layout_block = context.ident("layout_block");
@@ -535,6 +571,28 @@ fn generate_kotlin_subscript_loop(
             let pre_build = quote! { let _ = #request; };
             let wrap = quote! {
                 ::sigil_stitch::lang::kotlin::__sigil_subscript(#children)
+            };
+            (pre_build, wrap)
+        },
+    ))
+}
+
+fn generate_scala_defn_delimited_loop(
+    code: &FormattedCode,
+    open: &str,
+    close: &str,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info = extract_comma_for_loop(code)?;
+    let open = Literal::string(open);
+    let close = Literal::string(close);
+    Some(emit_comma_for_loop(
+        loop_info,
+        context,
+        |_builder, _count, children, request| {
+            let pre_build = quote! { let _ = #request; };
+            let wrap = quote! {
+                ::sigil_stitch::lang::scala::__sigil_defn_delimited(#children, #open, #close)
             };
             (pre_build, wrap)
         },

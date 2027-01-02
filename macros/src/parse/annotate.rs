@@ -451,12 +451,15 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                     '&' | '*' | '-' => {
                         // ArrowOp: `-` that forms `->` and is span-adjacent to
                         // preceding token (member access like `cfg->host`).
-                        // In Java, Swift, and Kotlin, `->` is always a spaced
-                        // arrow (lambda, switch/when, or function type).
+                        // In Java, Swift, Kotlin, and Scala, `->` is always a spaced
+                        // arrow (lambda, switch/when, tuple association, or function type).
                         if ch == '-'
                             && !matches!(
                                 lang,
-                                MacroLang::Java | MacroLang::Swift | MacroLang::Kotlin
+                                MacroLang::Java
+                                    | MacroLang::Swift
+                                    | MacroLang::Kotlin
+                                    | MacroLang::Scala
                             )
                             && p.spacing() == Spacing::Joint
                             && i + 1 < tokens.len()
@@ -1280,7 +1283,7 @@ pub(super) fn is_ternary_question(
         || annotation != TokenAnnotation::Normal
         || matches!(
             lang,
-            MacroLang::Rust | MacroLang::OCaml | MacroLang::Haskell
+            MacroLang::Rust | MacroLang::OCaml | MacroLang::Haskell | MacroLang::Scala
         )
     {
         return false;

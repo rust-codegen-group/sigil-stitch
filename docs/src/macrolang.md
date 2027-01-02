@@ -53,7 +53,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `Python` | `sigil_quote!(Python { ... })` | Structured delimiter groups, contextual keyword/default `=` spacing, deferred inline `$comment` suffixes, relative-import dot argument |
 | `Ruby` | `sigil_quote!(Ruby { ... })` | Symbol colon, inheritance angle |
 | `Rust` | `sigil_quote!(Rust { ... })` | Structured delimiter/generic/turbofish groups, struct/array/`vec!` call hugging, four-tier `=` RHS wrapping, closure pipe and inline-brace spacing, deferred inline `$comment` suffixes, postfix `?` try operator |
-| `Scala` | `sigil_quote!(Scala { ... })` | No angle generics |
+| `Scala` | `sigil_quote!(Scala { ... })` | Structured `+1x` callSite / `+2x` defnSite groups (including tuple types and `.{A, B}` import selectors, zero trailing commas), tight `private[pkg]`/`protected[pkg]`/`@ann`/vararg `_*` & `xs*`, spaced `::`/`:::`/`:+`/`+:`/pattern `binder @ pat`, trailing-`_` `name_ : Type` vs compact `_: Type`, `?` wildcards, inline-padded vs multiline block lambdas, `try`/`catch`/`finally` and `for { ... } yield`, `TabRow`-aligned `case ... =>`, 4-tier `=`/`<-` and 2-tier `=>` RHS, deferred inline `$comment(...)`, no angle generics |
 | `Swift` | `sigil_quote!(Swift { ... })` | Postfix `?` nullable |
 | `TypeScript` | `sigil_quote!(TypeScript { ... })` | Structured delimiter/generic groups, object/array call hugging, deferred inline `$comment` suffixes, postfix `?` nullable |
 | `Zsh` | `sigil_quote!(Zsh { ... })` | Shell-specific (same as Bash) |
@@ -535,6 +535,62 @@ inline comments across widths 60, 80, and 100 in both `--kotlinlang-style`
 (4-space) and `--google-style` (2-space) modes. Opaque `$L` content, raw
 blocks, dot-chain wrapping, inline lambda body reformatting, and unstructured
 braces remain caller-owned escape hatches.
+
+### Scala structured groups
+
+`sigil_quote!(Scala { ... })` carries a Scala-owned spacing and layout policy
+in `macros/src/parse/scala_groups.rs`:
+
+- **Call-site (`+1x`) vs definition-site (`+2x`) delimited lists**: Calls,
+  `[...]` type arguments, `@Ann(...)` annotation arguments, tuples, and
+  `if`/`while`/`for` headers use `+1x` coupled delimiters with zero trailing
+  commas (including `$for` loops with `trailing = true`). Declaration-site
+  `[...]` type parameters, `[X] =>> ...` type lambdas, `def`/`class`/
+  `case class`/`enum`/curried `(...)` parameter clauses, typed enum-case
+  payloads, and `(a: Int, b: String) => ...` lambda/callable parameter lists
+  lower through `LayoutPlan::ScalaDefnDelimited` ->
+  `lang::scala::__sigil_defn_delimited` at `+2x` (`indent.defnSite`) with zero
+  trailing commas, keeping `(implicit` / `(using` attached to `(` when broken
+  (`(implicit\n    ctx: Ctx\n)`). Access qualifiers (`private[pkg]`,
+  `protected[this]`) stay tight and unwrapped.
+- **Scala 3 operators, colons, wildcards, and varargs**: Scala is excluded from
+  ternary `?` tracking and C/PHP `ArrowOp`, so `?` wildcards (`List[?]`,
+  `Map[? >: String, ? <: AnyRef]`) never corrupt `:` spacing and `k->v` renders
+  `k -> v`. Trailing-underscore identifiers (`val x_ : Int = 1`) and symbolic
+  `:`-prefixed operators (`init :+ last`) keep a leading space before `:`,
+  while `for (item: Int <- xs)` suppresses `ForRange` spacing (`item: Int`).
+  `::` and `:::` always render as spaced binary operators (never `xs :::ys`),
+  pattern binders (`case list @ head :: tail =>`) keep spaces around `@` while
+  `@tailrec` annotations stay tight, `=:=` / `<:<` / `<:` / `>:` / `=>>` /
+  `block: => Int` preserve exact Scala spacing, and both Scala 2 `foo(xs: _*)`
+  and Scala 3 `foo(xs*)` vararg splices stay tight without affecting binary
+  `a * b`.
+- **Lambdas, blocks, control flow, `case` alignment, and attached RHS**:
+  Single-line inline lambdas (`list.map { x => x + 1 }`,
+  `items.filter { x => x > 0 }.map { x => x * 2 }`) receive inline brace padding
+  while empty `{}` stays compact; multiline block lambdas (`list.map { x =>\n
+  ...\n}`) keep the opening `x =>` signature on the `{` line; parameterless
+  `def foo: Int = { ... }` and multiline `val`/`var ... = { ... }` lower as
+  indented blocks; `try`/`catch`/`finally` and `for { ... } yield { ... }`
+  chain as branches while `for { ... } yield expr` attaches via
+  `ControlFlowEnding::TrailingClause`; consecutive `case ... =>` clauses wrap
+  in `TabRow(FlushAfterMultiline)` with a `TabColumn` before `=>` (matching
+  `scalafmt 3.11.5`'s default `align.preset = some`) and 4-tier `=> rhs`
+  wrapping; `for`-comprehension generators (`x <- expr`) wrap via 4-tier
+  `<- rhs`; and single-line `val`/`var`/`type`/`def ... = rhs` statements
+  (excluding control flow, bare `{ ... }` blocks, and bare `$C`/`$L`) wrap via
+  4-tier `LayoutPlan::AttachedEqualsRhs`.
+- **Deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to a
+  deferred single-space `LineSuffix` (`IgnoreWidth`; `BreakParent` inside
+  delimited layout groups and `KeepParent` on statements).
+
+The pinned `scalafmt 3.11.5` oracle (`just scalafmt-scala`) checks structured
+Scala declarations, types, properties, closed sums, and imports as fixed points
+across widths 45, 60, 80, and 100 and quoted statements, operators, control
+flow, and inline comments across widths 60, 80, and 100 in both 2-space default
+(`Scala::new()`) and 4-space (`Scala::new().with_indent("    ")`) styles.
+Opaque `$L` content, raw blocks, dot-chain wrapping, and unstructured braces
+remain caller-owned escape hatches.
 
 ### Haskell
 
