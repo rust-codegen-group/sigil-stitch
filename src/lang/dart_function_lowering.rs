@@ -3,11 +3,11 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{FunctionLoweringError, SigilStitchError, SourcePreparationError};
 use crate::lang::dart::Dart;
-use crate::lang::function_lowering::{
-    SignatureBuilder, tupled_parameter_list, type_params_with_inline_constraints,
-};
+use crate::lang::dart_layout::{self, FunctionSignatureParts};
+use crate::lang::function_lowering::type_params_with_inline_constraints;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
@@ -66,38 +66,43 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     emit_preamble(&mut block, lang, function)?;
 
-    let mut signature = SignatureBuilder::new();
-    if function.modifiers().is_static {
-        signature.push_literal("static ");
-    }
-    if let Some(returns) = function.returns() {
-        let native_empty = crate::type_name::TypeName::primitive("void");
-        let return_type = returns.first().unwrap_or(&native_empty);
-        signature.push_type(return_type);
-        signature.push_literal(" ");
-    }
-    signature.push_literal(function.name());
-    let type_params = type_params_with_inline_constraints(function, lang.file_extension())?;
-    append_type_parameters(&mut signature, type_params.as_ref());
-    signature.push_literal("(");
-    signature.push_code(tupled_parameter_list(
-        function.parameters(),
-        |parameters, parameter| emit_parameter(parameters, lang, parameter),
-    )?);
-    signature.push_literal(")");
-    append_suffixes(&mut signature, function);
-    if let Some(delegation) = function.delegation() {
-        signature.push_literal(" : ");
-        signature.push_code(delegation.clone());
-    }
-    if function.modifiers().is_async {
-        signature.push_literal(" async");
-    }
+    let return_type = function.returns().map(|returns| {
+        returns
+            .first()
+            .cloned()
+            .unwrap_or_else(|| crate::type_name::TypeName::primitive("void"))
+    });
+    let type_params = type_params_with_inline_constraints(function, lang.file_extension())?
+        .iter()
+        .map(|parameter| dart_layout::type_parameter(parameter.name(), parameter.bounds().first()))
+        .collect();
+    let params = function
+        .parameters()
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect();
 
-    if let Some(body) = function.body() {
-        signature.push_literal(" {");
-        signature.append_to(&mut block);
-        block.add_line();
+    let (terminator, non_empty_body) = match function.body() {
+        Some(body) if body.is_empty() => (" {}", None),
+        Some(body) => (" {", Some(body)),
+        None => (";", None),
+    };
+
+    let signature = dart_layout::function_signature(FunctionSignatureParts {
+        is_static: function.modifiers().is_static,
+        return_type,
+        name: function.name(),
+        type_params,
+        params,
+        suffixes: function.suffixes(),
+        delegation: function.delegation().cloned(),
+        is_async: function.modifiers().is_async,
+        terminator,
+    });
+
+    block.add_code(signature);
+    block.add_line();
+    if let Some(body) = non_empty_body {
         block.add("%>", ());
         block.add_code(body.clone());
         if !body.ends_with_newline_or_block_close() {
@@ -105,47 +110,23 @@ pub(crate) fn lower(
         }
         block.add("%<}", ());
         block.add_line();
-    } else {
-        signature.push_literal(";");
-        signature.append_to(&mut block);
-        block.add_line();
     }
     block.build()
 }
 
-fn append_type_parameters(
-    signature: &mut SignatureBuilder,
-    type_params: &[crate::spec::where_spec::GenericParamView<'_>],
-) {
-    if type_params.is_empty() {
-        return;
+fn lower_parameter(lang: &Dart, parameter: &ParameterSpec) -> CodeBlock {
+    let name = CodeBlock {
+        nodes: vec![CodeNode::Literal(lang.escape_reserved(parameter.name()))],
+    };
+    if parameter.param_type().is_empty() {
+        return name;
     }
-    signature.push_literal("<");
-    for (index, parameter) in type_params.iter().enumerate() {
-        if index > 0 {
-            signature.push_literal(", ");
-        }
-        signature.push_literal(parameter.name());
-        if let Some(bound) = parameter.bounds().first() {
-            signature.push_literal(" extends ");
-            signature.push_type(bound);
-        }
-    }
-    signature.push_literal(">");
-}
-
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &Dart, parameter: &ParameterSpec) {
-    if !parameter.param_type().is_empty() {
-        block.add("%T ", parameter.param_type().clone());
-    }
-    block.add("%L", lang.escape_reserved(parameter.name()));
-}
-
-fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
-    for suffix in function.suffixes() {
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
-    }
+    dart_layout::type_and_tail(
+        CodeBlock {
+            nodes: vec![CodeNode::TypeRef(parameter.param_type().clone())],
+        },
+        name,
+    )
 }
 
 fn emit_preamble(

@@ -214,6 +214,21 @@ pub(crate) enum LayoutPlan {
     /// Couple a leading C# generic `new Type<...>` group with a trailing
     /// attached initializer so breaking `<...>` cascades into breaking `{ ... }`.
     CSharpCascadeBreakToTail,
+    /// A Dart non-block-like attached `= rhs` expression (`+2x` continuation)
+    /// lowered through `lang::dart::__sigil_attached_equals_rhs`.
+    DartAttachedEqualsRhs,
+    /// A Dart block-like attached `= rhs` expression (`fn(...)`, `[...]`,
+    /// `{...}`, `(...)`) lowered through `lang::dart::__sigil_attached_block_equals_rhs`.
+    DartAttachedBlockEqualsRhs,
+    /// A Dart non-block-like attached `=> rhs` expression (`+2x` continuation)
+    /// lowered through `lang::dart::__sigil_attached_arrow_rhs`.
+    DartAttachedArrowRhs,
+    /// A Dart block-like attached `=> rhs` collection expression (`[...]`,
+    /// `{...}`) lowered through `lang::dart::__sigil_attached_block_arrow_rhs`.
+    DartAttachedBlockArrowRhs,
+    /// A Dart cascade section (`..foo()` / `?..foo()`) lowered through
+    /// `lang::dart::__sigil_cascade`.
+    DartCascade { force_break: LayoutForceBreak },
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -279,7 +294,12 @@ impl LayoutPlan {
             | Self::CSharpHuggingCall
             | Self::CSharpCatchWhen
             | Self::CSharpAttachedInitializer { .. }
-            | Self::CSharpCascadeBreakToTail => true,
+            | Self::CSharpCascadeBreakToTail
+            | Self::DartAttachedEqualsRhs
+            | Self::DartAttachedBlockEqualsRhs
+            | Self::DartAttachedArrowRhs
+            | Self::DartAttachedBlockArrowRhs
+            | Self::DartCascade { .. } => true,
         }
     }
 }
@@ -396,6 +416,12 @@ pub(crate) enum QuoteArg {
         kind: TabColumnKindPlan,
     },
     TypeScriptTypeAliasRhs(Expr),
+    DartMixedParams {
+        positional: Box<FormattedCode>,
+        optional: Box<FormattedCode>,
+        open: &'static str,
+        close: &'static str,
+    },
     ParsedBlock(Vec<Statement>),
     ParsedSplice(Vec<Statement>),
     Layout {
@@ -419,6 +445,7 @@ impl QuoteArg {
             | Self::LineSuffixComment { .. }
             | Self::TabColumn { .. }
             | Self::TypeScriptTypeAliasRhs(_)
+            | Self::DartMixedParams { .. }
             | Self::ParsedBlock(_)
             | Self::ParsedSplice(_)
             | Self::Layout { .. } => "%L",

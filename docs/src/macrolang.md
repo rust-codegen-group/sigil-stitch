@@ -41,7 +41,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `C` | `sigil_quote!(C { ... })` | Structured calls/params/braced initializers, tight `#include <...>` and no-wrap preprocessor guard, designated `.field`, chained `int***` and cast unary spacing, semicolon type blocks / `typedef struct ... Name;` / `do ... while` / `switch` case dedent, alignable inline `$comment`, no angle generics |
 | `Cpp` | `sigil_quote!(Cpp { ... })` | Structured delimiter/template/braced-initializer groups, angle-bracket validation, tight C++11 braced lists, `.field` designated spacing, parameter packs `...`, prefix keywords, preprocessor guards, semicolon type blocks, `do-while`/`try-catch` chains, aligned deferred `$comment` suffixes, postfix `*`/`&` |
 | `CSharp` | `sigil_quote!(CSharp { ... })` | Postfix `*`/`?`/`!`, coupled `(...)`/`<...>`/`for` lists (zero trailing comma, open `<,>`), `[...]` collection/attribute/rank/indexer disambiguation, single-collection hugging calls, Allman `{ ... }` initializers + generic cascade, 4-tier `= rhs` / 3-tier `=> rhs`, `+1x` `: base`/`: this`, `catch ... when`, unary `^1`/`..`/`?.`/`?[`/`??=`/`global::`/`->`/`@ident`, contextual ` : ` vs `: `, Allman `try`/`catch`/`finally` + `do`/`while` + `switch` indentation, single-line auto-properties, deferred inline `$comment` suffixes |
-| `Dart` | `sigil_quote!(Dart { ... })` | Postfix `?` nullable |
+| `Dart` | `sigil_quote!(Dart { ... })` | Postfix `?` nullable, structured groups, collection call hugging, `...`/`...?` spread, `async*`/`sync*`/`yield*`, `..`/`?..` cascades, `try`/`on`/`catch`/`finally`, `do`/`while`, `switch` statements vs expressions, attached `=`/`=>` rhs, deferred inline `$comment` suffixes |
 | `Go` | `sigil_quote!(Go { ... })` | Structured delimiter/generic/composite-literal groups, call hugging, tabular alignment in literals/paren blocks, tight composite braces, `<-`/`chan<-`, variadics, slice colons, deferred inline `$comment` suffixes |
 | `Haskell` | `sigil_quote!(Haskell { ... })` | `$$` dollar operator spacing |
 | `Java` | `sigil_quote!(Java { ... })` | Three-tier delimited lists/generics, dot type witnesses, two-tier annotations, `+1x` array initializers, varargs `...`, spaced `->` lambdas, attached assignment RHS, `try`/`catch`/`finally` and `do`/`while` chains, deferred inline `$comment` suffixes |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, `Scala`, and `CSharp` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, `Scala`, `CSharp`, and `Dart` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -658,6 +658,55 @@ operators, and inline comments as fixed points across widths 45, 60, 80, and
 100 in both 4-space (`CSharp::new()`) and 2-space
 (`CSharp::new().with_indent("  ")`) styles. Opaque `$L` content, raw blocks,
 and unstructured braces remain caller-owned escape hatches.
+
+### Dart structured groups
+
+`sigil_quote!(Dart { ... })` carries a Dart-owned spacing and layout policy in
+`macros/src/parse/dart_groups.rs`:
+
+- **Coupled `(...)`, `[...]`, `{...}`, and `<...>` lists**: Calls, function and
+  constructor parameters (including sole named `({ ... })`, sole optional
+  `([ ... ])`, and mixed `(String url, {required String host, int port = 8080})`
+  / `(String url, [int? retries])` lists), `@Ann(...)` annotation arguments,
+  `[...]` list literals, `{...}` map/set literals (with tight `<K, V>{...}`,
+  `const <K, V>{}`, and `<T>[...]` generic collection prefixes and zero inner
+  brace padding when flat), and multi-element/named records `(a, b)` /
+  `(host: "x", port: 80)` use coupled layouts with
+  `TrailingCommaPolicy::IfBroken` (while single-element `(only,)` records
+  retain their comma inline and broken). Generic `<...>` type parameters and
+  type arguments (including `$for` loops) use `TrailingCommaPolicy::Never` and
+  `LoopTrailingCommaCap::Forbidden`, while relational comparisons
+  (`MAX < LIMIT && FOO > BAR`) downgrade cleanly to ordinary `<` / `>`.
+- **Dart punctuation, operators, spread, generators, and colons**: Spread
+  `...items` and null-aware spread `...?nullable` stay glued to their operands
+  without opening ternaries; `async*`, `sync*`, and `yield*` keep `*` tight on
+  the left and spaced on the right (`PostfixStar`); `operator ==(...)`,
+  `operator [](...)`, `operator []=(...)`, and `operator +(...)` stay tight
+  (with `operator []=` and `??=` excluded from attached `= rhs` splitting);
+  nullable `?[0]` subscripts and `as int?` / `is! List<int>?` type tests stay
+  balanced inside ternaries; and constructor initializer/redirection colons
+  (`const Foo(int a) : super(a);`, `Vector.origin() : this(0, 0);`) emit
+  spaced ` : ` while map entries, named arguments, records, `case` labels, and
+  `for (final (a: x, b: y) in pairs)` record patterns stay `key: value`.
+- **Cascades, control flow, `switch`, and attached `=`/`=>`**: Single cascades
+  (`..` / `?..`) stay inline when they fit and break at `+1x` on overflow,
+  while multi-cascade chains always break onto `+1x` lines; empty `{}` bodies
+  collapse to single-line `{}`; `try` / `on Type` / `on Type catch (e, s)` /
+  `catch (e)` / `finally` and `do { ... } while (cond);` chain cleanly;
+  `switch` statement bodies indent case bodies to `+2x` (+1x `case:`/`default:`)
+  while Dart 3 `switch` expressions (`final label = switch (v) { 0 => "zero", };`)
+  and semicolon-terminated closures (`final f = (int x) { ... };`) keep arm/body
+  indent at `+1x` with a trailing semicolon; single-line `= rhs` and `=> rhs`
+  statements wrap at `+2x` using Dart's block-like vs standard preference; and
+  inline `$comment(...)` lowers to a deferred single-space `LineSuffix`.
+
+The pinned Dart SDK `3.14.5` (`dart format` / `dart_style 3.1.14` tall style)
+oracle (`just dart-format-dart`) checks structured Dart declarations, types,
+functions, constructors, fields, enums, closed sums, and imports as fixed
+points across widths 40, 60, 80, and 100 and quoted statements, mixed
+parameters, cascades, control flow, and inline comments across widths 60, 80,
+and 100. Opaque `$L` content, raw blocks, dot-chain wrapping, and unstructured
+braces remain caller-owned escape hatches.
 
 ### Haskell
 

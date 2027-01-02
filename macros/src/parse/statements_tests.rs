@@ -1485,3 +1485,165 @@ fn csharp_control_flow_switch_properties_and_error_accumulation() {
         );
     }
 }
+
+#[test]
+fn dart_control_flow_switch_and_error_accumulation() {
+    // `try { ... } on Type { ... } on Type catch (e, s) { ... } catch (e) { ... } finally { ... }`
+    let stmt = parse_stmt_lang(
+        "try { work(); } on FormatException { a(); } on Exception catch (e, s) { b(e, s); } catch (e) { c(e); } finally { done(); }",
+        MacroLang::Dart,
+    );
+    let Statement::ControlFlow { branches, ending } = stmt else {
+        panic!("expected ControlFlow for Dart try/on/catch/finally");
+    };
+    assert_eq!(branches.len(), 5);
+    assert_eq!(branches[0].condition.format(), "try");
+    assert_eq!(branches[1].condition.format(), "on FormatException");
+    assert_eq!(branches[2].condition.format(), "on Exception catch (e, s)");
+    assert_eq!(branches[3].condition.format(), "catch (e)");
+    assert_eq!(branches[4].condition.format(), "finally");
+    assert!(matches!(ending, crate::ir::ControlFlowEnding::Default));
+
+    // `do { ... } while (cond);` attaches trailing clause.
+    let stmt = parse_stmt_lang("do {\n    step();\n} while (more());", MacroLang::Dart);
+    let Statement::ControlFlow { branches, ending } = stmt else {
+        panic!("expected ControlFlow for Dart do/while");
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].condition.format(), "do");
+    let crate::ir::ControlFlowEnding::TrailingClause(clause) = ending else {
+        panic!("expected TrailingClause for Dart do/while");
+    };
+    assert!(clause.terminated);
+
+    // Dart `switch` statement indents case body statements (+1x case, +2x body),
+    // while Dart 3 `switch` expression does NOT wrap arms in Indent/Dedent.
+    let switch_stmt = parse_stmt_lang(
+        "switch (code) {\n    case 0:\n    case 1:\n        handleSmall();\n        break;\n    default:\n        handleOther();\n}",
+        MacroLang::Dart,
+    );
+    let Statement::ControlFlow { branches, .. } = switch_stmt else {
+        panic!("expected ControlFlow for Dart switch statement");
+    };
+    let kinds: Vec<&str> = branches[0].body.iter().map(stmt_kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "Line",
+            "Line",
+            "Indent",
+            "Statement",
+            "Statement",
+            "Dedent",
+            "Line",
+            "Indent",
+            "Statement",
+            "Dedent",
+        ]
+    );
+
+    let switch_expr = parse_stmt_lang(
+        "final label = switch (code) {\n    0 => \"zero\",\n    _ => \"other\",\n};",
+        MacroLang::Dart,
+    );
+    let Statement::ControlFlow { branches, ending } = switch_expr else {
+        panic!("expected ControlFlow for Dart switch expression");
+    };
+    assert!(matches!(ending, crate::ir::ControlFlowEnding::Semicolon));
+    assert!(
+        branches[0]
+            .body
+            .iter()
+            .all(|s| !matches!(s, Statement::Indent | Statement::Dedent)),
+        "switch expression arms must not gain extra Indent/Dedent"
+    );
+
+    // Semicolon-terminated closure parses as terminated ControlFlow.
+    let closure = parse_stmt_lang(
+        "final f = (int x) async* {\n    yield x;\n};",
+        MacroLang::Dart,
+    );
+    let Statement::ControlFlow { ending, .. } = closure else {
+        panic!("expected ControlFlow for Dart multiline closure");
+    };
+    assert!(matches!(ending, crate::ir::ControlFlowEnding::Semicolon));
+
+    // Multi-error accumulation in Dart `try`/`on`/`catch`/`finally` and `do`/`while`.
+    let input: TokenStream =
+        "Dart { try { $L(let); } on $T(struct) { $N(enum); } catch (e) { $L(fn); } finally { $N(type); } }"
+            .parse()
+            .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected Dart try/on/catch/finally errors"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 5, "{messages:?}");
+
+    let input: TokenStream = "Dart { do { $L(let); } while ($N(struct)); }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected Dart do/while errors"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+
+    // Missing `{` after `on` combines with earlier `try` body errors.
+    let input: TokenStream = "Dart { try { $L(let); } on FormatException }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected missing brace error after on"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[1].contains("expected `{` after `on`/`catch`/`finally`"),
+        "{messages:?}"
+    );
+
+    // Labeled `switch` with `$if`/`$else_if`/`$else`, `$for`, blank lines,
+    // empty chained `try {} catch (e) {} finally {}`, and `async` closure.
+    for src in [
+        "Dart { outer: switch (code) {\n    $if(a) {\n        case 1:\n            one();\n            break;\n    } $else_if(b) {\n        case 2:\n            two();\n            break;\n    } $else {\n        default:\n            other();\n    }\n\n    $for(k in ks) {\n        case $N(k):\n            work($N(k));\n            break;\n    }\n} }",
+        "Dart { try {} catch (e) {} finally {} }",
+        "Dart { final f = (int x) async {\n    return await work(x);\n}; }",
+        "Dart { callback ??= (int x) {\n    work(x);\n}; }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse Dart control-flow case: {src}"
+        );
+    }
+
+    // `$for` and `$if` emitting `case:` after an earlier `case:` close the
+    // prior case body indent before emitting the meta block, and `case 0: $comment(...)`
+    // stays at `+1x`.
+    let sw = parse_stmt_lang(
+        "switch (code) {\n    case 0: $comment(\"zero\")\n        return 0;\n    $for(k in ks) {\n        case $N(k):\n            return $N(k);\n    }\n    $if(flag) {\n        case 4:\n            return 4;\n    }\n    default: $comment(\"other\")\n        return -1;\n}",
+        MacroLang::Dart,
+    );
+    let Statement::ControlFlow { branches, .. } = sw else {
+        panic!("expected ControlFlow for Dart switch with meta cases");
+    };
+    let kinds: Vec<&str> = branches[0].body.iter().map(stmt_kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "Line",
+            "Indent",
+            "Statement",
+            "Dedent",
+            "MetaFor",
+            "MetaIf",
+            "Line",
+            "Indent",
+            "Statement",
+            "Dedent",
+        ]
+    );
+}

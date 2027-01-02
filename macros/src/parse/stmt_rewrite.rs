@@ -22,27 +22,24 @@ enum SwitchLabelIndentMode {
     IndentCaseBodies,
 }
 
-fn rewrite_switch_meta_if(
+fn rewrite_meta_if_bodies(
     meta_if: MetaIf,
-    is_label: fn(&str) -> bool,
-    mode: SwitchLabelIndentMode,
+    mut rewrite: impl FnMut(Vec<Statement>) -> Vec<Statement>,
 ) -> MetaIf {
     MetaIf {
         first: ConditionalBranch {
             condition: meta_if.first.condition,
-            body: rewrite_switch_body(meta_if.first.body, is_label, mode),
+            body: rewrite(meta_if.first.body),
         },
         else_if: meta_if
             .else_if
             .into_iter()
             .map(|branch| ConditionalBranch {
                 condition: branch.condition,
-                body: rewrite_switch_body(branch.body, is_label, mode),
+                body: rewrite(branch.body),
             })
             .collect(),
-        otherwise: meta_if
-            .otherwise
-            .map(|body| rewrite_switch_body(body, is_label, mode)),
+        otherwise: meta_if.otherwise.map(rewrite),
     }
 }
 
@@ -126,7 +123,9 @@ fn rewrite_switch_body(
         .into_iter()
         .map(|stmt| match stmt {
             Statement::MetaIf(meta_if) => {
-                Statement::MetaIf(rewrite_switch_meta_if(meta_if, is_label, mode))
+                Statement::MetaIf(rewrite_meta_if_bodies(meta_if, |body| {
+                    rewrite_switch_body(body, is_label, mode)
+                }))
             }
             Statement::MetaFor {
                 pat,
@@ -223,6 +222,74 @@ pub(super) fn rewrite_csharp_switch_body(stmts: Vec<Statement>) -> Vec<Statement
         is_c_case_label_format,
         SwitchLabelIndentMode::IndentCaseBodies,
     )
+}
+
+/// Dart (`dart format`): keep `case ...:` and `default:` labels at the `switch`
+/// body's `+1x` indent level and indent each case's body statements one level
+/// deeper (`+2x`). Dart 3 `switch` expressions (`pattern => expr,`) have no
+/// `case:`/`default:` labels and remain untouched.
+pub(super) fn rewrite_dart_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
+    let is_label: Vec<bool> = (0..stmts.len())
+        .map(|i| starts_switch_case_run(&stmts, i, is_c_case_label_format))
+        .collect();
+    let is_meta_case: Vec<bool> = (0..stmts.len())
+        .map(|i| !is_label[i] && is_switch_case_or_meta_case(&stmts[i], is_c_case_label_format))
+        .collect();
+    let rewritten: Vec<Statement> = stmts
+        .into_iter()
+        .map(|stmt| match stmt {
+            Statement::MetaIf(meta_if) => {
+                Statement::MetaIf(rewrite_meta_if_bodies(meta_if, rewrite_dart_switch_body))
+            }
+            Statement::MetaFor {
+                pat,
+                iter_expr,
+                separator,
+                body,
+            } => Statement::MetaFor {
+                pat,
+                iter_expr,
+                separator,
+                body: rewrite_dart_switch_body(body),
+            },
+            other => other,
+        })
+        .collect();
+
+    let mut out = Vec::with_capacity(rewritten.len() + 8);
+    let mut seen_label = false;
+    let mut in_case_body = false;
+    for ((stmt, is_case_label), meta_case) in rewritten.into_iter().zip(is_label).zip(is_meta_case)
+    {
+        if is_case_label {
+            if in_case_body {
+                out.push(Statement::Dedent);
+                in_case_body = false;
+            }
+            seen_label = true;
+            out.push(stmt);
+        } else if meta_case {
+            if in_case_body {
+                out.push(Statement::Dedent);
+                in_case_body = false;
+            }
+            seen_label = false;
+            out.push(stmt);
+        } else if matches!(stmt, Statement::BlankLine) {
+            out.push(stmt);
+        } else {
+            if seen_label && !in_case_body {
+                out.push(Statement::Indent);
+                in_case_body = true;
+            }
+            out.push(stmt);
+        }
+    }
+    if in_case_body {
+        out.push(Statement::Dedent);
+    }
+
+    out
 }
 
 fn is_guard_format(format: &str) -> bool {

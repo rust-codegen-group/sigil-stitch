@@ -2,43 +2,21 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::dart_layout;
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, literal, qualified, surround, terminal,
-};
+use crate::type_name_lowering::structure::{concat, literal, qualified, terminal};
 
-fn generic_delimited(
-    base: CodeBlock,
-    params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
-) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
+fn generic_delimited(base: CodeBlock, params: Vec<CodeBlock>) -> CodeBlock {
+    concat([base, dart_layout::type_arguments(params)])
 }
 
-fn generic_wrap(wrapper: &str, params: Vec<CodeBlock>, open: &str, close: &str) -> CodeBlock {
-    concat([
-        literal(wrapper),
-        delimited_soft(
-            if open.is_empty() && !wrapper.is_empty() {
-                " "
-            } else {
-                open
-            },
-            params,
-            ",",
-            close,
-        ),
-    ])
+fn generic_wrap(wrapper: &str, params: Vec<CodeBlock>) -> CodeBlock {
+    concat([literal(wrapper), dart_layout::type_arguments(params)])
 }
 
 fn postfix(inner: CodeBlock, suffix: &str) -> CodeBlock {
     concat([inner, literal(suffix)])
-}
-
-fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) -> CodeBlock {
-    surround(open, join(items, separator), close)
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
@@ -57,44 +35,32 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             terminal(type_name)
         }
         TypeName::Parameter(value) => literal(value.clone()),
-        TypeName::Array(inner) => generic_wrap("List", vec![lower(inner)?], "<", ">"),
+        TypeName::Array(inner) => generic_wrap("List", vec![lower(inner)?]),
         TypeName::ReadonlyArray(_) => {
             Err(unsupported("Dart has no readonly list type expression"))?
         }
-        TypeName::Application { base, arguments } => generic_delimited(
-            lower(base)?,
-            lower_application_arguments(arguments)?,
-            "<",
-            ">",
-        ),
+        TypeName::Application { base, arguments } => {
+            generic_delimited(lower(base)?, lower_application_arguments(arguments)?)
+        }
         TypeName::Union(_) => Err(unsupported("Dart has no union type expression"))?,
         TypeName::Intersection(_) => Err(unsupported("Dart has no intersection type expression"))?,
         TypeName::Pointer(_) => Err(unsupported(
             "Dart pointer lowering requires an explicit FFI pointer type",
         ))?,
         TypeName::Slice(_) => Err(unsupported("Dart has no slice type expression"))?,
-        TypeName::Map { key, value } => {
-            generic_wrap("Map", vec![lower(key)?, lower(value)?], "<", ">")
-        }
+        TypeName::Map { key, value } => generic_wrap("Map", vec![lower(key)?, lower(value)?]),
         TypeName::Optional(inner) => postfix(lower(inner)?, "?"),
-        TypeName::Tuple(elements) if elements.len() == 1 => {
-            concat([literal("("), lower(&elements[0])?, literal(",)")])
+        TypeName::Tuple(elements) => {
+            dart_layout::tuple(elements.iter().map(lower).collect::<Result<_, _>>()?)
         }
-        TypeName::Tuple(elements) => delimited(
-            "(",
-            elements.iter().map(lower).collect::<Result<_, _>>()?,
-            ", ",
-            ")",
-        ),
         TypeName::Reference { .. } => Err(unsupported("Dart has no reference type expression"))?,
         TypeName::Callable {
             parameters,
             returns,
-        } => concat([
+        } => dart_layout::callable(
             lower_callable_returns(returns)?,
-            literal(" Function"),
-            delimited("(", lower_callable_parameters(parameters)?, ", ", ")"),
-        ]),
+            lower_callable_parameters(parameters)?,
+        ),
         TypeName::AssociatedType { .. } => {
             Err(unsupported("Dart has no associated-type expression"))?
         }

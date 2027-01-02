@@ -1,6 +1,2 @@
 /// Supported colors.
-enum Color {
-  red,
-  green,
-  blue
-}
+enum Color { red, green, blue }

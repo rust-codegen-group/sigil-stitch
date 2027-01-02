@@ -123,8 +123,9 @@ The parser lowers its choices through a closed macro-owned `LayoutPlan` (`Inline
 `KotlinAttachedEqualsRhs`, `KotlinCascadeBreakToTail`, `ScalaDefnDelimited`,
 `ScalaAttachedOperatorRhs`, `CSharpAttachedEqualsRhs`,
 `CSharpAttachedEqualsNoInline`, `CSharpAttachedArrowRhs`, `CSharpHuggingCall`,
-`CSharpCatchWhen`, `CSharpAttachedInitializer`, `CSharpCascadeBreakToTail`, or
-`TabRow`) rather than
+`CSharpCatchWhen`, `CSharpAttachedInitializer`, `CSharpCascadeBreakToTail`,
+`DartAttachedEqualsRhs`, `DartAttachedBlockEqualsRhs`, `DartAttachedArrowRhs`,
+`DartAttachedBlockArrowRhs`, `DartCascade`, or `TabRow`) rather than
 passing independent layout booleans through codegen. Macro plans, tabular
 alignment markers, and inline `$comment` suffixes lower through hidden
 grammar-neutral `CodeBlock` helpers (`__sigil_layout_with_options`,
@@ -141,16 +142,21 @@ reuse `lang::lua::__sigil_hugging_call`, quoted Kotlin subscripts, attached
 and `lang::kotlin::__sigil_cascade_break_to_tail`, quoted Scala `+2x`
 declaration-site delimited lists and attached `=` / `<-` / `=>` operator
 right-hand sides reuse `lang::scala::__sigil_defn_delimited` and
-`lang::scala::__sigil_attached_operator_rhs`, and quoted C# `=`/`=>`
-expressions, single-collection hugging calls, `catch (...) when (...)` clauses,
-Allman initializers, and generic initializer cascades reuse
+`lang::scala::__sigil_attached_operator_rhs`, quoted C# `=`/`=>` expressions,
+single-collection hugging calls, `catch (...) when (...)` clauses, Allman
+initializers, and generic initializer cascades reuse
 `lang::csharp::__sigil_attached_equals_rhs`,
 `lang::csharp::__sigil_attached_equals_no_inline`,
 `lang::csharp::__sigil_attached_arrow_rhs`,
 `lang::csharp::__sigil_hugging_call`, `lang::csharp::__sigil_catch_when`,
 `lang::csharp::__sigil_attached_initializer`, and
-`lang::csharp::__sigil_cascade_break_to_tail` so the shared renderer never
-sees
+`lang::csharp::__sigil_cascade_break_to_tail`, and quoted Dart attached `=`/`=>`
+right-hand sides, cascades, and mixed positional + named/optional parameter
+lists reuse `lang::dart::__sigil_attached_equals_rhs`,
+`lang::dart::__sigil_attached_block_equals_rhs`,
+`lang::dart::__sigil_attached_arrow_rhs`,
+`lang::dart::__sigil_attached_block_arrow_rhs`, `lang::dart::__sigil_cascade`,
+and `lang::dart::__sigil_mixed_params` so the shared renderer never sees
 parser-owned language roles or separator expressions.
 
 `CodeNode::Layout(LayoutBlock)` is the shared structured carrier for a target-owned
@@ -165,12 +171,12 @@ column alignment (`TabColumn` and `TabRow`).
 Continuation scopes are interpreted only while the Layout group is active, so
 flat output remains unindented and nested groups do not inherit a leaked
 continuation depth. Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-Swift, Kotlin, Scala, and C# lower their private declaration, type, macro group,
-and inline-comment policies into this carrier and validate structured output
-against the pinned Ruff, Oxfmt, Rustfmt Edition 2024, `gofmt`,
+Swift, Kotlin, Scala, C#, and Dart lower their private declaration, type, macro
+group, and inline-comment policies into this carrier and validate structured
+output against the pinned Ruff, Oxfmt, Rustfmt Edition 2024, `gofmt`,
 `clang-format 23.1.8`, `google-java-format 2.0.0`, `stylua 2.7.0`,
-`swift format 6.3.0`, `ktfmt 0.65.1`, `scalafmt 3.11.5`, and `CSharpier 1.4.3`
-fixed-point oracles;
+`swift format 6.3.0`, `ktfmt 0.65.1`, `scalafmt 3.11.5`, `CSharpier 1.4.3`, and
+`dart format` (Dart SDK `3.14.5`) fixed-point oracles;
 other targets continue using their existing `Nested`, `Sequence`, and
 `SoftBreak` semantics. `TrailingCommaPolicy` records whether a comma is never emitted,
 emitted only on a broken path, or requires a broken path. Target-local comment

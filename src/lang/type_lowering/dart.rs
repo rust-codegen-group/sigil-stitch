@@ -2,10 +2,11 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::CodeBlock;
 use crate::error::{SigilStitchError, TypeDeclarationError};
 use crate::lang::RendererLang;
 use crate::lang::dart::Dart;
+use crate::lang::dart_layout::{self, BodyEmptiness, TypeHeaderParts};
 use crate::spec::modifiers::{TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
 use crate::spec::where_spec::{GenericParamView, WhereConstraint};
@@ -100,62 +101,84 @@ pub(crate) fn lower(
     lang: &Dart,
     type_: ValidatedType<'_>,
 ) -> Result<Vec<CodeBlock>, SigilStitchError> {
-    if type_.kind() == TypeKind::TypeAlias {
-        let mut block = CodeBlock::builder();
-        common::emit_doc(&mut block, lang, &type_);
-        common::emit_structured_annotations(&mut block, &type_, "@", "")?;
-        common::emit_raw_annotations(&mut block, &type_);
-        let mut arguments = Vec::new();
-        let params = type_parameters(&type_, &mut arguments);
-        arguments.push(Arg::TypeName(
-            type_.target_type().expect("validated target").clone(),
-        ));
-        block.add(
-            &format!("typedef {}{params} = %T;", type_.name()),
-            arguments,
-        );
-        block.add_line();
-        return Ok(vec![block.build()?]);
-    }
     let mut block = CodeBlock::builder();
     common::emit_doc(&mut block, lang, &type_);
     common::emit_structured_annotations(&mut block, &type_, "@", "")?;
     common::emit_raw_annotations(&mut block, &type_);
-    let mut format = String::new();
+
+    if type_.kind() == TypeKind::TypeAlias {
+        let target = type_.target_type().expect("validated target").clone();
+        block.add_code(dart_layout::typedef_declaration(
+            type_.name(),
+            lower_type_parameters(&type_),
+            target,
+        ));
+        block.add_line();
+        return Ok(vec![block.build()?]);
+    }
+
+    let has_non_variant_members = type_.fields().is_some()
+        || !type_.methods().is_empty()
+        || !type_.extra_members().is_empty();
+
+    if type_.kind() == TypeKind::Enum
+        && !has_non_variant_members
+        && let Some(validated_variants) = type_.variants()
+        && validated_variants.variants().iter().all(|variant| {
+            variant.doc().is_empty()
+                && variant.annotation_specs().is_empty()
+                && variant.annotations().is_empty()
+        })
+    {
+        let variants = validated_variants
+            .variants()
+            .iter()
+            .map(|variant| CodeBlock::of("%L", variant.name()))
+            .collect::<Result<Vec<_>, _>>()?;
+        block.add("enum %L", type_.name());
+        block.add_code(dart_layout::enum_inline_body(variants));
+        block.add_line();
+        return Ok(vec![block.build()?]);
+    }
+
+    let mut prefix = String::new();
     if type_.modifiers().is_abstract
         || matches!(type_.kind(), TypeKind::Interface | TypeKind::Trait)
     {
-        format.push_str("abstract ");
+        prefix.push_str("abstract ");
     }
-    format.push_str(if type_.kind() == TypeKind::Enum {
+    prefix.push_str(if type_.kind() == TypeKind::Enum {
         "enum "
     } else {
         "class "
     });
-    format.push_str(type_.name());
-    let mut arguments = Vec::new();
-    format.push_str(&type_parameters(&type_, &mut arguments));
-    if let Some(base) = type_.nominal_super_types().first() {
-        format.push_str(" extends %T");
-        arguments.push(Arg::TypeName(base.clone()));
-    }
-    if !type_.implemented_types().is_empty() {
-        format.push_str(" implements ");
-        for (index, implemented) in type_.implemented_types().iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(implemented.clone()));
-        }
-    }
-    format.push_str(" {");
-    block.add(&format, arguments);
+    prefix.push_str(type_.name());
+
+    let is_empty_body = type_.variants().is_none() && !has_non_variant_members;
+    let header = dart_layout::type_declaration_header(TypeHeaderParts {
+        prefix,
+        type_params: lower_type_parameters(&type_),
+        extends: type_.nominal_super_types().first().cloned(),
+        implements: type_.implemented_types().to_vec(),
+        emptiness: if is_empty_body {
+            BodyEmptiness::Empty
+        } else {
+            BodyEmptiness::NonEmpty
+        },
+    });
+    block.add_code(header);
     block.add_line();
+    if is_empty_body {
+        return Ok(vec![block.build()?]);
+    }
+
     block.add("%>", ());
     let variants = common::emit_variants(&mut block, lang, &type_)?;
+    if variants && has_non_variant_members {
+        block.add_line();
+    }
     let fields = common::emit_fields(&mut block, lang, &type_)?;
-    if (variants || fields) && !type_.methods().is_empty() {
+    if fields && !type_.methods().is_empty() {
         block.add_line();
     }
     common::emit_methods(&mut block, lang, &type_)?;
@@ -165,23 +188,17 @@ pub(crate) fn lower(
     Ok(vec![block.build()?])
 }
 
-fn type_parameters(type_: &ValidatedType<'_>, arguments: &mut Vec<Arg>) -> String {
-    if type_.type_params().is_empty() {
-        return String::new();
-    }
-    let mut format = String::from("<");
-    for (index, parameter) in type_.type_params().iter().enumerate() {
-        if index > 0 {
-            format.push_str(", ");
-        }
-        format.push_str(parameter.name());
-        if let Some(bound) = parameter_bounds(parameter, type_.where_constraints()).first() {
-            format.push_str(" extends %T");
-            arguments.push(Arg::TypeName((*bound).clone()));
-        }
-    }
-    format.push('>');
-    format
+fn lower_type_parameters(type_: &ValidatedType<'_>) -> Vec<CodeBlock> {
+    type_
+        .type_params()
+        .iter()
+        .map(|parameter| {
+            let bound = parameter_bounds(parameter, type_.where_constraints())
+                .into_iter()
+                .next();
+            dart_layout::type_parameter(parameter.name(), bound)
+        })
+        .collect()
 }
 
 fn parameter_bounds<'a>(

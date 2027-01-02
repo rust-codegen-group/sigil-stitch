@@ -20,6 +20,7 @@
   - [Java](cookbook_java.md)
   - [Kotlin](cookbook_kotlin.md)
   - [Swift](cookbook_swift.md)
+  - [Dart](cookbook_dart.md)
   - [C++](cookbook_cpp.md)
   - [C](cookbook_c.md)
   - [C#](cookbook_csharp.md)

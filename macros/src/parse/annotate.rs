@@ -895,6 +895,22 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         {
                             annotations[i] = TokenAnnotation::SafeCallQ;
                         }
+                        // Dart null-aware index `a?[0]` (even inside ternary
+                        // `cond ? a?[0] : b`): mark `?` as `PostfixQuestion`
+                        // before ternary classification so `[0]` attaches via
+                        // `CallOpen` and `ternary_depth` is not corrupted.
+                        else if lang == MacroLang::Dart
+                            && i > 0
+                            && i + 1 < tokens.len()
+                            && matches!(
+                                &tokens[i + 1],
+                                TokenTree::Group(g) if g.delimiter() == Delimiter::Bracket
+                            )
+                            && super::util::is_spans_adjacent(&tokens[i - 1], &tokens[i])
+                            && super::util::is_spans_adjacent(&tokens[i], &tokens[i + 1])
+                        {
+                            annotations[i] = TokenAnnotation::PostfixQuestion;
+                        }
                         // PostfixQuestion: `?` span-adjacent to preceding ident, group-close,
                         // or generic close (e.g. `Int?`, `String?`, `(Int)?`, `List<Int>?`,
                         // or Rust `foo()?`, `self.0?`, `{ expr }?`, `a??`).
@@ -936,8 +952,15 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                             &tokens[i - 1],
                                             TokenTree::Ident(id) if *id == "try" || *id == "as"
                                         );
+                                    let is_dart_type_test_q = lang == MacroLang::Dart
+                                        && super::dart_groups::is_dart_type_test_nullable_q(
+                                            tokens,
+                                            &annotations,
+                                            i,
+                                        );
                                     let is_ternary = lang != MacroLang::Rust
                                         && !is_swift_try_or_as_q
+                                        && !is_dart_type_test_q
                                         && has_ternary_colon(tokens, i, !generic_stack.is_empty());
                                     if !is_ternary {
                                         annotations[i] = TokenAnnotation::PostfixQuestion;
@@ -980,6 +1003,10 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             && matches!(&tokens[i + 1], TokenTree::Punct(np) if np.as_char() == '<' || np.as_char() == '=');
                         let is_generic = if is_shift {
                             false
+                        } else if lang == MacroLang::Dart
+                            && super::dart_groups::is_dart_collection_type_args_open(tokens, i)
+                        {
+                            true
                         } else if i == 0 {
                             lang == MacroLang::Java
                         } else {
@@ -1303,6 +1330,22 @@ pub(super) fn is_ternary_question(
                 tokens.get(pos + 1),
                 Some(TokenTree::Punct(next_p)) if matches!(next_p.as_char(), '.' | '?' | ':')
             ))
+    {
+        return false;
+    }
+    if lang == MacroLang::Dart
+        && ((pos >= 3
+            && super::util::is_ellipsis_start(tokens, pos - 3)
+            && matches!(
+                &tokens[pos - 1],
+                TokenTree::Punct(prev_dot) if prev_dot.spacing() == Spacing::Joint
+            ))
+            || (pos + 1 < tokens.len()
+                && matches!(
+                    &tokens[pos + 1],
+                    TokenTree::Group(g) if g.delimiter() == Delimiter::Bracket
+                )
+                && super::util::is_spans_adjacent(&tokens[pos], &tokens[pos + 1])))
     {
         return false;
     }

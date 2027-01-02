@@ -11,6 +11,7 @@ This chapter collects practical, copy-paste-ready recipes for each supported lan
 - [Java](cookbook_java.md) -- class with annotations, interface, enum, abstract class
 - [Kotlin](cookbook_kotlin.md) -- data class, enum, interface, suspend function
 - [Swift](cookbook_swift.md) -- struct with protocol conformance, enum, enum with associated values, protocol
+- [Dart](cookbook_dart.md) -- class with constructor, enum, generic typedef, async function, sealed closed sum
 - [C++](cookbook_cpp.md) -- class with template, using alias, enum class, virtual method, namespace wrapping
 - [C](cookbook_c.md) -- typedef, struct with fields, function declaration, enum
 - [C#](cookbook_csharp.md) -- class with XML doc, interface, enum, record with imports
@@ -30,6 +31,7 @@ different language adapters:
 | Rust       | `pub struct Point { pub x: f64, pub y: f64, }` + separate `impl` block |
 | Go         | `type Point struct { X float64; Y float64 }` |
 | Python     | `class Point: x: float; y: float` |
+| Dart       | `class Point { double x; double y; }` |
 | C#         | `public class Point { public double X; public double Y; }` |
 | Lua        | (no type system -- use `CodeBlock` directly for table constructors) |
 | Scala      | `case class Point(x: Double, y: Double)` |

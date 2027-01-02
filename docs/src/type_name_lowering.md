@@ -401,6 +401,36 @@ through `src/lang/csharp_layout.rs` without rendering types to strings early:
   alphabetical non-`System` namespaces in one contiguous block ending with a
   single newline on import-only files (`just csharpier-csharp`).
 
+## Dart Declaration and Type Layout
+
+Dart declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/dart_layout.rs` without rendering types to strings early:
+
+- generic type arguments (`List<T>`, `Map<K, V>`, and generic applications) and
+  declaration type parameters (`<T extends Bound>`) use coupled layouts with
+  `TrailingCommaPolicy::Never` at `+1x` continuation indent (breaking
+  `extends Bound` at `+2x` only when the parameter name is at least four
+  columns wide), while tuples/records (`()`, `(T,)`, `(A, B)`) and callable
+  `Ret Function(A, B)` parameter lists wrap with `IfBroken` trailing commas
+  (keeping the mandatory comma on single-element `(T,)` records) and `+0x`
+  return-type-to-`Function` breaks;
+- class and abstract class headers collapse empty bodies to `{}`, wrap
+  `extends` at `+2x` and `implements` at `+2x`/`+4x` (cascading broken `<...>`
+  and `extends` clauses into following clauses), and `typedef` declarations
+  distinguish block-like `Callable`/`Tuple` targets from standard `=` targets;
+- function, method, and constructor signatures collapse empty bodies to `{}`,
+  wrap return-type-to-name at `+0x`, place constructor delegations
+  `: super(...)` / `: this(...)` after the parameter list (breaking at `+1x`
+  after flat parameters and indenting wrapped delegation arguments to
+  `+3x`/`+2x`), and attach `async` cleanly;
+- fields compose initializers with `for_inline_composition()` and four-tier
+  block-like vs three-tier standard `= init` wrapping, simple enums stay inline
+  when they fit and wrap with trailing commas (or `;` plus a blank line before
+  extra members), sealed `ClosedSum` declarations lower constructors and fields
+  through the same helpers, and imports render in three sorted groups
+  (`dart:`, `package:`, relative) with no trailing blank line on import-only
+  files (`just dart-format-dart`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

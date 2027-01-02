@@ -93,6 +93,10 @@ impl MacroLang {
         matches!(self, Self::CSharp)
     }
 
+    pub(crate) fn is_dart(self) -> bool {
+        matches!(self, Self::Dart)
+    }
+
     pub(crate) fn is_java(self) -> bool {
         matches!(self, Self::Java)
     }

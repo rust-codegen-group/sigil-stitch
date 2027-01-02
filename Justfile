@@ -89,6 +89,10 @@ scalafmt-scala:
 csharpier-csharp:
     scripts/check-csharpier-csharp.sh
 
+# Check generated Dart against the pinned dart format oracle
+dart-format-dart:
+    scripts/check-dart-format-dart.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

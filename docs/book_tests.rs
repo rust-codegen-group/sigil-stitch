@@ -52,6 +52,9 @@ pub mod cookbook_kotlin {}
 #[doc = include_str!("src/cookbook_swift.md")]
 pub mod cookbook_swift {}
 
+#[doc = include_str!("src/cookbook_dart.md")]
+pub mod cookbook_dart {}
+
 #[doc = include_str!("src/cookbook_cpp.md")]
 pub mod cookbook_cpp {}
 

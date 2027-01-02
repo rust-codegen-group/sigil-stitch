@@ -374,6 +374,8 @@ fn narrow_function_fragment(language: &str, count: usize) -> &'static str {
         ("cpp", 2) => "template <\n    class T,\n    class U\n>\nT work(",
         ("csharp", 1) => "T work<T>(\n    T first\n)\n{",
         ("csharp", 2) => "T work<\n    T,\n    U\n>(\n    T first,\n    U second\n)\n{",
+        ("dart", 1) => "T work<T>(\n  T first,\n) {",
+        ("dart", 2) => "T work<\n  T,\n  U\n>(\n  T first,\n  U second,\n) {",
         ("go", 1) => "func work[\n\tT any,\n]",
         ("go", 2) => "func work[\n\tT any,\n\tU any,\n]",
         ("java", 2) => {

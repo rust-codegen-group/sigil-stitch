@@ -70,18 +70,30 @@ reviewing a PR. For general Rust rules, see the
   / `global::` / `->` / `@ident`, single-line `{ get; set; }` auto-properties,
   Allman `try`/`catch`/`finally` + `do`/`while` + `switch` statement `+1x`
   `case:`/`+2x` body indentation vs semicolon-preserving `switch` expressions,
+  Dart zero-comma `<...>` generics with comparison downgrading, tight
+  `<K, V>{...}` / `const <K, V>{}` / `<T>[...]` collection prefixes,
+  `...`/`...?` spreads, `async*`/`sync*`/`yield*` generators, tight
+  `operator ==(...)` / `operator []=(...)` (excluded alongside `??=` from
+  attached `=` splitting), nullable `?`/`?[` inside ternaries, sole and mixed
+  named/optional parameter lists, `+1x` single/multi `..`/`?..` cascades,
+  constructor ` : ` spacing without breaking `for (final (a: x) in pairs)`,
+  `try`/`on`/`catch`/`finally` and `do`/`while` chaining, `switch` statement
+  body indentation separate from Dart 3 `switch` expressions, and four-tier
+  block-like `=`/`=>` / three-tier standard `=` RHS wrapping,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
   comma lists in Java; calls, parameters, and their `$for` loops in Lua;
   non-collection lists and 1-item collections in Swift; `[...]` subscripts and
   control headers in Kotlin; all comma lists and `$for` loops in Scala;
-  `(...)`/`<...>`/indexers/attributes in C#), and
+  `(...)`/`<...>`/indexers/attributes in C#; `<...>` generics and their `$for`
+  loops in Dart), and
   non-brace control-flow chains such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
   [cpp_groups.rs](../macros/src/parse/cpp_groups.rs),
   [csharp_groups.rs](../macros/src/parse/csharp_groups.rs),
+  [dart_groups.rs](../macros/src/parse/dart_groups.rs),
   [go_groups.rs](../macros/src/parse/go_groups.rs),
   [java_groups.rs](../macros/src/parse/java_groups.rs),
   [kotlin_groups.rs](../macros/src/parse/kotlin_groups.rs),
