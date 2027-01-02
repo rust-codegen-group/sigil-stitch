@@ -1,6 +1,6 @@
 //! Scala language implementation.
 
-use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_block::CodeBlock;
 use crate::error::{FunctionLoweringError, ImportError, SigilStitchError, SourcePreparationError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
@@ -11,7 +11,6 @@ use crate::lang::capability::{
 };
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
-use crate::type_name::TypeName;
 
 /// Scala language implementation.
 ///
@@ -115,6 +114,21 @@ impl Scala {
     }
 }
 
+/// Build a Scala `+2x` (`indent.defnSite`) delimited list authored inside
+/// `sigil_quote!(Scala { ... })` (zero trailing commas).
+#[doc(hidden)]
+pub fn __sigil_defn_delimited(children: CodeBlock, open: &str, close: &str) -> CodeBlock {
+    crate::lang::scala_layout::defn_site_delimited_nodes(open, close, children.nodes)
+}
+
+/// Build a Scala 4-tier `<op> rhs` expression authored inside
+/// `sigil_quote!(Scala { ... })` (`for` generators `<- rhs` and `match`/`catch`
+/// clauses `=> rhs`).
+#[doc(hidden)]
+pub fn __sigil_attached_operator_rhs(operator: &str, rhs: CodeBlock) -> CodeBlock {
+    crate::lang::scala_layout::attached_operator_rhs(operator, rhs)
+}
+
 // A val, var or parameterless getter cannot silently override these methods.
 // Backticks change the spelling, not the member shared with the superclass.
 pub(super) fn getter_conflict(name: &str, owner: Option<TypeKind>) -> Option<&'static str> {
@@ -129,20 +143,6 @@ pub(super) fn getter_conflict(name: &str, owner: Option<TypeKind>) -> Option<&'s
         }
         "ordinal" if owner == Some(TypeKind::Enum) => Some("Scala enums already define ordinal"),
         _ => None,
-    }
-}
-
-pub(super) fn emit_name_and_type(block: &mut CodeBlockBuilder, name: String, ty: &TypeName) {
-    if ty.is_empty() {
-        block.add("%L", name);
-    } else {
-        // Scala lexes `name_:` as one identifier, including the colon.
-        let format = if name.ends_with('_') {
-            "%L : %T"
-        } else {
-            "%L: %T"
-        };
-        block.add(format, (name, ty.clone()));
     }
 }
 
@@ -216,7 +216,7 @@ impl RendererLang for Scala {
         &self,
         type_name: &crate::type_name::TypeName,
     ) -> Result<crate::code_block::CodeBlock, crate::error::SigilStitchError> {
-        crate::lang::type_name_lowering::scala(type_name)
+        crate::lang::type_name_lowering::scala_with_indent(type_name, self.indent_unit())
     }
     fn file_extension(&self) -> &str {
         &self.extension
@@ -685,6 +685,14 @@ impl CodeLang for Scala {
         lines.join("\n")
     }
 
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
+    }
+
     fn render_doc_comment(&self, lines: &[&str]) -> String {
         let mut result = String::from("/**");
         for line in lines {
@@ -716,6 +724,7 @@ impl CodeLang for Scala {
 mod tests {
     use super::*;
     use crate::import::ImportEntry;
+    use crate::type_name::TypeName;
 
     #[test]
     fn test_file_extension() {

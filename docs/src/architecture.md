@@ -473,6 +473,37 @@ types inside callable types at narrow widths, dot-chain wrapping, inline lambda
 body reformatting, opaque `$L`, raw bodies, and runtime source remain
 caller-owned escape hatches.
 
+Scala's private layout planner (`src/lang/scala_layout.rs`) lowers structured
+type expressions (`Array[T]`, `IArray[T]`, `Map[K, V]`, `Option[T]`, `Tuple1[T]`,
+generic applications, `+2x` tuple and callable `(A, B) => Ret` types, `+1x`
+greedy line-packed `A | B` union and `A & B` intersection types, and Scala 3
+wildcards `?`, `? <: T`, `? >: T`), declaration headers (`class`, `case class`,
+`trait`, `enum`, `+2x` generic type parameters with `[T: Ordering]` context
+bounds and `F[_]` higher-kinded parameters, `+2x` primary constructor
+parameters with attached `= default`, `+2x` `extends Base` / `with Trait`
+clauses staying attached to broken `)`/`]` delimiters, and empty `{}` bodies),
+`type` aliases and newtypes, function/method/auxiliary-constructor signatures
+(including empty `= {}` bodies and `+2x` `: ReturnType` wrapping on
+zero-parameter `def`s), fields and accessor properties (4-tier field `: Type`
+with trailing-underscore `name_ : Type` separation and 4-tier attached `= rhs`),
+structured `@Name(...)` annotations (`+1x`), enum variants, `ClosedSum`
+declarations, and 3-group blank-line-separated imports (`scala.*` / `java.*` /
+third-party, single-newline EOF on import-only files) into the same
+`LayoutBlock` carrier. Scala follows `scalafmt 3.11.5` rules (`runner.dialect =
+scala3`, `indent.main = indent.callSite = n`, `indent.defnSite =
+indent.extendSite = 2 * n`) and is verified as a fixed point by the pinned
+`scalafmt 3.11.5` oracle (`just scalafmt-scala`) across widths 45, 60, 80, and
+100 for structured builder/import suites and widths 60, 80, and 100 for
+`sigil_quote!(Scala { ... })` statements, operators, control flow, and comments
+in both 2-space default (`Scala::new()`) and 4-space
+(`Scala::new().with_indent("    ")`) styles. `Scala::render_doc_comment`
+intentionally preserves multi-line Scaladoc (`/**\n * ...\n */`, verified with
+`docstrings.style = keep` and `docstrings.forceBlankLineBefore = false` because
+`CodeLang::render_doc_comment` is width-agnostic); top-level infix `|`/`&`
+types on `val`/`var` fields with initializers when even `+2x` overflows,
+dot-chain wrapping, opaque `$L`, raw bodies, and runtime source remain
+caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

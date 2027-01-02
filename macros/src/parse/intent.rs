@@ -13,6 +13,7 @@ pub(super) fn classify_branch(tokens: &[TokenTree], lang: MacroLang) -> BranchIn
         MacroLang::Cpp => cpp_intent(tokens),
         MacroLang::Swift => swift_intent(tokens),
         MacroLang::Kotlin => kotlin_intent(tokens),
+        MacroLang::Scala => scala_intent(tokens),
         MacroLang::Haskell => haskell_intent(tokens),
         MacroLang::OCaml => ocaml_intent(tokens),
         MacroLang::Bash | MacroLang::Zsh => shell_intent(tokens),
@@ -35,6 +36,14 @@ fn kotlin_intent(tokens: &[TokenTree]) -> BranchIntent {
         0
     };
     common_intent(&tokens[start..])
+}
+
+fn scala_intent(tokens: &[TokenTree]) -> BranchIntent {
+    if super::scala_groups::is_scala_for_header(tokens) {
+        BranchIntent::For
+    } else {
+        common_intent(tokens)
+    }
 }
 
 fn go_intent(tokens: &[TokenTree]) -> BranchIntent {

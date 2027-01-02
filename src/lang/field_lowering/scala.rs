@@ -5,14 +5,13 @@
 use crate::code_block::CodeBlock;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
-use crate::lang::scala::{Scala, emit_name_and_type, getter_conflict};
+use crate::lang::scala::{Scala, getter_conflict};
+use crate::lang::scala_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
-use super::{
-    collect_escaped_name_collisions, collect_invalid_identifiers, emit_annotations, emit_doc,
-};
+use super::{collect_escaped_name_collisions, collect_invalid_identifiers, emit_doc};
 
 const CAPABILITIES: &[FieldCapability] = &[
     FieldCapability::ExplicitType,
@@ -134,48 +133,84 @@ pub(crate) fn collect_validation_errors(
     }
 }
 
+pub(crate) fn record_payload_items(lang: &Scala, fields: ValidatedFields<'_>) -> Vec<CodeBlock> {
+    fields
+        .fields()
+        .iter()
+        .enumerate()
+        .map(|(index, field)| {
+            scala_layout::typed_name(
+                lang.escape_parameter_name(field.name(), index == 0),
+                field.field_type(),
+            )
+        })
+        .collect()
+}
+
 pub(crate) fn lower(
     lang: &Scala,
     fields: ValidatedFields<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
     if fields.context() == FieldContext::ClosedSumRecordPayload {
-        for (index, field) in fields.fields().iter().enumerate() {
+        for (index, item) in record_payload_items(lang, fields).into_iter().enumerate() {
             if index > 0 {
                 block.add(", ", ());
             }
-            emit_name_and_type(
-                &mut block,
-                lang.escape_parameter_name(field.name(), index == 0),
-                field.field_type(),
-            );
+            block.push_nodes(item.nodes);
         }
         return block.build();
     }
     for field in fields.fields() {
         emit_doc(&mut block, lang, field);
-        emit_annotations(&mut block, field, "@", "")?;
-        block.add(
-            "%L",
+        scala_layout::emit_annotations(&mut block, field.annotation_specs());
+        for annotation in field.annotations() {
+            block.add_code(annotation.clone());
+            block.add_line();
+        }
+        let prefix = format!(
+            "{}{}",
             lang.render_visibility(field.modifiers().visibility, DeclarationContext::Member),
-        );
-        block.add(
             if field.modifiers().is_readonly {
                 "val "
             } else {
                 "var "
-            },
-            (),
+            }
         );
-        emit_name_and_type(
-            &mut block,
+        let decl = scala_layout::field_declaration(
+            prefix,
             lang.escape_field_name(field.name()),
             field.field_type(),
+            field.initializer().cloned(),
+            lang.indent_unit(),
         );
-        if let Some(initializer) = field.initializer() {
-            block.add(" = %L", initializer.clone());
-        }
+        block.push_nodes(decl.nodes);
         block.add_line();
     }
     block.build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::CodeLang;
+    use crate::spec::field_spec::{FieldSequenceIntent, FieldSpec};
+    use crate::type_name::TypeName;
+
+    #[test]
+    fn lower_closed_sum_record_payload_joins_items_inline() {
+        let lang = Scala::new();
+        let fields = vec![
+            FieldSpec::of("using", TypeName::primitive("String")),
+            FieldSpec::of("count_", TypeName::primitive("Int")),
+        ];
+        let intent = FieldSequenceIntent::closed_sum_record_payload(&fields, "Event", "Scored");
+        lang.validate_fields(intent).unwrap();
+        let validated = ValidatedFields::new(intent);
+        let block = lang.lower_fields(validated).unwrap();
+        assert_eq!(
+            block.render_standalone(&lang, 80).unwrap(),
+            "`using`: String, count_ : Int"
+        );
+    }
 }

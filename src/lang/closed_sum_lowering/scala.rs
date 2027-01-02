@@ -4,12 +4,14 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
+use crate::lang::field_lowering::scala::record_payload_items;
 use crate::lang::scala::Scala;
+use crate::lang::scala_layout;
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
 use crate::spec::modifiers::{DeclarationContext, Visibility};
 
-use super::{emit_annotations, emit_case_annotations, emit_case_doc, emit_doc};
+use super::{emit_case_doc, emit_doc};
 
 pub(crate) fn validate(lang: &Scala, sum: ClosedSumIntent<'_>) -> Result<(), SigilStitchError> {
     if !matches!(
@@ -42,7 +44,11 @@ pub(crate) fn validate(lang: &Scala, sum: ClosedSumIntent<'_>) -> Result<(), Sig
         .into());
     }
     if !sum.type_params().is_empty() {
-        return Err(TypeDeclarationError::InvalidTypeDeclaration { type_name: sum.name().to_string(), reason: "Scala closed sums with type parameters are unsupported until every case can preserve the root type arguments".to_string() }.into());
+        return Err(TypeDeclarationError::InvalidTypeDeclaration {
+            type_name: sum.name().to_string(),
+            reason: "Scala closed sums with type parameters are unsupported until every case can preserve the root type arguments".to_string(),
+        }
+        .into());
     }
     if !sum.where_constraints().is_empty() {
         return Err(TypeDeclarationError::InvalidTypeDeclaration {
@@ -75,7 +81,11 @@ pub(crate) fn lower(
 ) -> Result<Vec<CodeBlock>, SigilStitchError> {
     let mut block = CodeBlock::builder();
     emit_doc(&mut block, lang, sum.intent());
-    emit_annotations(&mut block, sum.intent(), "@", "")?;
+    scala_layout::emit_annotations(&mut block, sum.intent().annotation_specs());
+    for annotation in sum.intent().annotations() {
+        block.add_code(annotation.clone());
+        block.add_line();
+    }
     block.add(
         &format!(
             "{}enum {} {{",
@@ -88,21 +98,24 @@ pub(crate) fn lower(
     block.add("%>", ());
     for case in sum.cases() {
         emit_case_doc(&mut block, lang, case.intent());
-        emit_case_annotations(&mut block, case.intent(), "@", "")?;
+        scala_layout::emit_annotations(&mut block, case.intent().annotation_specs());
+        for annotation in case.intent().annotations() {
+            block.add_code(annotation.clone());
+            block.add_line();
+        }
         block.add(&format!("case {}", case.name()), ());
         if !case.positional_payload().is_empty() {
-            block.add("(", ());
-            for (index, payload) in case.positional_payload().iter().enumerate() {
-                if index > 0 {
-                    block.add(", ", ());
-                }
-                block.add(&format!("value{index}: %T"), payload.clone());
-            }
-            block.add(")", ());
+            let items = case
+                .positional_payload()
+                .iter()
+                .enumerate()
+                .map(|(index, payload)| scala_layout::typed_name(format!("value{index}"), payload))
+                .collect();
+            block.push_nodes(scala_layout::case_payload(items).nodes);
         } else if let Some(fields) = case.record_payload() {
-            block.add("(", ());
-            block.add_code(lang.lower_fields(fields.clone())?);
-            block.add(")", ());
+            block.push_nodes(
+                scala_layout::case_payload(record_payload_items(lang, fields.clone())).nodes,
+            );
         }
         block.add_line();
     }

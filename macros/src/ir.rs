@@ -161,7 +161,7 @@ pub(crate) enum LayoutPlan {
     LuaHuggingCall,
     /// A 4-tier `= rhs` right-hand side (`Flat` -> `AllLinesFlat` -> `AdaptiveFirstLine`
     /// -> indented fallback) used by Rust `let`/`const`/`static`/`type`, C 3+-item
-    /// braced initializers, and Lua assignments.
+    /// braced initializers, Lua assignments, and Swift `let`/`var`/`typealias`.
     AttachedEqualsRhs,
     /// A Java delimited list (`Flat` -> optional `AllLinesFlat` -> `Fallback`,
     /// never emitting trailing commas).
@@ -178,6 +178,17 @@ pub(crate) enum LayoutPlan {
     /// Couple a leading Kotlin declaration group with a trailing `= rhs` choice
     /// so breaking the leading group cascades into breaking after `=`.
     KotlinCascadeBreakToTail,
+    /// A Scala `+2x` (`indent.defnSite`) delimited list lowered through
+    /// `lang::scala::__sigil_defn_delimited` (zero trailing commas).
+    ScalaDefnDelimited {
+        open: &'static str,
+        close: &'static str,
+    },
+    /// A Scala attached `<op> rhs` expression (4-tier `= rhs` / `<- rhs` and
+    /// 2-tier `case ... => rhs`) lowered through
+    /// `lang::scala::__sigil_attached_operator_rhs` (with opaque-multiline
+    /// preservation).
+    ScalaAttachedOperatorRhs { operator: &'static str },
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -234,7 +245,9 @@ impl LayoutPlan {
             | Self::JavaAttachedAssignmentRhs { .. }
             | Self::KotlinSubscript
             | Self::KotlinAttachedEqualsRhs
-            | Self::KotlinCascadeBreakToTail => true,
+            | Self::KotlinCascadeBreakToTail
+            | Self::ScalaDefnDelimited { .. }
+            | Self::ScalaAttachedOperatorRhs { .. } => true,
         }
     }
 }

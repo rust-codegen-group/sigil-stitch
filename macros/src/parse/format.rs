@@ -78,6 +78,11 @@ pub(super) fn tokens_to_format_with_policy(
                 |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
             )
         }
+        MacroSpacingPolicy::Scala(context) => super::scala_groups::format_special_statement(
+            tokens,
+            context,
+            |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
+        ),
         MacroSpacingPolicy::Python(_) => {
             super::python_expressions::format_expression(tokens, policy, |fragment| {
                 format_regular_tokens(fragment, lang, policy)

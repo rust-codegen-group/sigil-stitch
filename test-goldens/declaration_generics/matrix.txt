@@ -1980,11 +1980,16 @@ def work[T](first: T): T = {
   body
 }
 ===== scala type one width=12 =====
-class Box[T] {
-  var value: T
+class Box[
+    T
+] {
+  var value
+      : T
 }
 ===== scala function one width=12 =====
-def work[T](first: T): T = {
+def work[T](
+    first: T
+): T = {
   body
 }
 ===== scala type many width=100 =====
@@ -1996,12 +2001,21 @@ def work[T, U](first: T, second: U): T = {
   body
 }
 ===== scala type many width=12 =====
-class Box[T, U] {
-  var value: T
+class Box[
+    T,
+    U
+] {
+  var value
+      : T
 }
 ===== scala function many width=12 =====
-def work[T, U](first: T,
-  second: U): T = {
+def work[
+    T,
+    U
+](
+    first: T,
+    second: U
+): T = {
   body
 }
 ===== scala type bounded width=100 =====
@@ -2013,11 +2027,18 @@ def work[T <: Bound](first: T): T = {
   body
 }
 ===== scala type bounded width=12 =====
-class Box[T <: Bound] {
-  var value: T
+class Box[
+    T <: Bound
+] {
+  var value
+      : T
 }
 ===== scala function bounded width=12 =====
-def work[T <: Bound](first: T): T = {
+def work[
+    T <: Bound
+](
+    first: T
+): T = {
   body
 }
 ===== scala type explicit-constraint width=100 =====
@@ -2025,16 +2046,22 @@ class Box[T <: Bound] {
   var value: T
 }
 ===== scala type explicit-constraint width=12 =====
-class Box[T <: Bound] {
-  var value: T
+class Box[
+    T <: Bound
+] {
+  var value
+      : T
 }
 ===== scala type context-bound width=100 =====
-class Box[T : Context] {
+class Box[T: Context] {
   var value: T
 }
 ===== scala type context-bound width=12 =====
-class Box[T : Context] {
-  var value: T
+class Box[
+    T: Context
+] {
+  var value
+      : T
 }
 ===== scala type lifetime width=100 =====
 ERROR: TypeDeclaration { source: InvalidTypeParameter { type_name: "Box", parameter_name: "'a", reason: "scala type parameters require an ordinary non-keyword identifier" } }
@@ -2045,15 +2072,22 @@ class Box[F[_]] {
   var value: F
 }
 ===== scala type higher-kinded width=12 =====
-class Box[F[_]] {
-  var value: F
+class Box[
+    F[_]
+] {
+  var value
+      : F
 }
 ===== scala function context-bound width=100 =====
-def work[T : Context](value: Value): Value = {
+def work[T: Context](value: Value): Value = {
   body
 }
 ===== scala function context-bound width=12 =====
-def work[T : Context](value: Value): Value = {
+def work[
+    T: Context
+](
+    value: Value
+): Value = {
   body
 }
 ===== scala function lifetime width=100 =====
@@ -2065,7 +2099,11 @@ def work[F[_]](value: Value): Value = {
   body
 }
 ===== scala function higher-kinded width=12 =====
-def work[F[_]](value: Value): Value = {
+def work[
+    F[_]
+](
+    value: Value
+): Value = {
   body
 }
 ===== scala function explicit-constraint width=100 =====
@@ -2073,7 +2111,11 @@ def work[T <: Bound](value: T): T = {
   body
 }
 ===== scala function explicit-constraint width=12 =====
-def work[T <: Bound](value: T): T = {
+def work[
+    T <: Bound
+](
+    value: T
+): T = {
   body
 }
 ===== scala type imported-constraints width=100 =====
@@ -2094,14 +2136,23 @@ def work[T <: FirstConstraint, U <: SecondConstraint](value: T): U = {
 import alpha.FirstConstraint
 import beta.SecondConstraint
 
-class Box[T <: FirstConstraint, U <: SecondConstraint] {
-  var value: T
+class Box[
+    T <: FirstConstraint,
+    U <: SecondConstraint
+] {
+  var value
+      : T
 }
 ===== scala function imported-constraints width=12 =====
 import alpha.FirstConstraint
 import beta.SecondConstraint
 
-def work[T <: FirstConstraint, U <: SecondConstraint](value: T): U = {
+def work[
+    T <: FirstConstraint,
+    U <: SecondConstraint
+](
+    value: T
+): U = {
   body
 }
 ===== swift type zero width=100 =====

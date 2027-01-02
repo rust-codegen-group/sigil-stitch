@@ -4,15 +4,15 @@
 
 use std::collections::HashMap;
 
-use crate::code_block::{Arg, CodeBlock, CodeBlockBuilder};
+use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::error::{SigilStitchError, TypeDeclarationError};
-use crate::lang::function_lowering::inline_default_value;
-use crate::lang::scala::{Scala, emit_name_and_type, getter_conflict};
+use crate::lang::scala::{Scala, getter_conflict};
+use crate::lang::scala_layout::{self, BodyEmptiness, EmptyCtorParens, TypeHeaderParts};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::parameter_spec::ParameterSpec;
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
-use crate::spec::where_spec::{GenericParamView, WhereConstraint};
+use crate::spec::where_spec::{GenericParamDomain, GenericParamView, WhereConstraint};
 use crate::type_name::TypeName;
 
 use super::common;
@@ -192,85 +192,94 @@ pub(crate) fn lower(
     lang: &Scala,
     type_: ValidatedType<'_>,
 ) -> Result<Vec<CodeBlock>, SigilStitchError> {
+    let visibility =
+        lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel);
     if type_.kind() == TypeKind::TypeAlias {
         let mut block = CodeBlock::builder();
-        preamble(&mut block, lang, &type_)?;
-        let mut arguments = Vec::new();
-        let params = type_parameters(&type_, &mut arguments)?;
-        arguments.push(Arg::TypeName(
-            type_.target_type().expect("validated target").clone(),
-        ));
-        block.add(
-            &format!(
-                "{}type {}{params} = %T",
-                lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
-                type_.name()
-            ),
-            arguments,
+        preamble(&mut block, lang, &type_);
+        let params = type_parameters(&type_)?;
+        let target = type_.target_type().expect("validated target").clone();
+        let decl = scala_layout::type_alias_declaration(
+            format!("{visibility}type {}", type_.name()),
+            params,
+            target,
         );
+        block.push_nodes(decl.nodes);
         block.add_line();
         return Ok(vec![block.build()?]);
     }
     if type_.kind() == TypeKind::Newtype {
         let mut block = CodeBlock::builder();
-        preamble(&mut block, lang, &type_)?;
-        let mut arguments = Vec::new();
-        let params = type_parameters(&type_, &mut arguments)?;
-        arguments.push(Arg::TypeName(
-            type_.target_type().expect("validated target").clone(),
-        ));
-        block.add(
-            &format!(
-                "{}class {}{params}(val value: %T)",
-                lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
-                type_.name()
-            ),
-            arguments,
+        preamble(&mut block, lang, &type_);
+        let params = type_parameters(&type_)?;
+        let target = type_.target_type().expect("validated target").clone();
+        let decl = scala_layout::newtype_declaration(
+            format!("{visibility}class {}", type_.name()),
+            params,
+            target,
         );
+        block.push_nodes(decl.nodes);
         block.add_line();
         return Ok(vec![block.build()?]);
     }
+
     let mut block = CodeBlock::builder();
-    preamble(&mut block, lang, &type_)?;
-    let mut format = String::new();
-    format.push_str(
-        lang.render_visibility(type_.modifiers().visibility, DeclarationContext::TopLevel),
-    );
+    preamble(&mut block, lang, &type_);
+    let mut prefix = String::from(visibility);
     if type_.modifiers().is_abstract {
-        format.push_str("abstract ");
+        prefix.push_str("abstract ");
     }
-    format.push_str(match type_.kind() {
+    prefix.push_str(match type_.kind() {
         TypeKind::Class => "class ",
         TypeKind::Struct => "case class ",
         TypeKind::Interface | TypeKind::Trait => "trait ",
         TypeKind::Enum => "enum ",
         TypeKind::TypeAlias | TypeKind::Newtype => unreachable!(),
     });
-    format.push_str(type_.name());
-    let mut arguments = Vec::new();
-    format.push_str(&type_parameters(&type_, &mut arguments)?);
-    if !type_.primary_constructor_parameters().is_empty() {
-        format.push_str("(%L)");
-        arguments.push(Arg::Code(primary_constructor(
-            lang,
-            type_.primary_constructor_parameters(),
-        )?));
-    } else if type_.kind() == TypeKind::Struct {
-        format.push_str("()");
-    }
-    let bases: Vec<_> = type_
+    prefix.push_str(type_.name());
+
+    let type_params = type_parameters(&type_)?;
+    let primary_ctor_params =
+        primary_constructor_items(lang, type_.primary_constructor_parameters());
+    let empty_ctor_parens = if type_.kind() == TypeKind::Struct {
+        EmptyCtorParens::Emit
+    } else {
+        EmptyCtorParens::Omit
+    };
+    let bases: Vec<TypeName> = type_
         .nominal_super_types()
         .iter()
         .chain(type_.implemented_types())
+        .cloned()
         .collect();
-    for (index, base) in bases.into_iter().enumerate() {
-        format.push_str(if index == 0 { " extends " } else { " with " });
-        format.push_str("%T");
-        arguments.push(Arg::TypeName(base.clone()));
-    }
-    format.push_str(" {");
-    block.add(&format, arguments);
+    let is_empty = type_.variants().is_none()
+        && type_.fields().is_none()
+        && type_.properties().is_empty()
+        && type_.methods().is_empty()
+        && type_.extra_members().is_empty();
+    let emptiness = if is_empty {
+        BodyEmptiness::Empty
+    } else {
+        BodyEmptiness::NonEmpty
+    };
+
+    let header = scala_layout::type_declaration_header(
+        TypeHeaderParts {
+            prefix,
+            type_params,
+            primary_ctor_params,
+            empty_ctor_parens,
+            bases,
+            emptiness,
+        },
+        lang.indent_unit(),
+    );
+    block.push_nodes(header.nodes);
     block.add_line();
+    if emptiness == BodyEmptiness::Empty {
+        return Ok(vec![block.build()?]);
+    }
+
     block.add("%>", ());
     let variants = common::emit_variants(&mut block, lang, &type_)?;
     let fields = common::emit_fields(&mut block, lang, &type_)?;
@@ -290,42 +299,27 @@ pub(crate) fn lower(
     Ok(vec![block.build()?])
 }
 
-fn type_parameters(
-    type_: &ValidatedType<'_>,
-    arguments: &mut Vec<Arg>,
-) -> Result<String, SigilStitchError> {
-    if type_.type_params().is_empty() {
-        return Ok(String::new());
-    }
-    let mut format = String::from("[");
-    for (index, parameter) in type_.type_params().iter().enumerate() {
-        if index > 0 {
-            format.push_str(", ");
-        }
-        format.push_str(parameter.name());
-        if let crate::spec::where_spec::GenericParamDomain::Single { kind: Some(kind) } =
-            parameter.domain().as_ref()
-        {
-            format.push_str(&crate::lang::scala::generic_kind_suffix(kind)?);
-        }
-        let bounds = parameter_bounds(parameter, type_.where_constraints());
-        if !bounds.is_empty() {
-            format.push_str(" <: ");
-            for (bound_index, bound) in bounds.into_iter().enumerate() {
-                if bound_index > 0 {
-                    format.push_str(" with ");
-                }
-                format.push_str("%T");
-                arguments.push(Arg::TypeName(bound.clone()));
+fn type_parameters(type_: &ValidatedType<'_>) -> Result<Vec<CodeBlock>, SigilStitchError> {
+    let mut items = Vec::with_capacity(type_.type_params().len());
+    for parameter in type_.type_params() {
+        let kind_suffix = match parameter.domain().as_ref() {
+            GenericParamDomain::Single { kind: Some(kind) } => {
+                crate::lang::scala::generic_kind_suffix(kind)?
             }
-        }
-        for bound in parameter.context_bounds() {
-            format.push_str(" : %T");
-            arguments.push(Arg::TypeName(bound.clone()));
-        }
+            _ => String::new(),
+        };
+        let bounds: Vec<TypeName> = parameter_bounds(&parameter, type_.where_constraints())
+            .into_iter()
+            .cloned()
+            .collect();
+        items.push(scala_layout::type_parameter(
+            parameter.name(),
+            &kind_suffix,
+            &bounds,
+            parameter.context_bounds(),
+        ));
     }
-    format.push(']');
-    Ok(format)
+    Ok(items)
 }
 
 fn parameter_bounds<'a>(
@@ -345,49 +339,41 @@ fn parameter_bounds<'a>(
     bounds
 }
 
-fn preamble(
-    block: &mut CodeBlockBuilder,
-    lang: &Scala,
-    type_: &ValidatedType<'_>,
-) -> Result<(), SigilStitchError> {
+fn preamble(block: &mut CodeBlockBuilder, lang: &Scala, type_: &ValidatedType<'_>) {
     common::emit_doc(block, lang, type_);
-    common::emit_structured_annotations(block, type_, "@", "")?;
+    scala_layout::emit_annotations(block, type_.annotation_specs());
     common::emit_raw_annotations(block, type_);
-    Ok(())
 }
 
-fn primary_constructor(
-    lang: &Scala,
-    parameters: &[ParameterSpec],
-) -> Result<CodeBlock, SigilStitchError> {
-    let mut block = CodeBlock::builder();
-    for (index, parameter) in parameters.iter().enumerate() {
-        if index > 0 {
-            block.add(",%W", ());
-        }
-        if parameter.has_storage_visibility() {
-            block.add(
-                lang.render_visibility(parameter.storage_visibility(), DeclarationContext::Member),
-                (),
-            );
-        }
-        if parameter.is_mutable_property() {
-            block.add("var ", ());
-        } else if parameter.is_property() {
-            block.add("val ", ());
-        }
-        let starts_clause =
-            index == 0 && !parameter.is_property() && !parameter.is_mutable_property();
-        emit_name_and_type(
-            &mut block,
-            lang.escape_parameter_name(parameter.name(), starts_clause),
-            parameter.param_type(),
-        );
-        if let Some(default) = parameter.default_value() {
-            block.add(" = %L", inline_default_value(default));
-        }
-    }
-    block.build()
+fn primary_constructor_items(lang: &Scala, parameters: &[ParameterSpec]) -> Vec<CodeBlock> {
+    parameters
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| {
+            let mut prefix = String::new();
+            if parameter.has_storage_visibility() {
+                prefix.push_str(
+                    lang.render_visibility(
+                        parameter.storage_visibility(),
+                        DeclarationContext::Member,
+                    ),
+                );
+            }
+            if parameter.is_mutable_property() {
+                prefix.push_str("var ");
+            } else if parameter.is_property() {
+                prefix.push_str("val ");
+            }
+            let starts_clause =
+                index == 0 && !parameter.is_property() && !parameter.is_mutable_property();
+            scala_layout::parameter_item(
+                &prefix,
+                lang.escape_parameter_name(parameter.name(), starts_clause),
+                parameter.param_type(),
+                parameter.default_value().cloned(),
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn is_identifier(name: &str) -> bool {

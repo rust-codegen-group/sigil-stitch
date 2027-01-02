@@ -121,6 +121,12 @@ pub(super) fn classify(
     if lang.is_kotlin() {
         return super::kotlin_groups::classify_kotlin_brace(prefix_tokens, group, after_tokens);
     }
+
+    // Scala classifies single-line inline lambdas (`{ x => x + 1 }`), empty
+    // single-line `{}`, and multiline/declaration blocks explicitly.
+    if lang.is_scala() {
+        return super::scala_groups::classify_scala_brace(prefix_tokens, group, after_tokens);
+    }
     if looks_like_control_flow_header(prefix_tokens, lang) {
         return BraceKind::ControlFlow;
     }

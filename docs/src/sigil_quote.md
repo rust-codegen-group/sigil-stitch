@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, and `Kotlin`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, and `Scala`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -539,7 +539,7 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 `# A` in Python, `-- A` in Lua) to `a,` and break the enclosing list cleanly.
 Statement-end comments in JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-Swift, and Kotlin do not charge against the preceding code width; Swift uses a
+Swift, Kotlin, and Scala do not charge against the preceding code width; Swift uses a
 two-space separator (`spacesBeforeEndOfLineComments: 2`), while in Go, inline
 comments align in columns across adjacent statements, calls, composite literals,
 type arguments, and paren-block entries while staying single-space separated in
@@ -1615,12 +1615,12 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, and Kotlin structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, and Scala structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
 `sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
 `sigil_quote!(C { ... })`, `sigil_quote!(Cpp { ... })`,
-`sigil_quote!(Java { ... })`, `sigil_quote!(Lua { ... })`, `sigil_quote!(Swift { ... })`, and `sigil_quote!(Kotlin { ... })` follow the same
+`sigil_quote!(Java { ... })`, `sigil_quote!(Lua { ... })`, `sigil_quote!(Swift { ... })`, `sigil_quote!(Kotlin { ... })`, and `sigil_quote!(Scala { ... })` follow the same
 language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
@@ -1712,6 +1712,18 @@ language-owned macro policy seam:
   inline `$comment(...)` suffixes are verified against the pinned `ktfmt 0.65.1`
   oracle (`just ktfmt-kotlin`) in both Kotlinlang (4-space) and Google
   (2-space) styles.
+- **Scala**: Call-site `+1x` calls, `[...]` type arguments, annotations,
+  tuples, and control headers alongside definition-site `+2x` `[...]` type
+  parameters and `(...)` parameter/curried/lambda clauses (with zero trailing
+  commas and attached `(implicit` / `(using` headers), tight `private[pkg]` /
+  `protected[pkg]`, Scala 3 `?` wildcards, trailing-`_` `name_ : Type`, spaced
+  `::` / `:::` / `:+` / `+:` / `=:=` / `<:<` / `list @ head :: tail`, tight
+  `_*` and `xs*` varargs, inline-padded `{ x => x + 1 }` and multiline
+  `list.map { x => ... }` lambdas, `try`/`catch`/`finally` and `for`/`yield`
+  chaining, tabular-aligned `case ... =>` match/catch clauses, 4-tier attached
+  `= rhs` / `<- rhs` / `=> rhs` wrapping, and deferred inline `$comment(...)`
+  suffixes are verified against the pinned `scalafmt 3.11.5` oracle
+  (`just scalafmt-scala`) in both 2-space default and 4-space styles.
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

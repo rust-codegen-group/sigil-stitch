@@ -1,2 +1,1 @@
-class Worker extends Actor with Logging with Serializable {
-}
+class Worker extends Actor with Logging with Serializable {}

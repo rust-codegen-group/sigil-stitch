@@ -63,7 +63,7 @@ pub(crate) use php::lower as php;
 pub(crate) use python::lower as python;
 pub(crate) use ruby::lower as ruby;
 pub(crate) use rust::lower as rust;
-pub(crate) use scala::lower as scala;
+pub(crate) use scala::lower_with_indent as scala_with_indent;
 pub(crate) use swift::lower as swift;
 pub(crate) use typescript::lower as typescript;
 pub(crate) use zsh::lower as zsh;
