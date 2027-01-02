@@ -78,6 +78,7 @@ pub(crate) mod property_lowering;
 mod python_function_lowering;
 mod python_layout;
 mod ruby_function_lowering;
+mod ruby_layout;
 mod rust_function_lowering;
 mod rust_layout;
 mod scala_function_lowering;

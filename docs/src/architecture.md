@@ -554,6 +554,27 @@ Mixed positional + named/optional parameter lists in `sigil_quote!` assume
 Dart's canonical 2-space indentation (`Dart::new()`); opaque `$L`, raw bodies,
 dot-chain wrapping, and runtime source remain caller-owned escape hatches.
 
+Ruby's private layout planner (`src/lang/ruby_layout.rs`) lowers `FunSpec`
+parameter lists (omitting empty `()` on zero-parameter methods and wrapping
+non-empty parameters coupled with `TrailingCommaPolicy::Never` and width-ignored
+`#` comment suffixes), while `Ruby::render_imports` emits double-quoted
+`require "module"` statements (with `import_only_file_suffix() == ""` and
+`trim_trailing_blank_lines() == true`), `Ruby::render_doc_comment` attaches
+`#` comments directly above `class`/`module`/`def`/constant declarations with
+no blank separator line, default (`Visibility::Inherited`) member methods omit
+redundant `public` directives, and enum constants compose structured
+discriminants inline so compound hash/array/call discriminants wrap at the
+target width. Ruby follows `rubyfmt 0.14.1` rules—including zero trailing
+commas across parameters, calls, arrays, subscripts, and hashes, tight `{k: v}`
+hashes vs space-padded `{ |x| ... }` / `{ }` inline blocks, un-hugged
+single-collection calls, attached `=` assignments without post-`=` line breaks,
+`case`/`when`/`in`/`else` dedenting, and `begin`/`def`/`class`/`module`/`do` +
+`rescue`/`else`/`ensure` chains—and is verified as a byte-exact fixed point at
+120 columns (2-space indentation) by the pinned `rubyfmt 0.14.1` oracle
+(`just rubyfmt-ruby`), with non-ignored layout tests exercising the same rules
+across 40, 60, 80, and 120 columns. Opaque `$L`, raw bodies, and runtime source
+remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

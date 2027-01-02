@@ -52,6 +52,14 @@ fn is_swift_case_label_format(format: &str) -> bool {
     is_c_case_label_format(format) || format.starts_with("@unknown default:")
 }
 
+fn is_ruby_case_label_format(format: &str) -> bool {
+    format == "else"
+        || format.starts_with("else ")
+        || format.starts_with("else%L")
+        || format.starts_with("when ")
+        || format.starts_with("in ")
+}
+
 fn is_switch_case_or_default(stmt: &Statement, is_label: fn(&str) -> bool) -> bool {
     match stmt {
         Statement::Line(formatted) | Statement::Terminated(formatted) => {
@@ -209,6 +217,18 @@ pub(super) fn rewrite_swift_switch_body(stmts: Vec<Statement>) -> Vec<Statement>
     rewrite_switch_body(
         stmts,
         is_swift_case_label_format,
+        SwitchLabelIndentMode::DedentLabels,
+    )
+}
+
+/// Ruby (`rubyfmt 0.14.1`): dedent `when ...`, `in ...`, and `else` clauses
+/// (and immediately attached leading comments or clause-emitting `$for`/`$if`
+/// blocks) to the `case` indent level while keeping clause bodies indented one
+/// level deeper.
+pub(super) fn rewrite_ruby_case_body(stmts: Vec<Statement>) -> Vec<Statement> {
+    rewrite_switch_body(
+        stmts,
+        is_ruby_case_label_format,
         SwitchLabelIndentMode::DedentLabels,
     )
 }

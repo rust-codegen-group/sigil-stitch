@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, `Scala`, `CSharp`, and `Dart`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, and `Dart`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -537,9 +537,9 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 ```
 
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
-`# A` in Python, `-- A` in Lua) to `a,` and break the enclosing list cleanly.
+`# A` in Python/Ruby, `-- A` in Lua) to `a,` and break the enclosing list cleanly.
 Statement-end comments in JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-Swift, Kotlin, Scala, C#, and Dart do not charge against the preceding code width; Swift uses a
+Ruby, Swift, Kotlin, Scala, C#, and Dart do not charge against the preceding code width; Swift uses a
 two-space separator (`spacesBeforeEndOfLineComments: 2`), while in Go, inline
 comments align in columns across adjacent statements, calls, composite literals,
 type arguments, and paren-block entries while staying single-space separated in
@@ -1615,15 +1615,15 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, C#, and Dart structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, C#, Dart, and Ruby structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
 `sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
 `sigil_quote!(C { ... })`, `sigil_quote!(Cpp { ... })`,
 `sigil_quote!(Java { ... })`, `sigil_quote!(Lua { ... })`,
 `sigil_quote!(Swift { ... })`, `sigil_quote!(Kotlin { ... })`,
-`sigil_quote!(Scala { ... })`, `sigil_quote!(CSharp { ... })`, and
-`sigil_quote!(Dart { ... })` follow the same
+`sigil_quote!(Scala { ... })`, `sigil_quote!(CSharp { ... })`,
+`sigil_quote!(Dart { ... })`, and `sigil_quote!(Ruby { ... })` follow the same
 language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
@@ -1757,6 +1757,21 @@ language-owned macro policy seam:
   collapse, four-tier block-like `=`/`=>` and three-tier standard `=` RHS
   wrapping, and deferred inline `$comment(...)` suffixes are verified against
   the pinned Dart SDK `3.14.5` (`dart format`) oracle (`just dart-format-dart`).
+- **Ruby**: Coupled calls, `def` method parameters (including `def self.name`,
+  `def name?`, `def name!`, `def name=`, `def []`, and `def []=`), stabby
+  lambda parameters (`-> (x)`), arrays, subscripts, and hashes with zero
+  trailing commas (including `$for` loops and explicit multiline hashes/arrays),
+  tight `{k: v}` hashes (including keyword keys such as `{class: "btn"}` and
+  expression-position hashes inside inline blocks or after `**`/`!`/operators)
+  vs padded `{ |x| ... }` / `{ }` inline blocks vs multiline `{ ... }` brace
+  blocks and lambdas, predicate `ident?`, spaced `=~`/`!~` vs unary `~`, tight
+  `&.` and top-level `::Foo`, beginless `..10`/`...10` and endless `(1..)`
+  ranges, `&:sym`, `and`/`or`/`not` spacing, block parameter pipes
+  (`|x|`, `|k, v|`, `|x;tmp|`), `if`/`elsif`/`else` (including inline blocks and
+  hashes in `elsif` conditions), `unless`/`else`, `begin`/`def`/`class`/
+  `module`/`do` + `rescue`/`else`/`ensure` chains, `case`/`when`/`in`/`else`
+  dedenting, and deferred inline `$comment(...)` suffixes are verified against
+  the pinned `rubyfmt 0.14.1` oracle (`just rubyfmt-ruby`).
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

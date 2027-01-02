@@ -289,12 +289,16 @@ fn postfix_question_nullable_languages() {
         ann_at(&annotate_lang("int?", MacroLang::Dart), 1),
         TokenAnnotation::PostfixQuestion
     );
+    assert_eq!(
+        ann_at(&annotate_lang("foo?", MacroLang::Ruby), 1),
+        TokenAnnotation::PostfixQuestion
+    );
 }
 
 #[test]
 fn postfix_question_not_in_other_languages() {
     assert_eq!(
-        ann_at(&annotate_lang("foo?", MacroLang::Ruby), 1),
+        ann_at(&annotate_lang("x?", MacroLang::Python), 1),
         TokenAnnotation::Normal
     );
     assert_eq!(
@@ -1003,13 +1007,13 @@ fn non_ternary_questions_in_ocaml_haskell_php_java_and_ruby() {
     assert_eq!(ann_at(&ocaml_labeled, 3), TokenAnnotation::NullablePrefix);
 
     // Ruby predicate `ident?` (including parenthesized calls like `include?(x)`)
-    // followed by a symbol does not leak ternary depth onto later colons.
+    // attaches tightly via `PostfixQuestion` and does not leak ternary depth onto later colons.
     let ruby_pred_sym = annotate_lang(
         "status: items.empty? ? :none : :some, limit: 10",
         MacroLang::Ruby,
     );
     // "status" ":" "items" "." "empty" "?" "?" ":" "none" ":" ":" "some" "," "limit" ":" "10"
-    assert_eq!(ann_at(&ruby_pred_sym, 5), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&ruby_pred_sym, 5), TokenAnnotation::PostfixQuestion);
     assert_eq!(ann_at(&ruby_pred_sym, 7), TokenAnnotation::SymbolColon);
     assert_eq!(ann_at(&ruby_pred_sym, 9), TokenAnnotation::Normal);
     assert_eq!(ann_at(&ruby_pred_sym, 10), TokenAnnotation::SymbolColon);
@@ -1019,7 +1023,11 @@ fn non_ternary_questions_in_ocaml_haskell_php_java_and_ruby() {
         MacroLang::Ruby,
     );
     // "status" ":" "items" "." "include" "?" "(x)" "?" ":" "none" ":" ":" "some" "," "limit" ":" "10"
-    assert_eq!(ann_at(&ruby_paren_pred_sym, 5), TokenAnnotation::Normal);
+    assert_eq!(
+        ann_at(&ruby_paren_pred_sym, 5),
+        TokenAnnotation::PostfixQuestion
+    );
+    assert_eq!(ann_at(&ruby_paren_pred_sym, 6), TokenAnnotation::CallOpen);
     assert_eq!(
         ann_at(&ruby_paren_pred_sym, 8),
         TokenAnnotation::SymbolColon

@@ -20,6 +20,7 @@ mod lang;
 mod lua_groups;
 mod python_expressions;
 mod recovery;
+mod ruby_groups;
 mod rust_groups;
 mod rust_interpolation;
 mod scala_groups;

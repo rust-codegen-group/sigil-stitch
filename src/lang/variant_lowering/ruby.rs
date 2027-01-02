@@ -3,6 +3,7 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, VariantLoweringError};
 use crate::lang::ruby::Ruby;
 use crate::spec::enum_variant_spec::{ValidatedVariants, VariantIntent};
@@ -41,9 +42,16 @@ pub(crate) fn lower(
         emit_doc(&mut block, lang, variant);
         emit_raw_annotations(&mut block, variant);
         if let Some(discriminant) = variant.discriminant() {
-            block.add(&format!("{} = %L", variant.name()), discriminant.clone());
+            block.push_nodes(vec![
+                CodeNode::Literal(format!("{} = ", variant.name())),
+                CodeNode::Nested(discriminant.clone().for_inline_composition()),
+            ]);
         } else {
-            block.add(&format!("{} = :{}", variant.name(), variant.name()), ());
+            block.push_nodes(vec![CodeNode::Literal(format!(
+                "{} = :{}",
+                variant.name(),
+                variant.name()
+            ))]);
         }
         block.add_line();
     }

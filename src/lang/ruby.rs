@@ -311,7 +311,7 @@ impl CodeLang for Ruby {
                 Visibility::Public => "public\n",
                 Visibility::Private => "private\n",
                 Visibility::Protected => "protected\n",
-                Visibility::Inherited => "public\n",
+                Visibility::Inherited => "",
                 Visibility::PublicCrate | Visibility::PublicSuper => "public\n",
             },
             DeclarationContext::InterfaceMember => "",
@@ -321,33 +321,40 @@ impl CodeLang for Ruby {
     fn render_imports(&self, imports: &ImportGroup) -> String {
         let mut lines = Vec::new();
         for entry in imports.entries() {
-            if entry.is_side_effect || entry.name.is_empty() || entry.is_wildcard {
-                lines.push(format!("require '{}'", entry.module));
+            let target = if entry.is_side_effect || entry.name.is_empty() || entry.is_wildcard {
+                entry.module.clone()
+            } else if entry.module.is_empty() {
+                entry.resolved_name().to_owned()
             } else {
-                let module_path = entry.module.replace("::", "/");
-                let name = entry.resolved_name();
-                if entry.module.is_empty() {
-                    lines.push(format!("require '{}'", name));
-                } else {
-                    lines.push(format!("require '{module_path}'",));
-                }
-            }
+                entry.module.replace("::", "/")
+            };
+            lines.push(format!("require {}", self.render_string_literal(&target)));
         }
         lines.sort();
         lines.dedup();
         lines.join("\n")
     }
 
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
+    }
+
     fn render_doc_comment(&self, lines: &[&str]) -> String {
-        let mut out = String::new();
-        for line in lines {
-            if line.is_empty() {
-                out.push_str("#\n");
-            } else {
-                out.push_str(&format!("# {line}\n"));
-            }
-        }
-        out
+        lines
+            .iter()
+            .map(|line| {
+                if line.is_empty() {
+                    "#".to_string()
+                } else {
+                    format!("# {line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 }
 
@@ -427,20 +434,30 @@ mod tests {
                 is_side_effect: true,
                 is_wildcard: false,
             },
+            ImportEntry {
+                module: String::new(),
+                name: "set".to_string(),
+                alias: None,
+                is_type_only: false,
+                is_side_effect: false,
+                is_wildcard: false,
+            },
         ];
         let group = ImportGroup::from(entries);
         let out = ruby.render_imports(&group);
-        assert!(out.contains("require 'json'"));
-        assert!(out.contains("require 'net/http'"));
+        assert_eq!(
+            out,
+            "require \"json\"\nrequire \"net/http\"\nrequire \"set\""
+        );
+        assert_eq!(ruby.import_only_file_suffix(), "");
+        assert!(ruby.trim_trailing_blank_lines());
     }
 
     #[test]
     fn test_render_doc_comment() {
         let ruby = Ruby::new();
         let out = ruby.render_doc_comment(&["Says hello.", "", "@param name [String]"]);
-        assert!(out.contains("# Says hello.\n"));
-        assert!(out.contains("#\n"));
-        assert!(out.contains("# @param name [String]\n"));
+        assert_eq!(out, "# Says hello.\n#\n# @param name [String]");
     }
 
     #[test]
@@ -474,6 +491,14 @@ mod tests {
         assert_eq!(
             ruby.render_visibility(Visibility::Private, DeclarationContext::Member),
             "private\n"
+        );
+        assert_eq!(
+            ruby.render_visibility(Visibility::Protected, DeclarationContext::Member),
+            "protected\n"
+        );
+        assert_eq!(
+            ruby.render_visibility(Visibility::Inherited, DeclarationContext::Member),
+            ""
         );
         assert_eq!(
             ruby.render_visibility(Visibility::Public, DeclarationContext::TopLevel),

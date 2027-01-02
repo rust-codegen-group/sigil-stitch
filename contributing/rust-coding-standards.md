@@ -183,7 +183,7 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
   `just book-test` (`cargo test --locked --manifest-path docs/Cargo.toml --doc`),
   keeping [docs/book_tests.rs](../docs/book_tests.rs) aligned with
   [docs/src/SUMMARY.md](../docs/src/SUMMARY.md).
-- **Keep UI, Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, C#, Dart, and semver gates green.** Update `trybuild` fixtures under
+- **Keep UI, Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Ruby, Swift, Kotlin, Scala, C#, Dart, and semver gates green.** Update `trybuild` fixtures under
   `tests/ui/` for macro or deprecation diagnostics, verify Python formatting
   changes with `just ruff-python`, verify JavaScript formatting changes with
   `just oxfmt-javascript`, verify TypeScript formatting changes with
@@ -192,7 +192,8 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
   C formatting changes with `just clang-format-c`, verify C++ formatting
   changes with `just clang-format-cpp`, verify Java formatting changes with
   `just google-java-format-java`, verify Lua formatting changes with
-  `just stylua-lua`, verify Swift formatting changes with
+  `just stylua-lua`, verify Ruby formatting changes with `just rubyfmt-ruby`,
+  verify Swift formatting changes with
   `just swift-format-swift`, verify Kotlin formatting changes with
   `just ktfmt-kotlin`, verify Scala formatting changes with
   `just scalafmt-scala`, verify C# formatting changes with
@@ -220,6 +221,7 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
 | C++ Clang-format compatibility | `just clang-format-cpp` |
 | Java Google-java-format compatibility | `just google-java-format-java` |
 | Lua StyLua compatibility | `just stylua-lua` |
+| Ruby rubyfmt compatibility | `just rubyfmt-ruby` |
 | Swift `swift format` compatibility | `just swift-format-swift` |
 | Kotlin Ktfmt compatibility | `just ktfmt-kotlin` |
 | Scala Scalafmt compatibility | `just scalafmt-scala` |

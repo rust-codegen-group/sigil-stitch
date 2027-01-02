@@ -10,8 +10,8 @@ fn test_hash_constructor() {
     b.add("config = {", ());
     b.add_line();
     b.add("%>", ());
-    b.add_statement("host: 'localhost'", ());
-    b.add_statement("port: 8080", ());
+    b.add_statement("host: 'localhost',", ());
+    b.add_statement("port: 8080,", ());
     b.add_statement("debug: true", ());
     b.add("%<", ());
     b.add("}", ());
@@ -66,7 +66,6 @@ fn test_case_when() {
     let mut b = CodeBlock::builder();
     b.add("case x", ());
     b.add_line();
-    b.add("%>", ());
     b.add("when 0", ());
     b.add_line();
     b.add("%>", ());
@@ -81,9 +80,6 @@ fn test_case_when() {
     b.add_line();
     b.add("%>", ());
     b.add_statement("'many'", ());
-    b.add("%<", ());
-    b.add("end", ());
-    b.add_line();
     b.add("%<", ());
     b.add("end", ());
     b.add_line();

@@ -431,6 +431,24 @@ through `src/lang/dart_layout.rs` without rendering types to strings early:
   (`dart:`, `package:`, relative) with no trailing blank line on import-only
   files (`just dart-format-dart`).
 
+## Ruby Declaration Layout
+
+Ruby declaration lowerers build structured `LayoutBlock` capsules through
+`src/lang/ruby_layout.rs` without rendering fragments to strings early:
+
+- `FunSpec` omits empty `()` on zero-parameter methods (`def work`) and wraps
+  non-empty parameter lists (with inline default values) coupled with
+  `TrailingCommaPolicy::Never` and deferred width-ignored `#` suffixes;
+- `TypeSpec` lowers `class Name [< Superclass]` and `module Name` with `#` doc
+  comments directly above the declaration, default `Visibility::Inherited`
+  member methods omitting redundant `public` lines, and explicit
+  `Public`/`Private`/`Protected` member visibility emitted before the method's
+  doc comment;
+- enum variants lower `NAME = :NAME` or `NAME = <discriminant>` using inline
+  composition so structured hash/array/call discriminants wrap cleanly at width,
+  and `require "module"` imports render double-quoted with no trailing blank
+  line on import-only files (`just rubyfmt-ruby`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

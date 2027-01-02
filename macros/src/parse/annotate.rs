@@ -451,12 +451,13 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                     '&' | '*' | '-' => {
                         // ArrowOp: `-` that forms `->` and is span-adjacent to
                         // preceding token (member access like `cfg->host`).
-                        // In Java, Swift, Kotlin, and Scala, `->` is always a spaced
+                        // In Java, Ruby, Swift, Kotlin, and Scala, `->` is always a spaced
                         // arrow (lambda, switch/when, tuple association, or function type).
                         if ch == '-'
                             && !matches!(
                                 lang,
                                 MacroLang::Java
+                                    | MacroLang::Ruby
                                     | MacroLang::Swift
                                     | MacroLang::Kotlin
                                     | MacroLang::Scala
@@ -896,10 +897,11 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                             annotations[i] = TokenAnnotation::SafeCallQ;
                         }
                         // Dart null-aware index `a?[0]` (even inside ternary
-                        // `cond ? a?[0] : b`): mark `?` as `PostfixQuestion`
-                        // before ternary classification so `[0]` attaches via
-                        // `CallOpen` and `ternary_depth` is not corrupted.
-                        else if lang == MacroLang::Dart
+                        // `cond ? a?[0] : b`) and Ruby predicate method suffixes
+                        // (`x.empty?`, `items.include?(x)`, `defined?(x)`,
+                        // excluding compact ternaries `a?b:c`) attach tightly
+                        // as `PostfixQuestion` before ternary classification.
+                        else if (lang == MacroLang::Dart
                             && i > 0
                             && i + 1 < tokens.len()
                             && matches!(
@@ -907,7 +909,9 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                 TokenTree::Group(g) if g.delimiter() == Delimiter::Bracket
                             )
                             && super::util::is_spans_adjacent(&tokens[i - 1], &tokens[i])
-                            && super::util::is_spans_adjacent(&tokens[i], &tokens[i + 1])
+                            && super::util::is_spans_adjacent(&tokens[i], &tokens[i + 1]))
+                            || (lang == MacroLang::Ruby
+                                && super::ruby_groups::is_ruby_predicate_question(tokens, i))
                         {
                             annotations[i] = TokenAnnotation::PostfixQuestion;
                         }
@@ -1360,24 +1364,6 @@ pub(super) fn is_ternary_question(
             _ => false,
         };
         if is_wildcard {
-            return false;
-        }
-    }
-    if lang == MacroLang::Ruby && pos > 0 && matches!(&tokens[pos - 1], TokenTree::Ident(_)) && {
-        let prev_end = tokens[pos - 1].span().end();
-        let q_start = p.span().start();
-        prev_end.line == q_start.line && prev_end.column == q_start.column
-    } {
-        let next_is_adjacent = tokens.get(pos + 1).is_some_and(|next| {
-            let q_end = p.span().end();
-            let next_start = next.span().start();
-            q_end.line == next_start.line && q_end.column == next_start.column
-        });
-        let next_is_call_paren = matches!(
-            tokens.get(pos + 1),
-            Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
-        );
-        if !next_is_adjacent || next_is_call_paren || !has_ternary_colon(tokens, pos, false) {
             return false;
         }
     }
