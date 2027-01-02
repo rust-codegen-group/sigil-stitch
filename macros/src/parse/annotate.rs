@@ -831,15 +831,17 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                 annotations[i] = TokenAnnotation::SlashSep;
                             }
                         }
-                        // Shell: leading `/` or non-adjacent prev with Alone spacing —
-                        // treat as path prefix (e.g. `/usr/local`), without fusing
-                        // non-adjacent `ls /$$dir`, `ls /$N(dir)`, `ls /?`, or `ls /.env`.
+                        // Shell: leading `/` (start of slice or after whitespace) —
+                        // suppress space after `/` without fusing onto the preceding
+                        // command (`ls /usr/local/bin`, `cat /etc/hosts`), while
+                        // prev-adjacent paths (`#!/usr/bin/env`, `>/dev/null`, `a/b/c`,
+                        // `./lib.sh`) keep `SlashSep` above.
                         if lang.is_shell()
                             && p.spacing() == Spacing::Alone
                             && annotations[i] != TokenAnnotation::SlashSep
                             && next_adj
                         {
-                            annotations[i] = TokenAnnotation::SlashSep;
+                            annotations[i] = TokenAnnotation::PrefixOp;
                         }
                     }
                     '.' if lang.is_shell() => {

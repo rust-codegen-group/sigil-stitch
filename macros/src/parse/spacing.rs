@@ -14,6 +14,7 @@ use super::lua_groups::LuaContext;
 use super::ruby_groups::RubyContext;
 use super::rust_groups::RustContext;
 use super::scala_groups::ScalaContext;
+use super::shell_groups::{ShellContext, ShellDialect};
 use super::swift_groups::SwiftContext;
 use super::util::{
     AngleGroupMatch, group_has_explicit_newline, is_comma, is_ident, strip_trailing_inline_comments,
@@ -92,6 +93,7 @@ pub(super) enum MacroSpacingPolicy {
     Swift(SwiftContext),
     Kotlin(KotlinContext),
     Scala(ScalaContext),
+    Shell(ShellContext),
 }
 
 /// Deferred line-suffix policy selected for an inline `$comment(...)`.
@@ -164,6 +166,10 @@ impl MacroSpacingPolicy {
             Self::Kotlin(KotlinContext::statement())
         } else if lang.is_scala() {
             Self::Scala(ScalaContext::statement())
+        } else if lang == MacroLang::Bash {
+            Self::Shell(ShellContext::statement(ShellDialect::Bash))
+        } else if lang == MacroLang::Zsh {
+            Self::Shell(ShellContext::statement(ShellDialect::Zsh))
         } else {
             Self::Generic
         }
@@ -201,6 +207,10 @@ impl MacroSpacingPolicy {
             Self::Kotlin(KotlinContext::control_header())
         } else if lang.is_scala() {
             Self::Scala(ScalaContext::control_header())
+        } else if lang == MacroLang::Bash {
+            Self::Shell(ShellContext::control_header(ShellDialect::Bash))
+        } else if lang == MacroLang::Zsh {
+            Self::Shell(ShellContext::control_header(ShellDialect::Zsh))
         } else {
             Self::for_language(lang)
         }
@@ -226,6 +236,7 @@ impl MacroSpacingPolicy {
             Self::Swift(context) => Self::Swift(context.with_layout()),
             Self::Kotlin(context) => Self::Kotlin(context.with_layout()),
             Self::Scala(context) => Self::Scala(context.with_layout()),
+            Self::Shell(context) => Self::Shell(context.with_layout()),
         }
     }
 
@@ -234,6 +245,13 @@ impl MacroSpacingPolicy {
         mut separator: LoopSeparator,
         body_tokens: &[TokenTree],
     ) -> LoopSeparator {
+        if let Self::Shell(context) = self
+            && context.is_array_layout()
+            && is_string_literal(&separator.expr, " ")
+        {
+            separator.intent = SeparatorIntent::Space;
+            return separator;
+        }
         if self.break_after_comma() && is_string_literal(&separator.expr, ", ") {
             separator.intent = SeparatorIntent::CommaSpace {
                 inline_soft_break: matches!(
@@ -262,7 +280,7 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::C(context) => context.loop_trailing_comma_cap(),
-            Self::Cpp(_) | Self::Java(_) | Self::Ruby(_) | Self::Scala(_) => {
+            Self::Cpp(_) | Self::Java(_) | Self::Ruby(_) | Self::Scala(_) | Self::Shell(_) => {
                 LoopTrailingCommaCap::Forbidden
             }
             Self::CSharp(context) => context.loop_trailing_comma_cap(),
@@ -300,6 +318,7 @@ impl MacroSpacingPolicy {
             Self::Swift(context) => Some(context.inline_comment_suffix()),
             Self::Kotlin(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Scala(context) => Some(trailing_space_comment_suffix(context.in_layout())),
+            Self::Shell(context) => Some(context.inline_comment_suffix()),
         }
     }
 
@@ -458,6 +477,13 @@ impl MacroSpacingPolicy {
             Self::Ruby(context) => context.annotate_group(tokens, pos, group, annotation),
             Self::Swift(context) => context.annotate_group(tokens, pos, group, annotation),
             Self::Scala(context) => context.annotate_group(tokens, pos, group, annotation),
+            Self::Shell(_)
+                if group.delimiter() == Delimiter::Brace
+                    && pos > 0
+                    && super::util::is_spans_adjacent(&tokens[pos - 1], &tokens[pos]) =>
+            {
+                TokenAnnotation::CallOpen
+            }
             _ => annotation,
         }
     }
@@ -509,6 +535,9 @@ impl MacroSpacingPolicy {
             }
             Self::Scala(parent) => {
                 return Self::Scala(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::Shell(parent) => {
+                return Self::Shell(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Python(parent) => parent,
             Self::Generic => return Self::Generic,
@@ -611,6 +640,9 @@ impl MacroSpacingPolicy {
             Self::Scala(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
+            Self::Shell(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
             Self::Python(context) => context,
             Self::Generic => return annotation,
         };
@@ -701,6 +733,20 @@ impl MacroSpacingPolicy {
             Self::Swift(context) => context.break_after_comma(),
             Self::Kotlin(context) => context.break_after_comma(),
             Self::Scala(context) => context.break_after_comma(),
+            Self::Shell(_) => false,
+        }
+    }
+
+    pub(super) fn pads_shell_test_bracket(
+        self,
+        tokens: &[TokenTree],
+        pos: usize,
+        group: &Group,
+        annotation: TokenAnnotation,
+    ) -> bool {
+        match self {
+            Self::Shell(context) => context.pads_test_bracket(tokens, pos, group, annotation),
+            _ => false,
         }
     }
 
@@ -822,6 +868,7 @@ impl MacroSpacingPolicy {
             Self::Swift(context) => return context.layout_spec(group, inner, open, close),
             Self::Kotlin(context) => return context.layout_spec(group, inner, open, close),
             Self::Scala(context) => return context.layout_spec(group, inner, open, close),
+            Self::Shell(_) => return None,
             Self::Python(context) => context,
             Self::Generic => return None,
         };
@@ -1144,7 +1191,14 @@ pub(super) fn maybe_space_with_colon(
     // No space before certain punctuation.
     if let PrevTokenKind::Punct(ch, _) = current {
         match ch {
-            ',' | ';' | ')' | ']' => return,
+            ',' | ')' | ']' => return,
+            ';' if !matches!(
+                annotation,
+                TokenAnnotation::SpacedBinaryPunct | TokenAnnotation::PrefixOp
+            ) =>
+            {
+                return;
+            }
             '.' if !matches!(
                 annotation,
                 TokenAnnotation::DotArg

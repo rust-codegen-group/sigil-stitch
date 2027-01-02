@@ -247,6 +247,19 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: scripts/check-rubyfmt-ruby.sh
 
+  shfmt-shell:
+    name: Shfmt Shell compatibility
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/sigil-stitch
+          key: shfmt-${{ runner.os }}-${{ hashFiles('scripts/check-shfmt-shell.sh') }}
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/check-shfmt-shell.sh
+
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
@@ -311,7 +324,7 @@ jobs:
   basics:
     name: Basics
     runs-on: ubuntu-latest
-    needs: [fmt, clippy, doc, semver, examples, ruff-python, oxfmt-javascript, oxfmt-typescript, rustfmt-rust, gofmt-go, clang-format-c, clang-format-cpp, google-java-format-java, stylua-lua, swift-format-swift, ktfmt-kotlin, scalafmt-scala, csharpier-csharp, dart-format-dart, rubyfmt-ruby]
+    needs: [fmt, clippy, doc, semver, examples, ruff-python, oxfmt-javascript, oxfmt-typescript, rustfmt-rust, gofmt-go, clang-format-c, clang-format-cpp, google-java-format-java, stylua-lua, swift-format-swift, ktfmt-kotlin, scalafmt-scala, csharpier-csharp, dart-format-dart, rubyfmt-ruby, shfmt-shell]
     steps:
       - run: exit 0
 

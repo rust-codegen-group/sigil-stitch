@@ -1,4 +1,4 @@
-use crate::ir::{ConditionalBranch, MetaIf, Statement};
+use crate::ir::{ConditionalBranch, FormattedCode, MetaIf, QuoteArg, Statement, StringValue};
 
 use super::MacroLang;
 
@@ -308,6 +308,177 @@ pub(super) fn rewrite_dart_switch_body(stmts: Vec<Statement>) -> Vec<Statement> 
     if in_case_body {
         out.push(Statement::Dedent);
     }
+
+    out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShellCaseLineKind {
+    PatternOnly,
+    SingleLineArm,
+    TerminatesArm,
+    Body,
+}
+
+fn shell_case_line_text(formatted: &FormattedCode) -> &str {
+    let trailing_comments = formatted
+        .args()
+        .iter()
+        .rev()
+        .take_while(|arg| matches!(arg, QuoteArg::LineSuffixComment { .. }))
+        .count();
+    let mut format = formatted.format();
+    for _ in 0..trailing_comments {
+        if let Some(stripped) = format.strip_suffix("%L") {
+            format = stripped;
+        }
+    }
+    let trimmed = format.trim();
+    let non_comment_args = &formatted.args()[..formatted.args().len() - trailing_comments];
+    if trimmed == "%L"
+        && let [QuoteArg::Literal(StringValue::Literal(text))] = non_comment_args
+    {
+        return text.trim();
+    }
+    trimmed
+}
+
+fn ends_with_shell_case_terminator(text: &str) -> bool {
+    text.ends_with(";;") || text.ends_with(";&") || text.ends_with(";;&") || text.ends_with(";|")
+}
+
+fn classify_shell_case_line(
+    formatted: &FormattedCode,
+    expecting_pattern: bool,
+) -> ShellCaseLineKind {
+    let text = shell_case_line_text(formatted);
+    if matches!(text, ";;" | ";&" | ";;&" | ";|") {
+        return ShellCaseLineKind::TerminatesArm;
+    }
+    if ends_with_shell_case_terminator(text) {
+        if !expecting_pattern {
+            return ShellCaseLineKind::TerminatesArm;
+        }
+        let before_term = text
+            .trim_end_matches(";;&")
+            .trim_end_matches(";;")
+            .trim_end_matches(";&")
+            .trim_end_matches(";|")
+            .trim();
+        if before_term.contains(')') {
+            return ShellCaseLineKind::SingleLineArm;
+        }
+        return ShellCaseLineKind::TerminatesArm;
+    }
+    if (text.starts_with('(') && text.ends_with(')'))
+        || (text.ends_with(')') && !text.contains('('))
+    {
+        return ShellCaseLineKind::PatternOnly;
+    }
+    ShellCaseLineKind::Body
+}
+
+fn shell_case_comment_precedes_pattern(stmts: &[Statement], start: usize) -> bool {
+    let mut k = start + 1;
+    while k < stmts.len() && matches!(stmts[k], Statement::Comment(_)) {
+        k += 1;
+    }
+    match stmts.get(k) {
+        Some(Statement::Line(formatted) | Statement::Terminated(formatted)) => matches!(
+            classify_shell_case_line(formatted, true),
+            ShellCaseLineKind::PatternOnly | ShellCaseLineKind::SingleLineArm
+        ),
+        _ => false,
+    }
+}
+
+fn reindent_if_dedented(out: &mut Vec<Statement>, dedented: &mut bool) {
+    if *dedented {
+        out.push(Statement::Indent);
+        *dedented = false;
+    }
+}
+
+/// Bash/Zsh (`shfmt` default without `-ci`): dedent `case ... in` pattern
+/// labels (`(start | restart)`, `$L("start)")`, `(*)`) and their immediately
+/// attached leading comments to the `case` indent column while keeping arm
+/// bodies and `;;`/`;&`/`;;&` terminators indented one level deeper.
+pub(super) fn rewrite_shell_case_body(stmts: Vec<Statement>) -> Vec<Statement> {
+    let comment_before_pattern: Vec<bool> = (0..stmts.len())
+        .map(|i| {
+            matches!(stmts[i], Statement::Comment(_))
+                && shell_case_comment_precedes_pattern(&stmts, i)
+        })
+        .collect();
+
+    let mut out = Vec::with_capacity(stmts.len() + 8);
+    let mut expecting_pattern = true;
+    let mut dedented = false;
+
+    for (stmt, leading_comment) in stmts.into_iter().zip(comment_before_pattern) {
+        match stmt {
+            Statement::BlankLine => {
+                reindent_if_dedented(&mut out, &mut dedented);
+                out.push(Statement::BlankLine);
+            }
+            Statement::Comment(comment) if expecting_pattern && leading_comment => {
+                if !dedented {
+                    out.push(Statement::Dedent);
+                    dedented = true;
+                }
+                out.push(Statement::Comment(comment));
+            }
+            Statement::MetaIf(meta_if) if expecting_pattern => {
+                reindent_if_dedented(&mut out, &mut dedented);
+                out.push(Statement::MetaIf(rewrite_meta_if_bodies(
+                    meta_if,
+                    rewrite_shell_case_body,
+                )));
+            }
+            Statement::MetaFor {
+                pat,
+                iter_expr,
+                separator,
+                body,
+            } if expecting_pattern => {
+                reindent_if_dedented(&mut out, &mut dedented);
+                out.push(Statement::MetaFor {
+                    pat,
+                    iter_expr,
+                    separator,
+                    body: rewrite_shell_case_body(body),
+                });
+            }
+            Statement::Line(formatted) | Statement::Terminated(formatted) => {
+                let kind = classify_shell_case_line(&formatted, expecting_pattern);
+                if expecting_pattern
+                    && matches!(
+                        kind,
+                        ShellCaseLineKind::PatternOnly | ShellCaseLineKind::SingleLineArm
+                    )
+                {
+                    if !dedented {
+                        out.push(Statement::Dedent);
+                        dedented = true;
+                    }
+                    out.push(Statement::Line(formatted));
+                    expecting_pattern = kind == ShellCaseLineKind::SingleLineArm;
+                } else {
+                    reindent_if_dedented(&mut out, &mut dedented);
+                    out.push(Statement::Line(formatted));
+                    if kind == ShellCaseLineKind::TerminatesArm {
+                        expecting_pattern = true;
+                    }
+                }
+            }
+            other => {
+                reindent_if_dedented(&mut out, &mut dedented);
+                out.push(other);
+            }
+        }
+    }
+
+    reindent_if_dedented(&mut out, &mut dedented);
 
     out
 }

@@ -20,6 +20,7 @@ This chapter collects practical, copy-paste-ready recipes for each supported lan
 - [Scala](cookbook_scala.md) -- case class, trait with type parameter, enum, bounded type parameter, newtype
 - [Haskell](cookbook_haskell.md) -- data record with deriving, type class, function with split signature, newtype, type alias
 - [OCaml](cookbook_ocaml.md) -- record type, function with curried params, module block, type alias, pattern match
+- [Shell (Bash/Zsh)](cookbook_shell.md) -- function, imports, structured arrays, pipelines, redirections, control flow, Zsh parameter flags
 
 ## Cross-language comparison
 
@@ -39,6 +40,7 @@ different language adapters:
 | Scala      | `case class Point(x: Double, y: Double)` |
 | Haskell    | `data Point = Point { pointX :: Double, pointY :: Double }` |
 | OCaml      | `type point = { x : float; y : float }` |
+| Bash / Zsh | (no type system -- use `FunSpec` and `sigil_quote!` for scripts, arrays, and pipelines) |
 
 Each `CodeLang` adapter owns the declaration's complete target grammar:
 keywords, delimiters, field ordering, visibility rendering, and whether methods

@@ -95,6 +95,17 @@ reviewing a PR. For general Rust rules, see the
   `try`/`on`/`catch`/`finally` and `do`/`while` chaining, `switch` statement
   body indentation separate from Dart 3 `switch` expressions, and four-tier
   block-like `=`/`=>` / three-tier standard `=` RHS wrapping,
+  Bash/Zsh structured space-separated arrays (`lang::bash::__sigil_array`,
+  zero commas, `$for(...; separator = " ")`), width-aware `|`/`|&`/`&&`/`||`
+  command chains (`lang::bash::__sigil_command_chain`, guarded against
+  `[[ ... ]]`, `(( ... ))`, `[ ... ]`, and bare `$C`/`$L`), leading `/path`
+  `PrefixOp` command spacing, tight FD redirections (`2>&1`, `>/dev/null`,
+  `<<<`), tight `+=` and associative `[k]=v` keys vs padded `[ ... ]`/
+  `[[ ... ]]` test brackets, compact `${...}` parameter expansions (including
+  Zsh `${(L)var}` / `${(j:,:)arr}`, bare `$${...}` classified as literal),
+  POSIX `foo() { ... }` control-flow functions, `while`/`until`/`select` header
+  semicolons, `case` `+0x` arm dedenting + `;;`/`;&`/`;;&` terminators, and
+  alignable deferred inline `$comment(...)` suffixes,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
@@ -117,6 +128,7 @@ reviewing a PR. For general Rust rules, see the
   [ruby_groups.rs](../macros/src/parse/ruby_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
   [scala_groups.rs](../macros/src/parse/scala_groups.rs),
+  [shell_groups.rs](../macros/src/parse/shell_groups.rs),
   [swift_groups.rs](../macros/src/parse/swift_groups.rs),
   [ecmascript_groups.rs](../macros/src/parse/ecmascript_groups.rs), and
   [statements.rs](../macros/src/parse/statements.rs).

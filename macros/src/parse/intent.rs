@@ -16,7 +16,7 @@ pub(super) fn classify_branch(tokens: &[TokenTree], lang: MacroLang) -> BranchIn
         MacroLang::Scala => scala_intent(tokens),
         MacroLang::Haskell => haskell_intent(tokens),
         MacroLang::OCaml => ocaml_intent(tokens),
-        MacroLang::Bash | MacroLang::Zsh => shell_intent(tokens),
+        MacroLang::Bash | MacroLang::Zsh => shell_intent(tokens, lang),
         _ => common_intent(tokens),
     }
 }
@@ -90,10 +90,17 @@ fn ocaml_intent(tokens: &[TokenTree]) -> BranchIntent {
     }
 }
 
-fn shell_intent(tokens: &[TokenTree]) -> BranchIntent {
-    // Shell needs the same leading-keyword labels as the common classifier.
-    // Delimiter punctuation is handled by the runtime shell adapters.
-    common_intent(tokens)
+fn shell_intent(tokens: &[TokenTree], lang: MacroLang) -> BranchIntent {
+    // Shell maps `select` to `For` (both emit `; do` / `done`) and POSIX
+    // `name()` / `my-func()` (plus Zsh anonymous `()`) declarations to
+    // `Function`. Delimiter punctuation is handled by the runtime shell adapters.
+    if first_ident_is(tokens, "select") {
+        BranchIntent::For
+    } else if super::shell_groups::is_shell_posix_function_header(tokens, lang) {
+        BranchIntent::Function
+    } else {
+        common_intent(tokens)
+    }
 }
 
 fn common_intent(tokens: &[TokenTree]) -> BranchIntent {

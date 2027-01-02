@@ -1,102 +1,12 @@
 //! Zsh shell language implementation.
 
+#![deny(deprecated)]
+
 use crate::code_node::BlockIntent;
 use crate::import::ImportGroup;
-use crate::lang::capability::{
-    FunctionBodyPolicy, FunctionCapabilityProfile, FunctionContext, FunctionForm,
-    LanguageCapabilities,
-};
-use crate::lang::{CodeLang, RendererLang};
+use crate::lang::capability::LanguageCapabilities;
+use crate::lang::{CodeLang, RendererLang, shell_layout};
 use crate::spec::modifiers::{DeclarationContext, Visibility};
-
-fn zsh_block_open_for_intent(intent: BlockIntent, condition: &str) -> Option<&'static str> {
-    let raw = condition.trim();
-    let t = raw.trim_end_matches(';').trim();
-    match intent {
-        BlockIntent::If | BlockIntent::ElseIf => {
-            if t.ends_with("; then") {
-                Some("")
-            } else if raw.ends_with(';') {
-                Some(" then")
-            } else {
-                Some("; then")
-            }
-        }
-        BlockIntent::For | BlockIntent::While | BlockIntent::Until => {
-            if t.ends_with("; do") {
-                Some("")
-            } else if raw.ends_with(';') {
-                Some(" do")
-            } else {
-                Some("; do")
-            }
-        }
-        BlockIntent::Case => {
-            if t.ends_with(" in") {
-                Some("")
-            } else {
-                Some(" in")
-            }
-        }
-        BlockIntent::Else => Some(""),
-        _ => None,
-    }
-}
-
-fn zsh_block_close_for_intent(intent: BlockIntent) -> Option<&'static str> {
-    match intent {
-        BlockIntent::If | BlockIntent::ElseIf => Some("fi"),
-        BlockIntent::For | BlockIntent::While | BlockIntent::Until => Some("done"),
-        BlockIntent::Case => Some("esac"),
-        _ => None,
-    }
-}
-
-/// Language-local opener fallback inferred from condition text for Generic
-/// intents.
-fn zsh_block_open_from_condition_text(condition: &str) -> Option<&'static str> {
-    let raw = condition.trim();
-    let t = raw.trim_end_matches(';').trim();
-    if t.ends_with("; then")
-        || t.ends_with("; do")
-        || t.ends_with(" in")
-        || t == "else"
-        || t == "elif"
-    {
-        Some("")
-    } else if t.starts_with("if ") || t.starts_with("elif ") {
-        if raw.ends_with(';') {
-            Some(" then")
-        } else {
-            Some("; then")
-        }
-    } else if t.starts_with("for ") || t.starts_with("while ") || t.starts_with("until ") {
-        if raw.ends_with(';') {
-            Some(" do")
-        } else {
-            Some("; do")
-        }
-    } else if t.starts_with("case ") {
-        Some(" in")
-    } else {
-        None
-    }
-}
-
-/// Language-local closer fallback inferred from condition text for Generic
-/// intents.
-fn zsh_block_close_from_condition_text(condition: &str) -> Option<&'static str> {
-    let t = condition.trim().trim_end_matches(';').trim();
-    if t.starts_with("if ") || t.starts_with("elif ") || t == "else" {
-        Some("fi")
-    } else if t.starts_with("for ") || t.starts_with("while ") || t.starts_with("until ") {
-        Some("done")
-    } else if t.starts_with("case ") {
-        Some("esac")
-    } else {
-        None
-    }
-}
 
 /// Zsh shell language implementation.
 ///
@@ -112,14 +22,16 @@ fn zsh_block_close_from_condition_text(condition: &str) -> Option<&'static str> 
 ///
 /// # Differences from Bash
 ///
-/// - File extension: `.zsh` instead of `.sh`
+/// - File extension: default `.zsh` instead of `.bash`
 /// - Additional reserved words for Zsh builtins (`autoload`, `compdef`, `zstyle`, etc.)
-/// - String literal escaping includes `%` (Zsh prompt expansion character)
+/// - String literal escaping includes `%` -> `%%` (Zsh prompt expansion character)
 ///
 /// # Control Flow
 ///
-/// Same as Bash: use manual `add()` with `%>`/`%<` for control flow blocks.
-/// See [`super::bash::Bash`] for detailed examples.
+/// Same as Bash: [`RendererLang::render_block_open`] and
+/// [`RendererLang::render_block_close`] map [`BlockIntent`] locally to
+/// `then`/`fi`, `do`/`done`, and `in`/`esac` for both `begin_control_flow` and
+/// `sigil_quote!(Zsh { ... })`. See [`super::bash::Bash`] for detailed examples.
 #[derive(Debug, Clone)]
 pub struct Zsh {
     /// Indent with this string (default: "    " -- 4 spaces).
@@ -172,6 +84,7 @@ impl RendererLang for Zsh {
     ) -> Result<crate::code_block::CodeBlock, crate::error::SigilStitchError> {
         crate::lang::type_name_lowering::zsh(type_name)
     }
+
     fn file_extension(&self) -> &str {
         &self.extension
     }
@@ -219,12 +132,7 @@ impl RendererLang for Zsh {
         intent: BlockIntent,
         condition: &str,
     ) -> Result<&str, crate::error::SigilStitchError> {
-        let open = if intent == BlockIntent::Generic {
-            zsh_block_open_from_condition_text(condition)
-        } else {
-            zsh_block_open_for_intent(intent, condition)
-        };
-        Ok(open.unwrap_or(" {"))
+        Ok(shell_layout::block_open(intent, condition))
     }
 
     fn render_block_close(
@@ -232,12 +140,7 @@ impl RendererLang for Zsh {
         intent: BlockIntent,
         condition: &str,
     ) -> Result<&str, crate::error::SigilStitchError> {
-        let close = if intent == BlockIntent::Generic {
-            zsh_block_close_from_condition_text(condition)
-        } else {
-            zsh_block_close_for_intent(intent)
-        };
-        Ok(close.unwrap_or("}"))
+        Ok(shell_layout::block_close(intent, condition))
     }
 
     fn render_branch_transition(
@@ -249,13 +152,6 @@ impl RendererLang for Zsh {
     }
 }
 
-const ZSH_FUNCTIONS: &[FunctionCapabilityProfile] =
-    &[
-        FunctionCapabilityProfile::new(FunctionContext::TopLevel, FunctionForm::Function, &[])
-            .with_body_policy(FunctionBodyPolicy::Required)
-            .with_maximum_parameters(0),
-    ];
-
 #[deny(deprecated)]
 impl CodeLang for Zsh {
     fn validate_resolved_imports(
@@ -264,10 +160,11 @@ impl CodeLang for Zsh {
     ) -> Result<(), crate::error::SigilStitchError> {
         crate::lang::import_validation::reject_aliases(self, imports)
     }
+
     fn capabilities(&self) -> LanguageCapabilities<'_> {
         // Zsh has no type declaration system; use CodeBlock for shell
         // functions and control flow instead.
-        LanguageCapabilities::strict().with_functions(ZSH_FUNCTIONS)
+        LanguageCapabilities::strict().with_functions(shell_layout::SHELL_FUNCTIONS)
     }
 
     fn lower_function(
@@ -278,39 +175,19 @@ impl CodeLang for Zsh {
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {
-        if imports.entries().is_empty() {
-            return String::new();
-        }
+        shell_layout::render_imports(imports)
+    }
 
-        // Deduplicate to unique source paths.
-        let mut paths: Vec<&str> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for entry in imports.entries() {
-            if seen.insert(entry.module.as_str()) {
-                paths.push(&entry.module);
-            }
-        }
-        paths.sort();
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
 
-        paths
-            .iter()
-            .map(|p| format!("source \"{p}\""))
-            .collect::<Vec<_>>()
-            .join("\n")
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
-        lines
-            .iter()
-            .map(|line| {
-                if line.is_empty() {
-                    "#".to_string()
-                } else {
-                    format!("# {line}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        shell_layout::render_doc_comment(lines)
     }
 
     fn render_visibility(&self, _vis: Visibility, _ctx: DeclarationContext) -> &str {
@@ -409,6 +286,8 @@ mod tests {
             },
         ]);
         assert_eq!(zsh.render_imports(&imports), "source \"./lib/utils.zsh\"");
+        assert_eq!(zsh.import_only_file_suffix(), "");
+        assert!(zsh.trim_trailing_blank_lines());
     }
 
     #[test]
@@ -466,6 +345,16 @@ mod tests {
             zsh.render_block_open(BlockIntent::Until, "until ready")
                 .unwrap(),
             "; do"
+        );
+        assert_eq!(
+            zsh.render_block_open(BlockIntent::Generic, "select opt in a b")
+                .unwrap(),
+            "; do"
+        );
+        assert_eq!(
+            zsh.render_block_close(BlockIntent::Generic, "select opt in a b")
+                .unwrap(),
+            "done"
         );
         assert_eq!(
             zsh.render_block_close(BlockIntent::Case, "case $x in")

@@ -149,7 +149,13 @@ fn bash_dot_arg() {
 fn bash_slash_leading_path() {
     let a = annotate_lang("/usr/local", MacroLang::Bash);
     // "/" "usr" "/" "local"
-    assert_eq!(ann_at(&a, 0), TokenAnnotation::SlashSep);
+    assert_eq!(ann_at(&a, 0), TokenAnnotation::PrefixOp);
+    assert_eq!(ann_at(&a, 2), TokenAnnotation::SlashSep);
+
+    let cmd = annotate_lang("ls /usr/local/bin", MacroLang::Bash);
+    assert_eq!(ann_at(&cmd, 1), TokenAnnotation::PrefixOp);
+    assert_eq!(ann_at(&cmd, 3), TokenAnnotation::SlashSep);
+    assert_eq!(ann_at(&cmd, 5), TokenAnnotation::SlashSep);
 }
 
 #[test]

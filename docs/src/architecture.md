@@ -575,6 +575,23 @@ single-collection calls, attached `=` assignments without post-`=` line breaks,
 across 40, 60, 80, and 120 columns. Opaque `$L`, raw bodies, and runtime source
 remain caller-owned escape hatches.
 
+Bash and Zsh share a private layout planner (`src/lang/shell_layout.rs`) that
+lowers `FunSpec` declarations (with `#` doc comments and alignable deferred `#`
+comment suffixes), `source` imports (with single-newline import-only files and
+trimmed trailing blank lines), shell block delimiters (`if`/`elif`/`else`/`fi`,
+`for`/`while`/`until`/`select`/`do`/`done`, `case`/`in`/`esac`, and POSIX/keyword
+functions stripping trailing `%L` comment placeholders before `; then`, `; do`,
+or ` {`), space-separated array literals (`lang::bash::__sigil_array` with zero
+commas), and width-aware `|`/`|&`/`&&`/`||` command chains
+(`lang::bash::__sigil_command_chain` via `CoupledEdgeShape::HangingContinuation`)
+into the same `LayoutBlock` carrier while preserving target-specific reserved
+word tables, default extensions, Zsh `%` string escaping, and `TypeName`
+lowering tags. Both dialects are verified as fixed points across 4-space
+(`-i 4`), 2-space (`-i 2`), and tab (`-i 0`) indentation and widths 40, 60, 80,
+and 100 by the pinned `shfmt v3.15.0` oracle (`just shfmt-shell`, `-ln bash`
+and `-ln zsh`). Opaque `$L`, raw bodies, and runtime source remain caller-owned
+escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

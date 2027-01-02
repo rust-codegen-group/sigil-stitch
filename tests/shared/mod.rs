@@ -10,6 +10,7 @@ use sigil_stitch::spec::file_spec::FileSpec;
 pub mod golden;
 pub mod languages;
 pub mod oxfmt;
+pub mod shfmt;
 
 pub use golden::assert_golden;
 

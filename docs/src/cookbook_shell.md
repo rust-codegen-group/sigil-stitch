@@ -249,9 +249,166 @@ let output = FileSpec::builder_with("app.bash", Bash::new())
 # }
 ```
 
+## Structured arrays, associative maps, and `+=`
+
+Array assignments (`ITEMS=(...)`, `local -a`, `declare -a`, `typeset -a`, `ARR+=(...)`)
+lower through a structured space-separated layout with zero commas: arrays stay
+inline when they fit and expand to one indented element per line when they
+overflow, including inline `$for(...; separator = " ")` loops. Associative array
+keys (`[k]=v`) stay compact while test brackets (`[ ... ]`, `[[ ... ]]`) stay
+padded:
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::bash::Bash;
+# fn main() {
+let targets = ["linux-amd64", "linux-arm64", "darwin-arm64"];
+let block = sigil_quote!(Bash {
+    TARGETS=($for(target in &targets; separator = " ") { $S(*target) })
+    TARGETS+=($S("freebsd-amd64"))
+    declare -A PORTS=([http]=80 [https]=443)
+}).unwrap();
+
+let wide = FileSpec::builder_with("arrays.bash", Bash::new())
+    .add_code(block.clone())
+    .build()
+    .unwrap()
+    .render(80)
+    .unwrap();
+assert_eq!(
+    wide,
+    concat!(
+        "TARGETS=(\"linux-amd64\" \"linux-arm64\" \"darwin-arm64\")\n",
+        "TARGETS+=(\"freebsd-amd64\")\n",
+        "declare -A PORTS=([http]=80 [https]=443)\n",
+    )
+);
+
+let narrow = FileSpec::builder_with("arrays.bash", Bash::new())
+    .add_code(block)
+    .build()
+    .unwrap()
+    .render(40)
+    .unwrap();
+assert_eq!(
+    narrow,
+    concat!(
+        "TARGETS=(\n",
+        "    \"linux-amd64\"\n",
+        "    \"linux-arm64\"\n",
+        "    \"darwin-arm64\"\n",
+        ")\n",
+        "TARGETS+=(\"freebsd-amd64\")\n",
+        "declare -A PORTS=([http]=80 [https]=443)\n",
+    )
+);
+# }
+```
+
+## Pipelines, logical chains, and redirections
+
+Statement-level pipelines (`|`, `|&`) and logical lists (`&&`, `||`) stay on
+one line when they fit and wrap onto indented continuation lines on overflow
+without trailing backslashes. Leading `/path` arguments stay separated from
+preceding commands while file-descriptor redirections (`2>&1`, `>/dev/null`,
+`<<<`) stay tight:
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::bash::Bash;
+# fn main() {
+let block = sigil_quote!(Bash {
+    cat /etc/hosts | grep $S("localhost") | sort -u >/dev/null 2>&1
+    test -f /etc/hosts && echo $S("ready") || echo $S("missing")
+}).unwrap();
+
+let narrow = FileSpec::builder_with("pipe.bash", Bash::new())
+    .add_code(block)
+    .build()
+    .unwrap()
+    .render(40)
+    .unwrap();
+assert_eq!(
+    narrow,
+    concat!(
+        "cat /etc/hosts |\n",
+        "    grep \"localhost\" |\n",
+        "    sort -u >/dev/null 2>&1\n",
+        "test -f /etc/hosts &&\n",
+        "    echo \"ready\" ||\n",
+        "    echo \"missing\"\n",
+    )
+);
+# }
+```
+
+## Control flow (`if`, `for`, `while`, `until`, `select`, `case`, POSIX functions)
+
+Use `{ }` blocks in `sigil_quote!` — the backend maps them to the matching shell
+delimiters, including POSIX `foo() { ... }` functions, `select ... in ...; do ... done`,
+`case ... in ... esac` (with arm labels at `+0x` and arm bodies at `+1x`), and
+aligned deferred inline `$comment(...)` suffixes:
+
+```rust
+# extern crate sigil_stitch;
+# use sigil_stitch::prelude::*;
+# use sigil_stitch::lang::bash::Bash;
+# fn main() {
+let block = sigil_quote!(Bash {
+    dispatch() {
+        case $$1 in {
+            (start | restart)
+                echo $S("starting") $comment("boot")
+                ;;
+            (stop)
+                echo $S("stopping") $comment("halt")
+                ;;
+        }
+    }
+
+    select env in dev staging prod; {
+        echo $${env:-dev}
+        break
+    }
+}).unwrap();
+
+let output = FileSpec::builder_with("flow.bash", Bash::new())
+    .add_code(block)
+    .build()
+    .unwrap()
+    .render(80)
+    .unwrap();
+assert_eq!(
+    output,
+    concat!(
+        "dispatch() {\n",
+        "    case $1 in\n",
+        "    (start | restart)\n",
+        "        echo \"starting\" # boot\n",
+        "        ;;\n",
+        "    (stop)\n",
+        "        echo \"stopping\" # halt\n",
+        "        ;;\n",
+        "    esac\n",
+        "}\n",
+        "\n",
+        "select env in dev staging prod; do\n",
+        "    echo ${env:-dev}\n",
+        "    break\n",
+        "done\n",
+    )
+);
+# }
+```
+
 ## Zsh-specific features
 
-Zsh works identically to Bash for control flow. Use `$V` for Zsh-specific parameter expansion:
+Zsh shares the same structured array, pipeline, control-flow, and aligned
+comment layout as Bash, plus native compact spacing inside `$${...}` parameter
+expansion flags (`${(L)var}`, `${(j:,:)arr}`, `typeset -A`) as well as `$V` for
+double-quoted runtime interpolations:
 
 ```rust
 # extern crate sigil_stitch;
@@ -259,8 +416,10 @@ Zsh works identically to Bash for control flow. Use `$V` for Zsh-specific parame
 # use sigil_stitch::lang::zsh::Zsh;
 # fn main() {
 let body = sigil_quote!(Zsh {
-    local lower=$V("\"${(L)USERNAME}\"")
-    local joined=$V("\"${(j:,:)array}\"")
+    setopt errexit nounset
+    typeset -A LABELS=([env]=prod [tier]=edge)
+    local lower=$${(L)USERNAME}
+    local joined=$${(j:,:)array}
     local sliced=$V("\"${array[2,-1]}\"")
     local replaced=$V("\"${input//old/new}\"")
 }).unwrap();
@@ -276,13 +435,28 @@ let output = FileSpec::builder_with("demo.zsh", Zsh::new())
     .unwrap()
     .render(80)
     .unwrap();
+assert_eq!(
+    output,
+    concat!(
+        "function zsh_features() {\n",
+        "    setopt errexit nounset\n",
+        "    typeset -A LABELS=([env]=prod [tier]=edge)\n",
+        "    local lower=${(L)USERNAME}\n",
+        "    local joined=${(j:,:)array}\n",
+        "    local sliced=\"${array[2,-1]}\"\n",
+        "    local replaced=\"${input//old/new}\"\n",
+        "}\n",
+    )
+);
 # }
 ```
 
 ```zsh
 function zsh_features() {
-    local lower="${(L)USERNAME}"
-    local joined="${(j:,:)array}"
+    setopt errexit nounset
+    typeset -A LABELS=([env]=prod [tier]=edge)
+    local lower=${(L)USERNAME}
+    local joined=${(j:,:)array}
     local sliced="${array[2,-1]}"
     local replaced="${input//old/new}"
 }

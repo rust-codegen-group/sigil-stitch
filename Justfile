@@ -97,6 +97,10 @@ dart-format-dart:
 rubyfmt-ruby:
     scripts/check-rubyfmt-ruby.sh
 
+# Check generated Bash and Zsh against the pinned shfmt oracle
+shfmt-shell:
+    scripts/check-shfmt-shell.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

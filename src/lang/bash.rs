@@ -1,101 +1,30 @@
 //! Bash shell language implementation.
 
+#![deny(deprecated)]
+
 use crate::code_node::BlockIntent;
 use crate::import::ImportGroup;
-use crate::lang::capability::{
-    FunctionBodyPolicy, FunctionCapabilityProfile, FunctionContext, FunctionForm,
-    LanguageCapabilities,
-};
-use crate::lang::{CodeLang, RendererLang};
+use crate::lang::capability::LanguageCapabilities;
+use crate::lang::{CodeLang, RendererLang, shell_layout};
 use crate::spec::modifiers::{DeclarationContext, Visibility};
 
-fn bash_block_open_for_intent(intent: BlockIntent, condition: &str) -> Option<&'static str> {
-    let raw = condition.trim();
-    let t = raw.trim_end_matches(';').trim();
-    match intent {
-        BlockIntent::If | BlockIntent::ElseIf => {
-            if t.ends_with("; then") {
-                Some("")
-            } else if raw.ends_with(';') {
-                Some(" then")
-            } else {
-                Some("; then")
-            }
-        }
-        BlockIntent::For | BlockIntent::While | BlockIntent::Until => {
-            if t.ends_with("; do") {
-                Some("")
-            } else if raw.ends_with(';') {
-                Some(" do")
-            } else {
-                Some("; do")
-            }
-        }
-        BlockIntent::Case => {
-            if t.ends_with(" in") {
-                Some("")
-            } else {
-                Some(" in")
-            }
-        }
-        BlockIntent::Else => Some(""),
-        _ => None,
-    }
+/// Build a structured Bash/Zsh array literal (`(a b c)` flat or multiline with
+/// zero commas) authored inside `sigil_quote!(Bash/Zsh { ... })`.
+#[doc(hidden)]
+pub fn __sigil_array(
+    children: crate::code_block::CodeBlock,
+    force_break: crate::code_node::LayoutForceBreak,
+) -> crate::code_block::CodeBlock {
+    shell_layout::array_nodes(children, force_break)
 }
 
-fn bash_block_close_for_intent(intent: BlockIntent) -> Option<&'static str> {
-    match intent {
-        BlockIntent::If | BlockIntent::ElseIf => Some("fi"),
-        BlockIntent::For | BlockIntent::While | BlockIntent::Until => Some("done"),
-        BlockIntent::Case => Some("esac"),
-        _ => None,
-    }
-}
-
-/// Language-local opener fallback inferred from condition text for Generic
-/// intents.
-fn bash_block_open_from_condition_text(condition: &str) -> Option<&'static str> {
-    let raw = condition.trim();
-    let t = raw.trim_end_matches(';').trim();
-    if t.ends_with("; then")
-        || t.ends_with("; do")
-        || t.ends_with(" in")
-        || t == "else"
-        || t == "elif"
-    {
-        Some("")
-    } else if t.starts_with("if ") || t.starts_with("elif ") {
-        if raw.ends_with(';') {
-            Some(" then")
-        } else {
-            Some("; then")
-        }
-    } else if t.starts_with("for ") || t.starts_with("while ") || t.starts_with("until ") {
-        if raw.ends_with(';') {
-            Some(" do")
-        } else {
-            Some("; do")
-        }
-    } else if t.starts_with("case ") {
-        Some(" in")
-    } else {
-        None
-    }
-}
-
-/// Language-local closer fallback inferred from condition text for Generic
-/// intents.
-fn bash_block_close_from_condition_text(condition: &str) -> Option<&'static str> {
-    let t = condition.trim().trim_end_matches(';').trim();
-    if t.starts_with("if ") || t.starts_with("elif ") || t == "else" {
-        Some("fi")
-    } else if t.starts_with("for ") || t.starts_with("while ") || t.starts_with("until ") {
-        Some("done")
-    } else if t.starts_with("case ") {
-        Some("esac")
-    } else {
-        None
-    }
+/// Build a width-aware Bash/Zsh pipeline (`|`, `|&`) or logical (`&&`, `||`)
+/// command chain authored inside `sigil_quote!(Bash/Zsh { ... })`.
+#[doc(hidden)]
+pub fn __sigil_command_chain(
+    children: crate::code_block::CodeBlock,
+) -> crate::code_block::CodeBlock {
+    shell_layout::command_chain_nodes(children)
 }
 
 /// Bash shell language implementation.
@@ -114,12 +43,13 @@ fn bash_block_close_from_condition_text(condition: &str) -> Option<&'static str>
 /// Bash uses keyword-based block delimiters that vary per construct (`then`/`fi`,
 /// `do`/`done`, `in`/`esac`). [`RendererLang::render_block_open`] and
 /// [`RendererLang::render_block_close`] map the language-neutral [`BlockIntent`]
-/// locally to the correct delimiters, while
+/// locally to the correct delimiters (including `if`/`elif`/`else`,
+/// `for`/`while`/`until`/`select`, and `case`), while
 /// [`RendererLang::render_branch_transition`] handles branch boundaries:
 ///
 /// ```text
 /// // Builder API — begin_control_flow/end_control_flow work directly:
-/// b.begin_control_flow("if [ -f \"$file\" ];", ());   // emits "; then"
+/// b.begin_control_flow("if [ -f \"$file\" ];", ());   // emits " then"
 /// b.add_statement("echo \"found\"", ());
 /// b.end_control_flow();                                // emits "fi"
 ///
@@ -191,6 +121,7 @@ impl RendererLang for Bash {
     ) -> Result<crate::code_block::CodeBlock, crate::error::SigilStitchError> {
         crate::lang::type_name_lowering::bash(type_name)
     }
+
     fn file_extension(&self) -> &str {
         &self.extension
     }
@@ -236,12 +167,7 @@ impl RendererLang for Bash {
         intent: BlockIntent,
         condition: &str,
     ) -> Result<&str, crate::error::SigilStitchError> {
-        let open = if intent == BlockIntent::Generic {
-            bash_block_open_from_condition_text(condition)
-        } else {
-            bash_block_open_for_intent(intent, condition)
-        };
-        Ok(open.unwrap_or(" {"))
+        Ok(shell_layout::block_open(intent, condition))
     }
 
     fn render_block_close(
@@ -249,12 +175,7 @@ impl RendererLang for Bash {
         intent: BlockIntent,
         condition: &str,
     ) -> Result<&str, crate::error::SigilStitchError> {
-        let close = if intent == BlockIntent::Generic {
-            bash_block_close_from_condition_text(condition)
-        } else {
-            bash_block_close_for_intent(intent)
-        };
-        Ok(close.unwrap_or("}"))
+        Ok(shell_layout::block_close(intent, condition))
     }
 
     fn render_branch_transition(
@@ -266,13 +187,6 @@ impl RendererLang for Bash {
     }
 }
 
-const BASH_FUNCTIONS: &[FunctionCapabilityProfile] =
-    &[
-        FunctionCapabilityProfile::new(FunctionContext::TopLevel, FunctionForm::Function, &[])
-            .with_body_policy(FunctionBodyPolicy::Required)
-            .with_maximum_parameters(0),
-    ];
-
 #[deny(deprecated)]
 impl CodeLang for Bash {
     fn validate_resolved_imports(
@@ -281,10 +195,11 @@ impl CodeLang for Bash {
     ) -> Result<(), crate::error::SigilStitchError> {
         crate::lang::import_validation::reject_aliases(self, imports)
     }
+
     fn capabilities(&self) -> LanguageCapabilities<'_> {
         // Bash has no type declaration system; use CodeBlock for shell
         // functions and control flow instead.
-        LanguageCapabilities::strict().with_functions(BASH_FUNCTIONS)
+        LanguageCapabilities::strict().with_functions(shell_layout::SHELL_FUNCTIONS)
     }
 
     fn lower_function(
@@ -295,40 +210,19 @@ impl CodeLang for Bash {
     }
 
     fn render_imports(&self, imports: &ImportGroup) -> String {
-        if imports.entries().is_empty() {
-            return String::new();
-        }
+        shell_layout::render_imports(imports)
+    }
 
-        // Deduplicate to unique source paths.
-        let mut paths: Vec<&str> = Vec::new();
-        let mut seen = std::collections::HashSet::new();
-        for entry in imports.entries() {
-            if seen.insert(entry.module.as_str()) {
-                paths.push(&entry.module);
-            }
-        }
-        paths.sort();
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
 
-        paths
-            .iter()
-            .map(|p| format!("source \"{p}\""))
-            .collect::<Vec<_>>()
-            .join("\n")
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
     }
 
     fn render_doc_comment(&self, lines: &[&str]) -> String {
-        // Bash has no doc comment convention; use # comment blocks.
-        lines
-            .iter()
-            .map(|line| {
-                if line.is_empty() {
-                    "#".to_string()
-                } else {
-                    format!("# {line}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        shell_layout::render_doc_comment(lines)
     }
 
     // --- Spec support ---
@@ -421,6 +315,8 @@ mod tests {
             is_wildcard: false,
         }]);
         assert_eq!(bash.render_imports(&imports), "source \"./lib/utils.sh\"");
+        assert_eq!(bash.import_only_file_suffix(), "");
+        assert!(bash.trim_trailing_blank_lines());
     }
 
     #[test]
@@ -491,9 +387,14 @@ mod tests {
     fn test_block_delimiters() {
         let bash = Bash::new();
         assert_eq!(
-            bash.render_block_open(crate::code_node::BlockIntent::Generic, "")
+            bash.render_block_open(crate::code_node::BlockIntent::Generic, "function f()")
                 .unwrap(),
             " {"
+        );
+        assert_eq!(
+            bash.render_block_open(crate::code_node::BlockIntent::Generic, "")
+                .unwrap(),
+            "{"
         );
         assert_eq!(
             bash.render_block_close(crate::code_node::BlockIntent::Generic, "")
@@ -539,6 +440,16 @@ mod tests {
         );
         assert_eq!(
             bash.render_block_close(BlockIntent::For, "for f in *.txt")
+                .unwrap(),
+            "done"
+        );
+        assert_eq!(
+            bash.render_block_open(BlockIntent::Generic, "select opt in a b")
+                .unwrap(),
+            "; do"
+        );
+        assert_eq!(
+            bash.render_block_close(BlockIntent::Generic, "select opt in a b")
                 .unwrap(),
             "done"
         );

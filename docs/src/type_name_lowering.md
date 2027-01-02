@@ -449,6 +449,20 @@ Ruby declaration lowerers build structured `LayoutBlock` capsules through
   and `require "module"` imports render double-quoted with no trailing blank
   line on import-only files (`just rubyfmt-ruby`).
 
+## Shell (Bash and Zsh) Declaration and Structured Layout
+
+Bash and Zsh have no compound type system: `Bash::lower_type_name` and
+`Zsh::lower_type_name` accept terminal `Primitive`, `Raw`, and unqualified
+`Importable` references and reject compound `TypeName` variants explicitly.
+Both adapters share `src/lang/shell_layout.rs` to lower `FunSpec` declarations
+(with `#` doc comments and alignable deferred `#` suffixes), `source` imports
+(ending import-only files with one newline), block delimiters (including
+`select`, `case`, POSIX functions, and trailing `%L` comment-placeholder
+stripping), structured space-separated arrays (`lang::bash::__sigil_array`),
+and width-aware `|`/`|&`/`&&`/`||` command chains
+(`lang::bash::__sigil_command_chain`), verified against `just shfmt-shell`
+(`shfmt v3.15.0` in `-ln bash` and `-ln zsh` modes).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

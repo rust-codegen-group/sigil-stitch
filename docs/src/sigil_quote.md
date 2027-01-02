@@ -179,14 +179,14 @@ let block = sigil_quote!(TypeScript {
 
 ### Verbatim Strings (`$V`)
 
-Emits a string with minimal escaping — interpolation sigils are preserved. Use this when generating code that uses the target language's string interpolation.
+Emits a string with minimal escaping — interpolation sigils are preserved. Use this when generating code that uses the target language's string interpolation. In `Bash` and `Zsh`, `$V` is pure passthrough (no automatic quotes), so include shell quotes inside the string when needed.
 
 ```rust
 # extern crate sigil_stitch;
 # use sigil_stitch::prelude::*;
 # fn main() {
 let block = sigil_quote!(Bash {
-    echo $V("$HOME/.config")
+    echo $V("\"$HOME/.config\"")
 }).unwrap();
 // Output: echo "$HOME/.config"
 // (Compare with $S which would produce: echo "\$HOME/.config")
@@ -211,15 +211,15 @@ Complex shell patterns — braced defaults, command substitution, arithmetic:
 # use sigil_stitch::prelude::*;
 # fn main() {
 let block = sigil_quote!(Bash {
-    local config_dir = $V("${XDG_CONFIG_HOME:-$HOME/.config}")
-    local version = $V("$(cat ${PROJECT_ROOT}/VERSION)")
-    local next_port = $V("$((BASE_PORT + ${#services[@]}))")
-    echo $V("Deploying ${APP_NAME} v${version} (PID=$$)")
+    local config_dir=$V("\"${XDG_CONFIG_HOME:-$HOME/.config}\"")
+    local version=$V("\"$(cat ${PROJECT_ROOT}/VERSION)\"")
+    local next_port=$V("\"$((BASE_PORT + ${#services[@]}))\"")
+    echo $V("\"Deploying ${APP_NAME} v${version} (PID=$$)\"")
 }).unwrap();
 // Output:
-//   local config_dir = "${XDG_CONFIG_HOME:-$HOME/.config}"
-//   local version = "$(cat ${PROJECT_ROOT}/VERSION)"
-//   local next_port = "$((BASE_PORT + ${#services[@]}))"
+//   local config_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+//   local version="$(cat ${PROJECT_ROOT}/VERSION)"
+//   local next_port="$((BASE_PORT + ${#services[@]}))"
 //   echo "Deploying ${APP_NAME} v${version} (PID=$$)"
 # }
 ```
@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, and `Dart`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, `Dart`, `Bash`, and `Zsh`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -537,14 +537,16 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 ```
 
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
-`# A` in Python/Ruby, `-- A` in Lua) to `a,` and break the enclosing list cleanly.
+`# A` in Python/Ruby; `-- A` in Lua) to `a,` and break the enclosing list cleanly;
+in Bash and Zsh space-separated arrays (`ITEMS=(a $comment("A") b)`), `# A`
+attaches to `a` and breaks the enclosing array cleanly without commas.
 Statement-end comments in JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-Ruby, Swift, Kotlin, Scala, C#, and Dart do not charge against the preceding code width; Swift uses a
+Ruby, Swift, Kotlin, Scala, C#, Dart, Bash, and Zsh do not charge against the preceding code width; Swift uses a
 two-space separator (`spacesBeforeEndOfLineComments: 2`), while in Go, inline
 comments align in columns across adjacent statements, calls, composite literals,
 type arguments, and paren-block entries while staying single-space separated in
-function/type-parameter/return lists; in C and C++, inline comments align across
-adjacent statements, calls, braced initializers, and parameter lists; in Python,
+function/type-parameter/return lists; in C, C++, Bash, and Zsh, inline comments align across
+adjacent lines at the same indent level (matching `clang-format` and `shfmt`); in Python,
 `# type: ignore` and `# noqa` pragmas ignore width while ordinary inline
 comments count toward the line width.
 
@@ -846,15 +848,20 @@ sigil_quote!(OCaml {
 # }
 ```
 
-Bash maps control-flow keywords to their shell delimiters:
+Bash and Zsh map control-flow keywords to their shell delimiters:
 
 | Condition | Open | Close |
 |-----------|------|-------|
 | `if ...` | `; then` | `fi` |
+| `elif ...` | `; then` | `""` |
+| `else` | `""` | `""` |
 | `for ...` | `; do` | `done` |
 | `while ...` | `; do` | `done` |
-| `else` | `""` | `""` |
-| `elif ...` | `; then` | `""` |
+| `until ...` | `; do` | `done` |
+| `select ...` | `; do` | `done` |
+| `case ... in` | `""` | `esac` |
+| `foo()` / `function ...` | ` {` | `}` |
+| `{ ... }` (standalone command group) | `{` | `}` |
 
 Lua similarly maps `if` → `then`/`end` and `for`/`while` → `do`/`end`.
 
@@ -1615,7 +1622,7 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, C#, Dart, and Ruby structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, C#, Dart, Ruby, Bash, and Zsh structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
 `sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
@@ -1623,7 +1630,8 @@ the language-neutral layout carrier.
 `sigil_quote!(Java { ... })`, `sigil_quote!(Lua { ... })`,
 `sigil_quote!(Swift { ... })`, `sigil_quote!(Kotlin { ... })`,
 `sigil_quote!(Scala { ... })`, `sigil_quote!(CSharp { ... })`,
-`sigil_quote!(Dart { ... })`, and `sigil_quote!(Ruby { ... })` follow the same
+`sigil_quote!(Dart { ... })`, `sigil_quote!(Ruby { ... })`,
+`sigil_quote!(Bash { ... })`, and `sigil_quote!(Zsh { ... })` follow the same
 language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
@@ -1772,6 +1780,21 @@ language-owned macro policy seam:
   `module`/`do` + `rescue`/`else`/`ensure` chains, `case`/`when`/`in`/`else`
   dedenting, and deferred inline `$comment(...)` suffixes are verified against
   the pinned `rubyfmt 0.14.1` oracle (`just rubyfmt-ruby`).
+- **Bash and Zsh**: Structured space-separated array assignments
+  (`ITEMS=(...)`, `local -a`, `declare -a`, `typeset -a`, `ARR+=(...)`,
+  including `$for(...; separator = " ")` loops and zero commas), width-aware
+  pipelines (`|`, `|&`) and logical chains (`&&`, `||`) with `+1x` hanging
+  continuation indents, leading `/path` command spacing, tight FD redirections
+  (`2>&1`, `>/dev/null`, `2>|file.txt`, `exec 3>&- 4>&-`, `<<<`), spaced
+  `[[ $a =~ foo ]]` regex matches, tight associative array keys (`[k]=v`) vs
+  padded test brackets (`[ ... ]`, `[[ ... ]]`), compact `${...}` parameter
+  expansions (including Zsh `${(L)var}`, `${(j:,:)arr}`, and `${~pat}` flags),
+  POSIX `foo()` / hyphenated `my-func()` / Zsh anonymous `() { ... }` functions,
+  standalone `{ cmd1; cmd2; }` command groups, `while`/`until`/`select`/`case`
+  (with `+0x` arm labels and `;;`/`;&`/`;;&`/Zsh `;|` terminators), and
+  alignable deferred inline `$comment(...)` suffixes are verified against the
+  pinned `shfmt v3.15.0` oracle (`just shfmt-shell`) across `-ln bash` and
+  `-ln zsh`, 4-space / 2-space / tab indentation, and widths 40, 60, 80, and 100.
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

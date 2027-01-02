@@ -237,13 +237,9 @@ fn test_double_dash_flag_still_tight() {
 fn test_leading_slash_path() {
     let block = sigil_quote!(Zsh { ls /usr/local/bin }).unwrap();
     let output = render(&block);
-    assert!(
-        output.contains("/usr/local/bin"),
-        "leading path should be tight, got: {output}"
-    );
-    assert!(
-        !output.contains("/ usr"),
-        "no space after leading /, got: {output}"
+    assert_eq!(
+        output, "ls /usr/local/bin\n",
+        "leading path should stay tight with a space after the command, got: {output}"
     );
 }
 

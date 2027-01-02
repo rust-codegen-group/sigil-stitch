@@ -502,6 +502,29 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     })
                 }
             }
+            LayoutPlan::ShellArray { force_break } => {
+                if let Some(block) = generate_shell_array_loop(code, *force_break, context) {
+                    return block;
+                }
+                let block = if code.args().iter().any(is_inline_space_for_splice) {
+                    generate_shell_array_mixed_result(code, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
+                let layout_block = context.ident("shell_array_block");
+                let force_break = force_break.runtime_value();
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::bash::__sigil_array(#layout_block, #force_break)
+                    })
+                }
+            }
+            LayoutPlan::ShellCommandChain => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::bash::__sigil_command_chain)
+                }
+            }
             LayoutPlan::TabRow { mode } => {
                 let block = generate_formatted_result(code, context);
                 let layout_block = context.ident("layout_block");
@@ -519,14 +542,17 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
     }
 }
 
-struct CommaForLoop<'a> {
+struct SeparatedForLoop<'a> {
     pat: &'a syn::Pat,
     iter_expr: &'a syn::Expr,
     trailing: Option<&'a syn::Expr>,
     body: &'a FormattedCode,
 }
 
-fn extract_comma_for_loop(code: &FormattedCode) -> Option<CommaForLoop<'_>> {
+fn extract_separated_for_loop(
+    code: &FormattedCode,
+    matches_intent: impl FnOnce(&SeparatorIntent) -> bool,
+) -> Option<SeparatedForLoop<'_>> {
     if code.format() != "%L" {
         return None;
     }
@@ -537,19 +563,19 @@ fn extract_comma_for_loop(code: &FormattedCode) -> Option<CommaForLoop<'_>> {
         Statement::InlineFor {
             pat,
             iter_expr,
-            separator:
-                Some(LoopSeparator {
-                    intent: SeparatorIntent::CommaSpace { .. },
-                    trailing,
-                    ..
-                }),
+            separator: Some(LoopSeparator {
+                intent, trailing, ..
+            }),
             body,
         },
     ] = statements.as_slice()
     else {
         return None;
     };
-    Some(CommaForLoop {
+    if !matches_intent(intent) {
+        return None;
+    }
+    Some(SeparatedForLoop {
         pat,
         iter_expr,
         trailing: trailing.as_ref(),
@@ -557,8 +583,15 @@ fn extract_comma_for_loop(code: &FormattedCode) -> Option<CommaForLoop<'_>> {
     })
 }
 
-fn emit_comma_for_loop(
-    loop_info: CommaForLoop<'_>,
+fn extract_comma_for_loop(code: &FormattedCode) -> Option<SeparatedForLoop<'_>> {
+    extract_separated_for_loop(code, |intent| {
+        matches!(intent, SeparatorIntent::CommaSpace { .. })
+    })
+}
+
+fn emit_separated_for_loop(
+    loop_info: SeparatedForLoop<'_>,
+    separator_fmt: &str,
     context: &mut GenerateContext,
     finish: impl FnOnce(&Ident, &Ident, &Ident, TokenStream) -> (TokenStream, TokenStream),
 ) -> TokenStream {
@@ -577,6 +610,7 @@ fn emit_comma_for_loop(
     let (pre_build, wrap) = finish(&builder, &count, &children, request);
     let pat = loop_info.pat;
     let iter_expr = loop_info.iter_expr;
+    let sep_lit = Literal::string(separator_fmt);
     quote! {
         {
             let mut #builder = ::sigil_stitch::code_block::CodeBlock::builder();
@@ -587,7 +621,7 @@ fn emit_comma_for_loop(
                     ::std::result::Result::Ok(#item) => {
                         if !#item.is_empty() {
                             if #count != 0 {
-                                #builder.add(",%W", ());
+                                #builder.add(#sep_lit, ());
                             }
                             #builder.add_code(#item);
                             #count = #count.saturating_add(1);
@@ -616,6 +650,14 @@ fn emit_comma_for_loop(
             }
         }
     }
+}
+
+fn emit_comma_for_loop(
+    loop_info: SeparatedForLoop<'_>,
+    context: &mut GenerateContext,
+    finish: impl FnOnce(&Ident, &Ident, &Ident, TokenStream) -> (TokenStream, TokenStream),
+) -> TokenStream {
+    emit_separated_for_loop(loop_info, ",%W", context, finish)
 }
 
 fn generate_delimited_loop(
@@ -788,6 +830,30 @@ fn generate_csharp_attached_initializer_loop(
     ))
 }
 
+fn generate_shell_array_loop(
+    code: &FormattedCode,
+    force_break: LayoutForceBreak,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info =
+        extract_separated_for_loop(code, |intent| matches!(intent, SeparatorIntent::Space))?;
+    let force_break = force_break.runtime_value();
+    Some(emit_separated_for_loop(
+        loop_info,
+        "%W",
+        context,
+        |_builder, _count, children, request| {
+            // Shell arrays never emit trailing separators; evaluate any
+            // `trailing = expr` so caller expressions stay checked.
+            let pre_build = quote! { let _ = #request; };
+            let wrap = quote! {
+                ::sigil_stitch::lang::bash::__sigil_array(#children, #force_break)
+            };
+            (pre_build, wrap)
+        },
+    ))
+}
+
 fn generate_layout_call(
     spec: &DelimitedLayout,
     edges_plan: LayoutEdgesPlan,
@@ -825,6 +891,227 @@ fn generate_layout_call(
     }
 }
 
+fn is_inline_space_for_splice(arg: &QuoteArg) -> bool {
+    matches!(
+        arg,
+        QuoteArg::ParsedSplice(statements)
+            if matches!(
+                statements.as_slice(),
+                [Statement::InlineFor {
+                    separator: Some(LoopSeparator {
+                        intent: SeparatorIntent::Space,
+                        ..
+                    }),
+                    ..
+                }]
+            )
+    )
+}
+
+enum MixedFormatPart<'a> {
+    Static {
+        format: String,
+        args: Vec<&'a QuoteArg>,
+    },
+    SoftBreak,
+    Splice(&'a [Statement]),
+}
+
+fn scan_mixed_format<'a>(
+    formatted: &'a FormattedCode,
+    split_soft_breaks: bool,
+    is_splice: impl Fn(&QuoteArg) -> bool,
+) -> Vec<MixedFormatPart<'a>> {
+    let format_str = formatted.format();
+    let args = formatted.args();
+    let bytes = format_str.as_bytes();
+    let mut parts = Vec::new();
+    let mut chunk_start = 0usize;
+    let mut pos = 0usize;
+    let mut arg_index = 0usize;
+    let mut pending_fmt = String::new();
+    let mut pending_args: Vec<&'a QuoteArg> = Vec::new();
+
+    let flush_static = |pending_fmt: &mut String,
+                        pending_args: &mut Vec<&'a QuoteArg>,
+                        parts: &mut Vec<MixedFormatPart<'a>>| {
+        if !pending_fmt.is_empty() || !pending_args.is_empty() {
+            parts.push(MixedFormatPart::Static {
+                format: std::mem::take(pending_fmt),
+                args: std::mem::take(pending_args),
+            });
+        }
+    };
+
+    while pos < bytes.len() {
+        if bytes[pos] == b'%' && pos + 1 < bytes.len() {
+            let next = bytes[pos + 1];
+            if split_soft_breaks && next == b'W' {
+                pending_fmt.push_str(&format_str[chunk_start..pos]);
+                flush_static(&mut pending_fmt, &mut pending_args, &mut parts);
+                parts.push(MixedFormatPart::SoftBreak);
+                pos += 2;
+                chunk_start = pos;
+                continue;
+            }
+            if matches!(next, b'T' | b'N' | b'S' | b'V' | b'L' | b'R') {
+                pending_fmt.push_str(&format_str[chunk_start..pos]);
+                let arg = &args[arg_index];
+                arg_index += 1;
+                if let QuoteArg::ParsedSplice(statements) = arg
+                    && is_splice(arg)
+                {
+                    flush_static(&mut pending_fmt, &mut pending_args, &mut parts);
+                    parts.push(MixedFormatPart::Splice(statements));
+                } else {
+                    pending_fmt.push('%');
+                    pending_fmt.push(char::from(next));
+                    pending_args.push(arg);
+                }
+                pos += 2;
+                chunk_start = pos;
+                continue;
+            }
+            // Skip `%%`, `%W` (when not splitting), `%>`, `%<`, `%[`, `%]`.
+            pos += 2;
+            continue;
+        }
+        pos += 1;
+    }
+    pending_fmt.push_str(&format_str[chunk_start..]);
+    flush_static(&mut pending_fmt, &mut pending_args, &mut parts);
+    parts
+}
+
+fn is_only_line_suffix_comments(format: &str, args: &[&QuoteArg]) -> bool {
+    if args.is_empty()
+        || !args
+            .iter()
+            .all(|arg| matches!(arg, QuoteArg::LineSuffixComment { .. }))
+        || format.len() != args.len() * 2
+    {
+        return false;
+    }
+    let mut rest = format;
+    while let Some(next) = rest.strip_prefix("%L") {
+        rest = next;
+    }
+    rest.is_empty()
+}
+
+/// Build a shell array body directly onto one `CodeBlockBuilder` when the body
+/// mixes static elements with one or more `SeparatorIntent::Space` `$for`
+/// loops, emitting `%W` only where the format string actually had `%W` and
+/// both surrounding runtime chunks are non-empty.
+fn generate_shell_array_mixed_result(
+    formatted: &FormattedCode,
+    context: &mut GenerateContext,
+) -> TokenStream {
+    let builder = context.ident("shell_mixed_builder");
+    let helper_error = context.ident("shell_mixed_helper_error");
+    let captured = context.ident("shell_mixed_build_error");
+    let emitted = context.ident("shell_mixed_emitted");
+    let pending_break = context.ident("shell_mixed_pending_break");
+    let mut stmts: Vec<TokenStream> = Vec::new();
+
+    for part in scan_mixed_format(formatted, true, is_inline_space_for_splice) {
+        match part {
+            MixedFormatPart::SoftBreak => {
+                stmts.push(quote! {
+                    if #emitted {
+                        #pending_break = true;
+                    }
+                });
+            }
+            MixedFormatPart::Static { format, args } => {
+                let lit = Literal::string(&format);
+                let comment_only = is_only_line_suffix_comments(&format, &args);
+                let call = generate_slice_call(&args, context, &helper_error, |args_tuple| {
+                    if comment_only {
+                        quote! { #builder.add(#lit, #args_tuple); }
+                    } else {
+                        quote! {
+                            if #pending_break {
+                                #builder.add("%W", ());
+                                #pending_break = false;
+                            }
+                            #builder.add(#lit, #args_tuple);
+                            #emitted = true;
+                        }
+                    }
+                });
+                stmts.push(call);
+            }
+            MixedFormatPart::Splice(statements) => {
+                let [
+                    Statement::InlineFor {
+                        pat,
+                        iter_expr,
+                        separator: Some(LoopSeparator { trailing, .. }),
+                        body,
+                    },
+                ] = statements
+                else {
+                    continue;
+                };
+                let item_code = generate_formatted_result(body, context);
+                let item = context.ident("shell_mixed_item");
+                let first_in_loop = context.ident("shell_mixed_first");
+                let err_ident = context.ident("shell_mixed_item_error");
+                let request = trailing
+                    .as_ref()
+                    .map_or_else(|| quote! { false }, |expr| quote! { #emitted && (#expr) });
+                stmts.push(quote! {
+                    if #helper_error.is_none() {
+                        let mut #first_in_loop = true;
+                        for #pat in #iter_expr {
+                            match #item_code {
+                                ::std::result::Result::Ok(#item) => {
+                                    if !#item.is_empty() {
+                                        if #first_in_loop {
+                                            if #pending_break {
+                                                #builder.add("%W", ());
+                                                #pending_break = false;
+                                            }
+                                            #first_in_loop = false;
+                                        } else {
+                                            #builder.add("%W", ());
+                                        }
+                                        #builder.add_code(#item);
+                                        #emitted = true;
+                                    }
+                                }
+                                ::std::result::Result::Err(#err_ident) => {
+                                    #helper_error = ::std::option::Option::Some(#err_ident);
+                                    break;
+                                }
+                            }
+                        }
+                        if #helper_error.is_none() {
+                            let _ = #request;
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    quote! {
+        {
+            let mut #builder = ::sigil_stitch::code_block::CodeBlock::builder();
+            let mut #helper_error: ::std::option::Option<::sigil_stitch::error::SigilStitchError> =
+                ::std::option::Option::None;
+            let mut #emitted = false;
+            let mut #pending_break = false;
+            #(#stmts)*
+            match #helper_error {
+                ::std::option::Option::Some(#captured) => ::std::result::Result::Err(#captured),
+                ::std::option::Option::None => #builder.build(),
+            }
+        }
+    }
+}
+
 fn is_inline_soft_break_splice(arg: &QuoteArg) -> bool {
     matches!(
         arg,
@@ -858,65 +1145,26 @@ fn generate_delimited_mixed_result(
     let captured = context.ident("mixed_build_error");
     let mut stmts: Vec<TokenStream> = Vec::new();
 
-    let format_str = formatted.format();
-    let args = formatted.args();
-    let bytes = format_str.as_bytes();
-    let mut chunk_start = 0usize;
-    let mut pos = 0usize;
-    let mut arg_index = 0usize;
-    let mut pending_fmt = String::new();
-    let mut pending_args: Vec<&QuoteArg> = Vec::new();
-
-    let flush_pending = |pending_fmt: &mut String,
-                         pending_args: &mut Vec<&QuoteArg>,
-                         stmts: &mut Vec<TokenStream>,
-                         context: &mut GenerateContext| {
-        if pending_fmt.is_empty() && pending_args.is_empty() {
-            return;
-        }
-        let lit = Literal::string(pending_fmt);
-        let call = generate_slice_call(pending_args, context, &helper_error, |args_tuple| {
-            quote! { #builder.add(#lit, #args_tuple); }
-        });
-        stmts.push(call);
-        pending_fmt.clear();
-        pending_args.clear();
-    };
-
-    while pos < bytes.len() {
-        if bytes[pos] == b'%' && pos + 1 < bytes.len() {
-            let next = bytes[pos + 1];
-            if matches!(next, b'T' | b'N' | b'S' | b'V' | b'L' | b'R') {
-                pending_fmt.push_str(&format_str[chunk_start..pos]);
-                let arg = &args[arg_index];
-                arg_index += 1;
-                if let QuoteArg::ParsedSplice(statements) = arg
-                    && is_inline_soft_break_splice(arg)
-                {
-                    flush_pending(&mut pending_fmt, &mut pending_args, &mut stmts, context);
-                    stmts.push(generate_sequence(
-                        statements,
-                        context,
-                        &builder,
-                        &helper_error,
-                    ));
-                } else {
-                    pending_fmt.push('%');
-                    pending_fmt.push(char::from(next));
-                    pending_args.push(arg);
-                }
-                pos += 2;
-                chunk_start = pos;
-                continue;
+    for part in scan_mixed_format(formatted, false, is_inline_soft_break_splice) {
+        match part {
+            MixedFormatPart::Static { format, args } => {
+                let lit = Literal::string(&format);
+                let call = generate_slice_call(&args, context, &helper_error, |args_tuple| {
+                    quote! { #builder.add(#lit, #args_tuple); }
+                });
+                stmts.push(call);
             }
-            // Skip `%%`, `%W`, `%>`, `%<`, `%[`, `%]`.
-            pos += 2;
-            continue;
+            MixedFormatPart::Splice(statements) => {
+                stmts.push(generate_sequence(
+                    statements,
+                    context,
+                    &builder,
+                    &helper_error,
+                ));
+            }
+            MixedFormatPart::SoftBreak => {}
         }
-        pos += 1;
     }
-    pending_fmt.push_str(&format_str[chunk_start..]);
-    flush_pending(&mut pending_fmt, &mut pending_args, &mut stmts, context);
 
     quote! {
         {

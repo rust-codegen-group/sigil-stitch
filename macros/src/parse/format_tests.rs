@@ -167,6 +167,14 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                             LayoutPlan::DartCascade { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
+                            LayoutPlan::ShellArray { .. } => {
+                                out.push('(');
+                                out.push_str(&flatten_layout_format(code));
+                                out.push(')');
+                            }
+                            LayoutPlan::ShellCommandChain => {
+                                out.push_str(&flatten_layout_format(code));
+                            }
                             LayoutPlan::TabRow { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
@@ -1686,7 +1694,7 @@ fn group_close_compact_operators_and_tight_followers() {
             ("ls $$(pwd)/?.rs", "ls $(pwd)/?.rs"),
             ("ls $N(dir)/?.txt", "ls %N/?.txt"),
             ("$$(( a /= 2 ))", "$((a /= 2))"),
-            ("$$(( (a+b)/2 ))", "$(((a + b)/2))"),
+            ("$$(( (a+b)/2 ))", "$(((a + b) / 2))"),
             ("(a+b)/ c", "(a + b) / c"),
             ("PATH=$${DIR}:$$PATH", "PATH=${DIR}:$PATH"),
             ("docker pull $${img}:$$tag", "docker pull ${img}:$tag"),
@@ -1696,9 +1704,9 @@ fn group_close_compact_operators_and_tight_followers() {
             ("PATH=$$HOME/bin:$$PATH", "PATH=$HOME/bin:$PATH"),
             ("myapp:$N(tag)", "myapp:%N"),
             ("foo::bar", "foo::bar"),
-            ("$${foo:-bar}", "${foo :-bar}"),
-            ("$${foo:+alt}", "${foo :+ alt}"),
-            ("$${foo:=bar}", "${foo := bar}"),
+            ("$${foo:-bar}", "${foo:-bar}"),
+            ("$${foo:+alt}", "${foo:+alt}"),
+            ("$${foo:=bar}", "${foo:=bar}"),
             ("arr[0]=val", "arr[0]=val"),
         ] {
             assert_eq!(fmt_lang(src, lang), expected, "for `{src}` in {lang:?}");
