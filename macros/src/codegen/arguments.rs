@@ -605,6 +605,66 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                     })
                 }
             }
+            LayoutPlan::OcamlCollection(kind) => {
+                if let Some(block) = generate_ocaml_collection_loop(code, *kind, context) {
+                    return block;
+                }
+                let block = if code
+                    .args()
+                    .iter()
+                    .any(|arg| is_ocaml_mixed_splice(arg, OcamlMixedSeparator::Semicolon))
+                {
+                    generate_ocaml_mixed_result(code, OcamlMixedSeparator::Semicolon, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
+                let layout_block = context.ident("ocaml_collection_block");
+                let runtime_kind = kind.runtime_value();
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::ocaml::__sigil_collection(
+                            #layout_block,
+                            #runtime_kind,
+                        )
+                    })
+                }
+            }
+            LayoutPlan::OcamlTuple => {
+                if let Some(block) = generate_ocaml_tuple_loop(code, context) {
+                    return block;
+                }
+                let block = if code
+                    .args()
+                    .iter()
+                    .any(|arg| is_ocaml_mixed_splice(arg, OcamlMixedSeparator::Comma))
+                {
+                    generate_ocaml_mixed_result(code, OcamlMixedSeparator::Comma, context)
+                } else {
+                    generate_formatted_result(code, context)
+                };
+                quote! {
+                    #block.map(::sigil_stitch::lang::ocaml::__sigil_tuple)
+                }
+            }
+            LayoutPlan::OcamlConsistentGroup => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::ocaml::__sigil_consistent_group)
+                }
+            }
+            LayoutPlan::OcamlAttachedRhs(kind) => {
+                let block = generate_formatted_result(code, context);
+                let layout_block = context.ident("ocaml_rhs");
+                let runtime_kind = kind.runtime_value();
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::ocaml::__sigil_attached_rhs(
+                            #layout_block,
+                            #runtime_kind,
+                        )
+                    })
+                }
+            }
             LayoutPlan::TabRow { mode } => {
                 let block = generate_formatted_result(code, context);
                 let layout_block = context.ident("layout_block");
@@ -1043,6 +1103,50 @@ fn generate_shell_array_loop(
     ))
 }
 
+fn generate_ocaml_collection_loop(
+    code: &FormattedCode,
+    kind: crate::ir::OcamlCollectionKindPlan,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info = extract_separated_for_loop(code, |intent| {
+        matches!(intent, SeparatorIntent::SemicolonSpace)
+    })?;
+    let runtime_kind = kind.runtime_value();
+    Some(emit_separated_for_loop(
+        loop_info,
+        ";%W",
+        context,
+        |_builder, _count, children, request| {
+            // OCaml collections emit trailing `;` only when broken; evaluate
+            // any explicit `trailing = expr` so caller types remain checked.
+            let pre_build = quote! { let _ = #request; };
+            let wrap = quote! {
+                ::sigil_stitch::lang::ocaml::__sigil_collection(#children, #runtime_kind)
+            };
+            (pre_build, wrap)
+        },
+    ))
+}
+
+fn generate_ocaml_tuple_loop(
+    code: &FormattedCode,
+    context: &mut GenerateContext,
+) -> Option<TokenStream> {
+    let loop_info = extract_comma_for_loop(code)?;
+    Some(emit_comma_for_loop(
+        loop_info,
+        context,
+        |_builder, _count, children, request| {
+            // OCaml tuples forbid trailing commas; evaluate any `trailing` expr.
+            let pre_build = quote! { let _ = #request; };
+            let wrap = quote! {
+                ::sigil_stitch::lang::ocaml::__sigil_tuple(#children)
+            };
+            (pre_build, wrap)
+        },
+    ))
+}
+
 fn generate_layout_call(
     spec: &DelimitedLayout,
     edges_plan: LayoutEdgesPlan,
@@ -1301,6 +1405,282 @@ fn generate_shell_array_mixed_result(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OcamlMixedSeparator {
+    Semicolon,
+    Comma,
+}
+
+impl OcamlMixedSeparator {
+    const fn byte(self) -> u8 {
+        match self {
+            Self::Semicolon => b';',
+            Self::Comma => b',',
+        }
+    }
+
+    const fn soft_break_format(self) -> &'static str {
+        match self {
+            Self::Semicolon => ";%W",
+            Self::Comma => ",%W",
+        }
+    }
+}
+
+fn is_ocaml_mixed_splice(arg: &QuoteArg, separator: OcamlMixedSeparator) -> bool {
+    matches!(
+        arg,
+        QuoteArg::ParsedSplice(statements)
+            if matches!(
+                (separator, statements.as_slice()),
+                (
+                    OcamlMixedSeparator::Semicolon,
+                    [Statement::InlineFor {
+                        separator: Some(LoopSeparator {
+                            intent: SeparatorIntent::SemicolonSpace,
+                            ..
+                        }),
+                        ..
+                    }]
+                ) | (
+                    OcamlMixedSeparator::Comma,
+                    [Statement::InlineFor {
+                        separator: Some(LoopSeparator {
+                            intent: SeparatorIntent::CommaSpace {
+                                inline_soft_break: true,
+                                ..
+                            },
+                            ..
+                        }),
+                        ..
+                    }]
+                )
+            )
+    )
+}
+
+enum OcamlMixedPart<'a> {
+    Static {
+        format: String,
+        args: Vec<&'a QuoteArg>,
+    },
+    ItemSeparator,
+    BareSoftBreak {
+        reset_items: bool,
+    },
+    Splice(&'a [Statement]),
+}
+
+fn scan_ocaml_mixed_format<'a>(
+    formatted: &'a FormattedCode,
+    separator: OcamlMixedSeparator,
+) -> Vec<OcamlMixedPart<'a>> {
+    let format_str = formatted.format();
+    let args = formatted.args();
+    let bytes = format_str.as_bytes();
+    let sep_byte = separator.byte();
+    let mut parts = Vec::new();
+    let mut chunk_start = 0usize;
+    let mut pos = 0usize;
+    let mut arg_index = 0usize;
+    let mut pending_fmt = String::new();
+    let mut pending_args: Vec<&'a QuoteArg> = Vec::new();
+
+    let flush_static = |pending_fmt: &mut String,
+                        pending_args: &mut Vec<&'a QuoteArg>,
+                        parts: &mut Vec<OcamlMixedPart<'a>>| {
+        if !pending_fmt.is_empty() || !pending_args.is_empty() {
+            parts.push(OcamlMixedPart::Static {
+                format: std::mem::take(pending_fmt),
+                args: std::mem::take(pending_args),
+            });
+        }
+    };
+
+    while pos < bytes.len() {
+        if bytes[pos] == sep_byte
+            && pos + 2 < bytes.len()
+            && bytes[pos + 1] == b'%'
+            && bytes[pos + 2] == b'W'
+        {
+            pending_fmt.push_str(&format_str[chunk_start..pos]);
+            flush_static(&mut pending_fmt, &mut pending_args, &mut parts);
+            parts.push(OcamlMixedPart::ItemSeparator);
+            pos += 3;
+            chunk_start = pos;
+            continue;
+        }
+        if bytes[pos] == b'%' && pos + 1 < bytes.len() {
+            let next = bytes[pos + 1];
+            if next == b'W' {
+                pending_fmt.push_str(&format_str[chunk_start..pos]);
+                let reset_items = pending_fmt.ends_with(" with");
+                flush_static(&mut pending_fmt, &mut pending_args, &mut parts);
+                parts.push(OcamlMixedPart::BareSoftBreak { reset_items });
+                pos += 2;
+                chunk_start = pos;
+                continue;
+            }
+            if matches!(next, b'T' | b'N' | b'S' | b'V' | b'L' | b'R') {
+                pending_fmt.push_str(&format_str[chunk_start..pos]);
+                let arg = &args[arg_index];
+                arg_index += 1;
+                if let QuoteArg::ParsedSplice(statements) = arg
+                    && is_ocaml_mixed_splice(arg, separator)
+                {
+                    flush_static(&mut pending_fmt, &mut pending_args, &mut parts);
+                    parts.push(OcamlMixedPart::Splice(statements));
+                } else {
+                    pending_fmt.push('%');
+                    pending_fmt.push(char::from(next));
+                    pending_args.push(arg);
+                }
+                pos += 2;
+                chunk_start = pos;
+                continue;
+            }
+            pos += 2;
+            continue;
+        }
+        pos += 1;
+    }
+    pending_fmt.push_str(&format_str[chunk_start..]);
+    flush_static(&mut pending_fmt, &mut pending_args, &mut parts);
+    parts
+}
+
+/// Build an OCaml collection, record update, or tuple body directly onto one
+/// `CodeBlockBuilder` when mixing static items with one or more inline `$for`
+/// loops, emitting `;%W` / `,%W` only between two non-empty runtime items so
+/// empty iterators never leave dangling, doubled, or leading separators.
+fn generate_ocaml_mixed_result(
+    formatted: &FormattedCode,
+    separator: OcamlMixedSeparator,
+    context: &mut GenerateContext,
+) -> TokenStream {
+    let builder = context.ident("ocaml_mixed_builder");
+    let helper_error = context.ident("ocaml_mixed_helper_error");
+    let captured = context.ident("ocaml_mixed_build_error");
+    let emitted = context.ident("ocaml_mixed_emitted");
+    let pending_sep = context.ident("ocaml_mixed_pending_sep");
+    let sep_lit = Literal::string(separator.soft_break_format());
+    let mut stmts: Vec<TokenStream> = Vec::new();
+
+    for part in scan_ocaml_mixed_format(formatted, separator) {
+        match part {
+            OcamlMixedPart::ItemSeparator => {
+                stmts.push(quote! {
+                    if #emitted {
+                        #pending_sep = true;
+                    }
+                });
+            }
+            OcamlMixedPart::BareSoftBreak { reset_items } => {
+                if reset_items {
+                    stmts.push(quote! {
+                        if #helper_error.is_none() {
+                            #builder.add("%W", ());
+                            #emitted = false;
+                            #pending_sep = false;
+                        }
+                    });
+                } else {
+                    stmts.push(quote! {
+                        if #helper_error.is_none() {
+                            #builder.add("%W", ());
+                        }
+                    });
+                }
+            }
+            OcamlMixedPart::Static { format, args } => {
+                let lit = Literal::string(&format);
+                let comment_only = is_only_line_suffix_comments(&format, &args);
+                let call = generate_slice_call(&args, context, &helper_error, |args_tuple| {
+                    if comment_only {
+                        quote! { #builder.add(#lit, #args_tuple); }
+                    } else {
+                        quote! {
+                            if #pending_sep {
+                                #builder.add(#sep_lit, ());
+                                #pending_sep = false;
+                            }
+                            #builder.add(#lit, #args_tuple);
+                            #emitted = true;
+                        }
+                    }
+                });
+                stmts.push(call);
+            }
+            OcamlMixedPart::Splice(statements) => {
+                let [
+                    Statement::InlineFor {
+                        pat,
+                        iter_expr,
+                        separator: Some(LoopSeparator { trailing, .. }),
+                        body,
+                    },
+                ] = statements
+                else {
+                    continue;
+                };
+                let item_code = generate_formatted_result(body, context);
+                let item = context.ident("ocaml_mixed_item");
+                let first_in_loop = context.ident("ocaml_mixed_first");
+                let err_ident = context.ident("ocaml_mixed_item_error");
+                let request = trailing
+                    .as_ref()
+                    .map_or_else(|| quote! { false }, |expr| quote! { #emitted && (#expr) });
+                stmts.push(quote! {
+                    if #helper_error.is_none() {
+                        let mut #first_in_loop = true;
+                        for #pat in #iter_expr {
+                            match #item_code {
+                                ::std::result::Result::Ok(#item) => {
+                                    if !#item.is_empty() {
+                                        if #first_in_loop {
+                                            if #pending_sep {
+                                                #builder.add(#sep_lit, ());
+                                                #pending_sep = false;
+                                            }
+                                            #first_in_loop = false;
+                                        } else {
+                                            #builder.add(#sep_lit, ());
+                                        }
+                                        #builder.add_code(#item);
+                                        #emitted = true;
+                                    }
+                                }
+                                ::std::result::Result::Err(#err_ident) => {
+                                    #helper_error = ::std::option::Option::Some(#err_ident);
+                                    break;
+                                }
+                            }
+                        }
+                        if #helper_error.is_none() {
+                            let _ = #request;
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    quote! {
+        {
+            let mut #builder = ::sigil_stitch::code_block::CodeBlock::builder();
+            let mut #helper_error: ::std::option::Option<::sigil_stitch::error::SigilStitchError> =
+                ::std::option::Option::None;
+            let mut #emitted = false;
+            let mut #pending_sep = false;
+            #(#stmts)*
+            match #helper_error {
+                ::std::option::Option::Some(#captured) => ::std::result::Result::Err(#captured),
+                ::std::option::Option::None => #builder.build(),
+            }
+        }
+    }
+}
+
 fn is_inline_soft_break_splice(arg: &QuoteArg) -> bool {
     matches!(
         arg,
@@ -1312,7 +1692,8 @@ fn is_inline_soft_break_splice(arg: &QuoteArg) -> bool {
                         intent: SeparatorIntent::CommaSpace {
                             inline_soft_break: true,
                             ..
-                        },
+                        }
+                        | SeparatorIntent::SemicolonSpace,
                         ..
                     }),
                     ..

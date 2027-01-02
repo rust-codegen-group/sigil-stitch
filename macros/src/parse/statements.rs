@@ -173,6 +173,13 @@ pub(super) fn parse_one_statement(
                 && super::shell_groups::is_shell_control_flow_header(&collected, lang);
             let is_php_block_semi =
                 lang.is_php() && super::php_groups::is_php_block_before_semicolon(&collected, g);
+            let is_ocaml_control_flow_brace = lang.is_ocaml()
+                && !super::util::ends_with_sigil_directive(&collected)
+                && super::ocaml_groups::is_ocaml_control_flow_header(&collected);
+            let is_ocaml_record_semi = lang.is_ocaml()
+                && next_after_comments < tokens.len()
+                && is_semicolon(&tokens[next_after_comments])
+                && !is_ocaml_control_flow_brace;
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
@@ -186,13 +193,15 @@ pub(super) fn parse_one_statement(
                 && !is_dart_expression_block
                 && !is_shell_control_flow_brace
                 && !is_php_block_semi
+                && !is_ocaml_control_flow_brace
                 && (is_shell_param_expansion
                     || !brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
                     || is_lua_table_semi
                     || is_ruby_literal_semi
-                    || is_dart_collection_semi)
+                    || is_dart_collection_semi
+                    || is_ocaml_record_semi)
             {
                 // When the body contains statement-level markers, the brace
                 // must be recursively parsed so $C_each/$for/$if are recognized.
@@ -409,15 +418,25 @@ pub(super) fn parse_one_statement(
         }
 
         // Line-break detection: split statement when tokens span multiple lines.
-        match line_boundary(tokens, pos, &collected, prev_end_line) {
-            LineBoundary::Continue => {}
-            LineBoundary::ContinueWithoutMarker => {
-                collected.pop();
-                collected.pop();
-            }
-            LineBoundary::Split => {
-                let formatted = tokens_to_format_with_policy(&collected, lang, policy)?;
-                return Ok((Statement::Line(formatted), pos));
+        // In OCaml, a new line starting with `|>` continues the preceding pipe chain,
+        // and a standalone `in` line closes a preceding `let ... = <rhs>` binding.
+        let ocaml_continuation = lang.is_ocaml()
+            && !collected.is_empty()
+            && prev_end_line.is_some_and(|line| tokens[pos].span().start().line > line)
+            && (super::ocaml_groups::starts_with_ocaml_pipe(tokens, pos)
+                || super::ocaml_groups::continues_ocaml_let_with_in(&collected, tokens, pos));
+        if !ocaml_continuation {
+            match line_boundary(tokens, pos, &collected, prev_end_line) {
+                LineBoundary::Continue => {}
+                LineBoundary::ContinueWithoutMarker => {
+                    collected.pop();
+                    collected.pop();
+                }
+                LineBoundary::Split => {
+                    let formatted = tokens_to_format_with_policy(&collected, lang, policy)
+                        .map_err(|error| StatementRecoveryOutcome::recovered(error, pos))?;
+                    return Ok((Statement::Line(formatted), pos));
+                }
             }
         }
 
@@ -433,7 +452,8 @@ pub(super) fn parse_one_statement(
     if collected.is_empty() {
         Ok((Statement::BlankLine, pos))
     } else {
-        let formatted = tokens_to_format_with_policy(&collected, lang, policy)?;
+        let formatted = tokens_to_format_with_policy(&collected, lang, policy)
+            .map_err(|error| StatementRecoveryOutcome::recovered(error, pos))?;
         Ok((Statement::Line(formatted), pos))
     }
 }
@@ -521,6 +541,10 @@ fn parse_control_flow(
         && super::php_groups::is_php_switch_statement_header(&normalized_condition)
     {
         body = super::stmt_rewrite::rewrite_php_switch_body(body);
+    } else if lang.is_ocaml()
+        && super::ocaml_groups::is_ocaml_standalone_match_or_try_header(&normalized_condition)
+    {
+        body = super::stmt_rewrite::rewrite_ocaml_match_body(body);
     }
 
     let mut branches = vec![Branch {

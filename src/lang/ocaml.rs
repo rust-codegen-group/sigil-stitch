@@ -33,6 +33,28 @@ fn ocaml_block_close_for_intent(intent: BlockIntent) -> Option<&'static str> {
     }
 }
 
+fn rhs_after_top_level_equals(trimmed: &str) -> Option<&str> {
+    let bytes = trimmed.as_bytes();
+    let mut depth = 0usize;
+    for (index, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b'=' if depth == 0 => {
+                let prev = index.checked_sub(1).map(|i| bytes[i]);
+                let next = bytes.get(index + 1).copied();
+                let compound_prev = matches!(prev, Some(b'=' | b'!' | b'<' | b'>' | b':'));
+                let compound_next = matches!(next, Some(b'=' | b'>'));
+                if !compound_prev && !compound_next {
+                    return Some(&trimmed[index + 1..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn ocaml_block_open_from_condition_text(condition: &str) -> Option<&'static str> {
     let trimmed = condition.trim();
     if trimmed.starts_with("module type ") {
@@ -50,6 +72,15 @@ fn ocaml_block_open_from_condition_text(condition: &str) -> Option<&'static str>
         Some("")
     } else if trimmed.starts_with("for ") || trimmed.starts_with("while ") {
         Some(" do")
+    } else if let Some(rhs) = rhs_after_top_level_equals(trimmed) {
+        let rhs_trimmed = rhs.trim_start();
+        if rhs_trimmed.starts_with("if ") {
+            Some(" then")
+        } else if rhs_trimmed.starts_with("match ") || rhs_trimmed.starts_with("try ") {
+            Some("")
+        } else {
+            None
+        }
     } else {
         None
     }
@@ -172,6 +203,65 @@ impl OCaml {
     }
 }
 
+/// Collection delimiter role for macro-lowered OCaml collections.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcamlCollectionKind {
+    /// Semicolon-separated list (`[ 1; 2 ]` / `[]`).
+    List,
+    /// Semicolon-separated array (`[| 1; 2 |]` / `[||]`).
+    Array,
+    /// Semicolon-separated record literal or update (`{ a = 1; b = 2 }`).
+    Record,
+}
+
+/// Attached right-hand-side layout role for macro-lowered OCaml bindings,
+/// `val` signatures, and constructor record applications.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcamlAttachedRhsKind {
+    /// Top-level or statement `let ... = rhs` / `type ... = rhs` binding.
+    Equals,
+    /// Local `let ... = rhs in` binding whose `in` moves onto its own line when broken.
+    EqualsWithIn,
+    /// Interface signature `val name : type` whose type wraps at `+1x` after `:`.
+    Colon,
+    /// Constructor applied to a record literal/update (`Some { ... }` -> `Some\n  { ... }`).
+    ConstructorArg,
+}
+
+/// Lower a macro-quoted OCaml list, array, or record literal/update into a
+/// structured semicolon-delimited layout block.
+#[doc(hidden)]
+pub fn __sigil_collection(body: CodeBlock, kind: OcamlCollectionKind) -> CodeBlock {
+    crate::lang::ocaml_layout::collection(body, kind)
+}
+
+/// Lower a macro-quoted OCaml tuple expression (`(a, b)` flat vs `( a,\n  b )`
+/// broken) with zero trailing commas.
+#[doc(hidden)]
+pub fn __sigil_tuple(body: CodeBlock) -> CodeBlock {
+    crate::lang::ocaml_layout::tuple_expr(body)
+}
+
+/// Lower a macro-quoted OCaml consistent space-breaking chain (such as a `|>`
+/// pipe chain or `a -> b -> c` arrow type) into one consistent layout group.
+#[doc(hidden)]
+pub fn __sigil_consistent_group(body: CodeBlock) -> CodeBlock {
+    crate::lang::ocaml_layout::consistent_space_group(body)
+}
+
+/// Lower a macro-quoted OCaml attached right-hand side (`= rhs`, `= rhs in`,
+/// `: type`, or `Constructor { ... }`) into an ordered layout choice.
+#[doc(hidden)]
+pub fn __sigil_attached_rhs(rhs: CodeBlock, kind: OcamlAttachedRhsKind) -> CodeBlock {
+    crate::lang::ocaml_layout::attached_rhs(rhs, kind)
+}
+
+pub(crate) fn is_reserved_word(name: &str) -> bool {
+    OCAML_RESERVED.contains(&name)
+}
+
 #[rustfmt::skip]
 const OCAML_RESERVED: &[&str] = &[
     "and", "as", "assert", "asr", "begin", "class", "constraint", "do",
@@ -210,6 +300,10 @@ impl RendererLang for OCaml {
 
     fn line_comment_suffix(&self) -> &str {
         " *)"
+    }
+
+    fn render_attribute(&self, text: &str) -> String {
+        format!("[@@@{text}]")
     }
 
     fn indent_unit(&self) -> &str {
@@ -257,6 +351,13 @@ impl RendererLang for OCaml {
         } else {
             Ok(format!("{close} "))
         }
+    }
+
+    fn try_rewrite_nodes(
+        &self,
+        nodes: &mut Vec<crate::code_node::CodeNode>,
+    ) -> Result<(), SigilStitchError> {
+        crate::lang::ocaml_layout::strip_empty_block_close_newlines(self, nodes)
     }
 }
 
@@ -443,20 +544,35 @@ impl CodeLang for OCaml {
         lines.join("\n")
     }
 
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
+    }
+
     fn render_doc_comment(&self, lines: &[&str]) -> String {
-        if lines.len() == 1 {
-            return format!("(** {} *)", lines[0]);
+        let expanded: Vec<&str> = lines.iter().flat_map(|line| line.split('\n')).collect();
+        if expanded.is_empty() {
+            return "(** *)".to_string();
+        }
+        if expanded.len() == 1 {
+            return format!("(** {} *)", expanded[0]);
         }
         let mut result = String::from("(**");
-        for (i, line) in lines.iter().enumerate() {
-            result.push('\n');
-            if line.is_empty() {
-                if i < lines.len() - 1 {
-                    result.push_str("    ");
+        for (index, line) in expanded.iter().enumerate() {
+            if index == 0 {
+                if !line.is_empty() {
+                    result.push(' ');
+                    result.push_str(line);
                 }
             } else {
-                result.push_str("    ");
-                result.push_str(line);
+                result.push('\n');
+                if !line.is_empty() {
+                    result.push_str("    ");
+                    result.push_str(line);
+                }
             }
         }
         result.push_str(" *)");
@@ -553,7 +669,21 @@ mod tests {
         let doc = ml.render_doc_comment(&["Container module.", "", "@param t the element type"]);
         assert_eq!(
             doc,
-            "(**\n    Container module.\n    \n    @param t the element type *)"
+            "(** Container module.\n\n    @param t the element type *)"
+        );
+        assert_eq!(ml.render_doc_comment(&[]), "(** *)");
+        assert_eq!(
+            ml.render_doc_comment(&["", "Body line."]),
+            "(**\n    Body line. *)"
+        );
+    }
+
+    #[test]
+    fn test_render_attribute_uses_floating_syntax() {
+        let ml = OCaml::new();
+        assert_eq!(
+            ml.render_attribute("warning \"-32\""),
+            "[@@@warning \"-32\"]"
         );
     }
 
@@ -640,6 +770,26 @@ mod tests {
         );
         assert_eq!(
             ml.render_block_open(BlockIntent::Generic, "matching x")
+                .unwrap(),
+            " ="
+        );
+        assert_eq!(
+            ml.render_block_open(BlockIntent::Generic, "let f x = try run x")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            ml.render_block_open(BlockIntent::Generic, "let f x = match x")
+                .unwrap(),
+            ""
+        );
+        assert_eq!(
+            ml.render_block_open(BlockIntent::Generic, "let f x = body")
+                .unwrap(),
+            " ="
+        );
+        assert_eq!(
+            ml.render_block_open(BlockIntent::Generic, "let f x == 1")
                 .unwrap(),
             " ="
         );

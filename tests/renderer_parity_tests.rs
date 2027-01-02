@@ -236,10 +236,15 @@ fn expected_renderer_intent_output(
     } else {
         events.block_close.to_string()
     };
+    let close_tail = if language == "ocaml" && rendered_close.is_empty() {
+        String::new()
+    } else {
+        format!("{rendered_close}\n")
+    };
     if include_transition {
         let incoming = expected_renderer_events(language, BlockIntent::Else);
         format!(
-            "{}{}\n{}call(alpha, beta){}\n{}else{}\n{}fallback(){}\n{}\n",
+            "{}{}\n{}call(alpha, beta){}\n{}else{}\n{}fallback(){}\n{}",
             case.condition,
             events.block_open,
             indent,
@@ -248,12 +253,12 @@ fn expected_renderer_intent_output(
             incoming.block_open,
             indent,
             events.statement_end,
-            rendered_close,
+            close_tail,
         )
     } else {
         format!(
-            "{}{}\n{}call(alpha, beta){}\n{}\n",
-            case.condition, events.block_open, indent, events.statement_end, rendered_close,
+            "{}{}\n{}call(alpha, beta){}\n{}",
+            case.condition, events.block_open, indent, events.statement_end, close_tail,
         )
     }
 }

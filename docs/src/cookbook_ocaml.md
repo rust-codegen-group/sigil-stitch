@@ -25,14 +25,11 @@ let type_spec = TypeSpec::builder("person", TypeKind::Struct)
 ```
 
 ```ocaml
+type person = { name : string; age : int; email : string }
 (** A person record. *)
-type person =
-  {
-    name : string;
-    age : int;
-    email : string;
-  }
 ```
+
+At narrow widths or when fields carry long documentation comments, the record wraps onto multiple lines with `{` kept on the `type ... =` line, trailing `;` on every field, and OCamldoc comments placed after each field (`name : string;  (** ... *)`).
 
 ## Function with curried params
 
@@ -53,9 +50,10 @@ let fun = FunSpec::builder("transform")
 ```
 
 ```ocaml
-let transform (f : 'a -> 'b) (xs : 'a list) : 'b list =
-  List.map f xs
+let transform (f : 'a -> 'b) (xs : 'a list) : 'b list = List.map f xs
 ```
+
+When a signature overflows the configured line width, curried parameters wrap greedily at `+2x` indent (`break-fun-decl=wrap`, `break-colon=after`) and cascade the header break into the function body. Untyped parameters omit redundant parentheses (`let add a b = a + b`).
 
 ## Module block
 
@@ -131,3 +129,9 @@ let describe color =
     | Green -> "green"
     | Blue -> "blue"
 ```
+
+## Structured `sigil_quote!(OCaml { ... })` and `ocamlformat` verification
+
+`sigil_quote!(OCaml { ... })` distinguishes record literals and updates (`{ a = 1; b = 2 }`, `{ u with a = 2 }`) from DSL control-flow and module blocks (`module`, `module type`, `if`/`else if`/`else`, `for`, `while`, `match ... with`, `try`), pads operator sections (`( * )`, `( + )`, `( |> )`) to avoid unclosed `(*)` comment hazards, wraps lists (`[ ... ]`), arrays (`[| ... |]`, empty `[||]`), records, tuples (`(a, b)`), pipe chains (`|>`), `let ... = rhs [in]`, and `val name : a -> b` signatures, and dedents standalone `match`/`try` arms to `+0x` (`match-indent = 0`).
+
+Structured OCaml output (both `.ml` implementations and `.mli` interfaces) is verified as a fixed point against pinned `ocamlformat 0.30.0` (`--profile=default`) across 45, 60, 80, and 100 columns via `just ocamlformat-ocaml`.

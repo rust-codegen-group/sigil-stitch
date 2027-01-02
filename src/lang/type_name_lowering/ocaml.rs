@@ -2,44 +2,18 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::ocaml_layout;
 use crate::spec::where_spec::{CallableParam, CallableParamPresence, TypeArgument};
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, join_soft, literal, qualified, surround, terminal,
-};
+use crate::type_name_lowering::structure::{literal, qualified, surround, terminal};
 
-fn application_parameter(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
+fn parenthesized_compound_type(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
     let lowered = lower(type_name)?;
-    if matches!(type_name, TypeName::Tuple(_) | TypeName::Callable { .. }) {
+    if ocaml_layout::needs_compound_parens(type_name) {
         Ok(surround("(", lowered, ")"))
     } else {
         Ok(lowered)
     }
-}
-
-fn generic_postfix(base: CodeBlock, params: Vec<CodeBlock>) -> CodeBlock {
-    if params.len() == 1 {
-        concat([params.into_iter().next().unwrap(), literal(" "), base])
-    } else {
-        concat([delimited_soft("(", params, ",", ")"), literal(" "), base])
-    }
-}
-
-fn postfix(inner: CodeBlock, suffix: &str) -> CodeBlock {
-    concat([inner, literal(suffix)])
-}
-
-fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) -> CodeBlock {
-    surround(open, join(items, separator), close)
-}
-
-fn infix(items: Vec<CodeBlock>, separator: &str) -> CodeBlock {
-    join_soft(items, separator.trim_start())
-}
-
-fn curried(mut params: Vec<CodeBlock>, return_type: CodeBlock, arrow: &str) -> CodeBlock {
-    params.push(return_type);
-    join(params, arrow)
 }
 
 fn unsupported(reason: &str) -> SigilStitchError {
@@ -47,8 +21,11 @@ fn unsupported(reason: &str) -> SigilStitchError {
 }
 
 fn postfix_type(type_name: &TypeName, suffix: &str) -> Result<CodeBlock, SigilStitchError> {
-    let inner = application_parameter(type_name)?;
-    Ok(postfix(inner, suffix))
+    let inner = parenthesized_compound_type(type_name)?;
+    Ok(ocaml_layout::single_type_application(
+        inner,
+        literal(suffix),
+    ))
 }
 
 fn function_parameter(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
@@ -72,33 +49,36 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             terminal(type_name)
         }
         TypeName::Parameter(value) => literal(value.clone()),
-        TypeName::Array(inner) => postfix_type(inner, " array")?,
-        TypeName::ReadonlyArray(inner) => postfix_type(inner, " list")?,
-        TypeName::Application { base, arguments } => {
-            generic_postfix(lower(base)?, lower_application_arguments(arguments)?)
-        }
+        TypeName::Array(inner) => postfix_type(inner, "array")?,
+        TypeName::ReadonlyArray(inner) => postfix_type(inner, "list")?,
+        TypeName::Application { base, arguments } => lower_application(lower(base)?, arguments)?,
         TypeName::Union(_) => Err(unsupported("OCaml has no union type expression"))?,
         TypeName::Intersection(_) => Err(unsupported("OCaml has no intersection type expression"))?,
         TypeName::Pointer(_) => Err(unsupported(
             "OCaml pointer lowering requires an explicit pointer constructor",
         ))?,
         TypeName::Slice(_) => Err(unsupported("OCaml has no slice type expression"))?,
-        TypeName::Map { key, value } => {
-            delimited("(", vec![lower(key)?, lower(value)?], ", ", ") Hashtbl.t")
-        }
-        TypeName::Optional(inner) => postfix_type(inner, " option")?,
+        TypeName::Map { key, value } => ocaml_layout::multi_type_application(
+            vec![lower(key)?, lower(value)?],
+            literal("Hashtbl.t"),
+        ),
+        TypeName::Optional(inner) => postfix_type(inner, "option")?,
         TypeName::Tuple(elements) if elements.is_empty() => literal("unit"),
         TypeName::Tuple(elements) if elements.len() == 1 => {
             Err(unsupported("OCaml has no single-element tuple syntax"))?
         }
         TypeName::Tuple(elements) => {
-            infix(elements.iter().map(lower).collect::<Result<_, _>>()?, " * ")
+            let lowered_elements: Vec<CodeBlock> = elements
+                .iter()
+                .map(parenthesized_compound_type)
+                .collect::<Result<_, _>>()?;
+            ocaml_layout::tuple_type(lowered_elements)
         }
         TypeName::Reference {
             inner,
             mutable: true,
             lifetime: None,
-        } => postfix_type(inner, " ref")?,
+        } => postfix_type(inner, "ref")?,
         TypeName::Reference {
             lifetime: Some(_), ..
         } => Err(unsupported("OCaml references cannot carry lifetimes"))?,
@@ -108,11 +88,11 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Callable {
             parameters,
             returns,
-        } => curried(
-            lower_callable_parameters(parameters)?,
-            lower_callable_returns(returns)?,
-            " -> ",
-        ),
+        } => {
+            let mut items = lower_callable_parameters(parameters)?;
+            items.push(lower_callable_returns(returns)?);
+            ocaml_layout::callable_type(items)
+        }
         TypeName::AssociatedType { .. } => Err(unsupported(
             "OCaml has no associated-type projection expression",
         ))?,
@@ -136,21 +116,29 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
 #[cfg(test)]
 assert_string_literal_rejection!("ml", "OCaml has no string singleton type expression");
 
-fn lower_application_arguments(
+fn lower_application(
+    base: CodeBlock,
     arguments: &[TypeArgument],
-) -> Result<Vec<CodeBlock>, SigilStitchError> {
-    if arguments.is_empty() {
-        return Err(unsupported("this target has no empty type-argument syntax"));
+) -> Result<CodeBlock, SigilStitchError> {
+    match arguments {
+        [] => Err(unsupported("this target has no empty type-argument syntax")),
+        [TypeArgument::Single(value)] => Ok(ocaml_layout::single_type_application(
+            parenthesized_compound_type(value)?,
+            base,
+        )),
+        many => {
+            let lowered: Vec<CodeBlock> = many
+                .iter()
+                .map(|argument| match argument {
+                    TypeArgument::Single(value) => lower(value),
+                    TypeArgument::Expansion { .. } => Err(unsupported(
+                        "argument-pack expansion is not supported in this type application",
+                    )),
+                })
+                .collect::<Result<_, _>>()?;
+            Ok(ocaml_layout::multi_type_application(lowered, base))
+        }
     }
-    arguments
-        .iter()
-        .map(|argument| match argument {
-            TypeArgument::Single(value) => application_parameter(value),
-            TypeArgument::Expansion { .. } => Err(unsupported(
-                "argument-pack expansion is not supported in this type application",
-            )),
-        })
-        .collect()
 }
 
 fn lower_callable_parameters(

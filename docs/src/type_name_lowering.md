@@ -491,6 +491,38 @@ through `src/lang/php_layout.rs` without rendering types to strings early:
   deduplication and no trailing blank line on import-only files
   (`just mago-php`).
 
+## OCaml Declaration and Type Layout
+
+OCaml declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/ocaml_layout.rs` without rendering types to strings early:
+
+- `TypeName::Tuple([])` lowers to `unit` without redundant outer parentheses in
+  single-argument postfix applications (`unit option`, `unit list`), while
+  nested multi-element `Tuple` and `Callable` types parenthesize inside tuples
+  (`(int * string) * (int -> string) * bool`) and omit redundant outer
+  parentheses inside multi-argument `Application` / `Map` lists
+  (`(int * string, int -> bool) result`); multi-argument applications break
+  both argument parentheses and the trailing constructor together
+  (`( a,\n  b )\nHashtbl.t`) without embedding newlines in delimiter strings;
+- record types (`TypeKind::Struct` / `Class`) keep `{` on the `type ... =`
+  line, wrap field types at `+1x` after `:`, attach field OCamldoc after `;`
+  (`field : ty;  (** doc *)` flat vs `\n      (** doc *)` at `+2x`), and place
+  type-level OCamldoc after record and alias declarations (`doc-comments =
+  after-when-possible`);
+- variant (`TypeKind::Enum`) and `ClosedSum` declarations place type-level
+  OCamldoc before `type`, emit compact flat constructors when fitting and
+  leading `| ` on every constructor (including the first) when broken, place
+  constructor OCamldoc after the constructor/payload, parenthesize only
+  multi-element tuple and callable positional payloads (`Tupled of (int *
+  string)`), wrap inline record payloads width-awarely, and preserve empty
+  closed sums as `type t = |`;
+- curried `FunSpec` declarations wrap parameters and `: ret =` greedily at
+  `+2x` (`break-fun-decl = wrap`, `break-colon = after`), cascade header
+  breaks into the body, omit parentheses on untyped parameters (`let add a b`),
+  preserve comment suffixes before `: ret`, render standalone attributes as
+  floating `[@@@...]`, and end import-only `open` files with one newline
+  (`just ocamlformat-ocaml`, pinned `ocamlformat 0.30.0`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

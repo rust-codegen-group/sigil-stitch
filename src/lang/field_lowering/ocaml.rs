@@ -6,12 +6,13 @@ use crate::code_block::CodeBlock;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::ocaml::OCaml;
+use crate::lang::ocaml_layout::{self, RecordFieldParts};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use unicode_normalization::UnicodeNormalization;
 
-use super::{collect_invalid_identifiers, collect_name_collisions_by, emit_doc};
+use super::{collect_invalid_identifiers, collect_name_collisions_by};
 
 pub(crate) const CAPABILITIES: &[FieldCapability] =
     &[FieldCapability::ExplicitType, FieldCapability::ReadOnly];
@@ -116,6 +117,30 @@ pub(crate) fn collect_validation_errors(
     }
 }
 
+pub(crate) fn field_parts(lang: &OCaml, fields: &ValidatedFields<'_>) -> Vec<RecordFieldParts> {
+    let payload = matches!(
+        fields.context(),
+        FieldContext::VariantRecordPayload(_) | FieldContext::ClosedSumRecordPayload
+    );
+    fields
+        .fields()
+        .iter()
+        .map(|field| {
+            let doc = if !payload && !field.doc().is_empty() {
+                let lines: Vec<&str> = field.doc().iter().map(String::as_str).collect();
+                Some(lang.render_doc_comment(&lines))
+            } else {
+                None
+            };
+            RecordFieldParts {
+                escaped_name: lang.escape_field_name(field.name()),
+                field_type: field.field_type().clone(),
+                doc,
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn lower(
     lang: &OCaml,
     fields: ValidatedFields<'_>,
@@ -125,22 +150,20 @@ pub(crate) fn lower(
         fields.context(),
         FieldContext::VariantRecordPayload(_) | FieldContext::ClosedSumRecordPayload
     );
-    for (index, field) in fields.fields().iter().enumerate() {
-        if !payload {
-            emit_doc(&mut block, lang, field);
-        }
+    for (index, field) in field_parts(lang, &fields).into_iter().enumerate() {
         if index > 0 && payload {
             block.add("; ", ());
         }
-        block.add(
-            "%L : %T",
-            (
-                lang.escape_field_name(field.name()),
-                field.field_type().clone(),
-            ),
-        );
+        let suffix = if payload { "" } else { ";" };
+        block.add_code(ocaml_layout::record_field(
+            &field.escaped_name,
+            field.field_type,
+            suffix,
+        ));
+        if let Some(doc) = field.doc {
+            block.add_code(ocaml_layout::item_doc_suffix(&doc));
+        }
         if !payload {
-            block.add(";", ());
             block.add_line();
         }
     }

@@ -3,12 +3,14 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{FunctionLoweringError, SigilStitchError};
-use crate::lang::function_lowering::{SignatureBuilder, curried_parameter_list};
 use crate::lang::ocaml::OCaml;
+use crate::lang::ocaml_layout::{self, FunctionParts};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::fun_spec::ValidatedFunction;
 use crate::spec::parameter_spec::ParameterSpec;
+use crate::type_name::TypeName;
 
 pub(crate) fn validate_returns(
     lang: &OCaml,
@@ -35,52 +37,55 @@ pub(crate) fn lower(
     function: ValidatedFunction<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     validate_returns(lang, *function)?;
+    let Some(body) = function.body() else {
+        return Err(FunctionLoweringError::FunctionBodyRequired {
+            language: lang.file_extension().into(),
+            function_name: function.name().into(),
+            context: function.function_context(),
+            form: function.form(),
+        }
+        .into());
+    };
+
     let mut block = CodeBlock::builder();
     emit_preamble(&mut block, lang, function);
 
-    let mut signature = SignatureBuilder::new();
-    signature.push_literal("let ");
-    signature.push_literal(function.name());
-    if !function.parameters().is_empty() {
-        signature.push_literal(" ");
-        signature.push_code(curried_parameter_list(
-            function.parameters(),
-            |parameters, parameter| emit_parameter(parameters, lang, parameter),
-        )?);
-    }
-    append_suffixes(&mut signature, function);
-    if let Some(returns) = function.returns() {
-        let native_empty = crate::type_name::TypeName::primitive("unit");
-        let return_type = returns.first().unwrap_or(&native_empty);
-        signature.push_literal(" : ");
-        signature.push_type(return_type);
-    }
-    signature.push_literal(" =");
-    signature.append_to(&mut block);
-    block.add_line();
-    block.add("%>", ());
-    let body = function
-        .body()
-        .expect("OCaml function validation requires a body");
-    block.add_code(body.clone());
-    if !body.ends_with_newline_or_block_close() {
-        block.add_line();
-    }
-    block.add("%<", ());
+    let params: Vec<CodeBlock> = function
+        .parameters()
+        .iter()
+        .map(|parameter| lower_parameter(lang, parameter))
+        .collect();
+    let return_type = function.returns().map(|returns| {
+        returns
+            .first()
+            .cloned()
+            .unwrap_or_else(|| TypeName::primitive("unit"))
+    });
+
+    block.add_code(ocaml_layout::function_declaration(FunctionParts {
+        name: function.name(),
+        params,
+        suffixes: function.suffixes(),
+        return_type,
+        body: body.clone(),
+    }));
     block.build()
 }
 
-fn emit_parameter(block: &mut CodeBlockBuilder, lang: &OCaml, parameter: &ParameterSpec) {
-    block.add("%L", lang.escape_reserved(parameter.name()));
-    if !parameter.param_type().is_empty() {
-        block.add(" : %T", parameter.param_type().clone());
-    }
-}
-
-fn append_suffixes(signature: &mut SignatureBuilder, function: ValidatedFunction<'_>) {
-    for suffix in function.suffixes() {
-        signature.push_literal(" ");
-        signature.push_literal(suffix);
+fn lower_parameter(lang: &OCaml, parameter: &ParameterSpec) -> CodeBlock {
+    let escaped = lang.escape_reserved(parameter.name());
+    if parameter.param_type().is_empty() {
+        CodeBlock {
+            nodes: vec![CodeNode::Literal(escaped)],
+        }
+    } else {
+        CodeBlock {
+            nodes: vec![
+                CodeNode::Literal(format!("({escaped} : ")),
+                CodeNode::TypeRef(parameter.param_type().clone()),
+                CodeNode::Literal(")".to_owned()),
+            ],
+        }
     }
 }
 

@@ -1,4 +1,7 @@
-use crate::ir::{ConditionalBranch, FormattedCode, MetaIf, QuoteArg, Statement, StringValue};
+use crate::ir::{
+    ConditionalBranch, FormattedCode, LayoutPlan, MetaIf, OcamlAttachedRhsKindPlan, QuoteArg,
+    Statement, StringValue,
+};
 
 use super::MacroLang;
 
@@ -538,31 +541,357 @@ fn rewrite_haskell(stmts: Vec<Statement>) -> Vec<Statement> {
 }
 
 fn is_let_opener(stmt: &Statement) -> bool {
-    match stmt {
-        Statement::Line(formatted) => formatted.format().ends_with(" ="),
-        _ => false,
+    let Statement::Line(formatted) = stmt else {
+        return false;
+    };
+    let format = formatted.format();
+    if !(format.starts_with("let ") || format.starts_with("and ")) {
+        return false;
     }
-}
-
-fn is_content_stmt(stmt: &Statement) -> bool {
-    matches!(stmt, Statement::Line(_) | Statement::Terminated(_))
-}
-
-/// OCaml: indent continuation lines under a `let ... =` opener.
-fn rewrite_ocaml(stmts: Vec<Statement>) -> Vec<Statement> {
-    let mut out = Vec::with_capacity(stmts.len() + 4);
-    let mut iter = stmts.into_iter().peekable();
-
-    while let Some(stmt) = iter.next() {
-        out.push(stmt);
-        if is_let_opener(out.last().unwrap()) && iter.peek().is_some_and(is_content_stmt) {
-            out.push(Statement::Indent);
-            while iter.peek().is_some_and(is_content_stmt) {
-                out.push(iter.next().unwrap());
-            }
-            out.push(Statement::Dedent);
+    if format.ends_with(" =") {
+        return true;
+    }
+    let mut rest = format;
+    let mut trailing_comments = 0usize;
+    for arg in formatted.args().iter().rev() {
+        if matches!(arg, QuoteArg::LineSuffixComment { .. })
+            && let Some(stripped) = rest.strip_suffix("%L")
+        {
+            rest = stripped;
+            trailing_comments += 1;
+        } else {
+            break;
         }
     }
+    trailing_comments > 0 && rest.ends_with(" =")
+}
 
+fn is_ocaml_standalone_in(stmt: &Statement) -> bool {
+    let Statement::Line(formatted) = stmt else {
+        return false;
+    };
+    let mut rest = formatted.format();
+    for arg in formatted.args().iter().rev() {
+        if matches!(arg, QuoteArg::LineSuffixComment { .. })
+            && let Some(stripped) = rest.strip_suffix("%L")
+        {
+            rest = stripped;
+        } else {
+            break;
+        }
+    }
+    rest == "in"
+}
+
+fn is_ocaml_top_level_decl_start(stmt: &Statement) -> bool {
+    let format = match stmt {
+        Statement::Line(formatted) | Statement::Terminated(formatted) => formatted.format(),
+        Statement::ControlFlow { branches, .. } => branches
+            .first()
+            .map_or("", |branch| branch.condition.format()),
+        _ => return false,
+    };
+    const TOP_LEVEL_PREFIXES: &[&str] = &[
+        "let ",
+        "and ",
+        "type ",
+        "module ",
+        "open ",
+        "val ",
+        "exception ",
+        "external ",
+        "include ",
+    ];
+    TOP_LEVEL_PREFIXES
+        .iter()
+        .any(|prefix| format.starts_with(prefix))
+}
+
+fn is_ocaml_local_let_in(stmt: &Statement) -> bool {
+    let (Statement::Line(formatted) | Statement::Terminated(formatted)) = stmt else {
+        return false;
+    };
+    let format = formatted.format();
+    if format == "in" || format.ends_with(" in") {
+        return true;
+    }
+    formatted.args().iter().rev().any(|arg| match arg {
+        QuoteArg::LineSuffixComment { .. } => false,
+        QuoteArg::Layout {
+            spec: LayoutPlan::OcamlAttachedRhs(OcamlAttachedRhsKindPlan::EqualsWithIn),
+            ..
+        } => true,
+        _ => false,
+    })
+}
+
+fn is_ocaml_let_body_stmt(stmt: &Statement) -> bool {
+    matches!(
+        stmt,
+        Statement::Line(_) | Statement::Terminated(_) | Statement::ControlFlow { .. }
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LetBodyPosition {
+    /// First non-comment statement immediately following `let ... =`.
+    First,
+    /// Statement immediately following a local `... in` binding.
+    AfterLocalIn,
+    /// Any subsequent statement in the body (not preceded by `in`).
+    Body,
+}
+
+/// If `stmts[opener_pos]` is a nested `let ... =` inside an enclosing `let`
+/// body, return the index of its matching standalone `in` statement.
+fn find_matching_ocaml_in(stmts: &[Statement], opener_pos: usize) -> Option<usize> {
+    let mut nesting = 1usize;
+    let mut k = opener_pos + 1;
+    while k < stmts.len() {
+        let stmt = &stmts[k];
+        if is_ocaml_standalone_in(stmt) {
+            nesting -= 1;
+            if nesting == 0 {
+                return Some(k);
+            }
+        } else if is_let_opener(stmt) {
+            let is_mutual_and = matches!(
+                stmt,
+                Statement::Line(formatted) if formatted.format().starts_with("and ")
+            );
+            if !is_mutual_and {
+                nesting += 1;
+            }
+        } else if is_ocaml_top_level_decl_start(stmt) && !is_ocaml_local_let_in(stmt) {
+            return None;
+        }
+        k += 1;
+    }
+    None
+}
+
+fn can_continue_ocaml_let_body(
+    stmts: &[Statement],
+    index: usize,
+    position: LetBodyPosition,
+) -> bool {
+    let candidate = &stmts[index];
+    if !is_ocaml_let_body_stmt(candidate) || is_ocaml_standalone_in(candidate) {
+        return false;
+    }
+    if !is_ocaml_top_level_decl_start(candidate) {
+        return true;
+    }
+    match position {
+        LetBodyPosition::First | LetBodyPosition::AfterLocalIn => {
+            is_ocaml_local_let_in(candidate)
+                || (is_let_opener(candidate) && find_matching_ocaml_in(stmts, index).is_some())
+        }
+        LetBodyPosition::Body => false,
+    }
+}
+
+fn comment_precedes_ocaml_let_body(
+    stmts: &[Statement],
+    start: usize,
+    position: LetBodyPosition,
+) -> bool {
+    let mut k = start + 1;
+    while k < stmts.len() && matches!(stmts[k], Statement::Comment(_)) {
+        k += 1;
+    }
+    k < stmts.len() && can_continue_ocaml_let_body(stmts, k, position)
+}
+
+/// OCaml: indent continuation lines under a `let ... =` / `and ... =` opener,
+/// supporting nested multiline local `let ... =\n  ...\nin` bindings while
+/// stopping before subsequent top-level declarations (`let `, `and `, `type `,
+/// `module `, `open `, `val `, `exception `, `external `, `include `) or an
+/// enclosing standalone `in`.
+fn rewrite_ocaml(mut stmts: Vec<Statement>) -> Vec<Statement> {
+    let mut out = Vec::with_capacity(stmts.len() + 4);
+    let mut cursor = 0usize;
+    let len = stmts.len();
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    while cursor < len {
+        if is_let_opener(&stmts[cursor]) {
+            let body_start = cursor + 1;
+            let mut body_end = body_start;
+            let mut position = LetBodyPosition::First;
+            while body_end < len {
+                let candidate = &stmts[body_end];
+                if matches!(candidate, Statement::Comment(_)) {
+                    if comment_precedes_ocaml_let_body(&stmts, body_end, position) {
+                        body_end += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if !can_continue_ocaml_let_body(&stmts, body_end, position) {
+                    break;
+                }
+                if is_let_opener(candidate)
+                    && let Some(in_pos) = find_matching_ocaml_in(&stmts, body_end)
+                {
+                    body_end = in_pos + 1;
+                    position = LetBodyPosition::AfterLocalIn;
+                    continue;
+                }
+                position = if is_ocaml_local_let_in(candidate) {
+                    LetBodyPosition::AfterLocalIn
+                } else {
+                    LetBodyPosition::Body
+                };
+                body_end += 1;
+            }
+            if body_end > body_start {
+                spans.push((body_start, body_end));
+                cursor = body_end;
+                continue;
+            }
+        }
+        cursor += 1;
+    }
+
+    let mut pos = 0usize;
+    let mut span_index = 0usize;
+    let mut drained = stmts.drain(..);
+    while pos < len {
+        if span_index < spans.len() && spans[span_index].0 == pos {
+            let (start, end) = spans[span_index];
+            span_index += 1;
+            let body: Vec<Statement> = drained.by_ref().take(end - start).collect();
+            out.push(Statement::Indent);
+            out.extend(rewrite_ocaml(body));
+            out.push(Statement::Dedent);
+            pos = end;
+            continue;
+        }
+        if let Some(stmt) = drained.next() {
+            out.push(stmt);
+        }
+        pos += 1;
+    }
+
+    out
+}
+
+fn ocaml_match_comment_precedes_arm(stmts: &[Statement], start: usize) -> bool {
+    let mut k = start + 1;
+    while k < stmts.len() && matches!(stmts[k], Statement::Comment(_)) {
+        k += 1;
+    }
+    stmts
+        .get(k)
+        .is_some_and(|stmt| is_switch_case_or_meta_case(stmt, is_guard_format))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OcamlMatchSlot {
+    /// Direct `| ...` arm or leading comment immediately attached to an arm.
+    Arm,
+    /// Arm-emitting `$for` / `$if` whose own body rewrites arms relative to
+    /// baseline depth `0`.
+    MetaArm,
+    /// Preserved blank line.
+    Blank,
+    /// Arm body continuation statement (indented to `+2x` after an arm).
+    Body,
+}
+
+/// OCaml (`ocamlformat` `match-indent = 0`, `cases-exp-indent = 4`): dedent
+/// `| pat -> ...` arms (and immediately attached leading comments) to the
+/// `match` / `try` column (`+0x`), while indenting multi-line arm body
+/// continuations to `+2x` relative to `match` / `try`. Arm-emitting `$for` /
+/// `$if` blocks enter at baseline depth `0` so their generated `| ` arms land
+/// at `+0x` and their arm bodies at `+2x`.
+pub(super) fn rewrite_ocaml_match_body(stmts: Vec<Statement>) -> Vec<Statement> {
+    let slots: Vec<OcamlMatchSlot> = (0..stmts.len())
+        .map(|i| {
+            let stmt = &stmts[i];
+            if is_guard(stmt)
+                || (matches!(stmt, Statement::Comment(_))
+                    && ocaml_match_comment_precedes_arm(&stmts, i))
+            {
+                OcamlMatchSlot::Arm
+            } else if is_switch_case_or_meta_case(stmt, is_guard_format) {
+                OcamlMatchSlot::MetaArm
+            } else if matches!(stmt, Statement::BlankLine) {
+                OcamlMatchSlot::Blank
+            } else {
+                OcamlMatchSlot::Body
+            }
+        })
+        .collect();
+
+    let rewritten: Vec<(Statement, OcamlMatchSlot)> = stmts
+        .into_iter()
+        .zip(slots)
+        .map(|(stmt, slot)| {
+            if slot != OcamlMatchSlot::MetaArm {
+                return (stmt, slot);
+            }
+            let updated = match stmt {
+                Statement::MetaIf(meta_if) => {
+                    Statement::MetaIf(rewrite_meta_if_bodies(meta_if, rewrite_ocaml_match_body))
+                }
+                Statement::MetaFor {
+                    pat,
+                    iter_expr,
+                    separator,
+                    body,
+                } => Statement::MetaFor {
+                    pat,
+                    iter_expr,
+                    separator,
+                    body: rewrite_ocaml_match_body(body),
+                },
+                other => other,
+            };
+            (updated, slot)
+        })
+        .collect();
+
+    let mut out = Vec::with_capacity(rewritten.len() + 8);
+    // Relative to the `begin_control_flow` +1x baseline:
+    //  -1 = arm column (+0x from `match`/`try`)
+    //   0 = baseline (+1x)
+    //  +1 = arm body continuation (+2x = `cases-exp-indent = 4`)
+    let mut depth: i8 = 0;
+    let adjust_depth = |out: &mut Vec<Statement>, current: &mut i8, target: i8| {
+        while *current < target {
+            out.push(Statement::Indent);
+            *current += 1;
+        }
+        while *current > target {
+            out.push(Statement::Dedent);
+            *current -= 1;
+        }
+    };
+
+    let mut seen_arm = false;
+    for (stmt, slot) in rewritten {
+        match slot {
+            OcamlMatchSlot::Arm => {
+                adjust_depth(&mut out, &mut depth, -1);
+                seen_arm = true;
+                out.push(stmt);
+            }
+            OcamlMatchSlot::MetaArm => {
+                adjust_depth(&mut out, &mut depth, 0);
+                seen_arm = true;
+                out.push(stmt);
+            }
+            OcamlMatchSlot::Blank => {
+                out.push(stmt);
+            }
+            OcamlMatchSlot::Body => {
+                let target = if seen_arm { 1 } else { 0 };
+                adjust_depth(&mut out, &mut depth, target);
+                out.push(stmt);
+            }
+        }
+    }
+    adjust_depth(&mut out, &mut depth, 0);
     out
 }

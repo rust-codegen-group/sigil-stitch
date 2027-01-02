@@ -160,6 +160,12 @@ pub(super) fn classify(
     if lang.is_php() {
         return super::php_groups::classify_php_brace(prefix_tokens, group, after_tokens);
     }
+    // OCaml classifies record literals, updates, and record type bodies as
+    // literal braces while keeping DSL control-flow/module blocks (`module`,
+    // `if`, `for`, `while`, `match ... with`, `try`) as control flow.
+    if lang.is_ocaml() {
+        return super::ocaml_groups::classify_ocaml_brace(prefix_tokens, group, after_tokens);
+    }
     if looks_like_control_flow_header(prefix_tokens, lang) {
         return BraceKind::ControlFlow;
     }

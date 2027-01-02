@@ -194,6 +194,39 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                                 out.push_str(&flatten_layout_format(code));
                                 out.push_str(trailing_text);
                             }
+                            LayoutPlan::OcamlCollection(kind) => {
+                                let (open, close) = match kind {
+                                    crate::ir::OcamlCollectionKindPlan::List => ("[ ", " ]"),
+                                    crate::ir::OcamlCollectionKindPlan::Array => ("[| ", " |]"),
+                                    crate::ir::OcamlCollectionKindPlan::Record => ("{ ", " }"),
+                                };
+                                out.push_str(open);
+                                out.push_str(&flatten_layout_format(code));
+                                out.push_str(close);
+                            }
+                            LayoutPlan::OcamlTuple => {
+                                out.push('(');
+                                out.push_str(&flatten_layout_format(code));
+                                out.push(')');
+                            }
+                            LayoutPlan::OcamlConsistentGroup => {
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::OcamlAttachedRhs(kind) => {
+                                let (prefix, suffix) = match kind {
+                                    crate::ir::OcamlAttachedRhsKindPlan::Equals => (" = ", ""),
+                                    crate::ir::OcamlAttachedRhsKindPlan::EqualsWithIn => {
+                                        (" = ", " in")
+                                    }
+                                    crate::ir::OcamlAttachedRhsKindPlan::Colon => (" : ", ""),
+                                    crate::ir::OcamlAttachedRhsKindPlan::ConstructorArg => {
+                                        (" ", "")
+                                    }
+                                };
+                                out.push_str(prefix);
+                                out.push_str(&flatten_layout_format(code));
+                                out.push_str(suffix);
+                            }
                             LayoutPlan::TabRow { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
@@ -1026,7 +1059,7 @@ fn nullable_prefix_with_interpolation_in_php_and_ocaml_stays_tight() {
         "foo(a: ?%T, b: int)"
     );
     assert_eq!(
-        fmt_lang("let f ?$N(label) x = x", MacroLang::OCaml),
+        fmt_flat_lang("let f ?$N(label) x = x", MacroLang::OCaml),
         "let f ?%N x = x"
     );
     assert_eq!(
@@ -1193,12 +1226,13 @@ fn colon_contexts_path_sep_walrus_for_range_and_nested_ternaries() {
         fmt_lang("$$x ? Foo::bar() : Baz::qux()", MacroLang::Php),
         "$x ? Foo::bar() : Baz::qux()"
     );
-    for lang in [MacroLang::OCaml, MacroLang::Bash, MacroLang::Zsh] {
+    for lang in [MacroLang::Bash, MacroLang::Zsh] {
         assert_eq!(fmt_lang("foo::bar", lang), "foo::bar", "for {lang:?}");
     }
+    assert_eq!(fmt_lang("foo::bar", MacroLang::OCaml), "foo :: bar");
     assert_eq!(
-        fmt_lang("let x = foo::bar : int", MacroLang::OCaml),
-        "let x = foo::bar : int"
+        fmt_flat_lang("let x = foo::bar : int", MacroLang::OCaml),
+        "let x = foo :: bar : int"
     );
 
     // Nested and compact ternaries.
@@ -1284,7 +1318,7 @@ fn nullable_prefix_preserves_leading_space_in_php_and_ocaml() {
         "function findUser(int $id): ?User"
     );
     assert_eq!(
-        fmt_lang("let f ?label x = x", MacroLang::OCaml),
+        fmt_flat_lang("let f ?label x = x", MacroLang::OCaml),
         "let f ?label x = x"
     );
 }
@@ -1352,15 +1386,15 @@ fn cast_unary_bang_shell_words_swift_try_neg_and_non_ternary_question_boundaries
 
     // OCaml optional arguments and Haskell implicit params do not leak ternary depth.
     assert_eq!(
-        fmt_lang("let f ?(x = 1) ~y:z = x", MacroLang::OCaml),
-        "let f ? (x = 1) ~y:z = x"
+        fmt_flat_lang("let f ?(x = 1) ~y:z = x", MacroLang::OCaml),
+        "let f ?(x = 1) ~y:z = x"
     );
     assert_eq!(
-        fmt_lang("val f : ?$N(label):int -> int", MacroLang::OCaml),
+        fmt_flat_lang("val f : ?$N(label):int -> int", MacroLang::OCaml),
         "val f : ?%N:int -> int"
     );
     assert_eq!(
-        fmt_lang("val f : ?label:int -> int", MacroLang::OCaml),
+        fmt_flat_lang("val f : ?label:int -> int", MacroLang::OCaml),
         "val f : ?label:int -> int"
     );
     assert_eq!(fmt_lang("f ?x = a:bs", MacroLang::Haskell), "f ? x = a:bs");
@@ -1516,7 +1550,7 @@ fn specifier_group_spacing_preserves_explicit_spaces() {
         "let y = %N (a + b)"
     );
     assert_eq!(
-        fmt_lang("let y = $N(f) (a + b)", MacroLang::OCaml),
+        fmt_flat_lang("let y = $N(f) (a + b)", MacroLang::OCaml),
         "let y = %N (a + b)"
     );
     assert_eq!(
@@ -5540,5 +5574,305 @@ fn php_structured_groups_spacing_and_error_accumulation() {
         };
         let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
         assert_eq!(messages.len(), expected_count, "for {src}: {messages:?}");
+    }
+}
+
+#[test]
+fn ocaml_policy_collections_operators_pipes_vals_and_error_recovery() {
+    let fmt_ocaml_literal = |src: &str| {
+        let tokens: Vec<TokenTree> = src.parse::<TokenStream>().unwrap().into_iter().collect();
+        let fc = tokens_to_format(&tokens, MacroLang::OCaml).unwrap();
+        assert_eq!(fc.format(), "%L", "for {src}");
+        let [QuoteArg::Literal(crate::ir::StringValue::Literal(text))] = fc.args() else {
+            panic!(
+                "expected single QuoteArg::Literal for {src} (got {} args)",
+                fc.args().len()
+            );
+        };
+        text.clone()
+    };
+
+    // Collections, record updates, tuples, and trailing separator normalization.
+    assert_eq!(fmt_ocaml_literal("[]"), "[]");
+    assert_eq!(fmt_flat_lang("[1; 2; 3]", MacroLang::OCaml), "[ 1; 2; 3 ]");
+    assert_eq!(fmt_flat_lang("[1; 2;]", MacroLang::OCaml), "[ 1; 2 ]");
+    assert_eq!(fmt_ocaml_literal("[||]"), "[||]");
+    assert_eq!(
+        fmt_flat_lang("[|1; 2; 3|]", MacroLang::OCaml),
+        "[| 1; 2; 3 |]"
+    );
+    assert_eq!(fmt_flat_lang("[|1; 2;|]", MacroLang::OCaml), "[| 1; 2 |]");
+    assert_eq!(fmt_ocaml_literal("{}"), "{}");
+    assert_eq!(
+        fmt_flat_lang("{ a = 1; b = 2; }", MacroLang::OCaml),
+        "{ a = 1; b = 2 }"
+    );
+    assert_eq!(
+        fmt_flat_lang("{ name; age }", MacroLang::OCaml),
+        "{ name; age }"
+    );
+    assert_eq!(
+        fmt_flat_lang("{ user with name = \"Bob\"; age = 30; }", MacroLang::OCaml),
+        "{ user with name = \"Bob\"; age = 30 }"
+    );
+    assert_eq!(fmt_flat_lang("(a, b, c,)", MacroLang::OCaml), "(a, b, c)");
+
+    // Operator sections always pad interior spaces, preventing `(*)` comment hazard.
+    for (src, expected) in [
+        ("(*)", "( * )"),
+        ("( * )", "( * )"),
+        ("(+)", "( + )"),
+        ("(+.)", "( +. )"),
+        ("(|>)", "( |> )"),
+        ("(@)", "( @ )"),
+        ("(@@)", "( @@ )"),
+        ("(<>)", "( <> )"),
+    ] {
+        assert_eq!(fmt_ocaml_literal(src), expected, "for {src}");
+    }
+
+    // Float operators, `@`/`@@` vs attributes, `#` method calls vs polymorphic
+    // variants, labeled args/types, `:=`/`:>`, unary `-`, binary after `{...}`, `s.[0]`.
+    assert_eq!(
+        fmt_flat_lang("a +. b -. c *. d /. e", MacroLang::OCaml),
+        "a +. b -. c *. d /. e"
+    );
+    assert_eq!(
+        fmt_flat_lang("List.map f p.name", MacroLang::OCaml),
+        "List.map f p.name"
+    );
+    assert_eq!(
+        fmt_flat_lang("f @@ (xs @ ys)", MacroLang::OCaml),
+        "f @@ (xs @ ys)"
+    );
+    assert_eq!(
+        fmt_flat_lang("x [@inline] [@@warning \"-32\"]", MacroLang::OCaml),
+        "x [@inline] [@@warning \"-32\"]"
+    );
+    assert_eq!(
+        fmt_flat_lang("obj #call arg", MacroLang::OCaml),
+        "obj#call arg"
+    );
+    assert_eq!(
+        fmt_flat_lang("(get_obj ())#call arg", MacroLang::OCaml),
+        "(get_obj ())#call arg"
+    );
+    assert_eq!(
+        fmt_flat_lang("fun #color -> 1", MacroLang::OCaml),
+        "fun #color -> 1"
+    );
+    assert_eq!(
+        fmt_flat_lang("val f : #point -> int", MacroLang::OCaml),
+        "val f : #point -> int"
+    );
+    assert_eq!(
+        fmt_flat_lang("f ~lbl: 10 ?opt:(Some 2) ~x:$N(v)", MacroLang::OCaml),
+        "f ~lbl:10 ?opt:(Some 2) ~x:%N"
+    );
+    assert_eq!(
+        fmt_flat_lang("let r = (v :> super)", MacroLang::OCaml),
+        "let r = (v :> super)"
+    );
+    assert_eq!(
+        fmt_flat_lang("r := !r - 1", MacroLang::OCaml),
+        "r := !r - 1"
+    );
+    assert_eq!(
+        fmt_flat_lang("if cond then -(a + b) else -c", MacroLang::OCaml),
+        "if cond then -(a + b) else -c"
+    );
+    assert_eq!(
+        fmt_flat_lang("{ a = 1 } - 2", MacroLang::OCaml),
+        "{ a = 1 } - 2"
+    );
+    assert_eq!(
+        fmt_flat_lang("{ a = 1 } * 2", MacroLang::OCaml),
+        "{ a = 1 } * 2"
+    );
+    assert_eq!(fmt_flat_lang("s.[0]", MacroLang::OCaml), "s.[0]");
+
+    // LayoutPlan verification for pipe chains, attached `let =` / `let = ... in`,
+    // `type =` alias vs record type, `val : a -> b`, and `Some { ... }`.
+    let pipe_tokens: Vec<TokenTree> = "a |> b |> c"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let pipe_fmt = tokens_to_format(&pipe_tokens, MacroLang::OCaml).unwrap();
+    assert!(pipe_fmt.args().iter().any(|arg| matches!(
+        arg,
+        QuoteArg::Layout {
+            spec: LayoutPlan::OcamlConsistentGroup,
+            ..
+        }
+    )));
+
+    let let_in_tokens: Vec<TokenTree> = "let x = 1 in"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let let_in_fmt = tokens_to_format(&let_in_tokens, MacroLang::OCaml).unwrap();
+    assert!(let_in_fmt.args().iter().any(|arg| matches!(
+        arg,
+        QuoteArg::Layout {
+            spec: LayoutPlan::OcamlAttachedRhs(crate::ir::OcamlAttachedRhsKindPlan::EqualsWithIn),
+            ..
+        }
+    )));
+
+    let type_rec_tokens: Vec<TokenTree> = "type t = { a : int; b : string }"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let type_rec_fmt = tokens_to_format(&type_rec_tokens, MacroLang::OCaml).unwrap();
+    assert!(
+        !type_rec_fmt.args().iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::OcamlAttachedRhs(_),
+                ..
+            }
+        )),
+        "record type must keep `{{` on the `type ... =` line"
+    );
+
+    let val_tokens: Vec<TokenTree> = "val lookup : label:string -> ?fallback:int -> int"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let val_fmt = tokens_to_format(&val_tokens, MacroLang::OCaml).unwrap();
+    assert!(val_fmt.args().iter().any(|arg| matches!(
+        arg,
+        QuoteArg::Layout {
+            spec: LayoutPlan::OcamlAttachedRhs(crate::ir::OcamlAttachedRhsKindPlan::Colon),
+            code,
+        } if code.args().iter().any(|inner| matches!(
+            inner,
+            QuoteArg::Layout {
+                spec: LayoutPlan::OcamlConsistentGroup,
+                ..
+            }
+        ))
+    )));
+
+    let ctor_tokens: Vec<TokenTree> = "Some { a = 1; b = 2 }"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let ctor_fmt = tokens_to_format(&ctor_tokens, MacroLang::OCaml).unwrap();
+    assert!(ctor_fmt.args().iter().any(|arg| matches!(
+        arg,
+        QuoteArg::Layout {
+            spec: LayoutPlan::OcamlAttachedRhs(crate::ir::OcamlAttachedRhsKindPlan::ConstructorArg),
+            ..
+        }
+    )));
+
+    // Deferred inline comments and `$for` loops with `; ` / `, ` separators.
+    let comment_tokens: Vec<TokenTree> = "let x = 42 $comment(\"note\")"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let comment_fmt = tokens_to_format(&comment_tokens, MacroLang::OCaml).unwrap();
+    assert!(
+        comment_fmt
+            .args()
+            .iter()
+            .any(|arg| matches!(arg, QuoteArg::LineSuffixComment { .. }))
+    );
+
+    for src in [
+        "OCaml { let xs = [$for(x in xs; separator = \"; \") { $N(x) }] }",
+        "OCaml { let arr = [|$for(x in xs; separator = \"; \") { $N(x) }|] }",
+        "OCaml { let rec = { $for((k, v) in fs; separator = \"; \") { $N(k) = $N(v) } } }",
+        "OCaml { let tup = ($for(x in xs; separator = \", \") { $N(x) }) }",
+        "OCaml { let raw = $L(\"opaque\") }",
+        "OCaml { let x = { a = 1; b = 2 $comment(\"tail\") } }",
+        "OCaml { let x = (a, b $comment(\"tail\")) }",
+        "OCaml { let x = Some { a = 1; b = 2 } $comment(\"tail\") }",
+        "OCaml { let x = a |> b $comment(\"tail\") }",
+        "OCaml { val x : int $comment(\"tail\") }",
+        "OCaml { let f = fun x -> -x }",
+        "OCaml { let x = { a = 1\n\nb = 2 } }",
+        "OCaml { let m = obj #$N(meth) arg }",
+        "OCaml { val empty_rhs : }",
+        "OCaml { val raw_ty : $L(\"int\") }",
+        "OCaml { let e = Some {} }",
+        "OCaml { let m = Some { a = 1\n\nb = 2 } }",
+        "OCaml { let x = a $comment(\"mid\") |> b }",
+        "OCaml { val f : a $comment(\"mid\") -> b }",
+        "OCaml { let x = a |> }",
+        "OCaml { let x = |> a }",
+        "OCaml { val f : -> int }",
+        "OCaml { val f : int -> }",
+        "OCaml { let x = [ 0; $for(it in xs; separator = \"; \") { $N(it) } ] }",
+        "OCaml { let t = (first, $for(it in xs; separator = \", \") { $N(it) }) }",
+        "OCaml { let rec = { a = 1; b = 2 } }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse OCaml edge case: {src}"
+        );
+    }
+
+    // Multi-error accumulation across OCaml groups, record updates, attached `=`,
+    // `val : a -> b`, pipe chains, and constructor record applications.
+    for (src, expected_count) in [
+        (
+            "OCaml { let x = { $N(struct) with $N(let) = $L(enum) } }",
+            3,
+        ),
+        ("OCaml { let x = { $N(struct) with a = 1 } }", 1),
+        ("OCaml { let x = { u with $N(let) = 1 } }", 1),
+        ("OCaml { let $N(struct) = $N(let) $comment(for) }", 3),
+        (
+            "OCaml { val $N(struct) : $T(let) -> $T(enum) $comment(for) }",
+            4,
+        ),
+        (
+            "OCaml { let $N(struct) = $N(let) |> $N(enum) $comment(for) }",
+            4,
+        ),
+        ("OCaml { Some { $N(struct) = $L(let) } $comment(for) }", 3),
+        ("OCaml { [| $N(struct); $L(let) |] }", 2),
+        // Trailing `$comment(for)` in non-statement-root pipe/ctor contexts must
+        // never be dropped or swallow its `syn::Error`.
+        ("OCaml { let x = a |> b $comment(for) in }", 1),
+        ("OCaml { let x = Some { a = 1 } $comment(for) in }", 1),
+        ("OCaml { $if(flag) { a |> b $comment(for) } }", 1),
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        let err = match super::super::parse_input(input) {
+            Ok(_) => panic!("expected accumulated errors for {src}"),
+            Err(err) => err,
+        };
+        let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+        assert_eq!(messages.len(), expected_count, "for {src}: {messages:?}");
+    }
+
+    // Operators adjacent to `$` interpolations, unary float negation, and
+    // tilde operator sections.
+    for (src, expected) in [
+        ("$N(head)::$N(tail)", "%N :: %N"),
+        ("1::$N(tail)", "1 :: %N"),
+        ("xs@$N(ys)", "xs @ %N"),
+        ("f@@$N(y)", "f @@ %N"),
+        ("r:=$N(v)", "r := %N"),
+        ("fun x ->$N(y)", "fun x -> %N"),
+        ("(~-)", "%L"),
+        ("(~-.)", "%L"),
+        ("(~+)", "%L"),
+        ("if true then -.x else -.y", "if true then -.x else -.y"),
+        ("a -. b +. c", "a -. b +. c"),
+    ] {
+        let tokens: Vec<TokenTree> = src.parse::<TokenStream>().unwrap().into_iter().collect();
+        let fmt = tokens_to_format(&tokens, MacroLang::OCaml).unwrap();
+        assert_eq!(fmt.format(), expected, "for OCaml source {src:?}");
     }
 }

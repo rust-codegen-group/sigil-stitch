@@ -113,6 +113,10 @@ impl MacroLang {
         matches!(self, Self::Php)
     }
 
+    pub(crate) fn is_ocaml(self) -> bool {
+        matches!(self, Self::OCaml)
+    }
+
     pub(crate) fn is_swift(self) -> bool {
         matches!(self, Self::Swift)
     }

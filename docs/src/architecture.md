@@ -614,6 +614,32 @@ verified as a fixed point across widths 45, 60, 80, and 100 in both 4-space
 pinned `mago 1.74.1` oracle (`just mago-php`). Opaque `$L`, raw bodies, and
 runtime source remain caller-owned escape hatches.
 
+OCaml's private layout planner (`src/lang/ocaml_layout.rs`) lowers structured
+record types (`{ a : int; b : string }` flat vs `{\n  a : int;\n  b : string;\n}`
+broken with `{` kept on the `type ... =` line and trailing `;` before field
+OCamldoc), variant and `ClosedSum` declarations (compact flat vs leading `| `
+on every constructor including the first, width-aware inline record payloads,
+post-constructor OCamldoc, and empty closed sums `type t = |`), coupled
+`('a, 'b)` type parameter lists with zero trailing commas, 3-tier attached
+`= rhs` type aliases and `let ... = rhs [in]` bindings, `val name : a -> b`
+interface signatures, `Constructor { ... }` record applications, structured
+type expressions (`a * b` tuples with nested tuple/callable parenthesization,
+`a -> b -> c` callables, single-argument postfix applications including
+`unit option`, and coupled multi-argument `(a, b) constr` / `(k, v) Hashtbl.t`
+applications), greedy `+2x` curried function signatures (`break-fun-decl=wrap`,
+`break-colon=after`, untyped parameters without redundant parentheses, and
+cascaded body breaks), fit-or-vertical lists (`[ ... ]`) and arrays
+(`[| ... |]`, tight empty `[||]`), record literals/updates (`{ ... }`),
+padded-broken tuples (`( a,\n  b )`), `|>` pipe chains, floating `[@@@...]`
+attributes, and `open` imports (with single-newline import-only files and
+trimmed trailing blank lines) into the same `LayoutBlock` carrier while
+`OCaml::try_rewrite_nodes` strips redundant newlines after empty `if`/`match`/
+`try` block closes. OCaml follows `ocamlformat 0.30.0` (`--profile=default`)
+rules and is verified as a fixed point across widths 45, 60, 80, and 100 for
+both `.ml` (`--impl`) and `.mli` (`--intf`) outputs by the pinned
+`ocamlformat 0.30.0` oracle (`just ocamlformat-ocaml`). Opaque `$L`, raw
+bodies, and runtime source remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

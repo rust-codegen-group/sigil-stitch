@@ -3,9 +3,11 @@
 #![deny(deprecated)]
 
 use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, TypeDeclarationError};
-use crate::lang::RendererLang;
-use crate::lang::ocaml::OCaml;
+use crate::lang::ocaml::{OCaml, OcamlAttachedRhsKind};
+use crate::lang::ocaml_layout;
+use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
 
@@ -88,66 +90,89 @@ pub(crate) fn lower(
     type_: ValidatedType<'_>,
 ) -> Result<Vec<CodeBlock>, SigilStitchError> {
     let mut block = CodeBlock::builder();
-    common::emit_doc(&mut block, lang, &type_);
+    let doc_before = type_.kind() == TypeKind::Enum;
+    if doc_before {
+        common::emit_doc(&mut block, lang, &type_);
+    }
+
     block.add("type ", ());
     emit_parameters(&mut block, &type_);
-    block.add("%L =", type_.name());
+    block.add("%L", type_.name());
 
     match type_.kind() {
         TypeKind::TypeAlias => {
-            block.add(
-                " %T",
-                type_
-                    .target_type()
-                    .expect("validated aliases have a target")
-                    .clone(),
-            );
+            let Some(target) = type_.target_type() else {
+                return Err(TypeDeclarationError::InvalidTypeDeclaration {
+                    type_name: type_.name().to_string(),
+                    reason: "OCaml type aliases require a target type".to_string(),
+                }
+                .into());
+            };
+            let rhs = CodeBlock {
+                nodes: vec![CodeNode::TypeRef(target.clone())],
+            };
+            block.add_code(ocaml_layout::attached_rhs(
+                rhs,
+                OcamlAttachedRhsKind::Equals,
+            ));
             block.add_line();
         }
         TypeKind::Struct | TypeKind::Class => {
+            block.add(" =", ());
+            let fields = type_
+                .fields()
+                .map(|validated| crate::lang::field_lowering::ocaml::field_parts(lang, validated))
+                .unwrap_or_default();
+            let extra_members = type_.extra_members().to_vec();
+            block.add_code(ocaml_layout::record_type_body(
+                fields,
+                extra_members,
+                lang.indent_unit(),
+            ));
             block.add_line();
-            block.add("%>", ());
-            block.add("{", ());
-            block.add_line();
-            block.add("%>", ());
-            common::emit_fields(&mut block, lang, &type_)?;
-            common::emit_extra_members(&mut block, &type_);
-            block.add("%<}", ());
-            block.add_line();
-            block.add("%<", ());
         }
         TypeKind::Enum => {
-            block.add_line();
-            block.add("%>", ());
-            common::emit_variants(&mut block, lang, &type_)?;
-            common::emit_extra_members(&mut block, &type_);
-            block.add("%<", ());
+            block.add(" =", ());
+            if let Some(variants) = type_.variants() {
+                block.add_code(lang.lower_variants(variants.clone())?);
+            }
+            if !type_.extra_members().is_empty() {
+                block.add_line();
+                block.add("%>", ());
+                common::emit_extra_members(&mut block, &type_);
+                block.add("%<", ());
+            } else {
+                block.add_line();
+            }
         }
-        TypeKind::Interface | TypeKind::Trait | TypeKind::Newtype => unreachable!(),
+        TypeKind::Interface | TypeKind::Trait | TypeKind::Newtype => {
+            return Err(TypeDeclarationError::UnsupportedTypeKind {
+                language: lang.file_extension().to_string(),
+                kind: type_.kind(),
+                type_name: type_.name().to_string(),
+            }
+            .into());
+        }
+    }
+
+    if !doc_before {
+        common::emit_doc(&mut block, lang, &type_);
     }
     Ok(vec![block.build()?])
 }
 
 fn emit_parameters(block: &mut CodeBlockBuilder, type_: &ValidatedType<'_>) {
-    match type_.type_params().as_slice() {
-        [] => {}
-        [parameter] => {
-            block.add("%L ", ocaml_parameter(parameter.name()));
-        }
-        parameters => {
-            block.add("(", ());
-            for (index, parameter) in parameters.iter().enumerate() {
-                if index > 0 {
-                    block.add(", ", ());
-                }
-                block.add("%L", ocaml_parameter(parameter.name()));
-            }
-            block.add(") ", ());
-        }
+    let params: Vec<String> = type_
+        .type_params()
+        .iter()
+        .map(|parameter| ocaml_parameter(parameter.name()))
+        .collect();
+    if !params.is_empty() {
+        block.add_code(ocaml_layout::type_parameters(params));
     }
 }
 
-fn ocaml_parameter(name: &str) -> String {
+pub(crate) fn ocaml_parameter(name: &str) -> String {
     if name.starts_with('\'') {
         name.to_string()
     } else {

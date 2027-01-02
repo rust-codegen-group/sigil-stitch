@@ -127,7 +127,8 @@ The parser lowers its choices through a closed macro-owned `LayoutPlan` (`Inline
 `DartAttachedEqualsRhs`, `DartAttachedBlockEqualsRhs`, `DartAttachedArrowRhs`,
 `DartAttachedBlockArrowRhs`, `DartCascade`, `ShellArray`, `ShellCommandChain`,
 `PhpAttachedEqualsRhs`, `PhpAttachedMatchArrowRhs`, `PhpHuggingCall`,
-`PhpHeaderClause`, or `TabRow`) rather than
+`PhpHeaderClause`, `OcamlCollection`, `OcamlTuple`, `OcamlConsistentGroup`,
+`OcamlAttachedRhs`, or `TabRow`) rather than
 passing independent layout booleans through codegen. Macro plans, tabular
 alignment markers, and inline `$comment` suffixes lower through hidden
 grammar-neutral `CodeBlock` helpers (`__sigil_layout_with_options`,
@@ -160,13 +161,18 @@ lists reuse `lang::dart::__sigil_attached_equals_rhs`,
 `lang::dart::__sigil_attached_block_arrow_rhs`, `lang::dart::__sigil_cascade`,
 and `lang::dart::__sigil_mixed_params`, quoted Bash/Zsh space-separated arrays
 and width-aware command chains reuse `lang::bash::__sigil_array` and
-`lang::bash::__sigil_command_chain`, and quoted PHP attached `=`/`match` `=>`
+`lang::bash::__sigil_command_chain`, quoted PHP attached `=`/`match` `=>`
 right-hand sides, single-argument compound hugging calls, `extends`/
 `implements` header clauses, and function/method/signature tails reuse
 `lang::php::__sigil_attached_equals_rhs`,
 `lang::php::__sigil_attached_match_arrow_rhs`,
 `lang::php::__sigil_hugging_call`, `lang::php::__sigil_header_clause`, and
-`lang::php::__sigil_function_tail` so the shared renderer never sees
+`lang::php::__sigil_function_tail`, and quoted OCaml semicolon-delimited
+collections/records, tuples, consistent pipe/arrow chains, and attached
+`=` / `= ... in` / `:` / constructor-record right-hand sides reuse
+`lang::ocaml::__sigil_collection`, `lang::ocaml::__sigil_tuple`,
+`lang::ocaml::__sigil_consistent_group`, and
+`lang::ocaml::__sigil_attached_rhs` so the shared renderer never sees
 parser-owned language roles or separator expressions.
 
 `CodeNode::Layout(LayoutBlock)` is the shared structured carrier for a target-owned
@@ -181,13 +187,13 @@ column alignment (`TabColumn` and `TabRow`).
 Continuation scopes are interpreted only while the Layout group is active, so
 flat output remains unindented and nested groups do not inherit a leaked
 continuation depth. Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-Ruby, Swift, Kotlin, Scala, C#, Dart, Bash, Zsh, and PHP lower their private
-declaration, type, macro group, and inline-comment policies into this carrier
-and validate structured output against the pinned Ruff, Oxfmt, Rustfmt Edition
-2024, `gofmt`, `clang-format 23.1.8`, `google-java-format 2.0.0`,
+Ruby, Swift, Kotlin, Scala, C#, Dart, Bash, Zsh, PHP, and OCaml lower their
+private declaration, type, macro group, and inline-comment policies into this
+carrier and validate structured output against the pinned Ruff, Oxfmt, Rustfmt
+Edition 2024, `gofmt`, `clang-format 23.1.8`, `google-java-format 2.0.0`,
 `stylua 2.7.0`, `rubyfmt 0.14.1`, `swift format 6.4.4`, `ktfmt 0.65.1`,
 `scalafmt 3.11.5`, `CSharpier 1.4.3`, `dart format` (Dart SDK `3.14.5`),
-`shfmt v3.15.0`, and `mago 1.74.1` fixed-point oracles;
+`shfmt v3.15.0`, `mago 1.74.1`, and `ocamlformat 0.30.0` fixed-point oracles;
 other targets continue using their existing `Nested`, `Sequence`, and
 `SoftBreak` semantics. `TrailingCommaPolicy` records whether a comma is never emitted,
 emitted only on a broken path, or requires a broken path. Target-local comment

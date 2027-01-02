@@ -193,8 +193,9 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         // the `::` is span-adjacent to the preceding token
                         // (no whitespace before `::` → path separator like `std::fmt`).
                         // When user writes `fmap :: Type` with space, it's an operator.
+                        // In OCaml, `::` is always the list cons operator (`x :: xs`).
                         if is_double_colon_start {
-                            let is_path_sep = i > 0 && {
+                            let is_path_sep = lang != MacroLang::OCaml && i > 0 && {
                                 let prev_end = tokens[i - 1].span().end();
                                 let colon_start = p.span().start();
                                 prev_end.line == colon_start.line
@@ -208,15 +209,18 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                         }
                         // MethodCallColon: single `:` span-adjacent to both neighbors
                         // (Lua `obj:method()`, shell `myapp:latest`, `PATH=${DIR}:$PATH`,
-                        // global `::std`). Preserve existing annotations (`PathSepComplete`)
-                        // and do not hijack Elvis `?:` or compact ternary colons (`a?b?1:2:3`).
+                        // OCaml `~lbl:val`, `~lbl:$N(v)`, `lbl:'a`, global `::std`).
+                        // Preserve existing annotations (`PathSepComplete`) and do not
+                        // hijack Elvis `?:`, coercion `:>`, walrus `:=`, or compact
+                        // ternary colons (`a?b?1:2:3`).
                         else if annotations[i] == TokenAnnotation::Normal
                             && !prev_is_joint_q
+                            && !(lang == MacroLang::OCaml && prev_is_double_colon_op)
                             && (ternary_depth == 0 || prev_is_double_colon_op)
                             && i > 0
                             && i + 1 < tokens.len()
                             && (p.spacing() == Spacing::Alone
-                                || (lang.is_shell()
+                                || ((lang.is_shell() || lang == MacroLang::OCaml)
                                     && p.spacing() == Spacing::Joint
                                     && matches!(
                                         &tokens[i + 1],
@@ -225,6 +229,12 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                     && !matches!(
                                         tokens.get(i + 2),
                                         Some(TokenTree::Punct(after)) if after.as_char() == '+'
+                                    ))
+                                || (lang == MacroLang::OCaml
+                                    && p.spacing() == Spacing::Joint
+                                    && matches!(
+                                        &tokens[i + 1],
+                                        TokenTree::Punct(np) if np.as_char() == '\''
                                     )))
                         {
                             let prev_end = tokens[i - 1].span().end();
@@ -451,8 +461,8 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                     '&' | '*' | '-' => {
                         // ArrowOp: `-` that forms `->` and is span-adjacent to
                         // preceding token (member access like `cfg->host`).
-                        // In Java, Ruby, Swift, Kotlin, and Scala, `->` is always a spaced
-                        // arrow (lambda, switch/when, tuple association, or function type).
+                        // In Java, Ruby, Swift, Kotlin, Scala, and OCaml, `->` is always
+                        // a spaced arrow (lambda, match/switch/when, or function type).
                         if ch == '-'
                             && !matches!(
                                 lang,
@@ -461,6 +471,7 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                     | MacroLang::Swift
                                     | MacroLang::Kotlin
                                     | MacroLang::Scala
+                                    | MacroLang::OCaml
                             )
                             && p.spacing() == Spacing::Joint
                             && i + 1 < tokens.len()
@@ -974,13 +985,28 @@ pub(super) fn annotate_tokens(tokens: &[TokenTree], lang: MacroLang) -> Vec<Toke
                                 }
                             }
                         }
-                        // NullablePrefix: `?` span-adjacent to a following ident —
-                        // nullable type prefix like `?User` or `?string`.
-                        // Only valid in languages that use `?` as nullable prefix.
+                        // NullablePrefix: `?` span-adjacent to a following ident
+                        // (or, in OCaml, `?(x = 1)` parenthesized optional default
+                        // or `?$N(label)` interpolation) — suppress space after `?`.
+                        // Only valid in languages that use `?` as nullable/optional prefix.
+                        let next_allows_nullable_prefix = matches!(
+                            tokens.get(i + 1),
+                            Some(TokenTree::Ident(_))
+                        ) || (lang == MacroLang::OCaml
+                            && (matches!(
+                                tokens.get(i + 1),
+                                Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis
+                            ) || (matches!(
+                                tokens.get(i + 1),
+                                Some(TokenTree::Punct(np)) if np.as_char() == '$'
+                            ) && !matches!(
+                                tokens.get(i + 2),
+                                Some(TokenTree::Punct(after)) if after.as_char() == '+'
+                            ))));
                         if lang.nullable_prefix_is_valid()
                             && annotations[i] == TokenAnnotation::Normal
                             && i + 1 < tokens.len()
-                            && matches!(&tokens[i + 1], TokenTree::Ident(_))
+                            && next_allows_nullable_prefix
                             && (lang != MacroLang::Php || !has_ternary_colon(tokens, i, false))
                         {
                             let q_end = p.span().end();

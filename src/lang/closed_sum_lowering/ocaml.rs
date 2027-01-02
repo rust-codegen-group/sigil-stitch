@@ -5,7 +5,10 @@
 use crate::code_block::CodeBlock;
 use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::ocaml::OCaml;
-use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
+use crate::lang::ocaml_layout;
+use crate::lang::type_lowering::ocaml::{is_lowercase_identifier, ocaml_parameter};
+use crate::lang::variant_lowering::ocaml::lower_constructor;
+use crate::lang::{RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
 use crate::spec::modifiers::Visibility;
 
@@ -38,7 +41,7 @@ pub(crate) fn validate(lang: &OCaml, sum: ClosedSumIntent<'_>) -> Result<(), Sig
         .into());
     }
     if sum.name() == "_"
-        || !crate::lang::type_lowering::ocaml::is_lowercase_identifier(sum.name())
+        || !is_lowercase_identifier(sum.name())
         || lang.reserved_words().contains(&sum.name())
     {
         return Err(TypeDeclarationError::InvalidTypeDeclaration {
@@ -55,7 +58,7 @@ pub(crate) fn validate(lang: &OCaml, sum: ClosedSumIntent<'_>) -> Result<(), Sig
             .unwrap_or(parameter.name());
         if parameter.is_lifetime()
             || name == "_"
-            || !crate::lang::type_lowering::ocaml::is_lowercase_identifier(name)
+            || !is_lowercase_identifier(name)
             || lang.reserved_words().contains(&name)
         {
             return Err(TypeDeclarationError::InvalidTypeParameter {
@@ -108,67 +111,33 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     emit_doc(&mut block, lang, sum.intent());
     block.add("type ", ());
-    match sum.type_params().as_slice() {
-        [] => {}
-        [parameter] => {
-            block.add("%L ", ocaml_parameter(parameter.name()));
-        }
-        parameters => {
-            block.add("(", ());
-            for (index, parameter) in parameters.iter().enumerate() {
-                if index > 0 {
-                    block.add(", ", ());
-                }
-                block.add("%L", ocaml_parameter(parameter.name()));
-            }
-            block.add(") ", ());
-        }
+    let params: Vec<String> = sum
+        .type_params()
+        .iter()
+        .map(|parameter| ocaml_parameter(parameter.name()))
+        .collect();
+    if !params.is_empty() {
+        block.add_code(ocaml_layout::type_parameters(params));
     }
     block.add("%L =", sum.name());
-    if sum.cases().next().is_none() {
+    let cases: Vec<CodeBlock> = sum
+        .cases()
+        .map(|case| {
+            lower_constructor(
+                lang,
+                case.name(),
+                case.positional_payload(),
+                case.record_payload(),
+                case.doc(),
+            )
+        })
+        .collect();
+    if cases.is_empty() {
         block.add(" |", ());
         block.add_line();
         return Ok(vec![block.build()?]);
     }
+    block.add_code(ocaml_layout::variant_body(cases));
     block.add_line();
-    block.add("%>", ());
-    for (index, case) in sum.cases().enumerate() {
-        if index > 0 {
-            block.add("| ", ());
-        }
-        if !case.doc().is_empty() {
-            let lines: Vec<&str> = case.doc().iter().map(String::as_str).collect();
-            block.add("%L", lang.render_doc_comment(&lines));
-            block.add_line();
-        }
-        block.add("%L", case.name());
-        if !case.positional_payload().is_empty() {
-            block.add(" of ", ());
-            for (payload_index, payload) in case.positional_payload().iter().enumerate() {
-                if payload_index > 0 {
-                    block.add(" * ", ());
-                }
-                if crate::type_name::is_compound_type(payload) {
-                    block.add("(%T)", payload.clone());
-                } else {
-                    block.add("%T", payload.clone());
-                }
-            }
-        } else if let Some(fields) = case.record_payload() {
-            block.add(" of { ", ());
-            block.add_code(lang.lower_fields(fields.clone())?);
-            block.add(" }", ());
-        }
-        block.add_line();
-    }
-    block.add("%<", ());
     Ok(vec![block.build()?])
-}
-
-fn ocaml_parameter(name: &str) -> String {
-    if name.starts_with('\'') {
-        name.to_string()
-    } else {
-        format!("'{name}")
-    }
 }

@@ -79,8 +79,25 @@ fn ocaml_intent(tokens: &[TokenTree]) -> BranchIntent {
     if common != BranchIntent::Generic {
         return common;
     }
-    // `let describe x = match x with` is an OCaml control-flow opener whose
-    // leading token is `let`, so scan the header for `match` / `try`.
+    // `let f x = match/try/if ...` opens an OCaml control-flow expression
+    // whose leading token is `let` or `and`, so check the keyword immediately
+    // following the first top-level `=` before falling back to nested scans.
+    if let Some(eq_pos) = tokens
+        .iter()
+        .enumerate()
+        .position(|(index, _)| super::util::is_single_equals(tokens, index))
+        && let Some(rhs_first) = tokens.get(eq_pos + 1)
+    {
+        if super::util::is_ident(rhs_first, "match") {
+            return BranchIntent::Match;
+        }
+        if super::util::is_ident(rhs_first, "try") {
+            return BranchIntent::Try;
+        }
+        if super::util::is_ident(rhs_first, "if") {
+            return BranchIntent::If;
+        }
+    }
     if contains_ident(tokens, "match") {
         BranchIntent::Match
     } else if contains_ident(tokens, "try") {

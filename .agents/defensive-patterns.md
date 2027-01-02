@@ -119,6 +119,25 @@ reviewing a PR. For general Rust rules, see the
   `extends`/`implements` header clauses, and width-aware `=` / `match` `=>` RHS
   wrapping (excluding `.=`, `??=`, control flow, scalar/array/non-`new` calls,
   and bare `$C`/`$L`),
+  OCaml record-literal/update (`{ a = 1; b = 2 }`, `{ u with a = 2 }`) versus
+  DSL control-flow/module (`module`, `module type`, `if`/`else if`/`else`,
+  `for`, `while`, `match ... with`, `try`, `let ... = match/try/if`) brace
+  disambiguation, fit-or-vertical lists (`[ ... ]`) and arrays (`[| ... |]`,
+  tight empty `[||]`) plus vertical records with `IfBroken` trailing `;`
+  (`$for(...; separator = "; ")`), zero-comma `(a, b)` tuples, padded operator
+  sections (`( * )`, `( + )`, `( |> )`, avoiding `(*)` comment hazards),
+  always-spaced `::` cons and `->`, float operators (`+.`/`-.`/`*.`/`/.`),
+  spaced `@`/`@@` vs tight `[@attr]`/`[@@attr]`/`[@@@attr]`, tight
+  `obj #method` / `(expr)#method` (with OCaml keyword receivers excluded so
+  `fun #color` stays spaced) and `s.[i]`, tight `?(x = 1)` / `?$N(lbl)` /
+  `~lbl:val` / `lbl:'a` vs spaced ` : ` / ` := ` / ` :> `, unary `-` after
+  OCaml keywords and binary `-`/`*` after `{ ... }`, `|>` pipe chains,
+  attached `let ... = rhs [in]` / `val name : a -> b` / `Some { ... }`,
+  standalone `in` line continuation onto `let ... = <rhs>`, standalone
+  `match`/`try` `+0x` arm dedenting (`match-indent = 0`) preserving
+  `let ... = match` equivalence, `rewrite_ocaml` stopping at subsequent
+  top-level declarations unless preceded by `in`, and deferred inline
+  `$comment(...)` suffixes,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
@@ -127,12 +146,14 @@ reviewing a PR. For general Rust rules, see the
   non-collection lists and 1-item collections in Swift; `[...]` subscripts and
   control headers in Kotlin; all comma lists and `$for` loops in Scala;
   `(...)`/`<...>`/indexers/attributes in C#; `<...>` generics and their `$for`
-  loops in Dart; `extends`/`implements` clauses in PHP), and
+  loops in Dart; `extends`/`implements` clauses in PHP; tuples and their `$for`
+  loops in OCaml), and
   non-brace control-flow chains such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
   [cpp_groups.rs](../macros/src/parse/cpp_groups.rs),
   [csharp_groups.rs](../macros/src/parse/csharp_groups.rs),
+  [ocaml_groups.rs](../macros/src/parse/ocaml_groups.rs),
   [dart_groups.rs](../macros/src/parse/dart_groups.rs),
   [go_groups.rs](../macros/src/parse/go_groups.rs),
   [java_groups.rs](../macros/src/parse/java_groups.rs),
