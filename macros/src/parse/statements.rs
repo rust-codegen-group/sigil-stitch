@@ -89,10 +89,13 @@ pub(super) fn parse_one_statement(
             }
         }
 
-        // Check for `;` — statement terminator, unless inside a CF header or a
-        // C/C++ preprocessor directive line (e.g. `#define ASSIGN(a, b) a = 1; b = 2`).
+        // Check for `;` — statement terminator, unless inside a CF header, a
+        // Ruby `do |x; tmp|` block-local parameter list, or a C/C++
+        // preprocessor directive line (e.g. `#define ASSIGN(a, b) a = 1; b = 2`).
         // (Any trailing `$+` in collected is handled by tokens_to_format_inner.)
-        if is_semicolon(tt) && !in_cf_header && !in_preprocessor {
+        let in_ruby_do_block_params =
+            lang.is_ruby() && super::ruby_groups::is_ruby_do_param_semicolon(tokens, start, pos);
+        if is_semicolon(tt) && !in_cf_header && !in_preprocessor && !in_ruby_do_block_params {
             let formatted = tokens_to_format_with_policy(&collected, lang, policy)?;
             return Ok((Statement::Terminated(formatted), pos + 1));
         }
@@ -124,6 +127,18 @@ pub(super) fn parse_one_statement(
                 && !is_lua_table_semi
                 && !super::util::ends_with_sigil_directive(&collected)
                 && brace_classifier::looks_like_control_flow_header(&collected, lang);
+            let ruby_semi_kind = (lang.is_ruby()
+                && next_after_comments < tokens.len()
+                && is_semicolon(&tokens[next_after_comments]))
+            .then(|| {
+                if super::ruby_groups::is_ruby_brace_block(&collected, g) {
+                    BraceKind::ControlFlow
+                } else {
+                    super::ruby_groups::classify_ruby_brace(&collected, g, &tokens[pos + 1..])
+                }
+            });
+            let is_ruby_literal_semi = matches!(ruby_semi_kind, Some(BraceKind::Literal));
+            let is_ruby_control_flow_brace = matches!(ruby_semi_kind, Some(BraceKind::ControlFlow));
             let is_swift_multiline_brace = lang.is_swift()
                 && !super::util::ends_with_sigil_directive(&collected)
                 && super::swift_groups::is_swift_multiline_brace_block(g);
@@ -145,6 +160,7 @@ pub(super) fn parse_one_statement(
                 && !is_c_multiline_type_def
                 && !is_cpp_block_decl_or_lambda
                 && !is_lua_control_flow_brace
+                && !is_ruby_control_flow_brace
                 && !is_swift_multiline_brace
                 && !is_kotlin_multiline_block
                 && !is_scala_multiline_block
@@ -154,6 +170,7 @@ pub(super) fn parse_one_statement(
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
                     || is_lua_table_semi
+                    || is_ruby_literal_semi
                     || is_dart_collection_semi)
             {
                 // When the body contains statement-level markers, the brace
@@ -213,6 +230,13 @@ pub(super) fn parse_one_statement(
                 && !super::util::ends_with_sigil_directive(&collected)
                 && let Some((stmt, next_pos)) =
                     try_parse_scala_multiline_lambda(&collected, g, pos, tokens, lang, policy)?
+            {
+                return Ok((stmt, next_pos));
+            }
+            if lang.is_ruby()
+                && !super::util::ends_with_sigil_directive(&collected)
+                && let Some((stmt, next_pos)) =
+                    try_parse_ruby_brace_block(&collected, g, pos, tokens, lang, policy)?
             {
                 return Ok((stmt, next_pos));
             }
@@ -430,6 +454,8 @@ fn parse_control_flow(
         && super::dart_groups::is_dart_switch_statement_header(&normalized_condition)
     {
         body = super::stmt_rewrite::rewrite_dart_switch_body(body);
+    } else if lang.is_ruby() && super::ruby_groups::is_ruby_case_header(&normalized_condition) {
+        body = super::stmt_rewrite::rewrite_ruby_case_body(body);
     }
 
     let mut branches = vec![Branch {
@@ -479,6 +505,10 @@ fn parse_control_flow(
                 .first()
                 .is_some_and(|branch| branch.intent == BranchIntent::Do)
             && is_ident(&tokens[pos], "catch");
+        let ruby_allows_rescue = lang.is_ruby()
+            && super::ruby_groups::can_have_ruby_rescue_clause(&normalized_condition);
+        let is_ruby_rescue = ruby_allows_rescue && is_ident(&tokens[pos], "rescue");
+        let is_ruby_ensure = ruby_allows_rescue && is_ident(&tokens[pos], "ensure");
 
         if lang.is_csharp()
             && (is_else || is_try_catch_clause || is_finally_clause)
@@ -497,19 +527,23 @@ fn parse_control_flow(
             || is_dart_catch
             || is_dart_finally
             || is_swift_catch
+            || is_ruby_rescue
+            || is_ruby_ensure
         {
             let kw_span = tokens[pos].span();
             let keyword: String = tokens[pos].to_string();
             pos += 1; // consume keyword
 
-            // For bare `else`/`finally`, bare Swift/Scala/C# `catch`, and Scala
-            // `for { ... } yield { ... }` with no condition tokens, use keyword
-            // as-is. For `elseif`/`elif`/`elsif`/patterned `catch`/`on`,
-            // collect tokens until `{` as condition.
+            // For bare `else`/`finally`, bare Swift/Scala/C# `catch`, Ruby
+            // `rescue`/`ensure`, and Scala `for { ... } yield { ... }` with no
+            // condition tokens, use keyword as-is. For `elseif`/`elif`/`elsif`/
+            // patterned `catch`/`on`/`rescue`, collect tokens until `{` as condition.
             let is_bare_keyword = is_else
                 || is_finally_clause
                 || is_dart_finally
                 || is_swift_catch
+                || is_ruby_rescue
+                || is_ruby_ensure
                 || ((lang.is_scala() || lang.is_csharp()) && is_try_catch_clause)
                 || is_scala_yield_block;
 
@@ -521,6 +555,18 @@ fn parse_control_flow(
                 if let TokenTree::Group(g) = &tokens[pos]
                     && g.delimiter() == Delimiter::Brace
                 {
+                    if lang.is_ruby()
+                        && super::ruby_groups::is_ruby_branch_condition_brace(
+                            is_bare_keyword,
+                            &else_condition_tokens,
+                            g,
+                            &tokens[pos + 1..],
+                        )
+                    {
+                        else_condition_tokens.push(tokens[pos].clone());
+                        pos += 1;
+                        continue;
+                    }
                     let normalized_condition_tokens = statement_policy
                         .normalize_branch_condition(&else_condition_tokens, is_elif_like);
                     let bare_keyword_with_comments = is_bare_keyword
@@ -570,6 +616,8 @@ fn parse_control_flow(
                         || is_dart_catch
                         || is_dart_finally
                         || is_swift_catch
+                        || is_ruby_rescue
+                        || is_ruby_ensure
                     {
                         BranchIntent::Generic
                     } else if is_elif_like {
@@ -599,6 +647,8 @@ fn parse_control_flow(
             if !found_brace {
                 let message = if is_dart_on || is_dart_catch || is_dart_finally {
                     "expected `{` after `on`/`catch`/`finally`"
+                } else if is_ruby_rescue || is_ruby_ensure {
+                    "expected `{` after `rescue`/`ensure`"
                 } else if is_try_catch_clause || is_finally_clause {
                     "expected `{` after `catch`/`finally`"
                 } else if is_cpp_catch || is_swift_catch {
@@ -1360,14 +1410,27 @@ fn parse_multiline_block_with_opening_header(
             }
         }
     };
-    if header.format().is_empty() {
-        header.format_mut().push_str("{ ");
+    if header_tokens.is_empty() {
+        if header.format().is_empty() {
+            header.format_mut().push('{');
+        } else {
+            header.format_mut().push_str(" {");
+        }
     } else {
-        header.format_mut().push_str(" { ");
-    }
-    match tokens_to_format_with_policy(header_tokens, lang, header_policy) {
-        Ok(signature) => header.append(signature),
-        Err(error) => combine(&mut errors, error),
+        if header.format().is_empty() {
+            header.format_mut().push_str("{ ");
+        } else {
+            header.format_mut().push_str(" { ");
+        }
+        let signature_policy = if lang.is_ruby() {
+            MacroSpacingPolicy::Ruby(super::ruby_groups::RubyContext::inline_block())
+        } else {
+            header_policy
+        };
+        match tokens_to_format_with_policy(header_tokens, lang, signature_policy) {
+            Ok(signature) => header.append(signature),
+            Err(error) => combine(&mut errors, error),
+        }
     }
 
     let body = match parse_body(body_tokens, lang, policy) {
@@ -1388,6 +1451,35 @@ fn parse_multiline_block_with_opening_header(
     }
 
     Ok((Statement::BraceBlock { header, body }, next_pos))
+}
+
+/// Parse a multiline or multi-statement Ruby brace block (`items.map { |x|\n  x * 2\n}`,
+/// `inc = -> (x) {\n  x + 1\n}`, `items.each { |x| a = x + 1; puts(a) }`) so it
+/// lowers to a real `{ ... }` block rather than an `end`-delimited block.
+fn try_parse_ruby_brace_block(
+    prefix_tokens: &[TokenTree],
+    brace_group: &proc_macro2::Group,
+    brace_pos: usize,
+    tokens: &[TokenTree],
+    lang: MacroLang,
+    policy: MacroSpacingPolicy,
+) -> syn::Result<Option<(Statement, usize)>> {
+    let inner: Vec<TokenTree> = brace_group.stream().into_iter().collect();
+    let Some(split) =
+        super::ruby_groups::split_ruby_brace_block(prefix_tokens, brace_group, &inner)
+    else {
+        return Ok(None);
+    };
+    parse_multiline_block_with_opening_header(
+        prefix_tokens,
+        split.header_tokens,
+        split.body_tokens,
+        brace_pos,
+        tokens,
+        lang,
+        policy,
+    )
+    .map(Some)
 }
 
 /// Parse a multiline Swift closure whose opening line carries a signature

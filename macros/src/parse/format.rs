@@ -98,7 +98,9 @@ pub(super) fn tokens_to_format_with_policy(
                 format_regular_tokens(fragment, lang, policy)
             })
         }
-        MacroSpacingPolicy::Cpp(_) | MacroSpacingPolicy::Generic => None,
+        MacroSpacingPolicy::Cpp(_) | MacroSpacingPolicy::Ruby(_) | MacroSpacingPolicy::Generic => {
+            None
+        }
     };
     special.unwrap_or_else(|| format_regular_tokens(tokens, lang, policy))
 }
@@ -905,6 +907,15 @@ fn tokens_to_format_inner(
                         }
                         TokenAnnotation::Normal
                             if ch == ':' && lang.is_swift() && !next_is_joint_dollar =>
+                        {
+                            PrevTokenKind::Punct(':', Spacing::Alone)
+                        }
+                        TokenAnnotation::Normal
+                            if ch == ':'
+                                && lang.is_ruby()
+                                && !is_double_colon_start
+                                && !prev_is_joint_colon
+                                && !prev_is_joint_q =>
                         {
                             PrevTokenKind::Punct(':', Spacing::Alone)
                         }

@@ -1117,7 +1117,7 @@ fn unary_and_postfix_bang_spacing_across_languages() {
     // Compound operators stay intact.
     assert_eq!(fmt_lang("a!=b", MacroLang::TypeScript), "a != b");
     assert_eq!(fmt_lang("a!==b", MacroLang::TypeScript), "a !== b");
-    assert_eq!(fmt_lang("a!~b", MacroLang::Ruby), "a !~b");
+    assert_eq!(fmt_lang("a!~b", MacroLang::Ruby), "a !~ b");
     assert_eq!(
         fmt_lang("name!!.length", MacroLang::Kotlin),
         "name!!.length"
@@ -1250,15 +1250,24 @@ fn ruby_symbol_interpolation_spacing() {
         fmt_lang("attr_reader :$N(sym)", MacroLang::Ruby),
         "attr_reader :%N"
     );
-    assert_eq!(fmt_lang("[:$N(a), :$N(b)]", MacroLang::Ruby), "[:%N, :%N]");
-    assert_eq!(fmt_lang("{ key:$N(val) }", MacroLang::Ruby), "{key:%N}");
-    assert_eq!(fmt_lang("{ key: :$N(val) }", MacroLang::Ruby), "{key: :%N}");
+    assert_eq!(
+        fmt_flat_lang("[:$N(a), :$N(b)]", MacroLang::Ruby),
+        "[:%N, :%N]"
+    );
+    assert_eq!(
+        fmt_flat_lang("{ key:$N(val) }", MacroLang::Ruby),
+        "{key: %N}"
+    );
+    assert_eq!(
+        fmt_flat_lang("{ key: :$N(val) }", MacroLang::Ruby),
+        "{key: :%N}"
+    );
     assert_eq!(fmt_lang("Foo::$N(bar)", MacroLang::Ruby), "Foo::%N");
     assert_eq!(
         fmt_lang("cond ? :$N(a) : :$N(b)", MacroLang::Ruby),
         "cond ? :%N : :%N"
     );
-    assert_eq!(fmt_lang(r#"a :$comment("x")"#, MacroLang::Ruby), "a:%R");
+    assert_eq!(fmt_lang(r#"a :$comment("x")"#, MacroLang::Ruby), "a:%L");
 }
 
 #[test]
@@ -1360,64 +1369,64 @@ fn cast_unary_bang_shell_words_swift_try_neg_and_non_ternary_question_boundaries
         "cond ? super.foo() : other"
     );
 
-    // Ruby predicate methods do not leak ternary depth onto following keyword args.
+    // Ruby predicate methods keep tight `?` and do not leak ternary depth onto following keyword args.
     assert_eq!(
-        fmt_lang("foo(res: x.empty? ? a : b, next: 1)", MacroLang::Ruby),
-        "foo(res: x.empty ? ? a : b, next: 1)"
+        fmt_flat_lang("foo(res: x.empty? ? a : b, next: 1)", MacroLang::Ruby),
+        "foo(res: x.empty? ? a : b, next: 1)"
     );
     assert_eq!(
-        fmt_lang("foo(x.empty?, y.nil?, a: 1, b: 2)", MacroLang::Ruby),
-        "foo(x.empty ?, y.nil ?, a: 1, b: 2)"
+        fmt_flat_lang("foo(x.empty?, y.nil?, a: 1, b: 2)", MacroLang::Ruby),
+        "foo(x.empty?, y.nil?, a: 1, b: 2)"
     );
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "foo(status: items.empty? ? :none : :some, limit: 10)",
             MacroLang::Ruby
         ),
-        "foo(status: items.empty ? ? :none : :some, limit: 10)"
+        "foo(status: items.empty? ? :none : :some, limit: 10)"
     );
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "foo(status: items.empty? ? :$N(a) : :$N(b), limit: 10)",
             MacroLang::Ruby
         ),
-        "foo(status: items.empty ? ? :%N : :%N, limit: 10)"
+        "foo(status: items.empty? ? :%N : :%N, limit: 10)"
     );
     assert_eq!(
-        fmt_lang("foo(x.empty? && status == :ok, limit: 10)", MacroLang::Ruby),
-        "foo(x.empty ? &&status == :ok, limit: 10)"
+        fmt_flat_lang("foo(x.empty? && status == :ok, limit: 10)", MacroLang::Ruby),
+        "foo(x.empty? && status == :ok, limit: 10)"
     );
     assert_eq!(
-        fmt_lang("foo(x.empty? or status == :ok, limit: 10)", MacroLang::Ruby),
-        "foo(x.empty ? or status == :ok, limit: 10)"
+        fmt_flat_lang("foo(x.empty? or status == :ok, limit: 10)", MacroLang::Ruby),
+        "foo(x.empty? or status == :ok, limit: 10)"
     );
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "foo(status: items.include?(x) ? :none : :some, limit: 10)",
             MacroLang::Ruby
         ),
-        "foo(status: items.include ? (x) ? :none : :some, limit: 10)"
+        "foo(status: items.include?(x) ? :none : :some, limit: 10)"
     );
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "foo(status: items.include?(x) ? :$N(a) : :$N(b), limit: 10)",
             MacroLang::Ruby
         ),
-        "foo(status: items.include ? (x) ? :%N : :%N, limit: 10)"
+        "foo(status: items.include?(x) ? :%N : :%N, limit: 10)"
     );
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "foo(x.is_a?(String) && status == :ok, limit: 10)",
             MacroLang::Ruby
         ),
-        "foo(x.is_a ? (String) && status == :ok, limit: 10)"
+        "foo(x.is_a?(String) && status == :ok, limit: 10)"
     );
     assert_eq!(
-        fmt_lang(
+        fmt_flat_lang(
             "foo(items.include?(x) or status == :ok, limit: 10)",
             MacroLang::Ruby
         ),
-        "foo(items.include ? (x) or status == :ok, limit: 10)"
+        "foo(items.include?(x) or status == :ok, limit: 10)"
     );
     assert_eq!(fmt_lang("a?b:c", MacroLang::Ruby), "a ? b : c");
     assert_eq!(fmt_lang("a ? (x) : b", MacroLang::Ruby), "a ? (x) : b");
@@ -1587,7 +1596,7 @@ fn group_close_compact_operators_and_tight_followers() {
         "(a + b) = c"
     );
     assert_eq!(fmt_lang("(a)~=b", MacroLang::Lua), "(a) ~= b");
-    assert_eq!(fmt_lang("foo()!~bar", MacroLang::Ruby), "foo() !~bar");
+    assert_eq!(fmt_lang("foo()!~bar", MacroLang::Ruby), "foo() !~ bar");
 
     // Python layout groups also apply the tightened group-close rule.
     assert_eq!(fmt_lang("arr[0]=1", MacroLang::Python), "arr[%L = 1");

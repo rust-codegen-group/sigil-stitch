@@ -1,5 +1,5 @@
-require 'json'
-require 'net/http'
+require "json"
+require "net/http"
 
 data = JSON.parse(input)
 Net.start

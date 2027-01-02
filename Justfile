@@ -93,6 +93,10 @@ csharpier-csharp:
 dart-format-dart:
     scripts/check-dart-format-dart.sh
 
+# Check generated Ruby against the pinned rubyfmt oracle
+rubyfmt-ruby:
+    scripts/check-rubyfmt-ruby.sh
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

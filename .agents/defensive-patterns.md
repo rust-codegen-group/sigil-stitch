@@ -40,7 +40,22 @@ reviewing a PR. For general Rust rules, see the
   `..` concat vs `.` vs `...` vararg, `~` XOR vs `~x` vs `~=` (excluded from
   `is_single_equals`), unary `-` after Lua keywords, `::label::`, and the Rust
   lexer constraint requiring `$comment(...)` for `--` comments and `$L("//")`
-  for Lua 5.3 `//` floor division, Swift leading-dot implicit
+  for Lua 5.3 `//` floor division,
+  Ruby zero-trailing-comma coupled `(...)`/`[...]`/`{...}` lists (including
+  `$for` loops, tight flat `{k: v}` hashes including keyword-keyed hashes vs
+  space-padded `{ |x| ... }` / `{ }` inline blocks vs multiline `{ ... }` brace
+  blocks and lambdas, un-hugged single-collection calls, and attached `=`
+  assignments without post-`=` breaks), predicate `ident?` (`x.empty?`,
+  `items.include?(x)`, `defined?(x)`, `items.any? { |x| x > 0 }`, preserving
+  compact `a?b:c`), setter definitions (`def name=(value)`, `def []=(k, v)`),
+  spaced `=~`/`!~` vs unary `~`, tight `&.` and top-level
+  `::Foo`, beginless `..10`/`...10` vs tight `0..5`/`1..-1`/`(1..)`, `key: val`
+  / `key: $N(val)` vs `:symbol` / `&:to_s`, spaced `-> (x)` stabby lambdas,
+  `and`/`or`/`not` unary `-` and `(` spacing, tight block parameter pipes
+  `|x|` / `|k, v|` / `|x;tmp|` (without affecting bitwise `a | b`),
+  `begin`/`def`/`class`/`module`/`do` + `rescue`/`else`/`ensure` chains, and
+  `case`/`when`/`in`/`else` dedenting,
+  Swift leading-dot implicit
   members, `...`/`..<` ranges, compact `:` vs `#selector`/unapplied method
   labels, `try?` unary minus, spaced `->`, padded inline and multiline
   closures, `do`/`catch` + `repeat`/`while` chaining, and `switch` label
@@ -83,7 +98,8 @@ reviewing a PR. For general Rust rules, see the
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
-  comma lists in Java; calls, parameters, and their `$for` loops in Lua;
+  comma lists in Java; calls, parameters, and their `$for` loops in Lua; all
+  comma lists and `$for` loops in Ruby;
   non-collection lists and 1-item collections in Swift; `[...]` subscripts and
   control headers in Kotlin; all comma lists and `$for` loops in Scala;
   `(...)`/`<...>`/indexers/attributes in C#; `<...>` generics and their `$for`
@@ -98,6 +114,7 @@ reviewing a PR. For general Rust rules, see the
   [java_groups.rs](../macros/src/parse/java_groups.rs),
   [kotlin_groups.rs](../macros/src/parse/kotlin_groups.rs),
   [lua_groups.rs](../macros/src/parse/lua_groups.rs),
+  [ruby_groups.rs](../macros/src/parse/ruby_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
   [scala_groups.rs](../macros/src/parse/scala_groups.rs),
   [swift_groups.rs](../macros/src/parse/swift_groups.rs),

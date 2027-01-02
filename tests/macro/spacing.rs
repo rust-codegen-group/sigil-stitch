@@ -1042,7 +1042,7 @@ fn test_unary_and_postfix_bang_spacing_end_to_end() {
 
     assert_quote!(Ruby, {
         s!~pat
-    }, "s !~pat\n");
+    }, "s !~ pat\n");
 }
 
 #[test]
@@ -1117,7 +1117,7 @@ fn test_nullable_prefix_and_ruby_symbol_interpolation_end_to_end() {
         h = { key:$N(val) }
         s = { key: :$N(sym) }
         pick = cond ? :$N(a) : :$N(b)
-    }, "attr_reader :name\nh = {key:user_name}\ns = {key: :name}\npick = cond ? :yes : :no\n");
+    }, "attr_reader :name\nh = {key: user_name}\ns = {key: :name}\npick = cond ? :yes : :no\n");
 }
 
 #[test]
@@ -1188,7 +1188,7 @@ fn test_cross_language_bang_and_non_ternary_question_boundaries_end_to_end() {
         foo(status: items.include?(x) ? :none : :some, limit: 10)
         foo(status: items.include?(x) ? :$N(none_sym) : :$N(some_sym), limit: 10)
         foo(x.is_a?(String) && status == :ok, limit: 10)
-    }, "foo(x.empty ?, y.nil ?, a: 1, b: 2)\nfoo(status: items.empty ? ? :none : :some, limit: 10)\nfoo(status: items.empty ? ? :none : :some, limit: 10)\nfoo(x.empty ? or status == :ok, limit: 10)\nfoo(status: items.include ? (x) ? :none : :some, limit: 10)\nfoo(status: items.include ? (x) ? :none : :some, limit: 10)\nfoo(x.is_a ? (String) && status == :ok, limit: 10)\n");
+    }, "foo(x.empty?, y.nil?, a: 1, b: 2)\nfoo(status: items.empty? ? :none : :some, limit: 10)\nfoo(status: items.empty? ? :none : :some, limit: 10)\nfoo(x.empty? or status == :ok, limit: 10)\nfoo(status: items.include?(x) ? :none : :some, limit: 10)\nfoo(status: items.include?(x) ? :none : :some, limit: 10)\nfoo(x.is_a?(String) && status == :ok, limit: 10)\n");
 }
 
 #[test]

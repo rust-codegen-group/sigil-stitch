@@ -142,6 +142,13 @@ pub(super) fn classify(
     if lang.is_dart() {
         return super::dart_groups::classify_dart_brace(prefix_tokens, group, after_tokens);
     }
+
+    // Ruby classifies hash literals (`{host: "localhost"}`, multiline hashes),
+    // single-line inline blocks (`items.map { |x| x * 2 }`, `-> (x) { x + 1 }`),
+    // and `end`-delimited control-flow/declaration/`do` blocks explicitly.
+    if lang.is_ruby() {
+        return super::ruby_groups::classify_ruby_brace(prefix_tokens, group, after_tokens);
+    }
     if looks_like_control_flow_header(prefix_tokens, lang) {
         return BraceKind::ControlFlow;
     }

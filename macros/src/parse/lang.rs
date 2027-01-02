@@ -105,6 +105,10 @@ impl MacroLang {
         matches!(self, Self::Lua)
     }
 
+    pub(crate) fn is_ruby(self) -> bool {
+        matches!(self, Self::Ruby)
+    }
+
     pub(crate) fn is_swift(self) -> bool {
         matches!(self, Self::Swift)
     }

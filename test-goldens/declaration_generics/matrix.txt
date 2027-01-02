@@ -1738,14 +1738,14 @@ ERROR: FileSpecValidation { filename: "bounds.py", errors: [FunctionLowering { s
 class Box
 end
 ===== ruby function zero width=100 =====
-def work()
+def work
   body
 end
 ===== ruby type zero width=12 =====
 class Box
 end
 ===== ruby function zero width=12 =====
-def work()
+def work
   body
 end
 ===== ruby type one width=100 =====

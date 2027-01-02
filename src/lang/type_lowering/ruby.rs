@@ -68,7 +68,10 @@ pub(crate) fn lower(
     if variants && !type_.methods().is_empty() {
         block.add_line();
     }
-    common::emit_methods(&mut block, lang, &type_)?;
+    let methods = common::emit_methods(&mut block, lang, &type_)?;
+    if (variants || methods) && !type_.extra_members().is_empty() {
+        block.add_line();
+    }
     common::emit_extra_members(&mut block, &type_);
     block.add("%<end", ());
     block.add_line();

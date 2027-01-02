@@ -573,7 +573,7 @@ fn ruby_module_backed_types_preserve_member_visibility() {
         .unwrap()
         .render(80)
         .unwrap();
-    assert!(output.contains("private\n  def work()"), "{output}");
+    assert!(output.contains("private\n  def work\n"), "{output}");
 }
 
 #[test]

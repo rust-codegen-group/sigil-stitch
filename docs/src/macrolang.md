@@ -51,7 +51,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `OCaml` | `sigil_quote!(OCaml { ... })` | Space before `:`, prefix `?` nullable |
 | `Php` | `sigil_quote!(Php { ... })` | Prefix `?` nullable |
 | `Python` | `sigil_quote!(Python { ... })` | Structured delimiter groups, contextual keyword/default `=` spacing, deferred inline `$comment` suffixes, relative-import dot argument |
-| `Ruby` | `sigil_quote!(Ruby { ... })` | Symbol colon, inheritance angle |
+| `Ruby` | `sigil_quote!(Ruby { ... })` | Coupled calls/params/lambdas/arrays/subscripts/hashes (zero trailing commas), tight `{k: v}` hashes vs padded `{ \|x\| ... }` / `{ }` inline blocks, predicate `ident?`, spaced `=~`/`!~` vs unary `~`, tight `&.` and `::Foo`, beginless `..10`/`...10`, `key: val` / `&:sym`, `-> (x)` lambdas, `and`/`or`/`not` spacing, `begin`/`def`/`class`/`module`/`do` + `rescue`/`else`/`ensure`, `case`/`when`/`in`/`else` dedenting, deferred inline `$comment(...)`, no angle generics |
 | `Rust` | `sigil_quote!(Rust { ... })` | Structured delimiter/generic/turbofish groups, struct/array/`vec!` call hugging, four-tier `=` RHS wrapping, closure pipe and inline-brace spacing, deferred inline `$comment` suffixes, postfix `?` try operator |
 | `Scala` | `sigil_quote!(Scala { ... })` | Structured `+1x` callSite / `+2x` defnSite groups (including tuple types and `.{A, B}` import selectors, zero trailing commas), tight `private[pkg]`/`protected[pkg]`/`@ann`/vararg `_*` & `xs*`, spaced `::`/`:::`/`:+`/`+:`/pattern `binder @ pat`, trailing-`_` `name_ : Type` vs compact `_: Type`, `?` wildcards, inline-padded vs multiline block lambdas, `try`/`catch`/`finally` and `for { ... } yield`, `TabRow`-aligned `case ... =>`, 4-tier `=`/`<-` and 2-tier `=>` RHS, deferred inline `$comment(...)`, no angle generics |
 | `Swift` | `sigil_quote!(Swift { ... })` | Postfix `?` nullable |
@@ -66,7 +66,7 @@ These annotations used to fire for ALL languages but are now restricted to langu
 |---|---|---|---|
 | `PostfixStar` | `has_postfix_star()` | C, Cpp, CSharp | `Config*` — no space before `*` |
 | `PostfixAmpersand` | `has_postfix_ampersand()` | Cpp only | `auto&` — no space before `&` |
-| `PostfixQuestion` | `has_postfix_question()` | CSharp, Dart, Kotlin, Rust, Swift, TypeScript | `int?`, `foo()?` — no space before `?` |
+| `PostfixQuestion` | `has_postfix_question()` + Ruby `is_ruby_predicate_question()` | CSharp, Dart, Kotlin, Ruby (`ident?`), Rust, Swift, TypeScript | `int?`, `foo()?`, `x.empty?` — no space before `?` |
 | `AssignAdjacent` | `is_shell()` | Bash, Zsh | `NAME=val` — no space around `=` |
 | `GenericOpen` (ordinary) | `has_angle_generics()` | Excludes Bash, C, Go, Haskell, JavaScript, Lua, OCaml, Php, Python, Ruby, Scala, Zsh | `<` as generic opener |
 | `NullablePrefix` | `nullable_prefix_is_valid()` | Php, OCaml | `?User` — no space before `?` |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, `Scala`, `CSharp`, and `Dart` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, and `Dart` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -715,15 +715,83 @@ braces remain caller-owned escape hatches.
   `PrevTokenKind::Punct('$', Alone)` instead, allowing the normal spacing rule to insert a
   space — producing `putStrLn $ show 42`.
 
-### Ruby
+### Ruby structured groups
 
-- **Symbol colon (`:name`)**: `:` span-adjacent to the next ident but NOT span-adjacent to the
-  previous token gets `SymbolColon` annotation — space before `:` but none after:
-  `attr_reader :name, :age`.
-- **Inheritance angle (`<`)**: `<` following an ident is marked `InheritanceAngle` instead of
-  `GenericOpen` — space before `<` is preserved: `class Dog < Animal`.
-- **No angle generics**: Ruby is excluded from `has_angle_generics()`, so `$T(...)<...>` does
-  not trigger `GenericOpen`.
+`sigil_quote!(Ruby { ... })` carries a Ruby-owned spacing and layout policy in
+`macros/src/parse/ruby_groups.rs`:
+
+- **Coupled `(...)`, `[...]`, and `{...}` lists (zero trailing commas)**: Calls,
+  `def` parameter lists (including `def self.name(...)`, `def name?(...)`,
+  `def name!(...)`, `def name=(...)`, `def [](...)`, and `def []=(...)`), stabby
+  lambda parameter lists (`-> (a, b)`), array literals, subscripts
+  (`matrix[i, j]`), and hash literals (`{host: "localhost"}`, `{"a" => 1}`,
+  keyword-keyed `{class: "btn", for: "email"}`) use coupled delimiters with
+  `TrailingCommaPolicy::Never` and `LoopTrailingCommaCap::Forbidden` (including
+  `$for` loops with `trailing = true`), matching `rubyfmt 0.14.1`. Single-line
+  hashes keep tight inner braces (`{k: v}`), while explicit multiline hashes and
+  arrays preserve multiline expansion without trailing commas. Single-collection
+  calls break outer `(...)` first and inner `{...}`/`[...]` only if needed
+  (matching `rubyfmt`'s un-hugged call wrapping), and assignments never break
+  after `=`.
+- **Hash vs inline block vs multiline brace block vs control-flow disambiguation**:
+  Hash literals after `=`, `||=`, `&&=`, `,`, `:`, `=>`, `||`, `&&`, `**`, `!`,
+  binary operators, ternary `?`, `return`, `yield`, `or`, `and`, `not`, `in`,
+  `when`, condition headers (`if {a: 1}.key?(k)`), inline block pipes
+  (`items.map { |x| {val: x} }`), or at bare expression position (implicit
+  method return) stay `BraceKind::Literal` even across multiple lines or when
+  starting with a keyword key (`{class: "btn"}`). Single-line inline brace
+  blocks (`items.map { |x| x * 2 }`, `items.map { 42 }`, `items.map {}`,
+  `items.map { |x;tmp| tmp = x }`, `items.any? { |x| x > 0 }`,
+  `-> (x) { x + 1 }`, `-> { 42 }`) stay `BraceKind::Literal` with `{ ... }` /
+  `{ }` inner brace padding; multiline brace blocks (`items.map { |x|\n ... }`),
+  multiline stabby lambdas (`-> (x) {\n ... }`, `-> {\n ... }`), and
+  semicolon-separated brace blocks (`items.each { |x| a = x + 1; puts(a) }`)
+  lower via `Statement::BraceBlock` (closing with `}`); and `class`/`module`/
+  `def`/`if`/`elsif`/`unless`/`while`/`until`/`for`/`case`/`begin`/`do [|...|]`
+  blocks and assigned/returned control-flow expressions (`x = if ...`,
+  `return case ...`) lower as `end`-delimited blocks.
+- **Ruby spacing rules**:
+  - **Predicate methods (`ident?`) and setters (`def name=`, `def []=`)**:
+    Span-adjacent `?` after an identifier (`x.empty?`, `items.include?(x)`,
+    `defined?(x)`, `x.empty? && status == :ok`, `items.any? { |x| x > 0 }`) gets
+    `PostfixQuestion` (attaching `?` tightly and keeping following `(` via
+    `CallOpen` without leaking ternary depth), while preserving compact
+    ternaries (`a?b:c` -> `a ? b : c`). Setter `=` attaches tightly to its
+    method name and keeps following `(` tight (`def name=(value)`,
+    `def []=(k, v)`).
+  - **Regex, safe navigation, constants, ranges, colons, and keywords**: `=~`
+    and `!~` space both sides while unary `~x` stays tight; safe navigation `&.`
+    attaches tightly (`user&.name`, `foo()&.bar`, `foo(x)&.bar`); every `::`
+    including top-level `::Foo` / `::Net::HTTP` stays tight; beginless ranges
+    `..10` / `...10` (`when ..10`, `x = ..10`) keep a leading space while
+    `0..5`, `0...5`, `1..-1`, and `(1..)` stay tight; hash/kwarg colons always
+    space after `:` (`{key: val}`, `{key: $N(val)}`) while `:symbol` and
+    `&:to_s` stay tight; `->` is excluded from C/PHP `ArrowOp` and inserts a
+    space before lambda `(` (`-> (x) { x + 1 }`); `and`/`or`/`not` keep unary
+    `-` tight (`a and -b`, `not -x`) and `and`/`or` space before `(`; block
+    parameter pipes `|x|` / `|k, v|` / `|x;tmp|` stay tight inside both
+    `{ |x| ... }` and `do |item|` without affecting bitwise `a | b`; and `<`
+    stays `InheritanceAngle` (`class Dog < Animal`, no angle generics).
+- **Multi-branch control flow and `case` dedenting**: `if`/`elsif`/`else`
+  (including inline blocks and hashes inside `elsif` conditions),
+  `unless`/`else`, and `begin`/`def`/`class`/`module`/`do` chains with
+  `rescue [Err => e]`/`else`/`ensure` lower as single control-flow chains with
+  one closing `end`. Inside `case` blocks, `stmt_rewrite::rewrite_ruby_case_body`
+  dedents `when`, `in`, and `else` lines (plus leading comments and clause-emitting
+  `$for`/`$if` blocks) to the `case` column.
+- **Deferred inline `$comment(...)`**: Inline `$comment(...)` lowers to a
+  deferred single-space `LineSuffix` (`IgnoreWidth`; `BreakParent` in layout
+  groups, `KeepParent` on statements and headers). Because `rubyfmt 0.14.1`
+  hoists trailing end-of-line `#` comments to the preceding line, use standalone
+  `$comment("...")` statements when targeting `rubyfmt` fixed points.
+
+The pinned `rubyfmt 0.14.1` oracle (`just rubyfmt-ruby`) checks structured Ruby
+declarations, classes, modules, inheritance, enums, methods, visibility,
+imports, quoted collections, calls, blocks, lambdas, operators, control flow,
+and `$for`/`$if` loops as byte-exact fixed points at 120 columns (2-space
+indentation), while non-ignored layout tests verify the same wrapping rules
+across 40, 60, 80, and 120 columns. Opaque `$L` content, raw blocks, and
+unstructured braces remain caller-owned escape hatches.
 
 ### PHP / OCaml
 
