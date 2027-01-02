@@ -133,6 +133,13 @@ pub(super) fn parse_one_statement(
                 lang.is_scala() && super::scala_groups::is_scala_multiline_block(&collected, g);
             let is_csharp_block_semi = lang.is_csharp()
                 && super::csharp_groups::is_csharp_block_before_semicolon(&collected, g);
+            let is_dart_collection_semi = lang.is_dart()
+                && next_after_comments < tokens.len()
+                && is_semicolon(&tokens[next_after_comments])
+                && super::dart_groups::is_dart_collection_brace(&collected, g);
+            let is_dart_expression_block = lang.is_dart()
+                && !is_dart_collection_semi
+                && super::dart_groups::is_dart_expression_block(&collected, g);
             if next_after_comments < tokens.len()
                 && is_semicolon(&tokens[next_after_comments])
                 && !is_c_multiline_type_def
@@ -142,10 +149,12 @@ pub(super) fn parse_one_statement(
                 && !is_kotlin_multiline_block
                 && !is_scala_multiline_block
                 && !is_csharp_block_semi
+                && !is_dart_expression_block
                 && (!brace_classifier::looks_like_control_flow_header(&collected, lang)
                     || !brace_classifier::should_be_block_or_multiline(g)
                     || (lang.is_c() && super::c_groups::is_c_literal_brace(&collected, g))
-                    || is_lua_table_semi)
+                    || is_lua_table_semi
+                    || is_dart_collection_semi)
             {
                 // When the body contains statement-level markers, the brace
                 // must be recursively parsed so $C_each/$for/$if are recognized.
@@ -255,6 +264,8 @@ pub(super) fn parse_one_statement(
                 && !is_cpp_lambda
                 && if lang.is_cpp() {
                     super::cpp_groups::is_cpp_type_declaration_header(&collected)
+                } else if lang.is_dart() {
+                    super::dart_groups::is_dart_expression_control_flow(&collected)
                 } else {
                     collected
                         .iter()
@@ -415,6 +426,10 @@ fn parse_control_flow(
         && super::csharp_groups::is_csharp_switch_statement_header(&normalized_condition)
     {
         body = super::stmt_rewrite::rewrite_csharp_switch_body(body);
+    } else if lang.is_dart()
+        && super::dart_groups::is_dart_switch_statement_header(&normalized_condition)
+    {
+        body = super::stmt_rewrite::rewrite_dart_switch_body(body);
     }
 
     let mut branches = vec![Branch {
@@ -452,6 +467,13 @@ fn parse_control_flow(
                 tokens.get(skip_inline_comments(tokens, pos + 1)),
                 Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace
             );
+        let is_dart_try = lang.is_dart()
+            && branches
+                .first()
+                .is_some_and(|branch| branch.intent == BranchIntent::Try);
+        let is_dart_on = is_dart_try && is_ident(&tokens[pos], "on");
+        let is_dart_catch = is_dart_try && is_ident(&tokens[pos], "catch");
+        let is_dart_finally = is_dart_try && is_ident(&tokens[pos], "finally");
         let is_swift_catch = lang.is_swift()
             && branches
                 .first()
@@ -471,6 +493,9 @@ fn parse_control_flow(
             || is_try_catch_clause
             || is_finally_clause
             || is_scala_yield_block
+            || is_dart_on
+            || is_dart_catch
+            || is_dart_finally
             || is_swift_catch
         {
             let kw_span = tokens[pos].span();
@@ -479,10 +504,11 @@ fn parse_control_flow(
 
             // For bare `else`/`finally`, bare Swift/Scala/C# `catch`, and Scala
             // `for { ... } yield { ... }` with no condition tokens, use keyword
-            // as-is. For `elseif`/`elif`/`elsif`/patterned `catch`, collect
-            // tokens until `{` as condition.
+            // as-is. For `elseif`/`elif`/`elsif`/patterned `catch`/`on`,
+            // collect tokens until `{` as condition.
             let is_bare_keyword = is_else
                 || is_finally_clause
+                || is_dart_finally
                 || is_swift_catch
                 || ((lang.is_scala() || lang.is_csharp()) && is_try_catch_clause)
                 || is_scala_yield_block;
@@ -540,6 +566,9 @@ fn parse_control_flow(
                         || is_try_catch_clause
                         || is_finally_clause
                         || is_scala_yield_block
+                        || is_dart_on
+                        || is_dart_catch
+                        || is_dart_finally
                         || is_swift_catch
                     {
                         BranchIntent::Generic
@@ -568,7 +597,9 @@ fn parse_control_flow(
             }
 
             if !found_brace {
-                let message = if is_try_catch_clause || is_finally_clause {
+                let message = if is_dart_on || is_dart_catch || is_dart_finally {
+                    "expected `{` after `on`/`catch`/`finally`"
+                } else if is_try_catch_clause || is_finally_clause {
                     "expected `{` after `catch`/`finally`"
                 } else if is_cpp_catch || is_swift_catch {
                     "expected `{` after `catch`"
@@ -636,7 +667,7 @@ fn parse_control_flow(
             ControlFlowEnding::TrailingClause(TrailingControlClause { code, terminated }),
             pos,
         )
-    } else if (lang.is_java() || lang.is_kotlin() || lang.is_csharp())
+    } else if (lang.is_java() || lang.is_kotlin() || lang.is_csharp() || lang.is_dart())
         && branches.len() == 1
         && branches[0].intent == BranchIntent::Do
         && pos < tokens.len()

@@ -81,6 +81,15 @@ fn validate_formatted(formatted: &FormattedCode, enclosing_depth: usize) -> syn:
         if let QuoteArg::Layout { code, .. } = arg {
             validate_formatted(code, enclosing_depth)?;
         }
+        if let QuoteArg::DartMixedParams {
+            positional,
+            optional,
+            ..
+        } = arg
+        {
+            validate_formatted(positional, enclosing_depth)?;
+            validate_formatted(optional, enclosing_depth)?;
+        }
     }
     Ok(())
 }
@@ -92,6 +101,7 @@ pub(crate) fn argument_is_fallible(arg: &QuoteArg) -> bool {
             | QuoteArg::ParsedBlock(_)
             | QuoteArg::ParsedSplice(_)
             | QuoteArg::Layout { .. }
+            | QuoteArg::DartMixedParams { .. }
     )
 }
 

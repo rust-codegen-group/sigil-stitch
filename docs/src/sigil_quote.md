@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, `Scala`, and `CSharp`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Swift`, `Kotlin`, `Scala`, `CSharp`, and `Dart`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -539,7 +539,7 @@ assert!(rendered.contains("  host: 'localhost', // primary host\n  port: 8080,")
 Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 `# A` in Python, `-- A` in Lua) to `a,` and break the enclosing list cleanly.
 Statement-end comments in JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-Swift, Kotlin, Scala, and C# do not charge against the preceding code width; Swift uses a
+Swift, Kotlin, Scala, C#, and Dart do not charge against the preceding code width; Swift uses a
 two-space separator (`spacesBeforeEndOfLineComments: 2`), while in Go, inline
 comments align in columns across adjacent statements, calls, composite literals,
 type arguments, and paren-block entries while staying single-space separated in
@@ -1615,15 +1615,15 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, and C# structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, C#, and Dart structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
 `sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
 `sigil_quote!(C { ... })`, `sigil_quote!(Cpp { ... })`,
 `sigil_quote!(Java { ... })`, `sigil_quote!(Lua { ... })`,
 `sigil_quote!(Swift { ... })`, `sigil_quote!(Kotlin { ... })`,
-`sigil_quote!(Scala { ... })`, and `sigil_quote!(CSharp { ... })` follow the
-same
+`sigil_quote!(Scala { ... })`, `sigil_quote!(CSharp { ... })`, and
+`sigil_quote!(Dart { ... })` follow the same
 language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
@@ -1743,6 +1743,20 @@ language-owned macro policy seam:
   and deferred inline `$comment(...)` suffixes are verified against the pinned
   `CSharpier 1.4.3` oracle (`just csharpier-csharp`) across widths 45, 60, 80,
   and 100 in both 4-space and 2-space indentation styles.
+- **Dart**: Coupled calls, parameters (including sole named `({ ... })`, sole
+  optional `([ ... ])`, and mixed positional + named/optional lists),
+  annotations, lists `[...]`, maps/sets `{...}` (with tight `<K, V>{...}` and
+  `const <K, V>{}`), and records `(a, b)` / `(only,)` with `IfBroken` trailing
+  commas, coupled `<...>` generics with zero trailing commas and comparison
+  downgrading, `...` / `...?` spread operators, `async*` / `sync*` / `yield*`
+  generators, `operator ==(...)` / `operator []=(...)` declarations, nullable
+  `?[...]` / `as T?` inside ternaries, `??=` compound assignments, single and
+  multi `..` / `?..` cascades, constructor ` : ` spacing, `try`/`on`/`catch`/
+  `finally` and `do`/`while` chaining, `switch` statement body indentation vs
+  Dart 3 `switch` expressions, semicolon-terminated closures, empty `{}`
+  collapse, four-tier block-like `=`/`=>` and three-tier standard `=` RHS
+  wrapping, and deferred inline `$comment(...)` suffixes are verified against
+  the pinned Dart SDK `3.14.5` (`dart format`) oracle (`just dart-format-dart`).
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

@@ -135,6 +135,13 @@ pub(super) fn classify(
     if lang.is_csharp() {
         return super::csharp_groups::classify_csharp_brace(prefix_tokens, group, after_tokens);
     }
+
+    // Dart classifies map/set literals (`{ 'a': 1 }`, `<K, V>{ ... }`,
+    // `const { ... }`), empty single-line `{}`, and control-flow/declaration/
+    // expression blocks explicitly.
+    if lang.is_dart() {
+        return super::dart_groups::classify_dart_brace(prefix_tokens, group, after_tokens);
+    }
     if looks_like_control_flow_header(prefix_tokens, lang) {
         return BraceKind::ControlFlow;
     }

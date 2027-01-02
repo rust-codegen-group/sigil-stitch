@@ -1239,7 +1239,7 @@ fn quote_specifier_group_explicit_space_preservation() {
     ];
     assert_quote!(Dart, {
         class User extends BaseModel with $T_join(", ", &mixins) {}
-    }, "class User extends BaseModel with Printable, Comparable {\n}\n");
+    }, "class User extends BaseModel with Printable, Comparable {}\n");
 
     let callable = TypeName::primitive("Builder");
     assert_quote!(Python, {

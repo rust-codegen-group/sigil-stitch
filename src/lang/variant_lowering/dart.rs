@@ -20,9 +20,9 @@ pub(crate) fn lower(
         emit_structured_annotations(&mut block, variant, "@", "")?;
         emit_raw_annotations(&mut block, variant);
         block.add("%L", variant.name());
-        if index + 1 != count {
+        if index + 1 != count || !variants.has_non_variant_members() {
             block.add(",", ());
-        } else if variants.has_non_variant_members() {
+        } else {
             block.add(";", ());
         }
         block.add_line();

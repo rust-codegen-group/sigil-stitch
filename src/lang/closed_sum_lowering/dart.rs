@@ -3,11 +3,16 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{ClosedSumError, SigilStitchError, TypeDeclarationError};
 use crate::lang::dart::Dart;
+use crate::lang::dart_layout::{
+    self, AttachedRhsOp, BodyEmptiness, FunctionSignatureParts, RhsWrapStyle, TypeHeaderParts,
+};
 use crate::lang::{CodeLang, RendererLang, ValidatedClosedSum};
 use crate::spec::closed_sum_spec::ClosedSumIntent;
 use crate::spec::modifiers::Visibility;
+use crate::type_name::TypeName;
 
 use super::{emit_annotations, emit_case_annotations, emit_case_doc, emit_doc};
 
@@ -73,48 +78,116 @@ pub(crate) fn lower(
         let mut block = CodeBlock::builder();
         emit_case_doc(&mut block, lang, case.intent());
         emit_case_annotations(&mut block, case.intent(), "@", "")?;
-        block.add(
-            &format!("final class {generated} extends {} {{", sum.name()),
-            (),
-        );
+        let header = dart_layout::type_declaration_header(TypeHeaderParts {
+            prefix: format!("final class {generated}"),
+            type_params: Vec::new(),
+            extends: Some(TypeName::primitive(sum.name())),
+            implements: Vec::new(),
+            emptiness: BodyEmptiness::NonEmpty,
+        });
+        block.add_code(header);
         block.add_line();
         block.add("%>", ());
-        if case.positional_payload().is_empty() && case.record_payload().is_none() {
-            block.add(&format!("const {generated}._() : super._();"), ());
+        if !case.positional_payload().is_empty() {
+            let params: Vec<CodeBlock> = (0..case.positional_payload().len())
+                .map(|index| CodeBlock {
+                    nodes: vec![CodeNode::Literal(format!("this.value{index}"))],
+                })
+                .collect();
+            let ctor = dart_layout::function_signature(FunctionSignatureParts {
+                is_static: false,
+                return_type: None,
+                name: &format!("const {generated}"),
+                type_params: Vec::new(),
+                params,
+                suffixes: &[],
+                delegation: Some(CodeBlock {
+                    nodes: vec![CodeNode::Literal("super._()".to_owned())],
+                }),
+                is_async: false,
+                terminator: ";",
+            });
+            block.add_code(ctor);
             block.add_line();
-            block.add(
-                &format!("static const {generated} instance = {generated}._();"),
-                (),
-            );
-            block.add_line();
-        } else {
-            block.add(&format!("const {generated}("), ());
-            let count = if !case.positional_payload().is_empty() {
-                case.positional_payload().len()
-            } else {
-                case.record_payload()
-                    .map_or(0, |fields| fields.fields().len())
-            };
-            for index in 0..count {
-                if index > 0 {
-                    block.add(", ", ());
-                }
-                let field_name = if !case.positional_payload().is_empty() {
-                    format!("value{index}")
-                } else {
-                    lang.escape_field_name(case.record_payload().unwrap().fields()[index].name())
-                };
-                block.add("this.%L", field_name);
-            }
-            block.add(") : super._();", ());
-            block.add_line();
+
             for (index, ty) in case.positional_payload().iter().enumerate() {
-                block.add(&format!("final %T value{index};"), ty.clone());
+                let type_prefix = CodeBlock {
+                    nodes: vec![
+                        CodeNode::Literal("final ".to_owned()),
+                        CodeNode::TypeRef(ty.clone()),
+                    ],
+                };
+                let tail = CodeBlock {
+                    nodes: vec![CodeNode::Literal(format!("value{index};"))],
+                };
+                block.add_code(dart_layout::type_and_tail(type_prefix, tail));
                 block.add_line();
             }
-            if let Some(fields) = case.record_payload() {
-                block.add_code(lang.lower_fields(fields.clone())?);
-            }
+        } else if let Some(fields) = case.record_payload() {
+            let params: Vec<CodeBlock> = fields
+                .fields()
+                .iter()
+                .map(|field| CodeBlock {
+                    nodes: vec![CodeNode::Literal(format!(
+                        "this.{}",
+                        lang.escape_field_name(field.name())
+                    ))],
+                })
+                .collect();
+            let ctor = dart_layout::function_signature(FunctionSignatureParts {
+                is_static: false,
+                return_type: None,
+                name: &format!("const {generated}"),
+                type_params: Vec::new(),
+                params,
+                suffixes: &[],
+                delegation: Some(CodeBlock {
+                    nodes: vec![CodeNode::Literal("super._()".to_owned())],
+                }),
+                is_async: false,
+                terminator: ";",
+            });
+            block.add_code(ctor);
+            block.add_line();
+            block.add_code(lang.lower_fields(fields.clone())?);
+        } else {
+            let unit_ctor = dart_layout::function_signature(FunctionSignatureParts {
+                is_static: false,
+                return_type: None,
+                name: &format!("const {generated}._"),
+                type_params: Vec::new(),
+                params: Vec::new(),
+                suffixes: &[],
+                delegation: Some(CodeBlock {
+                    nodes: vec![CodeNode::Literal("super._()".to_owned())],
+                }),
+                is_async: false,
+                terminator: ";",
+            });
+            block.add_code(unit_ctor);
+            block.add_line();
+
+            let instance_prefix = CodeBlock {
+                nodes: vec![CodeNode::Literal(format!("static const {generated}"))],
+            };
+            let mut instance_tail = vec![CodeNode::Literal("instance".to_owned())];
+            instance_tail.extend(
+                dart_layout::attached_rhs(
+                    AttachedRhsOp::Equals,
+                    RhsWrapStyle::Standard,
+                    CodeBlock {
+                        nodes: vec![CodeNode::Literal(format!("{generated}._();"))],
+                    },
+                )
+                .nodes,
+            );
+            block.add_code(dart_layout::type_and_tail(
+                instance_prefix,
+                CodeBlock {
+                    nodes: instance_tail,
+                },
+            ));
+            block.add_line();
         }
         block.add("%<}", ());
         block.add_line();

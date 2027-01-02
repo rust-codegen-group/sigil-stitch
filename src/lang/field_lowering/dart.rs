@@ -3,10 +3,12 @@
 #![deny(deprecated)]
 
 use crate::code_block::CodeBlock;
+use crate::code_node::CodeNode;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::closed_sum_lowering::dart::case_class_name;
 use crate::lang::dart::Dart;
+use crate::lang::dart_layout::{self, AttachedRhsOp, RhsWrapStyle};
 use crate::lang::type_lowering::dart::is_identifier;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
@@ -169,13 +171,19 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     if fields.context() == FieldContext::ClosedSumRecordPayload {
         for field in fields.fields() {
-            block.add(
-                "final %T %L;",
-                (
-                    field.field_type().clone(),
-                    lang.escape_field_name(field.name()),
-                ),
-            );
+            let type_prefix = CodeBlock {
+                nodes: vec![
+                    CodeNode::Literal("final ".to_owned()),
+                    CodeNode::TypeRef(field.field_type().clone()),
+                ],
+            };
+            let tail = CodeBlock {
+                nodes: vec![CodeNode::Literal(format!(
+                    "{};",
+                    lang.escape_field_name(field.name())
+                ))],
+            };
+            block.add_code(dart_layout::type_and_tail(type_prefix, tail));
             block.add_line();
         }
         return block.build();
@@ -183,22 +191,54 @@ pub(crate) fn lower(
     for field in fields.fields() {
         emit_doc(&mut block, lang, field);
         emit_annotations(&mut block, field, "@", "")?;
+
+        let mut prefix_nodes = Vec::new();
         if field.modifiers().is_static {
-            block.add("static ", ());
+            prefix_nodes.push(CodeNode::Literal("static ".to_owned()));
         }
         if field.modifiers().is_readonly {
-            block.add("final ", ());
+            prefix_nodes.push(CodeNode::Literal("final ".to_owned()));
         } else if field.field_type().is_empty() {
-            block.add("var ", ());
+            prefix_nodes.push(CodeNode::Literal("var ".to_owned()));
         }
-        if !field.field_type().is_empty() {
-            block.add("%T ", field.field_type().clone());
-        }
-        block.add("%L", lang.escape_field_name(field.name()));
+
+        let mut tail_nodes = vec![CodeNode::Literal(lang.escape_field_name(field.name()))];
         if let Some(initializer) = field.initializer() {
-            block.add(" = %L", initializer.clone());
+            let mut normalized = initializer.clone().for_inline_composition();
+            let style = if dart_layout::is_block_like_initializer(&normalized) {
+                RhsWrapStyle::BlockLike
+            } else {
+                RhsWrapStyle::Standard
+            };
+            if normalized.contains_opaque_multiline() {
+                tail_nodes.extend(
+                    dart_layout::attached_rhs(AttachedRhsOp::Equals, style, normalized).nodes,
+                );
+                tail_nodes.push(CodeNode::Literal(";".to_owned()));
+            } else {
+                normalized.nodes.push(CodeNode::Literal(";".to_owned()));
+                tail_nodes.extend(
+                    dart_layout::attached_rhs(AttachedRhsOp::Equals, style, normalized).nodes,
+                );
+            }
+        } else {
+            tail_nodes.push(CodeNode::Literal(";".to_owned()));
         }
-        block.add(";", ());
+
+        if !field.field_type().is_empty() {
+            prefix_nodes.push(CodeNode::TypeRef(field.field_type().clone()));
+            block.add_code(dart_layout::type_and_tail(
+                CodeBlock {
+                    nodes: prefix_nodes,
+                },
+                CodeBlock { nodes: tail_nodes },
+            ));
+        } else {
+            prefix_nodes.extend(tail_nodes);
+            block.add_code(CodeBlock {
+                nodes: prefix_nodes,
+            });
+        }
         block.add_line();
     }
     block.build()

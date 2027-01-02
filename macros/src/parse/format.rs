@@ -57,6 +57,11 @@ pub(super) fn tokens_to_format_with_policy(
                 format_regular_tokens(fragment, lang, fragment_policy)
             })
         }
+        MacroSpacingPolicy::Dart(context) => {
+            super::dart_groups::format_special(tokens, context, |fragment, fragment_policy| {
+                format_regular_tokens(fragment, lang, fragment_policy)
+            })
+        }
         MacroSpacingPolicy::Java(context) => {
             super::java_groups::format_attached_assignment_statement(
                 tokens,
@@ -968,6 +973,7 @@ fn tokens_to_format_inner(
                 if group_policy.uses_map_entry_colons() {
                     state.colon_ctx = ColonContext::MapEntry;
                 } else if !lang.is_swift()
+                    && !lang.is_dart()
                     && g.delimiter() == Delimiter::Parenthesis
                     && pos > 0
                     && let TokenTree::Ident(id) = &tokens[pos - 1]
@@ -979,6 +985,28 @@ fn tokens_to_format_inner(
                     state.prev = PrevTokenKind::Literal;
                 } else {
                     state.prev = PrevTokenKind::GroupOpen;
+                }
+
+                if let MacroSpacingPolicy::Dart(dart_ctx) = group_policy
+                    && let Some(special_group) = super::dart_groups::format_special_group(
+                        dart_ctx,
+                        g,
+                        &inner,
+                        |fragment, fragment_policy| {
+                            format_regular_tokens(fragment, lang, fragment_policy)
+                        },
+                    )
+                {
+                    match special_group {
+                        Ok(arg) => formatted.push_argument(arg),
+                        Err(error) => combine(&mut errors, error),
+                    }
+                    state.colon_ctx = saved_ctx;
+                    state.ternary_depth = saved_ternary_depth;
+                    state.prev = prev_after_group_close(tokens, annotations, pos, g, lang);
+                    state.prev_specifier_end = None;
+                    pos += 1;
+                    continue;
                 }
 
                 if let Some(layout_spec) = group_policy.layout_spec(g, &inner, open, close) {

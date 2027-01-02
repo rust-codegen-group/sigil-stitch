@@ -1,6 +1,7 @@
 //! Dart language implementation.
 
 use crate::code_block::CodeBlock;
+use crate::code_node::LayoutForceBreak;
 use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::import::ImportGroup;
 use crate::lang::capability::{
@@ -96,6 +97,69 @@ impl Dart {
         self.extension = s.to_string();
         self
     }
+}
+
+/// Internal runtime shim used by `sigil_quote!(Dart { ... })` to wrap
+/// non-block-like attached `= rhs` expressions with Dart's `+2x` layout.
+#[doc(hidden)]
+pub fn __sigil_attached_equals_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::dart_layout::attached_rhs(
+        crate::lang::dart_layout::AttachedRhsOp::Equals,
+        crate::lang::dart_layout::RhsWrapStyle::Standard,
+        rhs,
+    )
+}
+
+/// Internal runtime shim used by `sigil_quote!(Dart { ... })` to wrap
+/// block-like attached `= rhs` expressions (`fn(...)`, `[...]`, `{...}`, `(...)`).
+#[doc(hidden)]
+pub fn __sigil_attached_block_equals_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::dart_layout::attached_rhs(
+        crate::lang::dart_layout::AttachedRhsOp::Equals,
+        crate::lang::dart_layout::RhsWrapStyle::BlockLike,
+        rhs,
+    )
+}
+
+/// Internal runtime shim used by `sigil_quote!(Dart { ... })` to wrap
+/// non-block-like attached `=> rhs` expressions with Dart's `+2x` layout.
+#[doc(hidden)]
+pub fn __sigil_attached_arrow_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::dart_layout::attached_rhs(
+        crate::lang::dart_layout::AttachedRhsOp::Arrow,
+        crate::lang::dart_layout::RhsWrapStyle::Standard,
+        rhs,
+    )
+}
+
+/// Internal runtime shim used by `sigil_quote!(Dart { ... })` to wrap
+/// block-like attached `=> rhs` collection expressions (`[...]`, `{...}`).
+#[doc(hidden)]
+pub fn __sigil_attached_block_arrow_rhs(rhs: CodeBlock) -> CodeBlock {
+    crate::lang::dart_layout::attached_rhs(
+        crate::lang::dart_layout::AttachedRhsOp::Arrow,
+        crate::lang::dart_layout::RhsWrapStyle::BlockLike,
+        rhs,
+    )
+}
+
+/// Internal runtime shim used by `sigil_quote!(Dart { ... })` to wrap one
+/// cascade section (`..foo()` or `?..foo()`).
+#[doc(hidden)]
+pub fn __sigil_cascade(section: CodeBlock, force_break: LayoutForceBreak) -> CodeBlock {
+    crate::lang::dart_layout::cascade_section(section, force_break)
+}
+
+/// Internal runtime shim used by `sigil_quote!(Dart { ... })` to build mixed
+/// positional + named (`{...}`) or optional positional (`[...]`) parameters.
+#[doc(hidden)]
+pub fn __sigil_mixed_params(
+    positional: CodeBlock,
+    optional: CodeBlock,
+    open: &str,
+    close: &str,
+) -> CodeBlock {
+    crate::lang::dart_layout::mixed_params(positional, optional, open, close)
 }
 
 #[rustfmt::skip]
@@ -660,6 +724,14 @@ impl CodeLang for Dart {
     fn render_visibility(&self, _vis: Visibility, _ctx: DeclarationContext) -> &str {
         // Dart has no visibility keywords; privacy is via _ prefix naming.
         ""
+    }
+
+    fn import_only_file_suffix(&self) -> &str {
+        ""
+    }
+
+    fn trim_trailing_blank_lines(&self) -> bool {
+        true
     }
 }
 

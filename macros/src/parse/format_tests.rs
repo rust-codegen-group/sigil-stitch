@@ -35,6 +35,7 @@ fn arg_kind(arg: &QuoteArg) -> ArgKind {
         QuoteArg::LineSuffixComment { .. } => ArgKind::LineSuffixComment,
         QuoteArg::TabColumn { .. } => ArgKind::ParsedSplice,
         QuoteArg::TypeScriptTypeAliasRhs(_) => ArgKind::TypeScriptTypeAliasRhs,
+        QuoteArg::DartMixedParams { .. } => ArgKind::ParsedSplice,
         QuoteArg::ParsedBlock(_) => ArgKind::ParsedBlock,
         QuoteArg::ParsedSplice(_) => ArgKind::ParsedSplice,
         QuoteArg::Layout { .. } => ArgKind::ParsedSplice,
@@ -153,10 +154,37 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                             LayoutPlan::CSharpCascadeBreakToTail => {
                                 out.push_str(&flatten_layout_format(code));
                             }
+                            LayoutPlan::DartAttachedEqualsRhs
+                            | LayoutPlan::DartAttachedBlockEqualsRhs => {
+                                out.push_str(" = ");
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::DartAttachedArrowRhs
+                            | LayoutPlan::DartAttachedBlockArrowRhs => {
+                                out.push_str(" => ");
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::DartCascade { .. } => {
+                                out.push_str(&flatten_layout_format(code));
+                            }
                             LayoutPlan::TabRow { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
                         }
+                    } else if let Some(QuoteArg::DartMixedParams {
+                        positional,
+                        optional,
+                        open,
+                        close,
+                    }) = args.get(arg_index)
+                    {
+                        out.push('(');
+                        out.push_str(&flatten_layout_format(positional));
+                        out.push_str(", ");
+                        out.push_str(open);
+                        out.push_str(&flatten_layout_format(optional));
+                        out.push_str(close);
+                        out.push(')');
                     } else if let Some(QuoteArg::TabColumn { kind }) = args.get(arg_index) {
                         if *kind != TabColumnKindPlan::OptionalSpacer {
                             out.push(' ');
@@ -4689,4 +4717,384 @@ fn csharp_layout_edge_cases_and_bailouts() {
         ctrl_policy,
     )
     .unwrap();
+}
+
+#[test]
+fn dart_structured_groups_spacing_and_error_accumulation() {
+    // Generics vs comparisons, collection type arguments, spread, generators,
+    // operator declarations, nullable casts/subscripts, records, and constructor colons.
+    assert_eq!(
+        fmt_flat_lang("MAX < LIMIT && FOO > BAR", MacroLang::Dart),
+        "MAX < LIMIT && FOO > BAR"
+    );
+    assert_eq!(
+        fmt_flat_lang("List<Map<String, int?>> xs", MacroLang::Dart),
+        "List<Map<String, int?>> xs"
+    );
+    assert_eq!(
+        fmt_flat_lang("final m = <String, Object?>{\"a\": 1};", MacroLang::Dart),
+        "final m = <String, Object?>{\"a\": 1};"
+    );
+    assert_eq!(
+        fmt_flat_lang("final c = const <String, int>{};", MacroLang::Dart),
+        "final c = const <String, int>{};"
+    );
+    assert_eq!(
+        fmt_flat_lang("final xs = <int>[1, ...a, ...?b];", MacroLang::Dart),
+        "final xs = <int>[1, ...a, ...?b];"
+    );
+    assert_eq!(
+        fmt_flat_lang("final s = if (cond) ...a;", MacroLang::Dart),
+        "final s = if (cond) ...a;"
+    );
+    assert_eq!(
+        fmt_flat_lang("final r1 = (only,);", MacroLang::Dart),
+        "final r1 = (only,);"
+    );
+    assert_eq!(
+        fmt_flat_lang("final r2 = (host: \"x\", port: 80);", MacroLang::Dart),
+        "final r2 = (host: \"x\", port: 80);"
+    );
+    assert_eq!(
+        fmt_flat_lang("final t1 = cond ? a?[0] : b;", MacroLang::Dart),
+        "final t1 = cond ? a?[0] : b;"
+    );
+    assert_eq!(
+        fmt_flat_lang("final t2 = cond ? x as int? : null;", MacroLang::Dart),
+        "final t2 = cond ? x as int? : null;"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "final t3 = cond ? x is! List<int>? : false;",
+            MacroLang::Dart
+        ),
+        "final t3 = cond ? x is! List<int>? : false;"
+    );
+    assert_eq!(
+        fmt_flat_lang("final t4 = cond ? x as pkg.User? : null;", MacroLang::Dart),
+        "final t4 = cond ? x as pkg.User? : null;"
+    );
+    assert_eq!(
+        fmt_flat_lang("Stream<int> f() async*", MacroLang::Dart),
+        "Stream<int> f() async*"
+    );
+    assert_eq!(
+        fmt_flat_lang("Iterable<int> f() sync*", MacroLang::Dart),
+        "Iterable<int> f() sync*"
+    );
+    assert_eq!(
+        fmt_flat_lang("yield* stream;", MacroLang::Dart),
+        "yield* stream;"
+    );
+    assert_eq!(
+        fmt_flat_lang("bool operator ==(Object other)", MacroLang::Dart),
+        "bool operator ==(Object other)"
+    );
+    assert_eq!(
+        fmt_flat_lang("int operator [](int index)", MacroLang::Dart),
+        "int operator [](int index)"
+    );
+    assert_eq!(
+        fmt_flat_lang("void operator []=(int index, int value)", MacroLang::Dart),
+        "void operator []=(int index, int value)"
+    );
+    assert_eq!(
+        fmt_flat_lang("Vector operator +(Vector other)", MacroLang::Dart),
+        "Vector operator +(Vector other)"
+    );
+    assert_eq!(
+        fmt_flat_lang("const Foo(int a) : super(a);", MacroLang::Dart),
+        "const Foo(int a) : super(a);"
+    );
+    assert_eq!(
+        fmt_flat_lang("for (final (a: x, b: y) in pairs)", MacroLang::Dart),
+        "for (final (a: x, b: y) in pairs)"
+    );
+    assert_eq!(
+        fmt_flat_lang("list ??= [];", MacroLang::Dart),
+        "list ??= [];"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "void connect(String url, {required String host, int port = 8080})",
+            MacroLang::Dart
+        ),
+        "void connect(String url, {required String host, int port = 8080})"
+    );
+    assert_eq!(
+        fmt_flat_lang("void named({required int a, int b = 0})", MacroLang::Dart),
+        "void named({required int a, int b = 0})"
+    );
+    assert_eq!(
+        fmt_flat_lang("void opt([int? a, String? b])", MacroLang::Dart),
+        "void opt([int? a, String? b])"
+    );
+    assert_eq!(
+        fmt_flat_lang("final x = foo(a:1, b:2);", MacroLang::Dart),
+        "final x = foo(a: 1, b: 2);"
+    );
+    assert_eq!(
+        fmt_flat_lang("@JsonKey(name: \"id\")", MacroLang::Dart),
+        "@JsonKey(name: \"id\")"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "final s = StringBuffer()..write(\"a\")..write(\"b\");",
+            MacroLang::Dart
+        ),
+        "final s = StringBuffer()..write(\"a\")..write(\"b\");"
+    );
+    assert_eq!(
+        fmt_flat_lang("final s = maybe?..write(\"a\");", MacroLang::Dart),
+        "final s = maybe?..write(\"a\");"
+    );
+    assert_eq!(
+        fmt_flat_lang("typedef Pair<T, U> = (T, U);", MacroLang::Dart),
+        "typedef Pair<T, U> = (T, U);"
+    );
+    assert_eq!(
+        fmt_flat_lang("void empty() {}", MacroLang::Dart),
+        "void empty() {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("final fn = (int a, int b) => a + b;", MacroLang::Dart),
+        "final fn = (int a, int b) => a + b;"
+    );
+
+    // Multi-error accumulation across attached `=`/`=>`, cascades, mixed params,
+    // collections, generics, and trailing comments.
+    for (src, expected_count) in [
+        ("Dart { final $N(struct) = compute($L(let), $T(enum)); }", 3),
+        (
+            "Dart { String $N(struct)(int x) => build($L(let), $T(enum)); }",
+            3,
+        ),
+        (
+            "Dart { final $N(struct) = StringBuffer()..write($L(let))..write($T(enum)); }",
+            3,
+        ),
+        ("Dart { void f($T(let) a, {required $T(struct) b}) {} }", 2),
+        (
+            "Dart { final $N(struct) = foo($L(let)) $comment(enum); }",
+            3,
+        ),
+        ("Dart { final $N(struct) = <$T(let), $T(enum)>{}; }", 3),
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        let err = match super::super::parse_input(input) {
+            Ok(_) => panic!("expected accumulated errors for {src}"),
+            Err(err) => err,
+        };
+        let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+        assert_eq!(messages.len(), expected_count, "for {src}: {messages:?}");
+    }
+
+    // Additional Dart classification, spacing, ternary, and fallback boundaries.
+    assert_eq!(
+        fmt_flat_lang("final singleNamed = (host: \"x\");", MacroLang::Dart),
+        "final singleNamed = (host: \"x\");"
+    );
+    assert_eq!(
+        fmt_flat_lang("T id<T>(T x) => x;", MacroLang::Dart),
+        "T id<T>(T x) => x;"
+    );
+    assert_eq!(
+        fmt_flat_lang("final t = cond ? foo() : bar();", MacroLang::Dart),
+        "final t = cond ? foo() : bar();"
+    );
+    assert_eq!(
+        fmt_flat_lang("final t = cond ? a?.b() : c();", MacroLang::Dart),
+        "final t = cond ? a?.b() : c();"
+    );
+    assert_eq!(
+        fmt_flat_lang("final t = cond ? a ?? b() : c();", MacroLang::Dart),
+        "final t = cond ? a ?? b() : c();"
+    );
+    assert_eq!(
+        fmt_flat_lang("final idx = items?[0];", MacroLang::Dart),
+        "final idx = items?[0];"
+    );
+    assert_eq!(
+        fmt_flat_lang("final ok = a < 1 && b > 2;", MacroLang::Dart),
+        "final ok = a < 1 && b > 2;"
+    );
+    assert_eq!(
+        fmt_flat_lang("final ok = a < b + c && d > e;", MacroLang::Dart),
+        "final ok = a < b + c && d > e;"
+    );
+    assert_eq!(
+        fmt_flat_lang("final s = x << 1;", MacroLang::Dart),
+        "final s = x << 1;"
+    );
+    assert_eq!(
+        fmt_flat_lang("final m = const {\"a\": 1};", MacroLang::Dart),
+        "final m = const {\"a\": 1};"
+    );
+    assert_eq!(
+        fmt_flat_lang("return {\"a\": 1};", MacroLang::Dart),
+        "return {\"a\": 1};"
+    );
+    assert_eq!(
+        fmt_flat_lang("case (1, 2):", MacroLang::Dart),
+        "case (1, 2):"
+    );
+    assert_eq!(
+        fmt_flat_lang("final x = foo(a, b) + 1;", MacroLang::Dart),
+        "final x = foo(a, b) + 1;"
+    );
+    assert_eq!(
+        fmt_flat_lang("final x = $T(ty)<$T(arg)>();", MacroLang::Dart),
+        "final x = %T<%T>();"
+    );
+    for src in [
+        "Dart { void f({required int a,}) {} }",
+        "Dart { void f({\n    required int a,\n}) {} }",
+        "Dart { void f(int a, {\n    required int b,\n}) {} }",
+        "Dart { final x =\n    compute(a, b); }",
+        "Dart { int f() =>\n    compute(a, b); }",
+        "Dart { final x = $L(raw); }",
+        "Dart { int f() => $L(raw); }",
+        "Dart { final x = Foo<$T(a)>(); }",
+        "Dart { final x = Foo<a < b>(); }",
+        "Dart { final x = Foo<>(); }",
+        "Dart { final x = 1<int>[]; }",
+        "Dart { final x = cond ? a?.b : c; }",
+        "Dart { final x = a?.b()..c(); }",
+        "Dart { final x = a ?..b(); }",
+        "Dart { final x = $if(flag) { 1 }; }",
+        "Dart { class Empty<T> {} }",
+        "Dart { final f = (int x) sync* { yield x; }; }",
+        "Dart { final m = <String, int>{\n    \"a\": 1,\n}; }",
+        "Dart { final a = b + foo(c, d); }",
+        "Dart { final f = () { return 1; }; }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse Dart edge case: {src}"
+        );
+    }
+
+    // Top-level `$C(...)`/`$L(...)` anywhere in `=`/`=>` RHS is excluded from
+    // attached RHS wrapping so raw/multiline splices are never reparsed.
+    for expr in [
+        "final x = await $C(block)",
+        "final x = const $C(block)",
+        "final x = prefix + $L(raw)",
+        "String f() => await $C(block)",
+        "typedef Foo = $L(raw)",
+    ] {
+        let tokens: Vec<TokenTree> = expr.parse::<TokenStream>().unwrap().into_iter().collect();
+        let formatted = tokens_to_format(&tokens, MacroLang::Dart).unwrap();
+        assert!(
+            formatted.args().iter().all(|arg| !matches!(
+                arg,
+                QuoteArg::Layout {
+                    spec: LayoutPlan::DartAttachedEqualsRhs
+                        | LayoutPlan::DartAttachedBlockEqualsRhs
+                        | LayoutPlan::DartAttachedArrowRhs
+                        | LayoutPlan::DartAttachedBlockArrowRhs,
+                    ..
+                }
+            )),
+            "expected no attached RHS layout for `{expr}`"
+        );
+    }
+
+    // `class Box<T>{}` keeps space before `{`, constructor initializer list
+    // `Pair(...) : _a = a, _b = b` does not split `=`, collection-if `<String>{}`
+    // stays tight, single-field named records with `?` classify cleanly, and
+    // bare/method calls with trailing maps/lists are CallArguments (not DartMixedParams).
+    assert_eq!(
+        fmt_flat_lang("class Box<T>{}", MacroLang::Dart),
+        "class Box<T> {}"
+    );
+    assert_eq!(
+        fmt_flat_lang("Pair(int a, int b) : _a = a, _b = b;", MacroLang::Dart),
+        "Pair(int a, int b) : _a = a, _b = b;"
+    );
+    assert_eq!(
+        fmt_flat_lang("[if (cond) <String>{\"a\", \"b\"}]", MacroLang::Dart),
+        "[if (cond) <String>{\"a\", \"b\"}]"
+    );
+    assert_eq!(
+        fmt_flat_lang("(name: user?.name)", MacroLang::Dart),
+        "(name: user?.name)"
+    );
+    assert_eq!(
+        fmt_flat_lang("(host: maybe ?? \"x\")", MacroLang::Dart),
+        "(host: maybe ?? \"x\")"
+    );
+    let call_tokens: Vec<TokenTree> = "client.post(url, {\"host\": \"x\"})"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let call_fmt = tokens_to_format(&call_tokens, MacroLang::Dart).unwrap();
+    assert!(
+        call_fmt
+            .args()
+            .iter()
+            .all(|arg| !matches!(arg, QuoteArg::DartMixedParams { .. })),
+        "method call must not classify as DartMixedParams"
+    );
+    let super_tokens: Vec<TokenTree> = "super(a, [1, 2])"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let super_fmt = tokens_to_format(&super_tokens, MacroLang::Dart).unwrap();
+    assert!(
+        super_fmt
+            .args()
+            .iter()
+            .all(|arg| !matches!(arg, QuoteArg::DartMixedParams { .. })),
+        "super call must not classify as DartMixedParams"
+    );
+
+    // Additional Dart classification edge cases: named/const/factory constructors,
+    // nested collections (`[[]]`, `[foo([1, 2])]`), non-huggable calls (`$for`,
+    // empty `[]`), generic vs comparison/literal rejection, `is! pkg.Type?` /
+    // `is Box<int>?` / `cond ? foo() : bar()`, `if`-expression RHS, and
+    // single-side error propagation in mixed params and cascades.
+    for src in [
+        "Dart { const Foo.named(int a, {required int b}); }",
+        "Dart { factory $T(cls).fromJson(Map<String, Object> data); }",
+        "Dart { final x = () => 1; }",
+        "Dart { final x = [if (cond) 1, []]; }",
+        "Dart { final x = [foo([1, 2])]; }",
+        "Dart { client.post(url, $for(x in xs; separator = \", \") { $L(x) }); }",
+        "Dart { client.post(url, []); }",
+        "Dart { final x = cond ? v is! pkg.Foo? : false; }",
+        "Dart { final x = cond ? v is Box<int>? : false; }",
+        "Dart { final x = cond ? foo() : bar(); }",
+        "Dart { final x = a?.b() ?? c; }",
+        "Dart { final x = Foo<Bar<int>>(); }",
+        "Dart { final x = Foo<1>(); }",
+        "Dart { final x = Foo<a + b>(); }",
+        "Dart { final x = a << 1; }",
+        "Dart { final x = a <= b; }",
+        "Dart { final x = a > { 1 }; }",
+        "Dart { final x = if (c) 1; }",
+        "Dart { void f() { return; } }",
+        "Dart { final x = a ?..b(); }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse Dart classification edge case: {src}"
+        );
+    }
+
+    for invalid in [
+        "Dart { void f(int $N(struct), {required int b}) {} }",
+        "Dart { void f(int a, {required int $N(struct)}) {} }",
+        "Dart { $N(struct)..write(\"a\"); }",
+    ] {
+        let input: TokenStream = invalid.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_err(),
+            "expected error for invalid Dart input: {invalid}"
+        );
+    }
 }

@@ -328,8 +328,8 @@ let fun = FunSpec::builder("validate")
 ### Constructor delegation
 
 Use `.delegation()` to provide a `super(...)` or `this(...)` delegation payload.
-The selected adapter owns its placement: TypeScript, Java, Dart, and Swift put
-it first in the body, while Kotlin places it after the parameter list.
+The selected adapter owns its placement: TypeScript, Java, and Swift put it
+first in the body, while Dart and Kotlin place it after the parameter list.
 
 ```rust
 # extern crate sigil_stitch;

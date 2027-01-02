@@ -528,6 +528,32 @@ continuations—and is verified as a fixed point across widths 45, 60, 80, and
 (`just csharpier-csharp`). Opaque `$L`, raw bodies, and runtime source remain
 caller-owned escape hatches.
 
+Dart's private layout planner (`src/lang/dart_layout.rs`) lowers structured
+type expressions (`List<T>`, `Map<K, V>`, generic applications, `T?`, `()` /
+`(T,)` / `(A, B)` records, and `Ret Function(A, B)` callables), declaration
+headers (`class`, `abstract class`, generic type parameters with width-aware
+`extends Bound` wrapping, `+2x` `extends` / `+2x`/`+4x` `implements` clauses
+with broken-clause cascading, and empty `{}` bodies), `typedef` declarations
+(block-like `Callable`/`Tuple` vs standard `=` wrapping), function, method, and
+constructor signatures (`+0x` return-type-to-name breaks, constructor `: super(...)` /
+`: this(...)` delegation after the parameter list with `+1x` break and
+`+3x`/`+2x` wrapped argument alignment, `async`, and empty `{}` bodies), fields
+with attached `= init` wrapping, single-line and multiline enums (with trailing
+commas or `;` before extra members), sealed `ClosedSum` declarations, and
+three-group sorted imports (`dart:`, `package:`, relative) with no trailing
+blank line on import-only files into the same `LayoutBlock` carrier. Dart
+follows `dart format` (Dart SDK `3.14.5`, `dart_style 3.1.14` tall style)
+rules—including zero trailing commas on `<...>` generics, `IfBroken` trailing
+commas on `(...)`/`[...]`/`{...}` lists, `+2x` continuation indents on
+`extends`/`implements`/`= rhs`/`=> rhs`, `+1x` single and multi cascades, and
+mixed positional + named/optional parameter lists—and is verified as a fixed
+point by the pinned Dart SDK `3.14.5` oracle (`just dart-format-dart`) across
+widths 40, 60, 80, and 100 for structured builder/import suites and widths 60,
+80, and 100 for `sigil_quote!(Dart { ... })` statements and control flow.
+Mixed positional + named/optional parameter lists in `sigil_quote!` assume
+Dart's canonical 2-space indentation (`Dart::new()`); opaque `$L`, raw bodies,
+dot-chain wrapping, and runtime source remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

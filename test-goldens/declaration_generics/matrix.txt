@@ -502,7 +502,8 @@ work() {
 }
 ===== dart type zero width=12 =====
 class Box {
-  Value value;
+  Value
+  value;
 }
 ===== dart function zero width=12 =====
 work() {
@@ -517,11 +518,15 @@ T work<T>(T first) {
   body
 }
 ===== dart type one width=12 =====
-class Box<T> {
+class Box<
+  T
+> {
   T value;
 }
 ===== dart function one width=12 =====
-T work<T>(T first) {
+T work<T>(
+  T first,
+) {
   body
 }
 ===== dart type many width=100 =====
@@ -533,12 +538,20 @@ T work<T, U>(T first, U second) {
   body
 }
 ===== dart type many width=12 =====
-class Box<T, U> {
+class Box<
+  T,
+  U
+> {
   T value;
 }
 ===== dart function many width=12 =====
-T work<T, U>(T first,
-  U second) {
+T work<
+  T,
+  U
+>(
+  T first,
+  U second,
+) {
   body
 }
 ===== dart type bounded width=100 =====
@@ -550,11 +563,15 @@ T work<T extends Bound>(T first) {
   body
 }
 ===== dart type bounded width=12 =====
-class Box<T extends Bound> {
+class Box<
+  T extends Bound
+> {
   T value;
 }
 ===== dart function bounded width=12 =====
-T work<T extends Bound>(T first) {
+T work<
+  T extends Bound
+>(T first) {
   body
 }
 ===== dart type explicit-constraint width=100 =====
@@ -562,7 +579,9 @@ class Box<T extends Bound> {
   T value;
 }
 ===== dart type explicit-constraint width=12 =====
-class Box<T extends Bound> {
+class Box<
+  T extends Bound
+> {
   T value;
 }
 ===== dart type context-bound width=100 =====
@@ -594,7 +613,9 @@ T work<T extends Bound>(T value) {
   body
 }
 ===== dart function explicit-constraint width=12 =====
-T work<T extends Bound>(T value) {
+T work<
+  T extends Bound
+>(T value) {
   body
 }
 ===== dart type imported-constraints width=100 =====
@@ -615,14 +636,20 @@ U work<T extends FirstConstraint, U extends SecondConstraint>(T value) {
 import 'alpha';
 import 'beta';
 
-class Box<T extends FirstConstraint, U extends SecondConstraint> {
+class Box<
+  T extends FirstConstraint,
+  U extends SecondConstraint
+> {
   T value;
 }
 ===== dart function imported-constraints width=12 =====
 import 'alpha';
 import 'beta';
 
-U work<T extends FirstConstraint, U extends SecondConstraint>(T value) {
+U work<
+  T extends FirstConstraint,
+  U extends SecondConstraint
+>(T value) {
   body
 }
 ===== go type zero width=100 =====

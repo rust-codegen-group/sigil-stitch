@@ -56,6 +56,7 @@ mod csharp_constraints;
 mod csharp_function_lowering;
 mod csharp_layout;
 mod dart_function_lowering;
+mod dart_layout;
 pub(crate) mod field_lowering;
 mod function_lowering;
 mod go_function_lowering;

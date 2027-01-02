@@ -144,6 +144,48 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                 ::sigil_stitch::lang::typescript::__sigil_type_alias_rhs(#expr)
             }
         }
+        QuoteArg::DartMixedParams {
+            positional,
+            optional,
+            open,
+            close,
+        } => {
+            let pos_block = if positional.args().iter().any(is_inline_soft_break_splice) {
+                generate_delimited_mixed_result(positional, context)
+            } else {
+                generate_formatted_result(positional, context)
+            };
+            let opt_block = if optional.args().iter().any(is_inline_soft_break_splice) {
+                generate_delimited_mixed_result(optional, context)
+            } else {
+                generate_formatted_result(optional, context)
+            };
+            let pos_ident = context.ident("dart_pos_params");
+            let opt_ident = context.ident("dart_opt_params");
+            let err_ident = context.ident("dart_params_err");
+            let open = Literal::string(open);
+            let close = Literal::string(close);
+            quote! {
+                match #pos_block {
+                    ::std::result::Result::Ok(#pos_ident) => match #opt_block {
+                        ::std::result::Result::Ok(#opt_ident) => ::std::result::Result::Ok(
+                            ::sigil_stitch::lang::dart::__sigil_mixed_params(
+                                #pos_ident,
+                                #opt_ident,
+                                #open,
+                                #close,
+                            ),
+                        ),
+                        ::std::result::Result::Err(#err_ident) => {
+                            ::std::result::Result::Err(#err_ident)
+                        }
+                    },
+                    ::std::result::Result::Err(#err_ident) => {
+                        ::std::result::Result::Err(#err_ident)
+                    }
+                }
+            }
+        }
         QuoteArg::Join { separator, iter } => {
             let items = context.ident("join_items");
             let item = context.ident("join_item");
@@ -424,6 +466,40 @@ fn generate_arg(arg: &QuoteArg, context: &mut GenerateContext) -> TokenStream {
                 let block = generate_formatted_result(code, context);
                 quote! {
                     #block.map(::sigil_stitch::lang::csharp::__sigil_cascade_break_to_tail)
+                }
+            }
+            LayoutPlan::DartAttachedEqualsRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::dart::__sigil_attached_equals_rhs)
+                }
+            }
+            LayoutPlan::DartAttachedBlockEqualsRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::dart::__sigil_attached_block_equals_rhs)
+                }
+            }
+            LayoutPlan::DartAttachedArrowRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::dart::__sigil_attached_arrow_rhs)
+                }
+            }
+            LayoutPlan::DartAttachedBlockArrowRhs => {
+                let block = generate_formatted_result(code, context);
+                quote! {
+                    #block.map(::sigil_stitch::lang::dart::__sigil_attached_block_arrow_rhs)
+                }
+            }
+            LayoutPlan::DartCascade { force_break } => {
+                let block = generate_formatted_result(code, context);
+                let layout_block = context.ident("dart_cascade_block");
+                let force_break = force_break.runtime_value();
+                quote! {
+                    #block.map(|#layout_block| {
+                        ::sigil_stitch::lang::dart::__sigil_cascade(#layout_block, #force_break)
+                    })
                 }
             }
             LayoutPlan::TabRow { mode } => {
