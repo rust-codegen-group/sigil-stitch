@@ -1707,8 +1707,8 @@ language-owned macro policy seam:
   padded inline closures and multiline closures, `do`/`catch` and
   `repeat`/`while` chaining, dedented `switch` `case`/`default`/`@unknown default`
   labels, attached `= rhs` wrapping, and two-space deferred inline
-  `$comment(...)` suffixes are verified against the pinned Swift 6.3
-  (`swift format 6.3.0`) oracle (`just swift-format-swift`) in both 4-space and
+  `$comment(...)` suffixes are verified against the pinned Swift 6.4
+  (`swift format 6.4.4`) oracle (`just swift-format-swift`) in both 4-space and
   2-space indentation styles. Author KeyPaths such as `\.prop` via
   `$L("\\.prop")` because Rust's lexer rejects raw backslashes in token trees.
 - **Kotlin**: Coupled calls, parameters, annotations, and angle generics with

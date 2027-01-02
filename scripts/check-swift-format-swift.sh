@@ -8,9 +8,9 @@ fi
 
 swift_format_version="$(swift format --version)"
 case "${swift_format_version}" in
-    6.3.*) ;;
+    6.4.*) ;;
     *)
-        echo "error: expected swift format 6.3.x, found '${swift_format_version}'" >&2
+        echo "error: expected swift format 6.4.x, found '${swift_format_version}'" >&2
         exit 1
         ;;
 esac

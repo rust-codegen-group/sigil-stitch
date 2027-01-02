@@ -105,6 +105,18 @@ shfmt-shell:
 mago-php:
     scripts/check-mago-php.sh
 
+# Print the content-addressed tag for the prebuilt oracle formatter image
+oracle-image-tag:
+    @scripts/oracle-image-tag.sh
+
+# Build the linux/amd64 oracle formatter image locally
+oracle-docker-build:
+    scripts/run-oracle-docker.sh --build
+
+# Run all (or filtered) oracle formatter suites inside the prebuilt container
+oracle-docker *args:
+    scripts/run-oracle-docker.sh {{args}}
+
 # Verify the exact approved public API delta for the active release line.
 semver-check:
     cargo test --test compatibility_semver_script

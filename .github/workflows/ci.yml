@@ -33,245 +33,162 @@ jobs:
       - uses: taiki-e/install-action@just
       - run: just fmt-check
 
-  ruff-python:
-    name: Ruff Python compatibility
+  oracle-image:
+    name: Oracle formatter image
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      repo: ${{ steps.meta.outputs.repo }}
+      image: ${{ steps.meta.outputs.image }}
+      published: ${{ steps.publish.outputs.published }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@v6
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-ruff-python.sh
-
-  oxfmt-javascript:
-    name: Oxfmt JavaScript compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
         with:
-          tool: oxfmt@0.85.0
-      - run: scripts/check-oxfmt-javascript.sh
-
-  oxfmt-typescript:
-    name: Oxfmt TypeScript compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: oxfmt@0.85.0
-      - run: scripts/check-oxfmt-typescript.sh
-
-  rustfmt-rust:
-    name: Rustfmt Rust compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-rustfmt-rust.sh
-
-  gofmt-go:
-    name: Gofmt Go compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.24'
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-gofmt-go.sh
-
-  clang-format-c:
-    name: Clang-format C compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@v6
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-clang-format-c.sh
-
-  clang-format-cpp:
-    name: Clang-format C++ compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: astral-sh/setup-uv@v6
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-clang-format-cpp.sh
-
-  google-java-format-java:
-    name: Google-java-format Java compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/sigil-stitch
-          key: gjf-${{ hashFiles('scripts/check-google-java-format-java.sh') }}
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-google-java-format-java.sh
-
-  stylua-lua:
-    name: StyLua Lua compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/sigil-stitch
-          key: stylua-${{ runner.os }}-${{ hashFiles('scripts/check-stylua-lua.sh') }}
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-stylua-lua.sh
-
-  swift-format-swift:
-    name: Swift-format Swift compatibility
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
-        with:
-          path: ~/.local/share/swiftly
-          key: swiftly-6.3.3-ubuntu2404
-      - name: Install Swift 6.3.3 via swiftly
+          sparse-checkout: |
+            .github/docker/oracle-formatters.Dockerfile
+            .github/docker/oracle-formatters.Dockerfile.dockerignore
+            scripts/oracle-image-tag.sh
+            scripts/verify-oracle-env.sh
+          sparse-checkout-cone-mode: false
+      - name: Compute oracle image metadata
+        id: meta
+        env:
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          export SWIFTLY_HOME_DIR="$HOME/.local/share/swiftly"
-          export SWIFTLY_BIN_DIR="$HOME/.local/share/swiftly/bin"
-          export SWIFTLY_TOOLCHAINS_DIR="$HOME/.local/share/swiftly/toolchains"
-          if [ ! -x "$SWIFTLY_BIN_DIR/swift" ]; then
-            curl -fL --proto '=https' --tlsv1.2 \
-              "https://download.swift.org/swiftly/linux/swiftly-$(uname -m).tar.gz" \
-              | tar -xzf - -C /tmp
-            /tmp/swiftly init --quiet-shell-followup --assume-yes --no-modify-profile --skip-install
-            (cd /tmp && "$SWIFTLY_BIN_DIR/swiftly" install 6.3.3 --use --assume-yes --post-install-file /tmp/swift-post-install.sh)
-            if [ -s /tmp/swift-post-install.sh ]; then
-              sudo apt-get update -qq
-              sudo bash /tmp/swift-post-install.sh
-            fi
-            rm -f /tmp/.swift-version /tmp/swift-post-install.sh
+          tag="$(scripts/oracle-image-tag.sh)"
+          owner="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          repo="ghcr.io/${owner}/sigil-stitch-oracle"
+          image="${repo}:${tag}"
+          can_push="false"
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ] \
+            || [ "${PR_HEAD_REPO}" = "${GITHUB_REPOSITORY}" ]; then
+            can_push="true"
           fi
-          "$SWIFTLY_BIN_DIR/swift" format --version
-          echo "SWIFTLY_HOME_DIR=$SWIFTLY_HOME_DIR" >> "$GITHUB_ENV"
-          echo "SWIFTLY_BIN_DIR=$SWIFTLY_BIN_DIR" >> "$GITHUB_ENV"
-          echo "SWIFTLY_TOOLCHAINS_DIR=$SWIFTLY_TOOLCHAINS_DIR" >> "$GITHUB_ENV"
-          echo "$SWIFTLY_BIN_DIR" >> "$GITHUB_PATH"
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-swift-format-swift.sh
+          {
+            echo "repo=${repo}"
+            echo "tag=${tag}"
+            echo "image=${image}"
+            echo "can_push=${can_push}"
+            echo "tags<<EOF"
+            echo "${image}"
+            if [ "${GITHUB_EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+              echo "${repo}:latest"
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check existing GHCR image
+        id: existing
+        env:
+          ORACLE_IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          if docker manifest inspect "${ORACLE_IMAGE}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Reusing existing oracle image: ${ORACLE_IMAGE}"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "Oracle image not yet published: ${ORACLE_IMAGE}"
+          fi
+      - name: Set up Docker Buildx
+        if: steps.existing.outputs.exists != 'true' && steps.meta.outputs.can_push == 'true'
+        uses: docker/setup-buildx-action@v4
+      - name: Build and push oracle image
+        if: steps.existing.outputs.exists != 'true' && steps.meta.outputs.can_push == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: .github/docker/oracle-formatters.Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=registry,ref=${{ steps.meta.outputs.repo }}:buildcache
+          cache-to: type=registry,ref=${{ steps.meta.outputs.repo }}:buildcache,mode=max
+      - name: Update latest tag on main
+        if: steps.existing.outputs.exists == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          ORACLE_REPO: ${{ steps.meta.outputs.repo }}
+          ORACLE_IMAGE: ${{ steps.meta.outputs.image }}
+        run: |
+          docker buildx imagetools create -t "${ORACLE_REPO}:latest" "${ORACLE_IMAGE}"
+      - name: Record image availability
+        id: publish
+        env:
+          IMAGE_EXISTS: ${{ steps.existing.outputs.exists }}
+          CAN_PUSH: ${{ steps.meta.outputs.can_push }}
+        run: |
+          if [ "${IMAGE_EXISTS}" = "true" ] || [ "${CAN_PUSH}" = "true" ]; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          fi
 
-  ktfmt-kotlin:
-    name: Ktfmt Kotlin compatibility
+  oracle-formatters:
+    name: Oracle formatters
     runs-on: ubuntu-latest
+    needs: [oracle-image]
+    if: needs.oracle-image.outputs.published == 'true'
+    permissions:
+      contents: read
+      packages: read
+    container:
+      image: ${{ needs.oracle-image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/sigil-stitch
-          key: ktfmt-${{ hashFiles('scripts/check-ktfmt-kotlin.sh') }}
       - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-ktfmt-kotlin.sh
+        with:
+          prefix-key: oracle-formatters
+      - name: Verify oracle formatter environment
+        run: verify-oracle-env
+      - name: Run all oracle formatter compatibility suites
+        run: cargo nextest run --test integration --run-ignored ignored-only --profile ci --no-fail-fast --no-tests=fail
 
-  scalafmt-scala:
-    name: Scalafmt Scala compatibility
+  oracle-formatters-local:
+    name: Oracle formatters (local image build)
     runs-on: ubuntu-latest
+    needs: [oracle-image]
+    if: needs.oracle-image.outputs.published == 'false'
+    permissions:
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
+      - uses: docker/setup-buildx-action@v4
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
         with:
-          path: ~/.cache/sigil-stitch
-          key: scalafmt-${{ runner.os }}-${{ hashFiles('scripts/check-scalafmt-scala.sh') }}
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-scalafmt-scala.sh
-
-  csharpier-csharp:
-    name: CSharpier C# compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-dotnet@v4
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build oracle image locally
+        uses: docker/build-push-action@v7
         with:
-          dotnet-version: '10.0.x'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/sigil-stitch
-          key: csharpier-${{ runner.os }}-${{ hashFiles('scripts/check-csharpier-csharp.sh') }}
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-csharpier-csharp.sh
-
-  dart-format-dart:
-    name: Dart-format Dart compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/sigil-stitch
-          key: dart-format-${{ runner.os }}-${{ hashFiles('scripts/check-dart-format-dart.sh') }}
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-dart-format-dart.sh
-
-  rubyfmt-ruby:
-    name: Rubyfmt Ruby compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/sigil-stitch
-          key: rubyfmt-${{ runner.os }}-${{ hashFiles('scripts/check-rubyfmt-ruby.sh') }}
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-rubyfmt-ruby.sh
-
-  shfmt-shell:
-    name: Shfmt Shell compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/sigil-stitch
-          key: shfmt-${{ runner.os }}-${{ hashFiles('scripts/check-shfmt-shell.sh') }}
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-shfmt-shell.sh
-
-  mago-php:
-    name: Mago PHP compatibility
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/sigil-stitch
-          key: mago-${{ runner.os }}-${{ hashFiles('scripts/check-mago-php.sh') }}
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/check-mago-php.sh
+          context: .
+          file: .github/docker/oracle-formatters.Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: sigil-stitch-oracle:local
+          cache-from: type=registry,ref=${{ needs.oracle-image.outputs.repo }}:buildcache
+      - name: Run all oracle formatter compatibility suites
+        run: |
+          docker run --rm \
+            -e RUSTFLAGS="${RUSTFLAGS}" \
+            -e RUST_BACKTRACE="${RUST_BACKTRACE}" \
+            -v "${GITHUB_WORKSPACE}:/workspace" \
+            -w /workspace \
+            sigil-stitch-oracle:local \
+            bash -lc 'verify-oracle-env && cargo nextest run --test integration --run-ignored ignored-only --profile ci --no-fail-fast --no-tests=fail'
 
   clippy:
     name: Clippy
@@ -337,7 +254,18 @@ jobs:
   basics:
     name: Basics
     runs-on: ubuntu-latest
-    needs: [fmt, clippy, doc, semver, examples, ruff-python, oxfmt-javascript, oxfmt-typescript, rustfmt-rust, gofmt-go, clang-format-c, clang-format-cpp, google-java-format-java, stylua-lua, swift-format-swift, ktfmt-kotlin, scalafmt-scala, csharpier-csharp, dart-format-dart, rubyfmt-ruby, shfmt-shell, mago-php]
+    needs: [fmt, clippy, doc, semver, examples, oracle-image, oracle-formatters, oracle-formatters-local]
+    if: >-
+      always() &&
+      !contains(needs.*.result, 'failure') &&
+      !contains(needs.*.result, 'cancelled') &&
+      needs.fmt.result == 'success' &&
+      needs.clippy.result == 'success' &&
+      needs.doc.result == 'success' &&
+      needs.semver.result == 'success' &&
+      needs.examples.result == 'success' &&
+      needs.oracle-image.result == 'success' &&
+      (needs.oracle-formatters.result == 'success' || needs.oracle-formatters-local.result == 'success')
     steps:
       - run: exit 0
 
@@ -345,6 +273,8 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     needs: [basics]
+    # Explicit gate so a skipped fork-fallback ancestor does not skip downstream jobs.
+    if: always() && !cancelled() && needs.basics.result == 'success'
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
@@ -363,6 +293,7 @@ jobs:
     name: Coverage
     runs-on: ubuntu-latest
     needs: [basics]
+    if: always() && !cancelled() && needs.basics.result == 'success'
     env:
       LLVM_PROFILE_FILE_NAME: "sigil-stitch-%4m.profraw"
     steps:
@@ -388,6 +319,7 @@ jobs:
     name: MSRV
     runs-on: ubuntu-latest
     needs: [basics]
+    if: always() && !cancelled() && needs.basics.result == 'success'
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@master
