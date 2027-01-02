@@ -1810,6 +1810,24 @@ language-owned macro policy seam:
   `=> rhs` attachment, and deferred inline `$comment(...)` suffixes are verified
   against the pinned `mago 1.74.1` oracle (`just mago-php`) across widths 45,
   60, 80, and 100 in both 4-space and 2-space indentation styles.
+- **OCaml**: Record-literal and record-update (`{ a = 1; b = 2 }`,
+  `{ u with a = 2 }`) versus DSL control-flow and module (`module`,
+  `module type`, `if`/`else if`/`else`, `for`, `while`, `match ... with`,
+  `try`) brace disambiguation, fit-or-vertical lists (`[ ... ]`) and arrays
+  (`[| ... |]`, empty `[||]`) plus vertical record literals/updates with
+  `IfBroken` trailing `;` (including `$for(...; separator = "; ")` loops),
+  zero-comma tuples (`(a, b)` flat vs `( a,\n  b )` broken), padded operator
+  sections (`( * )`, `( + )`, `( |> )`, avoiding `(*)` comment hazards),
+  always-spaced `::` cons and `->`, float operators (`+.`/`-.`/`*.`/`/.`),
+  spaced `@`/`@@` vs tight `[@attr]`/`[@@attr]`/`[@@@attr]`, tight
+  `obj #method` / `(expr)#method` and `s.[i]`, tight `?(x = 1)` / `?$N(lbl)` /
+  `~lbl:val` / `lbl:'a` vs spaced ` : ` / ` := ` / ` :> `, `|>` pipe chains,
+  attached `let ... = rhs [in]` / `val name : a -> b` / `Some { ... }`,
+  standalone `match`/`try` `+0x` arm dedenting, top-level declaration boundary
+  stopping in `let` bodies, and deferred inline `$comment(...)` (`(* ... *)`)
+  suffixes are verified against the pinned `ocamlformat 0.30.0` oracle
+  (`just ocamlformat-ocaml`, `--profile=default`) across widths 45, 60, 80, and
+  100 for both `.ml` (`--impl`) and `.mli` (`--intf`) outputs.
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

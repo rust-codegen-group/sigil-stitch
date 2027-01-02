@@ -51,54 +51,6 @@ pub(crate) fn join(items: Vec<CodeBlock>, separator: &str) -> CodeBlock {
     }
 }
 
-pub(crate) fn join_soft(items: Vec<CodeBlock>, separator_after_break: &str) -> CodeBlock {
-    let mut nodes = Vec::new();
-    for (index, item) in items.into_iter().enumerate() {
-        if index > 0 {
-            nodes.push(CodeNode::SoftBreak);
-            nodes.push(CodeNode::Literal(separator_after_break.to_string()));
-        }
-        nodes.extend(item.nodes);
-    }
-    if nodes.is_empty() {
-        block(nodes)
-    } else {
-        block(vec![CodeNode::Sequence(nodes)])
-    }
-}
-
-pub(crate) fn join_trailing_soft(items: Vec<CodeBlock>, separator_before_break: &str) -> CodeBlock {
-    let mut nodes = Vec::new();
-    let item_count = items.len();
-    for (index, item) in items.into_iter().enumerate() {
-        if index > 0 {
-            nodes.push(CodeNode::SoftBreak);
-        }
-        nodes.extend(item.nodes);
-        if index + 1 < item_count {
-            nodes.push(CodeNode::Literal(separator_before_break.to_string()));
-        }
-    }
-    if nodes.is_empty() {
-        block(nodes)
-    } else {
-        block(vec![CodeNode::Sequence(nodes)])
-    }
-}
-
-pub(crate) fn delimited_soft(
-    open: &str,
-    items: Vec<CodeBlock>,
-    separator_after_break: &str,
-    close: &str,
-) -> CodeBlock {
-    surround(
-        open,
-        join_trailing_soft(items, separator_after_break),
-        close,
-    )
-}
-
 pub(crate) fn qualified(module: &str, separator: &str, name: &str) -> CodeBlock {
     self::name(format!("{module}{separator}{name}"))
 }

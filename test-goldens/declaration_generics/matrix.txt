@@ -1489,47 +1489,38 @@ ERROR: FileSpecValidation { filename: "bounds.lua", errors: [TypeDeclaration { s
 ===== lua function imported-constraints width=12 =====
 ERROR: FileSpecValidation { filename: "bounds.lua", errors: [FunctionLowering { source: UnsupportedFunctionCapabilities { language: "lua", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism, BoundedPolymorphism, ExplicitReturns, TypedParameters] } }] }
 ===== ocaml type zero width=100 =====
-type box =
-  {
-    value : Value;
-  }
+type box = { value : Value }
 ===== ocaml function zero width=100 =====
-let work =
-  body
+let work = body
 ===== ocaml type zero width=12 =====
-type box =
-  {
-    value : Value;
-  }
+type box = {
+  value :
+    Value;
+}
 ===== ocaml function zero width=12 =====
 let work =
   body
 ===== ocaml type one width=100 =====
-type 'a box =
-  {
-    value : a;
-  }
+type 'a box = { value : a }
 ===== ocaml function one width=100 =====
 ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml type one width=12 =====
-type 'a box =
-  {
-    value : a;
-  }
+type 'a box = {
+  value : a;
+}
 ===== ocaml function one width=12 =====
 ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml type many width=100 =====
-type ('a, 'b) box =
-  {
-    value : a;
-  }
+type ('a, 'b) box = { value : a }
 ===== ocaml function many width=100 =====
 ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml type many width=12 =====
-type ('a, 'b) box =
-  {
-    value : a;
-  }
+type (
+  'a,
+  'b
+) box = {
+  value : a;
+}
 ===== ocaml function many width=12 =====
 ERROR: FunctionLowering { source: UnsupportedFunctionCapabilities { language: "ml", function_name: "work", context: TopLevel, form: Function, capabilities: [ParametricPolymorphism] } }
 ===== ocaml type bounded width=100 =====

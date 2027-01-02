@@ -68,6 +68,7 @@ mod tests {
     use crate::lang::go::Go;
     use crate::lang::haskell::Haskell;
     use crate::lang::lua::Lua;
+    use crate::lang::ocaml::OCaml;
 
     fn sample_tree() -> Vec<CodeNode> {
         let nested_in_sequence = CodeNode::Nested(CodeBlock {
@@ -312,5 +313,38 @@ mod tests {
         // Lua: method call colon spacing.
         let lua_block = CodeBlock::of("obj: foo()", ()).unwrap();
         assert_rewrite(&Lua::new(), lua_block, "obj:foo()");
+
+        // OCaml: empty `if` close newline stripping (both top-level and inside `Layout`).
+        let mut ocaml_builder = CodeBlock::builder();
+        ocaml_builder.begin_control_flow_with_intent(BlockIntent::If, "if ready", ());
+        ocaml_builder.add_statement("step_one ()", ());
+        ocaml_builder.end_control_flow();
+        ocaml_builder.add_statement("step_two ()", ());
+        let ocaml_inner = ocaml_builder.build().unwrap();
+        assert_rewrite(
+            &OCaml::new(),
+            ocaml_inner.clone(),
+            "if ready then\n  step_one ()\nstep_two ()\n",
+        );
+        let ocaml_wrapped = CodeBlock {
+            nodes: vec![CodeNode::Layout(crate::code_node::LayoutBlock::consistent(
+                crate::code_node::LayoutBreakMode::Space,
+                "",
+                "",
+                "",
+                "",
+                vec![
+                    CodeNode::Literal("step_one ()".to_owned()),
+                    CodeNode::Newline,
+                    CodeNode::BlockCloseIntent {
+                        condition: "if ready".to_owned(),
+                        intent: BlockIntent::If,
+                    },
+                    CodeNode::Newline,
+                    CodeNode::Literal("step_two ()".to_owned()),
+                ],
+            ))],
+        };
+        assert_rewrite(&OCaml::new(), ocaml_wrapped, "step_one ()\nstep_two ()");
     }
 }

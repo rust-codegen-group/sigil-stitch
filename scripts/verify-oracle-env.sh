@@ -36,6 +36,7 @@ EXPECTED_DART_VERSION="${ORACLE_EXPECTED_DART_VERSION:-3.14.5}"
 EXPECTED_RUBYFMT_VERSION="${ORACLE_EXPECTED_RUBYFMT_VERSION:-0.14.1}"
 EXPECTED_SHFMT_VERSION="${ORACLE_EXPECTED_SHFMT_VERSION:-3.15.0}"
 EXPECTED_MAGO_VERSION="${ORACLE_EXPECTED_MAGO_VERSION:-1.74.1}"
+EXPECTED_OCAMLFORMAT_VERSION="${ORACLE_EXPECTED_OCAMLFORMAT_VERSION:-0.30.0}"
 
 verify_tmp="$(mktemp -d)"
 trap 'rm -rf "${verify_tmp}"' EXIT
@@ -128,3 +129,9 @@ check_exact "mago" "${mago_version}" "mago ${EXPECTED_MAGO_VERSION}"
 printf '[formatter]\nprint-width = 80\ntab-width = 4\nsingle-quote = false\n' > "${verify_tmp}/mago.toml"
 printf '<?php\nreturn 1;\n' | "${mago_bin}" --config "${verify_tmp}/mago.toml" format --stdin-input >/dev/null
 echo "mago: ${mago_version}"
+
+ocamlformat_bin="${SIGIL_OCAMLFORMAT_BIN:-ocamlformat}"
+ocamlformat_version="$("${ocamlformat_bin}" --version | tr -d '\r' | head -n 1)"
+check_exact "ocamlformat" "${ocamlformat_version}" "${EXPECTED_OCAMLFORMAT_VERSION}"
+printf 'let x = 1\n' | "${ocamlformat_bin}" --enable-outside-detected-project --disable-conf-files --profile=default --impl - >/dev/null
+echo "ocamlformat: ${ocamlformat_version}"

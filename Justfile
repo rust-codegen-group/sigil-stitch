@@ -105,6 +105,10 @@ shfmt-shell:
 mago-php:
     scripts/check-mago-php.sh
 
+# Check generated OCaml against the pinned ocamlformat oracle
+ocamlformat-ocaml:
+    scripts/check-ocamlformat-ocaml.sh
+
 # Print the content-addressed tag for the prebuilt oracle formatter image
 oracle-image-tag:
     @scripts/oracle-image-tag.sh

@@ -1828,3 +1828,165 @@ fn php_control_flow_declarations_switch_and_error_accumulation() {
         "{messages:?}"
     );
 }
+
+#[test]
+fn ocaml_brace_classification_match_dedenting_let_boundaries_and_recovery() {
+    // Record literals, record updates, record types, constructor records, and
+    // function bodies returning records stay `Statement::Line` (`BraceKind::Literal`),
+    // even when multiline or semicolon-separated.
+    for record_src in [
+        "let p = { a = 1; b = 2 }",
+        "let u = { p with a = 2; b = 3 }",
+        "type t = { a : int; b : string }",
+        "let f (x : int) = {\n    a = x;\n    b = true;\n}",
+        "let wrapped = Some { a = 1; b = 2 }",
+        "let punned = { name; age }",
+    ] {
+        let stmt = parse_stmt_lang(record_src, MacroLang::OCaml);
+        assert!(
+            matches!(stmt, Statement::Line(_)),
+            "expected Line for OCaml record {record_src:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // OCaml DSL control-flow and module blocks parse as `Statement::ControlFlow`.
+    for cf_src in [
+        "module M {\n    let x = 1\n}",
+        "module type S {\n    val x : int\n}",
+        "if x > 0 {\n    1\n} else if x = 0 {\n    0\n} else {\n    -1\n}",
+        "for i = 0 to 9 {\n    print_int i\n}",
+        "while !r > 0 {\n    r := !r - 1\n}",
+        "match x with {\n    | Some v -> v\n    | None -> 0\n}",
+        "try f x with {\n    | Not_found -> 0\n}",
+        "let describe x = match x with {\n    | Some v -> v\n    | None -> 0\n}",
+        "let safe f x = try f x with {\n    | Not_found -> 0\n}",
+    ] {
+        let stmt = parse_stmt_lang(cf_src, MacroLang::OCaml);
+        assert!(
+            matches!(stmt, Statement::ControlFlow { .. }),
+            "expected ControlFlow for OCaml block {cf_src:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // Standalone `match` / `try` dedents `| ` arms (and attached comments) to `+0x`
+    // while indenting multiline arm body continuations to `+2x`, leaving
+    // `let d x = match x with` undedented.
+    let standalone_match = parse_stmt_lang(
+        "match opt with {\n    $comment(\"present\")\n    | Some v ->\n        let s = string_of_int v in\n        s\n    | None ->\n        \"none\"\n}",
+        MacroLang::OCaml,
+    );
+    let Statement::ControlFlow { branches, .. } = standalone_match else {
+        panic!("expected ControlFlow for standalone match");
+    };
+    let kinds: Vec<&str> = branches[0].body.iter().map(stmt_kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "Dedent", "Comment", "Line", "Indent", "Indent", "Line", "Line", "Dedent", "Dedent",
+            "Line", "Indent", "Indent", "Line", "Dedent",
+        ]
+    );
+
+    let let_match = parse_stmt_lang(
+        "let describe x = match x with {\n    | Some v -> v\n    | None -> 0\n}",
+        MacroLang::OCaml,
+    );
+    let Statement::ControlFlow {
+        branches: let_branches,
+        ..
+    } = let_match
+    else {
+        panic!("expected ControlFlow for let ... = match");
+    };
+    let let_kinds: Vec<&str> = let_branches[0].body.iter().map(stmt_kind).collect();
+    assert_eq!(let_kinds, vec!["Line", "Line"]);
+
+    // `rewrite_ocaml` indents `let ... =` bodies, keeps local `let ... in` (including
+    // multiline `|>` pipe chains with standalone `in`) inside the body, and stops
+    // indenting at subsequent top-level declarations (`let`, `type`, `module`, `open`,
+    // `val`, `exception`, `external`, `include`).
+    let parsed = super::super::parse_input(
+        "OCaml {\n    let f x =\n        let y = x\n            |> inc\n        in\n        y + 1\n    let g z =\n        z * 2\n    type t = int\n    open List\n}"
+            .parse()
+            .unwrap(),
+    )
+    .unwrap();
+    let top_kinds: Vec<&str> = parsed.statements.iter().map(stmt_kind).collect();
+    assert_eq!(
+        top_kinds,
+        vec![
+            "Line", // let f x =
+            "Indent", "Line", // let y = x |> inc in
+            "Line", // y + 1
+            "Dedent", "Line", // let g z =
+            "Indent", "Line", // z * 2
+            "Dedent", "Line", // type t = int
+            "Line", // open List
+        ]
+    );
+
+    // Multi-error accumulation inside OCaml control flow and let bindings.
+    let err_input: TokenStream =
+        "OCaml {\n    module $N(struct) { let $N(let) = $L(enum) }\n    match $N(for) with { | _ -> $L(while) }\n}"
+            .parse()
+            .unwrap();
+    let err = match super::super::parse_input(err_input) {
+        Ok(_) => panic!("expected accumulated OCaml errors"),
+        Err(err) => err,
+    };
+    assert_eq!(err.into_iter().count(), 5);
+
+    // Additional OCaml rewrite, `in`-continuation negative paths, semicolon-terminated
+    // record literal, comments inside/between `let` bodies, and meta-directives inside
+    // standalone `match`.
+    for valid_src in [
+        "OCaml {\n    let p = { a = 1; b = 2 };\n}",
+        "OCaml {\n    let f x =\n        $comment(\"body note\")\n        x + 1\n    $comment(\"next decl note\")\n    let g y =\n        $comment(\"trailing note\")\n}",
+        "OCaml {\n    let f x =\n        let y = 1 in $comment(\"inline\")\n        $comment(\"after in\")\n        let z = 2 in\n        y + z\n    $comment(\"before blank\")\n\n    let h = 3\n}",
+        "OCaml {\n    match x with {\n        (* pre-arm *)\n        let pre = 1 in\n        $comment(\"doc1\")\n        $comment(\"doc2\")\n        | A ->\n            1\n\n        $if(flag) {\n            | B -> 2\n        }\n        $for(v in vs) {\n            | $N(v) -> 3\n        }\n    }\n}",
+        "OCaml {\n    let x = 1\n    in foo\n}",
+        "OCaml {\n    foo\n    in\n}",
+        "OCaml {\n    let x\n    in\n}",
+        "OCaml {\n    let x = 1 in\n    in\n}",
+        "OCaml {\n    let rec even n =\n        if n = 0 then true else odd (n - 1)\n    and odd n =\n        if n = 0 then false else even (n - 1)\n}",
+        "OCaml {\n    let f x = $comment(\"note\")\n        x + 1\n}",
+        "OCaml {\n    let f x =\n        let y =\n            let a = x + 1 in\n            a * 2\n        in\n        y + 1\n}",
+        "OCaml {\n    let f x =\n        let unclosed =\n    type t = int\n}",
+        "OCaml {\n    let f x =\n        let unclosed_eof =\n}",
+        "OCaml {\n    let f x = try foo x { | _ -> 0 }\n}",
+        "OCaml {\n    let f x = (try foo x) { $let(y = 1);\n        | _ -> 0 }\n}",
+        "OCaml {\n    let f x = (match x with) { $let(y = 1);\n        | _ -> 0 }\n}",
+        "OCaml {\n    let x = (~)\n    val cons : int -> int list -> int list\n    let m = (a + b) #method_call\n}",
+    ] {
+        let parsed = super::super::parse_input(valid_src.parse().unwrap());
+        if let Err(err) = parsed {
+            panic!("failed to parse {valid_src}: {err}");
+        }
+    }
+
+    // Error recovery on OCaml `|>` continuation lines must advance past the
+    // consumed continuation tokens and emit exactly one diagnostic (never
+    // re-parsing the `|>` line and duplicating `syn::Error`).
+    let pipe_err_input: TokenStream = "OCaml {\n    let x = a\n        |> f $N(struct)\n}"
+        .parse()
+        .unwrap();
+    let pipe_err = match super::super::parse_input(pipe_err_input) {
+        Ok(_) => panic!("expected single error on OCaml pipe continuation"),
+        Err(err) => err,
+    };
+    let pipe_messages: Vec<String> = pipe_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(pipe_messages.len(), 1, "{pipe_messages:?}");
+
+    // `let ... = if ...` classifies as `BranchIntent::If` (not `Generic`).
+    let let_if = parse_stmt_lang(
+        "let f x = if x > 0 {\n    1\n} else {\n    2\n}",
+        MacroLang::OCaml,
+    );
+    let Statement::ControlFlow { branches, .. } = let_if else {
+        panic!("expected ControlFlow for OCaml let ... = if");
+    };
+    assert_eq!(branches[0].intent, crate::ir::BranchIntent::If);
+    assert_eq!(branches[1].intent, crate::ir::BranchIntent::Else);
+}

@@ -1073,7 +1073,7 @@ fn test_colon_path_sep_for_range_and_nested_ternaries_end_to_end() {
 
     assert_quote!(OCaml, {
         let x = foo::bar
-    }, "let x = foo::bar\n");
+    }, "let x = foo :: bar\n");
 
     assert_quote!(Bash, {
         echo foo::bar
@@ -1167,7 +1167,7 @@ fn test_cross_language_bang_and_non_ternary_question_boundaries_end_to_end() {
     assert_quote!(OCaml, {
         let f ?(x = 1) ~y:z = x
         val g : ?$N(label):int -> int
-    }, "let f ? (x = 1) ~y:z = x\nval g : ?opt:int -> int\n");
+    }, "let f ?(x = 1) ~y:z = x\nval g : ?opt:int -> int\n");
 
     assert_quote!(Haskell, {
         f ?x = a:bs

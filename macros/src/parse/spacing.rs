@@ -11,6 +11,7 @@ use super::go_groups::GoContext;
 use super::java_groups::JavaContext;
 use super::kotlin_groups::KotlinContext;
 use super::lua_groups::LuaContext;
+use super::ocaml_groups::OcamlContext;
 use super::php_groups::PhpContext;
 use super::ruby_groups::RubyContext;
 use super::rust_groups::RustContext;
@@ -90,6 +91,7 @@ pub(super) enum MacroSpacingPolicy {
     Dart(DartContext),
     Java(JavaContext),
     Lua(LuaContext),
+    OCaml(OcamlContext),
     Ruby(RubyContext),
     Php(PhpContext),
     Swift(SwiftContext),
@@ -160,6 +162,8 @@ impl MacroSpacingPolicy {
             Self::Java(JavaContext::statement())
         } else if lang.is_lua() {
             Self::Lua(LuaContext::statement())
+        } else if lang.is_ocaml() {
+            Self::OCaml(OcamlContext::statement())
         } else if lang.is_ruby() {
             Self::Ruby(RubyContext::statement())
         } else if lang.is_php() {
@@ -205,6 +209,8 @@ impl MacroSpacingPolicy {
             Self::Java(JavaContext::control_header())
         } else if lang.is_lua() {
             Self::Lua(LuaContext::control_header())
+        } else if lang.is_ocaml() {
+            Self::OCaml(OcamlContext::control_header())
         } else if lang.is_php() {
             Self::Php(PhpContext::control_header())
         } else if lang.is_swift() {
@@ -242,6 +248,7 @@ impl MacroSpacingPolicy {
             Self::Dart(context) => Self::Dart(context.with_layout()),
             Self::Java(context) => Self::Java(context.with_layout()),
             Self::Lua(context) => Self::Lua(context.with_layout()),
+            Self::OCaml(context) => Self::OCaml(context.with_layout()),
             Self::Ruby(context) => Self::Ruby(context.with_layout()),
             Self::Php(context) => Self::Php(context.with_layout()),
             Self::Swift(context) => Self::Swift(context.with_layout()),
@@ -263,6 +270,13 @@ impl MacroSpacingPolicy {
             separator.intent = SeparatorIntent::Space;
             return separator;
         }
+        if matches!(self, Self::OCaml(_))
+            && self.break_after_semicolon()
+            && is_string_literal(&separator.expr, "; ")
+        {
+            separator.intent = SeparatorIntent::SemicolonSpace;
+            return separator;
+        }
         if self.break_after_comma() && is_string_literal(&separator.expr, ", ") {
             separator.intent = SeparatorIntent::CommaSpace {
                 inline_soft_break: matches!(
@@ -275,6 +289,7 @@ impl MacroSpacingPolicy {
                         | Self::Dart(_)
                         | Self::Java(_)
                         | Self::Lua(_)
+                        | Self::OCaml(_)
                         | Self::Ruby(_)
                         | Self::Php(_)
                         | Self::Swift(_)
@@ -292,9 +307,12 @@ impl MacroSpacingPolicy {
             Self::EcmaScript(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::Rust(context) => context.loop_trailing_comma_cap(body_tokens),
             Self::C(context) => context.loop_trailing_comma_cap(),
-            Self::Cpp(_) | Self::Java(_) | Self::Ruby(_) | Self::Scala(_) | Self::Shell(_) => {
-                LoopTrailingCommaCap::Forbidden
-            }
+            Self::Cpp(_)
+            | Self::Java(_)
+            | Self::OCaml(_)
+            | Self::Ruby(_)
+            | Self::Scala(_)
+            | Self::Shell(_) => LoopTrailingCommaCap::Forbidden,
             Self::CSharp(context) => context.loop_trailing_comma_cap(),
             Self::Dart(context) => context.loop_trailing_comma_cap(),
             Self::Lua(context) => context.loop_trailing_comma_cap(),
@@ -327,6 +345,7 @@ impl MacroSpacingPolicy {
             Self::Dart(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Java(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Lua(context) => Some(trailing_space_comment_suffix(context.in_layout())),
+            Self::OCaml(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Ruby(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Php(context) => Some(trailing_space_comment_suffix(context.in_layout())),
             Self::Swift(context) => Some(context.inline_comment_suffix()),
@@ -488,6 +507,7 @@ impl MacroSpacingPolicy {
             Self::CSharp(context) => context.annotate_group(tokens, pos, group, annotation),
             Self::Dart(context) => context.annotate_group(tokens, pos, group, annotation),
             Self::Lua(context) => context.annotate_group(tokens, pos, group, annotation),
+            Self::OCaml(context) => context.annotate_group(tokens, pos, group, annotation),
             Self::Ruby(context) => context.annotate_group(tokens, pos, group, annotation),
             Self::Php(context) => context.annotate_group(tokens, pos, group, annotation),
             Self::Swift(context) => context.annotate_group(tokens, pos, group, annotation),
@@ -538,6 +558,9 @@ impl MacroSpacingPolicy {
             }
             Self::Lua(parent) => {
                 return Self::Lua(parent.enter_group(tokens, pos, group, annotation, inner));
+            }
+            Self::OCaml(parent) => {
+                return Self::OCaml(parent.enter_group(tokens, pos, group, annotation, inner));
             }
             Self::Ruby(parent) => {
                 return Self::Ruby(parent.enter_group(tokens, pos, group, annotation, inner));
@@ -646,6 +669,9 @@ impl MacroSpacingPolicy {
             Self::Lua(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
+            Self::OCaml(context) => {
+                return context.annotate_punctuation(tokens, annotations, pos, annotation);
+            }
             Self::Ruby(context) => {
                 return context.annotate_punctuation(tokens, annotations, pos, annotation);
             }
@@ -750,6 +776,7 @@ impl MacroSpacingPolicy {
             Self::Dart(context) => context.break_after_comma(),
             Self::Java(context) => context.break_after_comma(),
             Self::Lua(context) => context.break_after_comma(),
+            Self::OCaml(context) => context.break_after_comma(),
             Self::Ruby(context) => context.break_after_comma(),
             Self::Php(context) => context.break_after_comma(),
             Self::Swift(context) => context.break_after_comma(),
@@ -775,6 +802,7 @@ impl MacroSpacingPolicy {
     pub(super) fn break_after_semicolon(self) -> bool {
         match self {
             Self::CSharp(context) => context.break_after_semicolon(),
+            Self::OCaml(context) => context.break_after_semicolon(),
             Self::Php(context) => context.break_after_semicolon(),
             _ => false,
         }
@@ -790,6 +818,7 @@ impl MacroSpacingPolicy {
             Self::CSharp(context) => context.colon_spacing(tokens, annotations, pos),
             Self::Dart(context) => context.colon_spacing(tokens, annotations, pos),
             Self::Kotlin(context) => context.colon_spacing(tokens, annotations, pos),
+            Self::OCaml(context) => context.colon_spacing(tokens, annotations, pos),
             Self::Scala(context) => context.colon_spacing(tokens, annotations, pos),
             _ => None,
         }
@@ -892,7 +921,7 @@ impl MacroSpacingPolicy {
             Self::Swift(context) => return context.layout_spec(group, inner, open, close),
             Self::Kotlin(context) => return context.layout_spec(group, inner, open, close),
             Self::Scala(context) => return context.layout_spec(group, inner, open, close),
-            Self::Shell(_) => return None,
+            Self::OCaml(_) | Self::Shell(_) => return None,
             Self::Python(context) => context,
             Self::Generic => return None,
         };
@@ -958,7 +987,7 @@ impl MacroSpacingPolicy {
     }
 }
 
-const fn trailing_space_comment_suffix(in_layout: bool) -> LineSuffixPlan {
+pub(super) const fn trailing_space_comment_suffix(in_layout: bool) -> LineSuffixPlan {
     LineSuffixPlan {
         leading_ws: " ",
         width_mode: LineSuffixWidthMode::IgnoreWidth,
@@ -1315,6 +1344,15 @@ mod tests {
         let python = MacroSpacingPolicy::for_language(MacroLang::Python);
         assert!(!python.break_after_comma());
         assert!(python.with_layout().break_after_comma());
+
+        let ocaml = MacroSpacingPolicy::for_language(MacroLang::OCaml);
+        assert_eq!(
+            ocaml
+                .with_layout()
+                .inline_comment_suffix()
+                .map(|s| s.break_policy),
+            Some(LineSuffixBreakPolicy::BreakParent)
+        );
     }
 
     #[test]

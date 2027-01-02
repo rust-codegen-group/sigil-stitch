@@ -20,7 +20,7 @@ This chapter collects practical, copy-paste-ready recipes for each supported lan
 - [Ruby](cookbook_ruby.md) -- class with inheritance and visibility, enum constants, modules, hashes, blocks, lambdas, control flow
 - [Scala](cookbook_scala.md) -- case class, trait with type parameter, enum, bounded type parameter, newtype
 - [Haskell](cookbook_haskell.md) -- data record with deriving, type class, function with split signature, newtype, type alias
-- [OCaml](cookbook_ocaml.md) -- record type, function with curried params, module block, type alias, pattern match
+- [OCaml](cookbook_ocaml.md) -- record type, function with curried params, module block, type alias, pattern match, structured `sigil_quote!`
 - [Shell (Bash/Zsh)](cookbook_shell.md) -- function, imports, structured arrays, pipelines, redirections, control flow, Zsh parameter flags
 
 ## Cross-language comparison

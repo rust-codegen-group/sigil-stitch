@@ -48,7 +48,7 @@ All 20 built-in languages have explicit variants; custom external languages not 
 | `JavaScript` | `sigil_quote!(JavaScript { ... })` | Structured delimiter groups, object/array call and single destructured parameter hugging, deferred inline `$comment` suffixes, no angle generics |
 | `Kotlin` | `sigil_quote!(Kotlin { ... })` | Postfix `?` nullable, tight `!!` not-null, coupled `IfBroken` lists/generics/annotations, `[...]` subscripts with attached `]`, spaced `->` and supertype/bound/`where`/delegation ` : `, tight `..<`, `@field:$T(...)`, `return@label`/`loop@`, `::$N(...)`, trailing lambdas + inline brace padding, `try`/`catch`/`finally` and `do`/`while` chains, attached `= rhs`, deferred inline `$comment` suffixes |
 | `Lua` | `sigil_quote!(Lua { ... })` | Structured calls/params (zero trailing commas), single-table hugging calls, `{ ... }` table constructors with `IfBroken` trailing commas, attached `= rhs`, `..` concat / `...` vararg / `~` XOR / unary `-` / `::label::` spacing, `repeat ... until`, deferred inline `$comment` suffixes, no angle generics |
-| `OCaml` | `sigil_quote!(OCaml { ... })` | Space before `:`, prefix `?` nullable |
+| `OCaml` | `sigil_quote!(OCaml { ... })` | Space before `:`, `:=`, `:>`; tight `~lbl:val`/`?lbl:val`/`lbl:'a` and `?(x = 1)`/`?$N(lbl)`; always-spaced `::` cons and `->`; padded operator sections `( * )`/`( + )`/`( \|> )`; float ops `+.`/`-.`/`*.`/`/.`; spaced `@`/`@@` vs tight `[@attr]`/`[@@attr]`/`[@@@attr]`; tight `obj #method` and `s.[i]`; fit-or-vertical `[ ... ]` lists & `[\| ... \|]` arrays (`[\|\|]` empty), vertical `{ ... }` records & `{ base with ... }` updates (`IfBroken` `;`), `(a, b)` tuples (zero trailing comma), `\|>` pipe chains, attached `let ... = rhs [in]` / `val : a -> b` / `Some { ... }`, standalone `match`/`try` `+0x` arm dedenting, top-level decl boundary detection in `let` bodies, deferred inline `$comment`, no angle generics |
 | `Php` | `sigil_quote!(Php { ... })` | Prefix `?` nullable, compact union/intersection/DNF in type slots vs spaced bitwise `\|`/`&`, `.` concat / `.=` / `...` / `?->` / `declare(strict_types=1)` / `(int) $x` casts, Allman declarations & single-line functions vs K&R multiline-param functions & control flow, collapsed empty `{}`, coupled `(...)`/`[...]`/`#[Attr(...)]` with `IfBroken` trailing commas, single-arg hugging calls, `try`/`catch`/`finally` + `do`/`while` + `switch` `+1x`/`+2x` vs `match` expressions, semicolon-preserving closures/anon classes, attached `=`/`=>` rhs, deferred inline `$comment` suffixes, no angle generics |
 | `Python` | `sigil_quote!(Python { ... })` | Structured delimiter groups, contextual keyword/default `=` spacing, deferred inline `$comment` suffixes, relative-import dot argument |
 | `Ruby` | `sigil_quote!(Ruby { ... })` | Coupled calls/params/lambdas/arrays/subscripts/hashes (zero trailing commas), tight `{k: v}` hashes vs padded `{ \|x\| ... }` / `{ }` inline blocks, predicate `ident?`, spaced `=~`/`!~` vs unary `~`, tight `&.` and `::Foo`, beginless `..10`/`...10`, `key: val` / `&:sym`, `-> (x)` lambdas, `and`/`or`/`not` spacing, `begin`/`def`/`class`/`module`/`do` + `rescue`/`else`/`ensure`, `case`/`when`/`in`/`else` dedenting, deferred inline `$comment(...)`, no angle generics |
@@ -95,7 +95,7 @@ the supported way to compose a standalone structured keyword fragment.
 
 The shared token walker does not expose language-specific scopes. It carries a private
 `MacroSpacingPolicy` snapshot: `Python`, `EcmaScript` (`JavaScript` and `TypeScript`),
-`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, `Dart`, `Shell` (`Bash` and `Zsh`), and `Php` each own their delimiter
+`Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, `Dart`, `Shell` (`Bash` and `Zsh`), `Php`, and `OCaml` each own their delimiter
 context and layout flags inside their policy variant, while generic languages carry
 no extra state. A future grammar-aware language should add a policy implementation
 at this seam and reuse the walker, rather than adding another language-specific
@@ -901,11 +901,71 @@ indentation), while non-ignored layout tests verify the same wrapping rules
 across 40, 60, 80, and 120 columns. Opaque `$L` content, raw blocks, and
 unstructured braces remain caller-owned escape hatches.
 
-### OCaml (and shared nullable prefix)
+### OCaml
 
-- **Nullable prefix (`?User`)**: `?` span-adjacent to the following ident gets `NullablePrefix`
-  annotation — suppressing space on both sides: `?string`, `?User` (shared by `Php` and `OCaml`).
-- **No angle generics**: Both `Php` and `OCaml` are excluded from `has_angle_generics()`.
+OCaml macro input (`macros/src/parse/ocaml_groups.rs`) classifies lists
+(`[ ... ]`), arrays (`[| ... |]`, with tight empty `[||]`), record literals and
+`{ base with ... }` updates (`{ ... }`), tuples (`(a, b)`), padded operator
+sections (`( * )`, `( + )`, `( +. )`, `( |> )`, `( @ )`, `( @@ )`), attributes
+(`[@inline]`, `[@@warning "-32"]`, `[@@@warning "-32"]`), `|>` pipe chains,
+attached `let ... = rhs [in]` and non-record `type ... = rhs` bindings,
+interface `val name : a -> b` signatures, and uppercase constructor record
+applications (`Some { ... }`) into private layout plans before lowering to
+`CodeNode::Layout` via `lang::ocaml::__sigil_*`.
+
+- **Brace disambiguation (`BraceKind::Literal` vs `ControlFlow`)**: OCaml DSL
+  control-flow and module headers (`module`, `module type`, `if`, `else if`,
+  `else`, `for`, `while`, `match ... with`, `try`, and `let ... = match/try/if`)
+  classify as `BraceKind::ControlFlow`, while record literals, field-punned
+  records (`{ name; age }`), record updates, record type definitions, and
+  `let f (x : int) = { ... }` classify as `BraceKind::Literal` even when
+  multiline or semicolon-separated.
+- **Semicolon-separated collections and zero-comma tuples**: Lists and arrays
+  follow `ocamlformat`'s `break-collection-expressions = fit-or-vertical` 3-tier
+  choice (`[ 1; 2 ]` -> `[\n  1; 2;\n]` -> `[\n  1;\n  2;\n]`) with `IfBroken`
+  trailing `;` and `$for(...; separator = "; ")` support; records break directly
+  to vertical field-per-line layout (keeping `base with` on its own line without
+  `;`); tuples break as `( a,\n  b )` with zero trailing commas (`$for(...;
+  separator = ", ")` forbids trailing commas). String indexing `s.[i]` stays
+  tight rather than space-padded.
+- **Operator, label, and keyword spacing**: Parenthesized operator sections
+  always pad interior spaces (`( * )`, `( + )`, `( ~- )`, `( ~-. )`, `( ~+ )`)
+  so `( * )` never collapses into an unclosed `(*)` OCaml comment. `::` is
+  always spaced list cons (`x :: xs`); `->` is always spaced (never `ArrowOp`);
+  binary float operators `+.`/`-.`/`*.`/`/.` stay spaced while unary `-.x` /
+  `+.x` and `List.map` / `p.name` stay tight; `@`/`@@` stay spaced outside
+  attribute brackets (including before `$` interpolations alongside `::`, `->`,
+  `|>`, `:=`, and `:>`); `obj #method` (spaced in Rust 2021 source because
+  `<ident>#<ident>` is a reserved Rust prefix) and `(expr)#method` tighten to
+  `obj#method` while keeping polymorphic variant `#color` after
+  keywords/operators untouched; primed identifiers use `$N("x'")` because Rust's
+  lexer rejects bare `'`; `?(x = 1)` and `?$N(label)` keep `?` tight
+  (`NullablePrefix`); `~lbl:val`, `?lbl:val`, `~lbl:$N(v)`, and `lbl:'a` keep
+  `:` tight while type annotations, fields, `:=`, and `:>` stay spaced (` : `,
+  ` := `, ` :> `); unary `-` attaches after OCaml keywords (`then`, `else`,
+  `in`, `of`, `to`, `downto`, `fun`, `when`, `and`, `or`, `begin`, `assert`,
+  `lazy`); and binary `-`/`*` after `{ ... }` record literals stay spaced.
+- **`match`/`try` arms, `let` boundaries, and `in` continuations**: Standalone
+  `match` and `try` bodies dedent `| ` arms (and attached comments or
+  arm-emitting `$for`/`$if` blocks) to `+0x` (`match-indent = 0`) and indent
+  multiline arm continuations to `+2x` (`cases-exp-indent = 4`), while
+  `let ... = match ... with` keeps its existing indentation. Multiline `|>`
+  lines and standalone `in` lines continue the preceding `let ... = <rhs>`
+  statement, and `stmt_rewrite::rewrite_ocaml` handles nested multiline local
+  `let ... = ... in` bindings while stopping at subsequent top-level
+  declarations (`let`, `and`, `type`, `module`, `open`, `val`, `exception`,
+  `external`, `include`).
+- **Deferred inline `$comment(...)` and no angle generics**: Inline
+  `$comment(...)` lowers to a single-space deferred `LineSuffix` (`IgnoreWidth`;
+  `BreakParent` in layout groups, `KeepParent` on statements) rendering
+  `(* ... *)`. `OCaml` is excluded from `has_angle_generics()`.
+
+The pinned `ocamlformat 0.30.0` oracle (`just ocamlformat-ocaml`,
+`--profile=default`) checks structured OCaml declarations, records, variants,
+closed sums, type aliases, `TypeName` lowering, functions, modules, `.mli`
+interfaces, imports, quoted collections, control flow, operators, and comments
+as fixed points across 45, 60, 80, and 100 columns. Opaque `$L` content, raw
+blocks, and unstructured braces remain caller-owned escape hatches.
 
 ### C
 
@@ -1007,6 +1067,7 @@ paths. Remaining runtime passes are local to each language:
 | C++ | `rewrite_lambda_semicolon` | `}` → `};` for closes with `BlockIntent::Lambda` | Builder API |
 | Lua | `rewrite_method_colon` | `obj: method()` → `obj:method()` | Literal/InlineLiteral text; builder API only (tokenizer handles `sigil_quote!`) |
 | Haskell | `rewrite_dollar_spacing` | `$word` → `$ word` | Literal/InlineLiteral text; builder API only (tokenizer handles `sigil_quote!`) |
+| OCaml | `strip_empty_block_close_newlines` | Drop redundant newline after empty `if`/`match`/`try` block close | Builder and macro paths |
 
 Block delimiter selection no longer re-parses condition keywords at render
 time. Language adapters match the carried `BlockIntent` locally; Bash and Zsh

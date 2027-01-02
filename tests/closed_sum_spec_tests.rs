@@ -272,7 +272,7 @@ fn built_in_closed_sum_adapters_preserve_each_case_shape() {
         (
             "outcome.ml",
             "outcome",
-            "type outcome =\n  Empty\n  | Value of Payload\n  | Failure of { code : Code; message : Message }\n",
+            "type outcome = Empty | Value of Payload | Failure of { code : Code; message : Message }\n",
         ),
         (
             "Outcome.scala",

@@ -155,6 +155,50 @@ impl PhpFunctionBodyShapePlan {
     }
 }
 
+/// OCaml collection delimiter role lowered to
+/// `sigil_stitch::lang::ocaml::OcamlCollectionKind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OcamlCollectionKindPlan {
+    List,
+    Array,
+    Record,
+}
+
+impl OcamlCollectionKindPlan {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let variant = match self {
+            Self::List => "List",
+            Self::Array => "Array",
+            Self::Record => "Record",
+        };
+        let ident = proc_macro2::Ident::new(variant, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::lang::ocaml::OcamlCollectionKind::#ident)
+    }
+}
+
+/// OCaml attached RHS layout kind lowered to
+/// `sigil_stitch::lang::ocaml::OcamlAttachedRhsKind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OcamlAttachedRhsKindPlan {
+    Equals,
+    EqualsWithIn,
+    Colon,
+    ConstructorArg,
+}
+
+impl OcamlAttachedRhsKindPlan {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let variant = match self {
+            Self::Equals => "Equals",
+            Self::EqualsWithIn => "EqualsWithIn",
+            Self::Colon => "Colon",
+            Self::ConstructorArg => "ConstructorArg",
+        };
+        let ident = proc_macro2::Ident::new(variant, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::lang::ocaml::OcamlAttachedRhsKind::#ident)
+    }
+}
+
 /// Java delimited list style lowered to `sigil_stitch::lang::java::JavaListKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JavaListKindPlan {
@@ -290,6 +334,20 @@ pub(crate) enum LayoutPlan {
         leading_keyword: &'static str,
         trailing_text: &'static str,
     },
+    /// An OCaml semicolon-separated list (`[ ... ]`), array (`[| ... |]`), or
+    /// record literal/update (`{ ... }`) lowered through
+    /// `lang::ocaml::__sigil_collection`.
+    OcamlCollection(OcamlCollectionKindPlan),
+    /// An OCaml comma-separated tuple (`(a, b)` flat vs `( a,\n  b )` broken,
+    /// zero trailing commas) lowered through `lang::ocaml::__sigil_tuple`.
+    OcamlTuple,
+    /// An OCaml consistent space-breaking chain (`|>` pipe chain or
+    /// `a -> b -> c` arrow type) lowered through
+    /// `lang::ocaml::__sigil_consistent_group`.
+    OcamlConsistentGroup,
+    /// An OCaml attached right-hand side (`= rhs`, `= rhs in`, `: type`, or
+    /// `Constructor { ... }`) lowered through `lang::ocaml::__sigil_attached_rhs`.
+    OcamlAttachedRhs(OcamlAttachedRhsKindPlan),
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -366,7 +424,11 @@ impl LayoutPlan {
             | Self::PhpAttachedEqualsRhs(_)
             | Self::PhpAttachedMatchArrowRhs
             | Self::PhpHuggingCall
-            | Self::PhpHeaderClause { .. } => true,
+            | Self::PhpHeaderClause { .. }
+            | Self::OcamlCollection(_)
+            | Self::OcamlTuple
+            | Self::OcamlConsistentGroup
+            | Self::OcamlAttachedRhs(_) => true,
         }
     }
 }
@@ -610,6 +672,7 @@ pub(crate) enum SeparatorIntent {
         inline_soft_break: bool,
         trailing_comma_cap: LoopTrailingCommaCap,
     },
+    SemicolonSpace,
     Space,
 }
 

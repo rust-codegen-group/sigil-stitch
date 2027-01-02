@@ -9,7 +9,6 @@ use crate::code_block::{CodeBlock, CodeBlockBuilder};
 use crate::code_node::CodeNode;
 use crate::error::{FunctionLoweringError, SigilStitchError};
 use crate::spec::fun_spec::ValidatedFunction;
-use crate::spec::parameter_spec::ParameterSpec;
 use crate::spec::where_spec::{GenericParamView, WhereConstraint};
 use crate::type_name::TypeName;
 
@@ -53,22 +52,6 @@ impl SignatureBuilder {
     pub(crate) fn append_to(self, block: &mut CodeBlockBuilder) {
         block.push_nodes(self.nodes);
     }
-}
-
-pub(crate) fn curried_parameter_list(
-    parameters: &[ParameterSpec],
-    mut emit_parameter: impl FnMut(&mut CodeBlockBuilder, &ParameterSpec),
-) -> Result<CodeBlock, SigilStitchError> {
-    let mut block = CodeBlock::builder();
-    for (index, parameter) in parameters.iter().enumerate() {
-        if index > 0 {
-            block.add(" ", ());
-        }
-        block.add("(", ());
-        emit_parameter(&mut block, parameter);
-        block.add(")", ());
-    }
-    block.build()
 }
 
 /// Validate constraints for a language that lowers every subject onto a
@@ -152,6 +135,7 @@ mod tests {
     use crate::lang::swift::Swift;
     use crate::spec::fun_spec::FunSpec;
     use crate::spec::modifiers::DeclarationContext;
+    use crate::spec::parameter_spec::ParameterSpec;
     use crate::spec::where_spec::{GenericParamDomain, GenericParamSpec};
 
     #[test]

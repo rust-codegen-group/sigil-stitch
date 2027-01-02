@@ -1497,3 +1497,52 @@ fn postfix_inc_dec_span_adjacency_and_interpolation_lookahead() {
         }
     }
 }
+
+#[test]
+fn ocaml_cons_arrow_optional_and_label_colon_annotations() {
+    // OCaml `::` is always list cons (`DoubleColonOp`), never `PathSepComplete`
+    // or `MethodCallColon`, even when span-adjacent to operands.
+    for (src, first_colon) in [
+        ("x::xs", 1),
+        ("foo::bar", 1),
+        ("x :: xs", 1),
+        ("$N(head)::$N(tail)", 3),
+    ] {
+        let a = annotate_lang(src, MacroLang::OCaml);
+        assert_eq!(
+            ann_at(&a, first_colon),
+            TokenAnnotation::DoubleColonOp,
+            "first `:` for {src}"
+        );
+        assert_eq!(
+            ann_at(&a, first_colon + 1),
+            TokenAnnotation::Normal,
+            "second `:` for {src}"
+        );
+    }
+
+    // OCaml `->` is always a spaced function/match arrow, never `ArrowOp`.
+    let arrow = annotate_lang("a->b", MacroLang::OCaml);
+    assert_eq!(ann_at(&arrow, 1), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&arrow, 2), TokenAnnotation::Normal);
+
+    // OCaml `?(x = 1)` and `?$N(label):int` annotate `?` as `NullablePrefix`.
+    let opt_paren = annotate_lang("let f ?(x = 1) = x", MacroLang::OCaml);
+    // "let" "f" "?" "(x = 1)" "=" "x"
+    assert_eq!(ann_at(&opt_paren, 2), TokenAnnotation::NullablePrefix);
+
+    let opt_interp = annotate_lang("let f ?$N(label):$N(v) = v", MacroLang::OCaml);
+    // "let" "f" "?" "$" "N" "(label)" ":" "$" "N" "(v)" "=" "v"
+    assert_eq!(ann_at(&opt_interp, 2), TokenAnnotation::NullablePrefix);
+    assert_eq!(ann_at(&opt_interp, 6), TokenAnnotation::MethodCallColon);
+
+    // Labeled type variable `lbl:'a` and labeled argument `~lbl:$N(v)` annotate `:` tight.
+    let lbl_ty = annotate_lang("val f : lbl:'a -> 'a", MacroLang::OCaml);
+    // "val" "f" ":" "lbl" ":" "'" "a" "-" ">" "'" "a"
+    assert_eq!(ann_at(&lbl_ty, 2), TokenAnnotation::Normal);
+    assert_eq!(ann_at(&lbl_ty, 4), TokenAnnotation::MethodCallColon);
+
+    let tilde_interp = annotate_lang("f ~lbl:$N(v)", MacroLang::OCaml);
+    // "f" "~" "lbl" ":" "$" "N" "(v)"
+    assert_eq!(ann_at(&tilde_interp, 3), TokenAnnotation::MethodCallColon);
+}

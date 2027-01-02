@@ -5,7 +5,9 @@
 #
 # Update versions and SHA-256 digests here. Each formatter builds in its own
 # stage so BuildKit downloads them in parallel and adding or bumping one tool
-# does not invalidate unrelated layers.
+# does not invalidate unrelated layers. `tool-ocamlformat` builds pinned
+# `ocamlformat.${OCAMLFORMAT_VERSION}` via `opam` from `opam.ocaml.org` because
+# upstream does not publish prebuilt Linux ELF binaries.
 # ==============================================================================
 
 # Base OS and language runtimes
@@ -15,6 +17,7 @@ ARG RUST_VERSION=1.101.0
 ARG GO_VERSION=1.24.13
 ARG TEMURIN_JDK_VERSION=21.0.13.1_2
 ARG DOTNET_RUNTIME_VERSION=10.0.16
+ARG OCAML_VERSION=5.5
 
 # Test runner
 ARG CARGO_NEXTEST_VERSION=0.9.155
@@ -57,6 +60,8 @@ ARG SHFMT_SHA256=f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e4
 
 ARG MAGO_VERSION=1.74.1
 ARG MAGO_SHA256=fe41f72c11d31455fac8784f0f26a89b9c0035467cfa72e3effdc0abaaecbb7b
+
+ARG OCAMLFORMAT_VERSION=0.30.0
 
 # ==============================================================================
 # Runtime and toolchain stages
@@ -240,6 +245,15 @@ RUN set -eux; \
     install -m 0755 "/tmp/mago/mago-${MAGO_VERSION}-x86_64-unknown-linux-musl/mago" /out/usr/local/bin/mago; \
     rm -rf /tmp/mago /tmp/mago.tar.gz
 
+FROM ocaml/opam:ubuntu-${UBUNTU_VERSION}-ocaml-${OCAML_VERSION} AS tool-ocamlformat
+ARG OCAMLFORMAT_VERSION
+RUN set -eux; \
+    opam repository set-url default https://opam.ocaml.org; \
+    opam update -y; \
+    opam install -y --confirm-level=unsafe-yes "ocamlformat.${OCAMLFORMAT_VERSION}"; \
+    mkdir -p /home/opam/out; \
+    install -m 0755 "$(opam var bin)/ocamlformat" /home/opam/out/ocamlformat
+
 # ==============================================================================
 # Final oracle-formatters environment image
 # ==============================================================================
@@ -260,6 +274,7 @@ ARG DART_VERSION
 ARG RUBYFMT_VERSION
 ARG SHFMT_VERSION
 ARG MAGO_VERSION
+ARG OCAMLFORMAT_VERSION
 
 LABEL org.opencontainers.image.source="https://github.com/rust-codegen-group/sigil-stitch" \
       org.opencontainers.image.description="Prebuilt pinned oracle formatter environment for sigil-stitch" \
@@ -301,6 +316,7 @@ COPY --from=tool-dart /out/opt/oracle /opt/oracle
 COPY --from=tool-rubyfmt /out/usr/local/bin/rubyfmt /usr/local/bin/rubyfmt
 COPY --from=tool-shfmt /out/usr/local/bin/shfmt /usr/local/bin/shfmt
 COPY --from=tool-mago /out/usr/local/bin/mago /usr/local/bin/mago
+COPY --from=tool-ocamlformat /home/opam/out/ocamlformat /usr/local/bin/ocamlformat
 
 RUN find /opt/java/openjdk/lib -name '*.so' -exec dirname '{}' ';' | sort -u > /etc/ld.so.conf.d/docker-openjdk.conf \
     && ldconfig \
@@ -327,6 +343,7 @@ ENV LANG=en_US.UTF-8 \
     SIGIL_RUBYFMT_BIN=/usr/local/bin/rubyfmt \
     SIGIL_SHFMT_BIN=/usr/local/bin/shfmt \
     SIGIL_MAGO_BIN=/usr/local/bin/mago \
+    SIGIL_OCAMLFORMAT_BIN=/usr/local/bin/ocamlformat \
     ORACLE_EXPECTED_SWIFT_VERSION="${SWIFT_VERSION}" \
     ORACLE_EXPECTED_RUFF_VERSION="${RUFF_VERSION}" \
     ORACLE_EXPECTED_OXFMT_VERSION="${OXFMT_VERSION}" \
@@ -338,6 +355,7 @@ ENV LANG=en_US.UTF-8 \
     ORACLE_EXPECTED_RUBYFMT_VERSION="${RUBYFMT_VERSION}" \
     ORACLE_EXPECTED_SHFMT_VERSION="${SHFMT_VERSION}" \
     ORACLE_EXPECTED_MAGO_VERSION="${MAGO_VERSION}" \
+    ORACLE_EXPECTED_OCAMLFORMAT_VERSION="${OCAMLFORMAT_VERSION}" \
     PATH="/usr/local/cargo/bin:/opt/java/openjdk/bin:/usr/share/dotnet:/opt/oracle/dart-${DART_VERSION}/dart-sdk/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 COPY --chmod=0755 scripts/verify-oracle-env.sh /usr/local/bin/verify-oracle-env

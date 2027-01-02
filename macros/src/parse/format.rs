@@ -74,6 +74,11 @@ pub(super) fn tokens_to_format_with_policy(
             context,
             |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
         ),
+        MacroSpacingPolicy::OCaml(context) => {
+            super::ocaml_groups::format_special(tokens, context, |fragment, fragment_policy| {
+                format_regular_tokens(fragment, lang, fragment_policy)
+            })
+        }
         MacroSpacingPolicy::Php(context) => {
             super::php_groups::format_special(tokens, context, |fragment, fragment_policy| {
                 format_regular_tokens(fragment, lang, fragment_policy)
@@ -1022,6 +1027,28 @@ fn tokens_to_format_inner(
                 if let MacroSpacingPolicy::Shell(shell_ctx) = group_policy
                     && let Some(special_group) = super::shell_groups::format_special_group(
                         shell_ctx,
+                        g,
+                        &inner,
+                        |fragment, fragment_policy| {
+                            format_regular_tokens(fragment, lang, fragment_policy)
+                        },
+                    )
+                {
+                    match special_group {
+                        Ok(arg) => formatted.push_argument(arg),
+                        Err(error) => combine(&mut errors, error),
+                    }
+                    state.colon_ctx = saved_ctx;
+                    state.ternary_depth = saved_ternary_depth;
+                    state.prev = prev_after_group_close(tokens, annotations, pos, g, lang);
+                    state.prev_specifier_end = None;
+                    pos += 1;
+                    continue;
+                }
+
+                if let MacroSpacingPolicy::OCaml(ocaml_ctx) = group_policy
+                    && let Some(special_group) = super::ocaml_groups::format_special_group(
+                        ocaml_ctx,
                         g,
                         &inner,
                         |fragment, fragment_policy| {

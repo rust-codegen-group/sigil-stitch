@@ -3,6 +3,8 @@ mod builder_edge_cases;
 mod builder_functions;
 mod builder_imports;
 mod builder_types;
+mod layout_tests;
+mod ocamlformat_compatibility;
 mod quote_basic;
 mod quote_control_flow;
 mod quote_edge_cases;

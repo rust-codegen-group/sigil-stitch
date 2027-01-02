@@ -287,10 +287,19 @@ fn generic_closed_sums_are_preserved_only_for_proven_combinations() {
         render(
             sigil_stitch::lang::ocaml::OCaml::new(),
             "maybe.ml",
-            ocaml,
+            ocaml.clone(),
             100
         ),
-        "type 'a maybe =\n  None\n  | Some of 'a\n"
+        "type 'a maybe = None | Some of 'a\n"
+    );
+    assert_eq!(
+        render(
+            sigil_stitch::lang::ocaml::OCaml::new(),
+            "maybe.ml",
+            ocaml,
+            24
+        ),
+        "type 'a maybe =\n  | None\n  | Some of 'a\n"
     );
 
     let scala = ClosedSumSpec::builder("Maybe")
