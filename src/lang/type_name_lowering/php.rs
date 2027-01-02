@@ -3,10 +3,17 @@
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{concat, join_soft, literal, qualified, terminal};
+use crate::type_name_lowering::structure::{concat, literal, qualified, terminal};
 
-fn infix(items: Vec<CodeBlock>, separator: &str) -> CodeBlock {
-    join_soft(items, separator.trim_start())
+fn compact_infix(items: Vec<CodeBlock>, separator: &str) -> CodeBlock {
+    let mut parts = Vec::with_capacity(items.len().saturating_mul(2));
+    for (index, item) in items.into_iter().enumerate() {
+        if index > 0 {
+            parts.push(literal(separator));
+        }
+        parts.push(item);
+    }
+    concat(parts)
 }
 
 fn prefix(prefix: &str, inner: CodeBlock) -> CodeBlock {
@@ -18,7 +25,10 @@ fn union_member(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError> {
         TypeName::Optional(inner) if matches!(inner.as_ref(), TypeName::Optional(_)) => {
             union_member(inner)
         }
-        TypeName::Optional(inner) => Ok(infix(vec![union_member(inner)?, literal("null")], " | ")),
+        TypeName::Optional(inner) => Ok(compact_infix(
+            vec![union_member(inner)?, literal("null")],
+            "|",
+        )),
         TypeName::Intersection(_) => Ok(concat([literal("("), lower(type_name)?, literal(")")])),
         _ => lower(type_name),
     }
@@ -52,16 +62,16 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Array(_) | TypeName::ReadonlyArray(_) => Err(unsupported(
             "PHP array element types require a documentation-type context",
         ))?,
-        TypeName::Union(members) => infix(
+        TypeName::Union(members) => compact_infix(
             members.iter().map(union_member).collect::<Result<_, _>>()?,
-            " | ",
+            "|",
         ),
-        TypeName::Intersection(members) => infix(
+        TypeName::Intersection(members) => compact_infix(
             members
                 .iter()
                 .map(intersection_member)
                 .collect::<Result<_, _>>()?,
-            " & ",
+            "&",
         ),
         TypeName::Pointer(_) => Err(unsupported("PHP has no pointer type expression"))?,
         TypeName::Slice(_) => Err(unsupported("PHP has no slice type expression"))?,

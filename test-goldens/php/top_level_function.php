@@ -1,3 +1,4 @@
-function greet(string $name): string {
+function greet(string $name): string
+{
     return "Hello, " . $name . "!";
 }

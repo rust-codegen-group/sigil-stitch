@@ -1,6 +1,7 @@
 /**
  * Add returns the sum of two integers.
  */
-function add(int $a, int $b): int {
+function add(int $a, int $b): int
+{
     return $a + $b;
 }

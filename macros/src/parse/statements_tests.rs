@@ -1647,3 +1647,184 @@ fn dart_control_flow_switch_and_error_accumulation() {
         ]
     );
 }
+
+#[test]
+fn php_control_flow_declarations_switch_and_error_accumulation() {
+    // Non-empty Allman declarations (`class`, `interface`, `trait`, `enum`,
+    // named `function`/method) emit `Statement::BraceBlock`, while empty ones
+    // collapse onto one inline `Statement::Line`.
+    for decl in [
+        "class Box {\n    public int $$x;\n}",
+        "interface Runner {\n    public function run(): void;\n}",
+        "trait Helper {\n    public function help(): void {}\n}",
+        "enum Color: string {\n    case Red = \"red\";\n}",
+        "public function work(int $$a): int {\n    return $$a;\n}",
+        "class WithSemi {\n    public int $$x;\n};",
+    ] {
+        let stmt = parse_stmt_lang(decl, MacroLang::Php);
+        assert!(
+            matches!(stmt, Statement::BraceBlock { .. }),
+            "expected BraceBlock for PHP declaration {decl:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    for empty_decl in [
+        "class Empty {}",
+        "interface Marker {}",
+        "trait Blank {}",
+        "enum EmptyEnum {}",
+        "public function noop(): void {}",
+    ] {
+        let stmt = parse_stmt_lang(empty_decl, MacroLang::Php);
+        assert!(
+            matches!(stmt, Statement::Line(_)),
+            "expected collapsed inline Line for {empty_decl:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // `try`/`catch`/`finally` chains into one `ControlFlow` with compact union
+    // exception types in `catch (...)`.
+    let try_stmt = parse_stmt_lang(
+        "try { work(); } catch (FirstException|SecondException $$e) { log($$e); } finally { cleanup(); }",
+        MacroLang::Php,
+    );
+    let Statement::ControlFlow { branches, ending } = try_stmt else {
+        panic!("expected ControlFlow for PHP try/catch/finally");
+    };
+    assert_eq!(branches.len(), 3);
+    assert_eq!(branches[0].condition.format(), "try");
+    assert_eq!(
+        branches[1].condition.format(),
+        "catch (FirstException|SecondException $e)"
+    );
+    assert_eq!(branches[2].condition.format(), "finally");
+    assert!(matches!(ending, crate::ir::ControlFlowEnding::Default));
+
+    // `do { ... } while (...);` attaches trailing clause.
+    let do_stmt = parse_stmt_lang("do {\n    step();\n} while ($$more);", MacroLang::Php);
+    let Statement::ControlFlow { branches, ending } = do_stmt else {
+        panic!("expected ControlFlow for PHP do/while");
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].condition.format(), "do");
+    let crate::ir::ControlFlowEnding::TrailingClause(clause) = ending else {
+        panic!("expected TrailingClause for PHP do/while");
+    };
+    assert!(clause.terminated);
+
+    // Closures, `match (...) { ... };`, and anonymous classes preserve trailing `;`.
+    for expr_block in [
+        "$$fn = function (int $$x) use ($$y): int {\n    return $$x + $$y;\n};",
+        "$$label = match ($$code) {\n    1 => \"one\",\n    default => \"other\",\n};",
+        "$$obj = new class($$a) {\n    public function run(): void {}\n};",
+    ] {
+        let stmt = parse_stmt_lang(expr_block, MacroLang::Php);
+        assert!(
+            matches!(
+                stmt,
+                Statement::ControlFlow {
+                    ending: crate::ir::ControlFlowEnding::Semicolon,
+                    ..
+                }
+            ),
+            "expected ControlFlowEnding::Semicolon for {expr_block:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // Empty closures and anonymous classes collapse inline and preserve `;`.
+    for empty_expr in ["$$fn = function (): void {};", "$$obj = new class {};"] {
+        let stmt = parse_stmt_lang(empty_expr, MacroLang::Php);
+        assert!(
+            matches!(stmt, Statement::Terminated(_)),
+            "expected Terminated inline statement for {empty_expr:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // `switch` statements keep `case:` / `default:` at `+1x` and indent case
+    // body statements to `+2x`, while `match` expressions do not add extra indent.
+    let sw = parse_stmt_lang(
+        "switch ($$code) {\n    case 0:\n    case 1:\n        handleSmall();\n        break;\n    default:\n        handleOther();\n        break;\n}",
+        MacroLang::Php,
+    );
+    let Statement::ControlFlow { branches, .. } = sw else {
+        panic!("expected ControlFlow for PHP switch");
+    };
+    let kinds: Vec<&str> = branches[0].body.iter().map(stmt_kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "Line",
+            "Line",
+            "Indent",
+            "Statement",
+            "Statement",
+            "Dedent",
+            "Line",
+            "Indent",
+            "Statement",
+            "Statement",
+            "Dedent",
+        ]
+    );
+
+    // Multi-error accumulation across Allman declaration header + body,
+    // `try`/`catch`/`finally`, `do`/`while`, and missing `{` diagnostics.
+    let decl_input: TokenStream =
+        "Php { class $N(struct) extends $T(let) { public function $N(enum)(): void { $L(for); } } }"
+            .parse()
+            .unwrap();
+    let decl_err = match super::super::parse_input(decl_input) {
+        Ok(_) => panic!("expected PHP declaration header + body errors"),
+        Err(err) => err,
+    };
+    assert_eq!(decl_err.into_iter().count(), 4);
+
+    // Same-line failing PHP Allman declarations preserve `next_pos` so the
+    // second declaration's diagnostics are accumulated rather than dropped.
+    let same_line_decls: TokenStream =
+        "Php { class $N(struct) { $L(let); } class $N(enum) { $L(for); } }"
+            .parse()
+            .unwrap();
+    let same_line_err = match super::super::parse_input(same_line_decls) {
+        Ok(_) => panic!("expected accumulated errors from both same-line PHP declarations"),
+        Err(err) => err,
+    };
+    assert_eq!(same_line_err.into_iter().count(), 4);
+
+    let try_input: TokenStream =
+        "Php { try { $L(let); } catch ($T(struct) $$e) { $L(enum); } finally { $L(for); } }"
+            .parse()
+            .unwrap();
+    let try_err = match super::super::parse_input(try_input) {
+        Ok(_) => panic!("expected PHP try/catch/finally errors"),
+        Err(err) => err,
+    };
+    assert_eq!(try_err.into_iter().count(), 4);
+
+    let do_input: TokenStream = "Php { do { $L(let); } while ($N(struct)); }"
+        .parse()
+        .unwrap();
+    let do_err = match super::super::parse_input(do_input) {
+        Ok(_) => panic!("expected PHP do/while errors"),
+        Err(err) => err,
+    };
+    assert_eq!(do_err.into_iter().count(), 2);
+
+    let missing_brace: TokenStream = "Php { try { $L(let); } catch (Exception $$e) }"
+        .parse()
+        .unwrap();
+    let missing_err = match super::super::parse_input(missing_brace) {
+        Ok(_) => panic!("expected missing brace error after PHP catch"),
+        Err(err) => err,
+    };
+    let messages: Vec<String> = missing_err.into_iter().map(|e| e.to_string()).collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[1].contains("expected `{` after `catch`/`finally`"),
+        "{messages:?}"
+    );
+}

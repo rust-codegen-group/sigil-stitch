@@ -387,9 +387,12 @@ fn php_and_scala_own_their_accessor_method_grammar() {
         120,
     )
     .unwrap();
-    assert!(php.contains("public function getName(): String {"), "{php}");
     assert!(
-        php.contains("public function setName(String $value) {"),
+        php.contains("public function getName(): String\n{"),
+        "{php}"
+    );
+    assert!(
+        php.contains("public function setName(String $value)\n{"),
         "{php}"
     );
 

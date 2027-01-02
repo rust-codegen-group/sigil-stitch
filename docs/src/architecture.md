@@ -592,6 +592,28 @@ and 100 by the pinned `shfmt v3.15.0` oracle (`just shfmt-shell`, `-ln bash`
 and `-ln zsh`). Opaque `$L`, raw bodies, and runtime source remain caller-owned
 escape hatches.
 
+PHP's private layout planner (`src/lang/php_layout.rs`) lowers structured
+declaration headers (`class`, `abstract class`, `interface`, `trait`, `enum`,
+and `Newtype` with independent `+1x` `extends` and `implements` clauses, Allman
+`\n{` opening braces on non-empty declarations, collapsed ` {}` empty bodies,
+and forced multiline promoted-property `Newtype` constructors), function,
+method, and constructor signatures (PER-CS 2.0 `abstract` before visibility,
+coupled `(...)` parameter lists with `IfBroken` trailing commas, single-line
+Allman `\n{` versus broken-parameter K&R ` {` braces, and collapsed ` {}`
+empty bodies), compact PHP 8.2 union (`A|B`), intersection (`A&B`), DNF
+(`(A&B)|null`), and nullable (`?T`) type expressions, structured `#[Attr(...)]`
+attributes, fields with width-aware `= init` attachment, properties lowering
+separate getter and setter methods with a separating blank line, enums, and
+case-insensitively sorted `use` imports (`0-9` < `\` < `_` < `a-z`,
+deduplicated by `(fqn, alias)` with no trailing blank line on import-only
+files) into the same `LayoutBlock` carrier. PHP keeps `Php::render_block_open`
+K&R (`" {"`) for control flow, closures, `match`, and anonymous classes while
+lowering quoted Allman declarations through `Statement::BraceBlock`, and is
+verified as a fixed point across widths 45, 60, 80, and 100 in both 4-space
+(`Php::new()`) and 2-space (`Php::new().with_indent("  ")`) styles by the
+pinned `mago 1.74.1` oracle (`just mago-php`). Opaque `$L`, raw bodies, and
+runtime source remain caller-owned escape hatches.
+
 The builder (`CodeBlockBuilder`) validates argument counts and indent balance
 before producing a reusable block. Prefer the builder to unchecked mutation
 through `CodeBlock::nodes_mut()`.

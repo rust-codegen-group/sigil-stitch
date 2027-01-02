@@ -513,7 +513,7 @@ sigil_quote!(TypeScript {
 # }
 ```
 
-In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, `Dart`, `Bash`, and `Zsh`, inline `$comment(...)` emits a
+In `JavaScript`, `TypeScript`, `Python`, `Rust`, `Go`, `C`, `Cpp`, `Java`, `Lua`, `Ruby`, `Swift`, `Kotlin`, `Scala`, `CSharp`, `Dart`, `Bash`, `Zsh`, and `Php`, inline `$comment(...)` emits a
 deferred line suffix (`LineSuffix`), so statement terminators and list
 separators land before the comment without drifting onto the next line:
 
@@ -541,7 +541,7 @@ Both `f(a, $comment("A") b)` and `f(a $comment("A"), b)` attach `// A` (or
 in Bash and Zsh space-separated arrays (`ITEMS=(a $comment("A") b)`), `# A`
 attaches to `a` and breaks the enclosing array cleanly without commas.
 Statement-end comments in JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua,
-Ruby, Swift, Kotlin, Scala, C#, Dart, Bash, and Zsh do not charge against the preceding code width; Swift uses a
+Ruby, Swift, Kotlin, Scala, C#, Dart, Bash, Zsh, and PHP do not charge against the preceding code width; Swift uses a
 two-space separator (`spacesBeforeEndOfLineComments: 2`), while in Go, inline
 comments align in columns across adjacent statements, calls, composite literals,
 type arguments, and paren-block entries while staying single-space separated in
@@ -1622,7 +1622,7 @@ escape hatches remains governed by the structured contract. The shared macro
 walker keeps Python grammar policy private, while the renderer interprets only
 the language-neutral layout carrier.
 
-## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, C#, Dart, Ruby, Bash, and Zsh structured groups and inline comments
+## JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Swift, Kotlin, Scala, C#, Dart, Ruby, Bash, Zsh, and PHP structured groups and inline comments
 
 `sigil_quote!(JavaScript { ... })`, `sigil_quote!(TypeScript { ... })`,
 `sigil_quote!(Rust { ... })`, `sigil_quote!(Go { ... })`,
@@ -1631,7 +1631,8 @@ the language-neutral layout carrier.
 `sigil_quote!(Swift { ... })`, `sigil_quote!(Kotlin { ... })`,
 `sigil_quote!(Scala { ... })`, `sigil_quote!(CSharp { ... })`,
 `sigil_quote!(Dart { ... })`, `sigil_quote!(Ruby { ... })`,
-`sigil_quote!(Bash { ... })`, and `sigil_quote!(Zsh { ... })` follow the same
+`sigil_quote!(Bash { ... })`, `sigil_quote!(Zsh { ... })`, and
+`sigil_quote!(Php { ... })` follow the same
 language-owned macro policy seam:
 
 - **JavaScript**: Delimited calls, function/method/arrow parameters (including
@@ -1795,6 +1796,20 @@ language-owned macro policy seam:
   alignable deferred inline `$comment(...)` suffixes are verified against the
   pinned `shfmt v3.15.0` oracle (`just shfmt-shell`) across `-ln bash` and
   `-ln zsh`, 4-space / 2-space / tab indentation, and widths 40, 60, 80, and 100.
+- **PHP**: Coupled calls, parameters (including forced multiline promoted
+  constructor lists), `#[Attr(...)]` attributes, and `[...]` arrays with
+  `IfBroken` trailing commas, single-argument compound hugging calls,
+  independent `+1x` `extends`/`implements` clauses without trailing commas,
+  PER-CS 2.0 Allman declarations and single-line functions versus K&R
+  multiline-param functions and control flow, collapsed empty `{}` bodies,
+  semicolon-preserving closures/`match`/anonymous classes, `try`/`catch`/`finally`
+  and `do`/`while` chains, `switch` statement `+1x` `case:` / `+2x` body
+  indentation separate from `match` expressions, `.` concat / `.=` / `...` /
+  `?->` / `declare(strict_types=1)` / `(int) $x` casts / compact type-position
+  `|`/`&`/DNF versus spaced bitwise `|`/`&`, width-aware `= rhs` and `match`
+  `=> rhs` attachment, and deferred inline `$comment(...)` suffixes are verified
+  against the pinned `mago 1.74.1` oracle (`just mago-php`) across widths 45,
+  60, 80, and 100 in both 4-space and 2-space indentation styles.
 
 See [Language-Aware Tokenizer (MacroLang)](macrolang.md) for the exact
 classification rules and conservative boundaries.

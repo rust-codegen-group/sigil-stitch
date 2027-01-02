@@ -155,6 +155,11 @@ pub(super) fn classify(
     if lang.is_shell() {
         return super::shell_groups::classify_shell_brace(prefix_tokens, group, after_tokens, lang);
     }
+    // PHP classifies collapsed empty declaration/closure/anonymous-class `{}`
+    // blocks as literal and all other braces as structured blocks.
+    if lang.is_php() {
+        return super::php_groups::classify_php_brace(prefix_tokens, group, after_tokens);
+    }
     if looks_like_control_flow_header(prefix_tokens, lang) {
         return BraceKind::ControlFlow;
     }

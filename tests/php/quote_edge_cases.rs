@@ -154,7 +154,7 @@ fn test_nullable_type() {
     .unwrap();
     let output = render(&block);
     assert!(
-        output.contains("function findUser(int $id): ?User {"),
+        output.contains("function findUser(int $id): ?User\n{"),
         "expected space before nullable return type, got:\n{output}"
     );
     assert!(

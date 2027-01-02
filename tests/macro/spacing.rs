@@ -964,7 +964,7 @@ fn test_cross_language_adjacent_interpolations_and_generic_operators() {
             return $$u;
         }
         public ?$T(user) $$current;
-    }, "function find(?User $u): ?User {\n    return $u;\n}\npublic ?User $current;\n");
+    }, "function find(?User $u): ?User\n{\n    return $u;\n}\npublic ?User $current;\n");
 
     assert_quote!(OCaml, {
         let f ?$N(label) x = x
@@ -1102,7 +1102,7 @@ fn test_nullable_prefix_and_ruby_symbol_interpolation_end_to_end() {
         function foo(int $$x, ?User $$y): ?User {
             return $$y;
         }
-    }, "public ?User $user;\nfunction foo(int $x, ?User $y): ?User {\n    return $y;\n}\n");
+    }, "public ?User $user;\nfunction foo(int $x, ?User $y): ?User\n{\n    return $y;\n}\n");
 
     assert_quote!(OCaml, {
         let f ?label x = x
@@ -1176,7 +1176,7 @@ fn test_cross_language_bang_and_non_ternary_question_boundaries_end_to_end() {
     assert_quote!(Php, {
         $$v = $$x ?a : b;
         foo(res: $$x ? $$a?->b() : $$c, next: 1);
-    }, "$v = $x ? a : b;\nfoo(res: $x ? $a ?->b() : $c, next: 1);\n");
+    }, "$v = $x ? a : b;\nfoo(res: $x ? $a?->b() : $c, next: 1);\n");
 
     let none_sym = "none";
     let some_sym = "some";

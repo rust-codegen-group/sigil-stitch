@@ -183,7 +183,7 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
   `just book-test` (`cargo test --locked --manifest-path docs/Cargo.toml --doc`),
   keeping [docs/book_tests.rs](../docs/book_tests.rs) aligned with
   [docs/src/SUMMARY.md](../docs/src/SUMMARY.md).
-- **Keep UI, Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Ruby, Swift, Kotlin, Scala, C#, Dart, Bash/Zsh, and semver gates green.** Update `trybuild` fixtures under
+- **Keep UI, Python, JavaScript, TypeScript, Rust, Go, C, C++, Java, Lua, Ruby, Swift, Kotlin, Scala, C#, Dart, Bash/Zsh, PHP, and semver gates green.** Update `trybuild` fixtures under
   `tests/ui/` for macro or deprecation diagnostics, verify Python formatting
   changes with `just ruff-python`, verify JavaScript formatting changes with
   `just oxfmt-javascript`, verify TypeScript formatting changes with
@@ -199,7 +199,8 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
   `just scalafmt-scala`, verify C# formatting changes with
   `just csharpier-csharp`, verify Dart formatting changes with
   `just dart-format-dart`, verify Bash and Zsh formatting changes with
-  `just shfmt-shell`, and
+  `just shfmt-shell`, verify PHP formatting changes with
+  `just mago-php`, and
   verify public API changes against `just semver-check`.
 
 ## Enforcement and verification
@@ -229,6 +230,7 @@ accessors for inspection. Preserve typed causes when adding diagnostic context.
 | C# CSharpier compatibility | `just csharpier-csharp` |
 | Dart `dart format` compatibility | `just dart-format-dart` |
 | Bash and Zsh `shfmt` compatibility | `just shfmt-shell` |
+| PHP Mago compatibility | `just mago-php` |
 | Minimum supported Rust version (`1.88.0`) | `cargo check --workspace` on Rust 1.88.0 |
 | Coverage (pooled profraw cleanup) | `just coverage-nextest` |
 | Ownership, API shape, error & lowering design | Code review against this document |

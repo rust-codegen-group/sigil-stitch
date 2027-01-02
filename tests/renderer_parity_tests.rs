@@ -963,7 +963,7 @@ fn expected_type_name(language: &str, kind: TypeNameExampleKind) -> ExpectedType
         Union => output_for(
             language,
             &[
-                ("php", "Value | Other"),
+                ("php", "Value|Other"),
                 ("python", "Value | Other"),
                 ("scala", "Value | Other"),
                 ("typescript", "Value | Other"),
@@ -972,7 +972,7 @@ fn expected_type_name(language: &str, kind: TypeNameExampleKind) -> ExpectedType
         Intersection => output_for(
             language,
             &[
-                ("php", "Value & Other"),
+                ("php", "Value&Other"),
                 ("scala", "Value & Other"),
                 ("swift", "Value & Other"),
                 ("typescript", "Value & Other"),

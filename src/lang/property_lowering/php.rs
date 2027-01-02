@@ -7,6 +7,9 @@ use crate::error::{PropertyLoweringError, SigilStitchError};
 use crate::lang::capability::{PropertyCapability, PropertyCapabilityProfile, PropertyContext};
 use crate::lang::field_lowering::php::is_valid_identifier;
 use crate::lang::php::Php;
+use crate::lang::php_layout::{
+    self, FunctionBodyShape, FunctionSignatureParts, ParameterListBreak,
+};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 use crate::spec::property_spec::{PropertyIntent, PropertySpec, ValidatedProperty};
@@ -77,27 +80,50 @@ pub(crate) fn lower(
     let mut blocks = Vec::new();
     if let Some(body) = property.getter() {
         let mut block = CodeBlock::builder();
-        emit_preamble(&mut block, lang, property)?;
-        emit_prefix(&mut block, property);
-        block.add("function %L()", accessor_name("get", property.name()));
-        if !property.property_type().is_empty() {
-            block.add(": %T", property.property_type().clone());
-        }
-        emit_body(&mut block, body);
+        emit_preamble(&mut block, lang, property);
+        let getter_name = accessor_name("get", property.name());
+        let return_type =
+            (!property.property_type().is_empty()).then(|| property.property_type().clone());
+        let signature = php_layout::function_signature(FunctionSignatureParts {
+            prefix: format!("{}function ", accessor_prefix(property)),
+            name: &getter_name,
+            params: Vec::new(),
+            suffixes: &[],
+            return_type,
+            param_break: ParameterListBreak::Automatic,
+            body: FunctionBodyShape::NonEmptyBody,
+        });
+        block.push_nodes(signature.nodes);
+        block.add_line();
+        emit_non_empty_body(&mut block, body);
         blocks.push(block.build()?);
     }
     if let Some(setter) = property.setter() {
         let mut block = CodeBlock::builder();
         if property.getter().is_none() {
-            emit_preamble(&mut block, lang, property)?;
+            emit_preamble(&mut block, lang, property);
         }
-        emit_prefix(&mut block, property);
-        block.add("function %L(", accessor_name("set", property.name()));
-        if !property.property_type().is_empty() {
-            block.add("%T ", property.property_type().clone());
-        }
-        block.add("$%L)", lang.escape_reserved(setter.param_name()));
-        emit_body(&mut block, setter.body());
+        let setter_name = accessor_name("set", property.name());
+        let param_type =
+            (!property.property_type().is_empty()).then(|| property.property_type().clone());
+        let param = php_layout::parameter_declaration(
+            param_type,
+            &lang.escape_reserved(setter.param_name()),
+            None,
+        );
+        let body = setter.body();
+        let signature = php_layout::function_signature(FunctionSignatureParts {
+            prefix: format!("{}function ", accessor_prefix(property)),
+            name: &setter_name,
+            params: vec![param],
+            suffixes: &[],
+            return_type: None,
+            param_break: ParameterListBreak::Automatic,
+            body: FunctionBodyShape::NonEmptyBody,
+        });
+        block.push_nodes(signature.nodes);
+        block.add_line();
+        emit_non_empty_body(&mut block, body);
         blocks.push(block.build()?);
     }
     Ok(blocks)
@@ -115,22 +141,23 @@ pub(crate) fn accessor_name(prefix: &str, property_name: &str) -> String {
     )
 }
 
-fn emit_prefix(block: &mut CodeBlockBuilder, property: &PropertySpec) {
+fn accessor_prefix(property: &PropertySpec) -> String {
     let visibility = match property.modifiers().visibility {
-        Visibility::Inherited | Visibility::Public => "public ",
+        Visibility::Inherited
+        | Visibility::Public
+        | Visibility::PublicCrate
+        | Visibility::PublicSuper => "public ",
         Visibility::Private => "private ",
         Visibility::Protected => "protected ",
-        Visibility::PublicCrate | Visibility::PublicSuper => unreachable!(),
     };
-    block.add("%L", visibility);
     if property.modifiers().is_static {
-        block.add("static ", ());
+        format!("{visibility}static ")
+    } else {
+        visibility.to_owned()
     }
 }
 
-fn emit_body(block: &mut CodeBlockBuilder, body: &CodeBlock) {
-    block.add(" {", ());
-    block.add_line();
+fn emit_non_empty_body(block: &mut CodeBlockBuilder, body: &CodeBlock) {
     block.add("%>", ());
     block.add_code(body.clone());
     if !body.ends_with_newline_or_block_close() {
@@ -140,23 +167,15 @@ fn emit_body(block: &mut CodeBlockBuilder, body: &CodeBlock) {
     block.add_line();
 }
 
-fn emit_preamble(
-    block: &mut CodeBlockBuilder,
-    lang: &Php,
-    property: &PropertySpec,
-) -> Result<(), SigilStitchError> {
+fn emit_preamble(block: &mut CodeBlockBuilder, lang: &Php, property: &PropertySpec) {
     if !property.doc().is_empty() {
         let lines: Vec<&str> = property.doc().iter().map(String::as_str).collect();
         block.add("%L", lang.render_doc_comment(&lines));
         block.add_line();
     }
-    for annotation in property.annotation_specs() {
-        block.add_code(annotation.emit_with_syntax("#[", "]")?);
-        block.add_line();
-    }
+    php_layout::emit_annotations(block, property.annotation_specs());
     for annotation in property.annotations() {
         block.add_code(annotation.clone());
         block.add_line();
     }
-    Ok(())
 }

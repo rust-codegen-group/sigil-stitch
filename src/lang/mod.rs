@@ -74,6 +74,7 @@ mod lua_function_lowering;
 mod lua_layout;
 mod ocaml_function_lowering;
 mod php_function_lowering;
+mod php_layout;
 pub(crate) mod property_lowering;
 mod python_function_lowering;
 mod python_layout;

@@ -106,6 +106,19 @@ reviewing a PR. For general Rust rules, see the
   POSIX `foo() { ... }` control-flow functions, `while`/`until`/`select` header
   semicolons, `case` `+0x` arm dedenting + `;;`/`;&`/`;;&` terminators, and
   alignable deferred inline `$comment(...)` suffixes,
+  PHP PER-CS 2.0 Allman `class`/`interface`/`trait`/`enum`/single-line-function
+  `BraceBlock` lowering versus K&R multiline-param functions and control flow,
+  collapsed empty `{}`, forced multiline promoted constructor lists, compact
+  type-position `|`/`&`/DNF versus spaced bitwise `|`/`&`, `.` concat / `.=` /
+  `...` / `?->` / `declare(strict_types=1)` / `(int) $x` casts, tight `fn(` /
+  `new class(` versus spaced `function (` / `use (` / `foreach (` / `elseif (`,
+  `for (...)` skipping `ColonContext::ForRange`, semicolon-preserving closures /
+  `match` / anonymous classes, `try`/`catch`/`finally` and `do`/`while` chains,
+  `switch` statement `+1x` `case:` / `+2x` body indentation separate from
+  `match` expressions, single-argument compound hugging calls, independent
+  `extends`/`implements` header clauses, and width-aware `=` / `match` `=>` RHS
+  wrapping (excluding `.=`, `??=`, control flow, scalar/array/non-`new` calls,
+  and bare `$C`/`$L`),
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
@@ -114,7 +127,7 @@ reviewing a PR. For general Rust rules, see the
   non-collection lists and 1-item collections in Swift; `[...]` subscripts and
   control headers in Kotlin; all comma lists and `$for` loops in Scala;
   `(...)`/`<...>`/indexers/attributes in C#; `<...>` generics and their `$for`
-  loops in Dart), and
+  loops in Dart; `extends`/`implements` clauses in PHP), and
   non-brace control-flow chains such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
@@ -125,6 +138,7 @@ reviewing a PR. For general Rust rules, see the
   [java_groups.rs](../macros/src/parse/java_groups.rs),
   [kotlin_groups.rs](../macros/src/parse/kotlin_groups.rs),
   [lua_groups.rs](../macros/src/parse/lua_groups.rs),
+  [php_groups.rs](../macros/src/parse/php_groups.rs),
   [ruby_groups.rs](../macros/src/parse/ruby_groups.rs),
   [rust_groups.rs](../macros/src/parse/rust_groups.rs),
   [scala_groups.rs](../macros/src/parse/scala_groups.rs),

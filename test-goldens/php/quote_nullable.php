@@ -1,3 +1,4 @@
-function findUser(int $id): ?User {
+function findUser(int $id): ?User
+{
     return null;
 }

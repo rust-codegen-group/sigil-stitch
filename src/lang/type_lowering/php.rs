@@ -2,10 +2,15 @@
 
 #![deny(deprecated)]
 
-use crate::code_block::{Arg, CodeBlock};
+use crate::code_block::{CodeBlock, CodeBlockBuilder};
+use crate::code_node::CodeNode;
 use crate::error::{SigilStitchError, TypeDeclarationError};
-use crate::lang::RendererLang;
 use crate::lang::php::Php;
+use crate::lang::php_layout::{
+    self, BodyEmptiness, FunctionBodyShape, FunctionSignatureParts, ParameterListBreak,
+    TypeHeaderParts,
+};
+use crate::lang::{CodeLang, RendererLang};
 use crate::spec::modifiers::{TypeKind, Visibility};
 use crate::spec::type_spec::{TypeIntent, ValidatedType};
 
@@ -48,82 +53,145 @@ pub(crate) fn lower(
 ) -> Result<Vec<CodeBlock>, SigilStitchError> {
     if type_.kind() == TypeKind::Newtype {
         let mut block = CodeBlock::builder();
-        preamble(&mut block, lang, &type_)?;
-        let target = type_.target_type().expect("validated target").clone();
-        block.add(
-            &format!(
-                "class {} {{ public function __construct(private %T $value) {{}} }}",
-                type_.name()
-            ),
-            target,
-        );
+        preamble(&mut block, lang, &type_);
+        let Some(target) = type_.target_type().cloned() else {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
+                type_name: type_.name().to_string(),
+                reason: "PHP newtype requires a wrapped target type".to_string(),
+            }
+            .into());
+        };
+        let header = php_layout::type_declaration_header(TypeHeaderParts {
+            prefix: format!("class {}", type_.name()),
+            extends: Vec::new(),
+            implements: Vec::new(),
+            emptiness: BodyEmptiness::NonEmpty,
+        });
+        block.push_nodes(header.nodes);
+        block.add_line();
+        block.add("%>", ());
+        let promoted_param = CodeBlock {
+            nodes: vec![
+                CodeNode::Literal("private ".to_owned()),
+                CodeNode::TypeRef(target),
+                CodeNode::Literal(" $value".to_owned()),
+            ],
+        };
+        let ctor = php_layout::function_signature(FunctionSignatureParts {
+            prefix: "public function ".to_owned(),
+            name: "__construct",
+            params: vec![promoted_param],
+            suffixes: &[],
+            return_type: None,
+            param_break: ParameterListBreak::Forced,
+            body: FunctionBodyShape::EmptyBody,
+        });
+        block.push_nodes(ctor.nodes);
+        block.add_line();
+        block.add("%<}", ());
         block.add_line();
         return Ok(vec![block.build()?]);
     }
+
     let mut block = CodeBlock::builder();
-    preamble(&mut block, lang, &type_)?;
-    let mut format = String::new();
+    preamble(&mut block, lang, &type_);
+
+    let mut prefix = String::new();
     if type_.modifiers().is_abstract {
-        format.push_str("abstract ");
+        prefix.push_str("abstract ");
     }
-    format.push_str(match type_.kind() {
+    let keyword = match type_.kind() {
         TypeKind::Class | TypeKind::Struct => "class ",
         TypeKind::Interface => "interface ",
         TypeKind::Trait => "trait ",
         TypeKind::Enum => "enum ",
-        TypeKind::TypeAlias | TypeKind::Newtype => unreachable!(),
+        TypeKind::TypeAlias | TypeKind::Newtype => {
+            return Err(TypeDeclarationError::InvalidTypeDeclaration {
+                type_name: type_.name().to_string(),
+                reason: "unsupported PHP type declaration kind".to_string(),
+            }
+            .into());
+        }
+    };
+    prefix.push_str(keyword);
+    prefix.push_str(type_.name());
+
+    let emptiness = if type_.variants().is_none()
+        && type_.fields().is_none()
+        && type_.properties().is_empty()
+        && type_.methods().is_empty()
+        && type_.extra_members().is_empty()
+    {
+        BodyEmptiness::Empty
+    } else {
+        BodyEmptiness::NonEmpty
+    };
+
+    let header = php_layout::type_declaration_header(TypeHeaderParts {
+        prefix,
+        extends: type_.nominal_super_types().to_vec(),
+        implements: type_.implemented_types().to_vec(),
+        emptiness,
     });
-    format.push_str(type_.name());
-    let mut arguments = Vec::new();
-    if !type_.nominal_super_types().is_empty() {
-        format.push_str(" extends ");
-        for (index, base) in type_.nominal_super_types().iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(base.clone()));
-        }
-    }
-    if !type_.implemented_types().is_empty() {
-        format.push_str(" implements ");
-        for (index, implemented) in type_.implemented_types().iter().enumerate() {
-            if index > 0 {
-                format.push_str(", ");
-            }
-            format.push_str("%T");
-            arguments.push(Arg::TypeName(implemented.clone()));
-        }
-    }
-    format.push_str(" {");
-    block.add(&format, arguments);
+    block.push_nodes(header.nodes);
     block.add_line();
+    if emptiness == BodyEmptiness::Empty {
+        return Ok(vec![block.build()?]);
+    }
+
     block.add("%>", ());
     let variants = common::emit_variants(&mut block, lang, &type_)?;
     let fields = common::emit_fields(&mut block, lang, &type_)?;
-    let properties = if (variants || fields) && !type_.properties().is_empty() {
-        block.add_line();
-        common::emit_properties(&mut block, lang, &type_)?
-    } else {
-        common::emit_properties(&mut block, lang, &type_)?
-    };
-    if (variants || fields || properties) && !type_.methods().is_empty() {
-        block.add_line();
+    let mut emitted_section = variants || fields;
+
+    if !type_.properties().is_empty() {
+        if emitted_section {
+            block.add_line();
+        }
+        emit_properties(&mut block, lang, &type_)?;
+        emitted_section = true;
     }
-    common::emit_methods(&mut block, lang, &type_)?;
-    common::emit_extra_members(&mut block, &type_);
+
+    if !type_.methods().is_empty() {
+        if emitted_section {
+            block.add_line();
+        }
+        common::emit_methods(&mut block, lang, &type_)?;
+        emitted_section = true;
+    }
+
+    if !type_.extra_members().is_empty() {
+        if emitted_section {
+            block.add_line();
+        }
+        common::emit_extra_members(&mut block, &type_);
+    }
+
     block.add("%<}", ());
     block.add_line();
     Ok(vec![block.build()?])
 }
 
-fn preamble(
-    block: &mut crate::code_block::CodeBlockBuilder,
+fn emit_properties(
+    block: &mut CodeBlockBuilder,
     lang: &Php,
     type_: &ValidatedType<'_>,
 ) -> Result<(), SigilStitchError> {
-    common::emit_doc(block, lang, type_);
-    common::emit_structured_annotations(block, type_, "#[", "]")?;
-    common::emit_raw_annotations(block, type_);
+    let mut emitted_any = false;
+    for property in type_.properties() {
+        for accessor_block in lang.lower_property(property.clone())? {
+            if emitted_any {
+                block.add_line();
+            }
+            block.add_code(accessor_block);
+            emitted_any = true;
+        }
+    }
     Ok(())
+}
+
+fn preamble(block: &mut CodeBlockBuilder, lang: &Php, type_: &ValidatedType<'_>) {
+    common::emit_doc(block, lang, type_);
+    php_layout::emit_annotations(block, type_.annotation_specs());
+    common::emit_raw_annotations(block, type_);
 }

@@ -115,6 +115,46 @@ impl TrailingCommaPolicy {
     }
 }
 
+/// PHP `= rhs` wrapping style lowered to
+/// `sigil_stitch::lang::php::PhpEqualsWrapStyle`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhpEqualsWrapStylePlan {
+    Standard,
+    BreakAfterEquals,
+}
+
+impl PhpEqualsWrapStylePlan {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let variant = match self {
+            Self::Standard => "Standard",
+            Self::BreakAfterEquals => "BreakAfterEquals",
+        };
+        let ident = proc_macro2::Ident::new(variant, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::lang::php::PhpEqualsWrapStyle::#ident)
+    }
+}
+
+/// PHP function/method body shape lowered to
+/// `sigil_stitch::lang::php::PhpFunctionBodyShape`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PhpFunctionBodyShapePlan {
+    SignatureOnly,
+    EmptyBody,
+    NonEmptyBody,
+}
+
+impl PhpFunctionBodyShapePlan {
+    pub(crate) fn runtime_value(self) -> proc_macro2::TokenStream {
+        let variant = match self {
+            Self::SignatureOnly => "SignatureOnly",
+            Self::EmptyBody => "EmptyBody",
+            Self::NonEmptyBody => "NonEmptyBody",
+        };
+        let ident = proc_macro2::Ident::new(variant, proc_macro2::Span::call_site());
+        quote!(::sigil_stitch::lang::php::PhpFunctionBodyShape::#ident)
+    }
+}
+
 /// Java delimited list style lowered to `sigil_stitch::lang::java::JavaListKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JavaListKindPlan {
@@ -235,6 +275,21 @@ pub(crate) enum LayoutPlan {
     /// A Bash/Zsh width-aware pipeline (`|`, `|&`) or logical (`&&`, `||`)
     /// command chain lowered through `lang::bash::__sigil_command_chain`.
     ShellCommandChain,
+    /// A PHP `= rhs` right-hand side lowered through
+    /// `lang::php::__sigil_attached_equals_rhs`.
+    PhpAttachedEqualsRhs(PhpEqualsWrapStylePlan),
+    /// A PHP `match` arm `=> rhs` attachment lowered through
+    /// `lang::php::__sigil_attached_match_arrow_rhs`.
+    PhpAttachedMatchArrowRhs,
+    /// A PHP single-compound-argument hugging call (`process([...])`,
+    /// `outer(inner(...))`) lowered through `lang::php::__sigil_hugging_call`.
+    PhpHuggingCall,
+    /// A PHP `extends` / `implements` header clause lowered through
+    /// `lang::php::__sigil_header_clause`.
+    PhpHeaderClause {
+        leading_keyword: &'static str,
+        trailing_text: &'static str,
+    },
     /// A tabular alignment row (`TabRowMode::SingleLineOnly` or `FlushAfterMultiline`).
     TabRow { mode: TabRowModePlan },
 }
@@ -307,7 +362,11 @@ impl LayoutPlan {
             | Self::DartAttachedBlockArrowRhs
             | Self::DartCascade { .. }
             | Self::ShellArray { .. }
-            | Self::ShellCommandChain => true,
+            | Self::ShellCommandChain
+            | Self::PhpAttachedEqualsRhs(_)
+            | Self::PhpAttachedMatchArrowRhs
+            | Self::PhpHuggingCall
+            | Self::PhpHeaderClause { .. } => true,
         }
     }
 }
@@ -430,6 +489,13 @@ pub(crate) enum QuoteArg {
         open: &'static str,
         close: &'static str,
     },
+    PhpFunctionTail {
+        params: Box<FormattedCode>,
+        tail: Box<FormattedCode>,
+        force_break: LayoutForceBreak,
+        trailing_comma: TrailingCommaPolicy,
+        body_shape: PhpFunctionBodyShapePlan,
+    },
     ParsedBlock(Vec<Statement>),
     ParsedSplice(Vec<Statement>),
     Layout {
@@ -454,6 +520,7 @@ impl QuoteArg {
             | Self::TabColumn { .. }
             | Self::TypeScriptTypeAliasRhs(_)
             | Self::DartMixedParams { .. }
+            | Self::PhpFunctionTail { .. }
             | Self::ParsedBlock(_)
             | Self::ParsedSplice(_)
             | Self::Layout { .. } => "%L",

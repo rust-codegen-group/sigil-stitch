@@ -35,7 +35,9 @@ fn arg_kind(arg: &QuoteArg) -> ArgKind {
         QuoteArg::LineSuffixComment { .. } => ArgKind::LineSuffixComment,
         QuoteArg::TabColumn { .. } => ArgKind::ParsedSplice,
         QuoteArg::TypeScriptTypeAliasRhs(_) => ArgKind::TypeScriptTypeAliasRhs,
-        QuoteArg::DartMixedParams { .. } => ArgKind::ParsedSplice,
+        QuoteArg::DartMixedParams { .. } | QuoteArg::PhpFunctionTail { .. } => {
+            ArgKind::ParsedSplice
+        }
         QuoteArg::ParsedBlock(_) => ArgKind::ParsedBlock,
         QuoteArg::ParsedSplice(_) => ArgKind::ParsedSplice,
         QuoteArg::Layout { .. } => ArgKind::ParsedSplice,
@@ -167,13 +169,30 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                             LayoutPlan::DartCascade { .. } => {
                                 out.push_str(&flatten_layout_format(code));
                             }
-                            LayoutPlan::ShellArray { .. } => {
+                            LayoutPlan::ShellArray { .. } | LayoutPlan::PhpHuggingCall => {
                                 out.push('(');
                                 out.push_str(&flatten_layout_format(code));
                                 out.push(')');
                             }
                             LayoutPlan::ShellCommandChain => {
                                 out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::PhpAttachedEqualsRhs(_) => {
+                                out.push_str(" = ");
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::PhpAttachedMatchArrowRhs => {
+                                out.push_str(" => ");
+                                out.push_str(&flatten_layout_format(code));
+                            }
+                            LayoutPlan::PhpHeaderClause {
+                                leading_keyword,
+                                trailing_text,
+                            } => {
+                                out.push_str(leading_keyword);
+                                out.push(' ');
+                                out.push_str(&flatten_layout_format(code));
+                                out.push_str(trailing_text);
                             }
                             LayoutPlan::TabRow { .. } => {
                                 out.push_str(&flatten_layout_format(code));
@@ -193,6 +212,24 @@ fn flatten_layout_format(formatted: &FormattedCode) -> String {
                         out.push_str(&flatten_layout_format(optional));
                         out.push_str(close);
                         out.push(')');
+                    } else if let Some(QuoteArg::PhpFunctionTail {
+                        params,
+                        tail,
+                        body_shape,
+                        ..
+                    }) = args.get(arg_index)
+                    {
+                        out.push('(');
+                        out.push_str(&flatten_layout_format(params));
+                        out.push(')');
+                        out.push_str(&flatten_layout_format(tail));
+                        match body_shape {
+                            crate::ir::PhpFunctionBodyShapePlan::SignatureOnly => {}
+                            crate::ir::PhpFunctionBodyShapePlan::EmptyBody => out.push_str(" {}"),
+                            crate::ir::PhpFunctionBodyShapePlan::NonEmptyBody => {
+                                out.push_str("\n{")
+                            }
+                        }
                     } else if let Some(QuoteArg::TabColumn { kind }) = args.get(arg_index) {
                         if *kind != TabColumnKindPlan::OptionalSpacer {
                             out.push(' ');
@@ -644,7 +681,7 @@ fn postfix_question_does_not_switch_following_colon_to_ternary() {
         "fun foo(x: Int?, y: String)"
     );
     assert_eq!(
-        fmt_lang("function foo(?User $$a): string", MacroLang::Php),
+        fmt_flat_lang("function foo(?User $$a): string", MacroLang::Php),
         "function foo(?User $a): string"
     );
     assert_eq!(
@@ -973,19 +1010,19 @@ fn postfix_question_adjacent_interpolations_and_suffixes_stay_tight() {
 #[test]
 fn nullable_prefix_with_interpolation_in_php_and_ocaml_stays_tight() {
     assert_eq!(
-        fmt_lang("function foo(?$T(user) $$a): string", MacroLang::Php),
+        fmt_flat_lang("function foo(?$T(user) $$a): string", MacroLang::Php),
         "function foo(?%T $a): string"
     );
     assert_eq!(
-        fmt_lang("function findUser(int $$id): ?$T(user)", MacroLang::Php),
+        fmt_flat_lang("function findUser(int $$id): ?$T(user)", MacroLang::Php),
         "function findUser(int $id): ?%T"
     );
     assert_eq!(
-        fmt_lang("public ?$T(user) $$u;", MacroLang::Php),
+        fmt_flat_lang("public ?$T(user) $$u;", MacroLang::Php),
         "public ?%T $u;"
     );
     assert_eq!(
-        fmt_lang("foo(a: ?$T(user), b: int)", MacroLang::Php),
+        fmt_flat_lang("foo(a: ?$T(user), b: int)", MacroLang::Php),
         "foo(a: ?%T, b: int)"
     );
     assert_eq!(
@@ -1238,12 +1275,12 @@ fn nullable_prefix_preserves_leading_space_in_php_and_ocaml() {
         "public ?User $user;"
     );
     assert_eq!(
-        fmt_lang("function foo(int $$x, ?User $$y)", MacroLang::Php),
+        fmt_flat_lang("function foo(int $$x, ?User $$y)", MacroLang::Php),
         "function foo(int $x, ?User $y)"
     );
     assert_eq!(fmt_lang("(?User)", MacroLang::Php), "(?User)");
     assert_eq!(
-        fmt_lang("function findUser(int $$id): ?User", MacroLang::Php),
+        fmt_flat_lang("function findUser(int $$id): ?User", MacroLang::Php),
         "function findUser(int $id): ?User"
     );
     assert_eq!(
@@ -1336,16 +1373,16 @@ fn cast_unary_bang_shell_words_swift_try_neg_and_non_ternary_question_boundaries
         "$x ? Foo::bar() : Baz::qux()"
     );
     assert_eq!(
-        fmt_lang("foo(res: $$x ? $$a?->b() : $$c, next: 1)", MacroLang::Php),
-        "foo(res: $x ? $a ?->b() : $c, next: 1)"
+        fmt_flat_lang("foo(res: $$x ? $$a?->b() : $$c, next: 1)", MacroLang::Php),
+        "foo(res: $x ? $a?->b() : $c, next: 1)"
     );
     assert_eq!(
-        fmt_lang("$$x?$$a?->b() : $$c", MacroLang::Php),
-        "$x ? $a ?->b() : $c"
+        fmt_flat_lang("$$x?$$a?->b() : $$c", MacroLang::Php),
+        "$x ? $a?->b() : $c"
     );
     assert_eq!(
-        fmt_lang("$$x?$$a?->b:c", MacroLang::Php),
-        "$x ? $a ?->b : c"
+        fmt_flat_lang("$$x?$$a?->b:c", MacroLang::Php),
+        "$x ? $a?->b : c"
     );
 
     // Java generic wildcards (including comma-separated) do not leak ternary depth.
@@ -5113,5 +5150,395 @@ fn dart_structured_groups_spacing_and_error_accumulation() {
             super::super::parse_input(input).is_err(),
             "expected error for invalid Dart input: {invalid}"
         );
+    }
+}
+
+#[test]
+fn php_structured_groups_spacing_and_error_accumulation() {
+    assert!(LayoutPlan::PhpHuggingCall.owns_open_delimiter());
+
+    // Operators: concatenation, compound concat, variadic/unpack/callable,
+    // nullsafe, declare, casts, references, error-suppress, null-coalescing,
+    // spaceship, static access, arrow, and fn/function/foreach/elseif spacing.
+    assert_eq!(
+        fmt_flat_lang("$$out = $$a.$$b;", MacroLang::Php),
+        "$out = $a . $b;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$out .= $$suffix;", MacroLang::Php),
+        "$out .= $suffix;"
+    );
+    assert_eq!(
+        fmt_flat_lang("function f(int ...$$args): void", MacroLang::Php),
+        "function f(int ...$args): void"
+    );
+    assert_eq!(
+        fmt_flat_lang("call($$a, ...$$rest);", MacroLang::Php),
+        "call($a, ...$rest);"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$fn = strlen(...);", MacroLang::Php),
+        "$fn = strlen(...);"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$name = $$user?->profile()?->name;", MacroLang::Php),
+        "$name = $user?->profile()?->name;"
+    );
+    assert_eq!(
+        fmt_flat_lang("declare(strict_types=1);", MacroLang::Php),
+        "declare(strict_types=1);"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$n = (int)$$x;", MacroLang::Php),
+        "$n = (int) $x;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$s = (string) $$x;", MacroLang::Php),
+        "$s = (string) $x;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$ref = &$$target;", MacroLang::Php),
+        "$ref = &$target;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$ok = @file_get_contents($$path);", MacroLang::Php),
+        "$ok = @file_get_contents($path);"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$v = $$a ?? $$b;", MacroLang::Php),
+        "$v = $a ?? $b;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$a ??= $$default;", MacroLang::Php),
+        "$a ??= $default;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$cmp = $$a <=> $$b;", MacroLang::Php),
+        "$cmp = $a <=> $b;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$r = Foo::create($$a, $$b);", MacroLang::Php),
+        "$r = Foo::create($a, $b);"
+    );
+    assert_eq!(
+        fmt_flat_lang("foreach($$items as $$k => $$v)", MacroLang::Php),
+        "foreach ($items as $k => $v)"
+    );
+    assert_eq!(
+        fmt_flat_lang("elseif($$a > 0)", MacroLang::Php),
+        "elseif ($a > 0)"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$f = function(int $$x) use($$y): int", MacroLang::Php),
+        "$f = function (int $x) use ($y): int"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$f = fn(int $$x): int => $$x + 1;", MacroLang::Php),
+        "$f = fn(int $x): int => $x + 1;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$o = new class($$a, $$b)", MacroLang::Php),
+        "$o = new class($a, $b)"
+    );
+
+    // Compact union/intersection/DNF in type positions vs spaced bitwise `|` / `&`.
+    assert_eq!(
+        fmt_flat_lang("public int|string $$id;", MacroLang::Php),
+        "public int|string $id;"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "public (Countable&Iterator)|null $$iter = null;",
+            MacroLang::Php
+        ),
+        "public (Countable&Iterator)|null $iter = null;"
+    );
+    assert_eq!(
+        fmt_flat_lang("public const int|string VERSION = 1;", MacroLang::Php),
+        "public const int|string VERSION = 1;"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "function handle(int|string $$id, (A&B)|null $$x): Countable&Iterator",
+            MacroLang::Php
+        ),
+        "function handle(int|string $id, (A&B)|null $x): Countable&Iterator"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$bits = $$a | $$b;", MacroLang::Php),
+        "$bits = $a | $b;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$mask = FLAG_A & FLAG_B;", MacroLang::Php),
+        "$mask = FLAG_A & FLAG_B;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$m1 = FLAG_A & $$mask;", MacroLang::Php),
+        "$m1 = FLAG_A & $mask;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$m2 = self::MASK & $$flags;", MacroLang::Php),
+        "$m2 = self::MASK & $flags;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$m3 = $$this->flags & $$mask;", MacroLang::Php),
+        "$m3 = $this->flags & $mask;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$m4 = $$obj?->flags & $$mask;", MacroLang::Php),
+        "$m4 = $obj?->flags & $mask;"
+    );
+    assert_eq!(fmt_flat_lang("return &$$x;", MacroLang::Php), "return &$x;");
+    assert_eq!(
+        fmt_flat_lang("foreach ($$xs as &$$v)", MacroLang::Php),
+        "foreach ($xs as &$v)"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "function foo(array &$$items, (A&B) &$$pair, int $$n = FLAG_A & $$mask): void",
+            MacroLang::Php
+        ),
+        "function foo(array &$items, (A&B) &$pair, int $n = FLAG_A & $mask): void"
+    );
+    assert_eq!(
+        fmt_flat_lang("return $$cond ? getA() : $$b | $$c;", MacroLang::Php),
+        "return $cond ? getA() : $b | $c;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$x = $$cond ? ($$a) : $$b & $$c;", MacroLang::Php),
+        "$x = $cond ? ($a) : $b & $c;"
+    );
+    assert_eq!(
+        fmt_flat_lang(
+            "return $$cond ? getA() : (FLAG_A & FLAG_B) | FLAG_C;",
+            MacroLang::Php
+        ),
+        "return $cond ? getA() : (FLAG_A & FLAG_B) | FLAG_C;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$g = fn&(int $$x): int => $$x;", MacroLang::Php),
+        "$g = fn&(int $x): int => $x;"
+    );
+    assert_eq!(
+        fmt_flat_lang("public ($T(a)&$T(b))|null $$x;", MacroLang::Php),
+        "public (%T&%T)|null $x;"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$f = function (){};", MacroLang::Php),
+        "$f = function () {};"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$o = new class($$a){};", MacroLang::Php),
+        "$o = new class($a) {};"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$ok = $$a || $$b && $$c;", MacroLang::Php),
+        "$ok = $a || $b && $c;"
+    );
+
+    // `for (;;)` stays tight and named arguments inside `for (...)` keep `start: 0`.
+    assert_eq!(fmt_flat_lang("for (;;)", MacroLang::Php), "for (;;)");
+    assert_eq!(
+        fmt_flat_lang(
+            "for ($$i = init(start: 0); $$i < 10; $$i++)",
+            MacroLang::Php
+        ),
+        "for ($i = init(start: 0); $i < 10; $i++)"
+    );
+
+    // Arrays, attributes, and class/interface/enum headers.
+    assert_eq!(
+        fmt_flat_lang("#[Route(\"/api\", methods: [\"GET\"])]", MacroLang::Php),
+        "#[Route(\"/api\", methods: [\"GET\"])]"
+    );
+    assert_eq!(
+        fmt_flat_lang("$$arr = [\"a\" => 1, \"b\" => 2];", MacroLang::Php),
+        "$arr = [\"a\" => 1, \"b\" => 2];"
+    );
+    assert_eq!(
+        fmt_flat_lang("class Foo extends Base implements A, B", MacroLang::Php),
+        "class Foo extends Base implements A, B"
+    );
+    assert_eq!(
+        fmt_flat_lang("interface Bar extends A, B", MacroLang::Php),
+        "interface Bar extends A, B"
+    );
+
+    // Single-argument compound hugging call vs non-hugging multi-arg call.
+    let hug_tokens: Vec<TokenTree> = "dispatch([\"a\", \"b\"])"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let hug_fmt = tokens_to_format(&hug_tokens, MacroLang::Php).unwrap();
+    assert!(
+        hug_fmt.args().iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::PhpHuggingCall,
+                ..
+            }
+        )),
+        "expected PhpHuggingCall for single-array call"
+    );
+
+    // Exclusions from attached `=` RHS: `.=`, `??=`, bare `$C`/`$L`, control-flow headers,
+    // and scalar/array/non-new call RHS (which stay attached without `PhpAttachedEqualsRhs`).
+    for expr in [
+        "$$a .= compute()",
+        "$$a ??= compute()",
+        "$$x = $C(block)",
+        "$$x = $L(raw)",
+        "$$x = $$a + $C(block)",
+        "$$x = \"literal\"",
+        "$$x = 42",
+        "$$x = true",
+        "$$x = [1, 2, 3]",
+        "$$x = Foo::create($$a, $$b)",
+        "if ($$x = next())",
+    ] {
+        let tokens: Vec<TokenTree> = expr.parse::<TokenStream>().unwrap().into_iter().collect();
+        let formatted = tokens_to_format(&tokens, MacroLang::Php).unwrap();
+        assert!(
+            formatted.args().iter().all(|arg| !matches!(
+                arg,
+                QuoteArg::Layout {
+                    spec: LayoutPlan::PhpAttachedEqualsRhs(_),
+                    ..
+                }
+            )),
+            "expected no PhpAttachedEqualsRhs for `{expr}`"
+        );
+    }
+
+    // Standard `= rhs` (variable / constant / `new` / zero-arg call) and `match` arm `=>`
+    // attach via `PhpAttachedEqualsRhs` / `PhpAttachedMatchArrowRhs`.
+    for expr in [
+        "$$x = $$veryLongVariableName;",
+        "$$x = new Service($$a, $$b);",
+        "$$x = compute();",
+    ] {
+        let tokens: Vec<TokenTree> = expr.parse::<TokenStream>().unwrap().into_iter().collect();
+        let formatted = tokens_to_format(&tokens, MacroLang::Php).unwrap();
+        assert!(
+            formatted.args().iter().any(|arg| matches!(
+                arg,
+                QuoteArg::Layout {
+                    spec: LayoutPlan::PhpAttachedEqualsRhs(_),
+                    ..
+                }
+            )),
+            "expected PhpAttachedEqualsRhs for `{expr}`"
+        );
+    }
+    let arm_tokens: Vec<TokenTree> = "1 => $$veryLongVariableName,"
+        .parse::<TokenStream>()
+        .unwrap()
+        .into_iter()
+        .collect();
+    let arm_fmt = tokens_to_format(&arm_tokens, MacroLang::Php).unwrap();
+    assert!(
+        arm_fmt.args().iter().any(|arg| matches!(
+            arg,
+            QuoteArg::Layout {
+                spec: LayoutPlan::PhpAttachedMatchArrowRhs,
+                ..
+            }
+        )),
+        "expected PhpAttachedMatchArrowRhs for match arm"
+    );
+
+    // Valid PHP edge cases covering empty collapsed declarations, interface method
+    // signatures, promoted constructors, multiline arrays, closures, and comments.
+    for src in [
+        "Php { class Empty {} }",
+        "Php { class Sub extends Base {} }",
+        "Php { readonly class ReadonlyEmpty {} }",
+        "Php { interface Service { public function run(int $$a, string $$b): void; } }",
+        "Php { public function __construct(public readonly string $$host, private int $$port) {} }",
+        "Php { function &getRef(): int { return $$x; } }",
+        "Php { $$f = function &(int $$x): int { return $$x; }; }",
+        "Php { $$g = fn&(int $$x): int => $$x; }",
+        "Php { $$o = new readonly class extends Base { public int $$n = 1; }; }",
+        "Php { $$a = [\n    \"k\" => \"v\",\n]; }",
+        "Php { $$a = [\n    1,\n\n    2,\n]; }",
+        "Php { $$a = [\"k\" => \"v\"]; }",
+        "Php { $$n = -42; }",
+        "Php { $$v = $$arr[$$i]; }",
+        "Php { $$b1 = $$arr[0] & $$mask; }",
+        "Php { $$b2 = ($$a) & $$b; }",
+        "Php { $$b3 = 1 & $$mask; }",
+        "Php { $$ref = &$N(target); }",
+        "Php { $$trailingCall = foo($$a, $$b,); }",
+        "Php { $$gtCall = outer($$a > inner($$b)); }",
+        "Php { $$refUnion = function &(int $$x): int|string { return $$x; }; }",
+        "Php { $$arrowRefUnion = fn&(int $$x): int|string => $$x; }",
+        "Php { $$nonDnf = function (int $$x = ($$a & $$b)): int { return $$x; }; }",
+        "Php { $$ok = isset($$x) && empty($$y); }",
+        "Php { $$non_cast = $$fn(int); }",
+        "Php { $$non_new = foo(class(1)); }",
+        "Php { $$non_new2 = return class(1); }",
+        "Php { readonly class Foo extends Bar }",
+        "Php { 1 => $$veryLongVariableName }",
+        "Php { $$c = foo(host:\"x\"); }",
+        "Php { $$p = ($for(x in xs; separator = \", \", trailing = true) { $$x }); }",
+        "Php { for ($for(x in xs; separator = \"; \", trailing = true) { $$x = 0 }) { work(); } }",
+        "Php { $$f = fn(int $$x): int => $$x + 1; }",
+        "Php { $$x = $$y $comment(\"note\"); }",
+        "Php { $N(a) = $N(b); }",
+        "Php { enum Status: string implements A, B { case Ok = \"ok\"; } }",
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        assert!(
+            super::super::parse_input(input).is_ok(),
+            "failed to parse PHP edge case: {src}"
+        );
+    }
+
+    // Direct `catch (A|B $$e)` header formatting in `tokens_to_format`.
+    assert_eq!(
+        fmt_flat_lang("catch (FirstEx|SecondEx $$e)", MacroLang::Php),
+        "catch (FirstEx|SecondEx $e)"
+    );
+
+    // Multi-error accumulation across attached `=`, `match` `=>`, header clauses,
+    // anonymous class headers, function signatures, empty declarations, and comments.
+    for (src, expected_count) in [
+        (
+            "Php { $$$N(struct) = new $T(let)($L(enum)) $comment(for); }",
+            4,
+        ),
+        ("Php { $L(let) => $N(struct) $comment(for), }", 3),
+        ("Php { $N(struct) = new $T(let)($L(enum)); }", 3),
+        ("Php { $N(struct) = $N(enum); }", 2),
+        ("Php { $N(struct) => $N(enum) $comment(for), }", 3),
+        ("Php { $$x = new $T(let)($L(enum)); }", 2),
+        ("Php { 1 => $N(struct), }", 1),
+        ("Php { class A extends $T(let) {} }", 1),
+        ("Php { class A implements $T(let) {} }", 1),
+        (
+            "Php { class $N(struct) extends $T(let) implements $T(enum) {} }",
+            3,
+        ),
+        (
+            "Php { $$o = new class extends $T(let) implements $T(enum) { public int $$x = 1; }; }",
+            2,
+        ),
+        (
+            "Php { public function $N(struct)($T(let) $$a): $T(enum); }",
+            3,
+        ),
+        (
+            "Php { public function $N(struct)($T(let) $$a): $T(enum) {} }",
+            3,
+        ),
+    ] {
+        let input: TokenStream = src.parse().unwrap();
+        let err = match super::super::parse_input(input) {
+            Ok(_) => panic!("expected accumulated errors for {src}"),
+            Err(err) => err,
+        };
+        let messages: Vec<String> = err.into_iter().map(|e| e.to_string()).collect();
+        assert_eq!(messages.len(), expected_count, "for {src}: {messages:?}");
     }
 }

@@ -74,6 +74,11 @@ pub(super) fn tokens_to_format_with_policy(
             context,
             |fragment, fragment_policy| format_regular_tokens(fragment, lang, fragment_policy),
         ),
+        MacroSpacingPolicy::Php(context) => {
+            super::php_groups::format_special(tokens, context, |fragment, fragment_policy| {
+                format_regular_tokens(fragment, lang, fragment_policy)
+            })
+        }
         MacroSpacingPolicy::Swift(context) => {
             super::swift_groups::format_attached_equals_statement(
                 tokens,
@@ -978,6 +983,7 @@ fn tokens_to_format_inner(
                     state.colon_ctx = ColonContext::MapEntry;
                 } else if !lang.is_swift()
                     && !lang.is_dart()
+                    && !lang.is_php()
                     && g.delimiter() == Delimiter::Parenthesis
                     && pos > 0
                     && let TokenTree::Ident(id) = &tokens[pos - 1]
@@ -1147,6 +1153,12 @@ fn prev_after_group_close(
     let group_end = g.span().end();
     let next_start = next.span().start();
     if group_end.line != next_start.line || group_end.column != next_start.column {
+        return PrevTokenKind::Literal;
+    }
+    if lang.is_php()
+        && (super::php_groups::is_php_cast_group(tokens, pos, g)
+            || matches!(next, TokenTree::Group(ng) if ng.delimiter() == Delimiter::Brace))
+    {
         return PrevTokenKind::Literal;
     }
     let is_tight_follower = match next {

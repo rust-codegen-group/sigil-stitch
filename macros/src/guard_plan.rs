@@ -90,6 +90,10 @@ fn validate_formatted(formatted: &FormattedCode, enclosing_depth: usize) -> syn:
             validate_formatted(positional, enclosing_depth)?;
             validate_formatted(optional, enclosing_depth)?;
         }
+        if let QuoteArg::PhpFunctionTail { params, tail, .. } = arg {
+            validate_formatted(params, enclosing_depth)?;
+            validate_formatted(tail, enclosing_depth)?;
+        }
     }
     Ok(())
 }
@@ -102,6 +106,7 @@ pub(crate) fn argument_is_fallible(arg: &QuoteArg) -> bool {
             | QuoteArg::ParsedSplice(_)
             | QuoteArg::Layout { .. }
             | QuoteArg::DartMixedParams { .. }
+            | QuoteArg::PhpFunctionTail { .. }
     )
 }
 

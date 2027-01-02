@@ -463,6 +463,34 @@ and width-aware `|`/`|&`/`&&`/`||` command chains
 (`lang::bash::__sigil_command_chain`), verified against `just shfmt-shell`
 (`shfmt v3.15.0` in `-ln bash` and `-ln zsh` modes).
 
+## PHP Declaration and Type Layout
+
+PHP declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/php_layout.rs` without rendering types to strings early:
+
+- PHP 8.2 union (`A|B`), intersection (`A&B`), disjunctive normal form
+  (`(A&B)|null`), and simple nullable (`?T`) types render compactly with no
+  spaces around `|` or `&` and no internal soft breaks, while `#[Attr(...)]`
+  attributes wrap argument lists with coupled `(...)` delimiters and `IfBroken`
+  trailing commas;
+- `class`, `abstract class`, `interface`, `trait`, and `enum` headers collapse
+  empty bodies to ` {}`, place `{` on a new line (`\n{`) when non-empty, wrap
+  `extends` and `implements` clauses independently at `+1x` with zero trailing
+  commas, and lower `Newtype` through a forced multiline promoted-property
+  constructor (`public function __construct(\n    private Type $value,\n) {}`);
+- function, method, and constructor signatures emit `abstract` before
+  visibility (`abstract public function ...`), wrap coupled `(...)` parameter
+  lists with `IfBroken` trailing commas, place `{` on a new line (`\n{`) when
+  the parameter list stays single-line and on the closing `): Ret {` line when
+  the parameter list breaks across lines, and collapse empty bodies to ` {}`;
+- fields compose initializers with `for_inline_composition()` and width-aware
+  `KeepAttached` (scalar literals, arrays, non-`new` calls with arguments)
+  versus 4-tier `Standard` `= init` wrapping, property accessors separate
+  getter and setter methods with a blank line, and `use` imports sort
+  case-insensitively (`0-9` < `\` < `_` < `a-z`) with `(fqn, alias)`
+  deduplication and no trailing blank line on import-only files
+  (`just mago-php`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable

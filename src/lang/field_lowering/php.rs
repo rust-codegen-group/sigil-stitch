@@ -6,13 +6,12 @@ use crate::code_block::CodeBlock;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::php::Php;
+use crate::lang::php_layout;
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
 
-use super::{
-    collect_escaped_name_collisions, collect_invalid_identifiers, emit_annotations, emit_doc,
-};
+use super::{collect_escaped_name_collisions, collect_invalid_identifiers, emit_doc};
 
 const CAPABILITIES: &[FieldCapability] = &[
     FieldCapability::ExplicitType,
@@ -121,10 +120,12 @@ pub(crate) fn collect_validation_errors(
 
 fn visibility(visibility: Visibility) -> &'static str {
     match visibility {
-        Visibility::Inherited | Visibility::Public => "public ",
+        Visibility::Inherited
+        | Visibility::Public
+        | Visibility::PublicCrate
+        | Visibility::PublicSuper => "public ",
         Visibility::Private => "private ",
         Visibility::Protected => "protected ",
-        Visibility::PublicCrate | Visibility::PublicSuper => unreachable!(),
     }
 }
 
@@ -135,7 +136,11 @@ pub(crate) fn lower(
     let mut block = CodeBlock::builder();
     for field in fields.fields() {
         emit_doc(&mut block, lang, field);
-        emit_annotations(&mut block, field, "#[", "]")?;
+        php_layout::emit_annotations(&mut block, field.annotation_specs());
+        for annotation in field.annotations() {
+            block.add_code(annotation.clone());
+            block.add_line();
+        }
         block.add("%L", visibility(field.modifiers().visibility));
         if field.modifiers().is_static {
             block.add("static ", ());
@@ -148,7 +153,7 @@ pub(crate) fn lower(
         }
         block.add("$%L", lang.escape_field_name(field.name()));
         if let Some(initializer) = field.initializer() {
-            block.add(" = %L", initializer.clone());
+            block.push_nodes(php_layout::field_initializer_rhs(initializer.clone()).nodes);
         }
         block.add(";", ());
         block.add_line();
