@@ -3,7 +3,8 @@ public class SortedList<T>
 {
     private List<T> items;
 
-    public void Add(T item) {
+    public void Add(T item)
+    {
         items.Add(item);
         items.Sort();
     }

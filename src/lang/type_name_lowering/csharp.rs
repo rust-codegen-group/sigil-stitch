@@ -2,27 +2,21 @@
 
 use crate::code_block::CodeBlock;
 use crate::error::SigilStitchError;
+use crate::lang::csharp_layout::{self, SingleTypeArgBreak};
 use crate::spec::where_spec::TypeArgument;
 use crate::type_name::TypeName;
-use crate::type_name_lowering::structure::{
-    concat, delimited_soft, join, literal, name, qualified, surround, terminal,
-};
+use crate::type_name_lowering::structure::{concat, literal, name, qualified, terminal};
 
 fn generic_delimited(
     base: CodeBlock,
     params: Vec<CodeBlock>,
-    open: &str,
-    close: &str,
+    single_break: SingleTypeArgBreak,
 ) -> CodeBlock {
-    concat([base, delimited_soft(open, params, ",", close)])
+    concat([base, csharp_layout::type_arguments(params, single_break)])
 }
 
 fn postfix(inner: CodeBlock, suffix: &str) -> CodeBlock {
     concat([inner, literal(suffix)])
-}
-
-fn delimited(open: &str, items: Vec<CodeBlock>, separator: &str, close: &str) -> CodeBlock {
-    surround(open, join(items, separator), close)
 }
 
 fn associated_dot(base: CodeBlock, member: &str) -> CodeBlock {
@@ -49,20 +43,27 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
             terminal(type_name)
         }
         TypeName::Parameter(value) => literal(value.clone()),
-        TypeName::Array(inner) => concat([
+        TypeName::Array(inner) => generic_delimited(
             collections_generic("List"),
-            delimited_soft("<", vec![lower(inner)?], ",", ">"),
-        ]),
-        TypeName::ReadonlyArray(inner) => concat([
-            collections_generic("IReadOnlyList"),
-            delimited_soft("<", vec![lower(inner)?], ",", ">"),
-        ]),
-        TypeName::Application { base, arguments } => generic_delimited(
-            lower(base)?,
-            lower_application_arguments(arguments)?,
-            "<",
-            ">",
+            vec![lower(inner)?],
+            csharp_layout::single_type_arg_break(inner),
         ),
+        TypeName::ReadonlyArray(inner) => generic_delimited(
+            collections_generic("IReadOnlyList"),
+            vec![lower(inner)?],
+            csharp_layout::single_type_arg_break(inner),
+        ),
+        TypeName::Application { base, arguments } => {
+            let single_break = match arguments.as_slice() {
+                [TypeArgument::Single(single)] => csharp_layout::single_type_arg_break(single),
+                _ => SingleTypeArgBreak::AllowBreak,
+            };
+            generic_delimited(
+                lower(base)?,
+                lower_application_arguments(arguments)?,
+                single_break,
+            )
+        }
         TypeName::Union(_) => Err(unsupported("C# has no union type expression"))?,
         TypeName::Intersection(_) => Err(unsupported("C# has no intersection type expression"))?,
         TypeName::Pointer(inner) => postfix(lower(inner)?, "*"),
@@ -79,12 +80,9 @@ pub(crate) fn lower(type_name: &TypeName) -> Result<CodeBlock, SigilStitchError>
         TypeName::Tuple(elements) if elements.len() == 1 => {
             Err(unsupported("C# has no single-element tuple syntax"))?
         }
-        TypeName::Tuple(elements) => delimited(
-            "(",
-            elements.iter().map(lower).collect::<Result<_, _>>()?,
-            ", ",
-            ")",
-        ),
+        TypeName::Tuple(elements) => {
+            csharp_layout::tuple_type(elements.iter().map(lower).collect::<Result<Vec<_>, _>>()?)
+        }
         TypeName::Reference { .. } => Err(unsupported(
             "C# reference modifiers are declaration syntax, not type expressions",
         ))?,

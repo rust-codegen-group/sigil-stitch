@@ -1305,3 +1305,183 @@ fn scala_control_flow_and_lambdas_accumulate_multiple_errors() {
         "{lambda_messages:?}"
     );
 }
+
+#[test]
+fn csharp_control_flow_switch_properties_and_error_accumulation() {
+    // `try { ... } catch (...) when (...) { ... } catch { ... } finally { ... }`
+    // chains into one ControlFlow statement.
+    let stmt = parse_stmt_lang(
+        "try { Risky(); } catch (InvalidOperationException ex) when (ex.Message.Length > 0) { Log(ex); } catch { Rethrow(); } finally { Cleanup(); }",
+        MacroLang::CSharp,
+    );
+    let Statement::ControlFlow { branches, ending } = stmt else {
+        panic!("expected ControlFlow for C# try/catch/finally");
+    };
+    assert_eq!(branches.len(), 4);
+    assert_eq!(branches[0].condition.format(), "try");
+    assert!(branches[1].condition.format().starts_with("catch "));
+    assert_eq!(branches[2].condition.format(), "catch");
+    assert_eq!(branches[3].condition.format(), "finally");
+    assert!(matches!(ending, crate::ir::ControlFlowEnding::Default));
+
+    // `do { ... } while (cond);` attaches the trailing `while` clause.
+    let stmt = parse_stmt_lang("do { Step(); } while (cond);", MacroLang::CSharp);
+    let Statement::ControlFlow { branches, ending } = stmt else {
+        panic!("expected ControlFlow for C# do/while");
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].intent, crate::ir::BranchIntent::Do);
+    let crate::ir::ControlFlowEnding::TrailingClause(clause) = ending else {
+        panic!("expected TrailingClause for C# do/while");
+    };
+    assert!(clause.terminated);
+
+    // Block lambdas and `switch` expressions preserve trailing `;`.
+    for src in [
+        "Action a = () => { Work(); };",
+        "var r = shape switch { Circle c => c.R, _ => 0, };",
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::CSharp);
+        assert!(
+            matches!(
+                stmt,
+                Statement::ControlFlow {
+                    ending: crate::ir::ControlFlowEnding::Semicolon,
+                    ..
+                }
+            ),
+            "expected ControlFlowEnding::Semicolon for {src:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // Single-line auto-properties, empty `{ }`, and initializers stay inline.
+    for src in [
+        "public string Name { get; set; }",
+        "public string Title { get; init; } = \"\";",
+        "public int Count { get; private set; }",
+        "if (cond) { }",
+        "var u = new User { Name = \"Ada\", Age = 30 };",
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::CSharp);
+        assert!(
+            matches!(stmt, Statement::Line(_) | Statement::Terminated(_)),
+            "expected inline statement for {src:?}, got {}",
+            stmt_kind(&stmt)
+        );
+    }
+
+    // `switch` statements keep `case`/`default` and leading comments at `+1x`
+    // while indenting case bodies to `+2x`.
+    let stmt = parse_stmt_lang(
+        "switch (x) {\n$comment(\"one\")\ncase 1:\n    DoOne();\n    break;\ndefault:\n    DoDefault();\n    break;\n}",
+        MacroLang::CSharp,
+    );
+    let Statement::ControlFlow { branches, .. } = stmt else {
+        panic!("expected ControlFlow for C# switch");
+    };
+    let kinds: Vec<&str> = branches[0].body.iter().map(stmt_kind).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "Comment",
+            "Line",
+            "Indent",
+            "Statement",
+            "Statement",
+            "Dedent",
+            "Line",
+            "Indent",
+            "Statement",
+            "Statement",
+            "Dedent",
+        ]
+    );
+
+    // Multi-error accumulation across `try`/`catch`/`finally` and `do`/`while`.
+    let input: TokenStream = "CSharp { try { $L(let); } catch (Ex e) when ($N(struct)) { $L(enum); } finally { $L(fn); } }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected C# try/catch/finally errors"),
+        Err(err) => err,
+    };
+    assert_eq!(err.into_iter().count(), 4);
+
+    let input: TokenStream = "CSharp { do { $L(let); } while ($N(struct)); }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected C# do/while errors"),
+        Err(err) => err,
+    };
+    assert_eq!(err.into_iter().count(), 2);
+
+    // Missing `{` after `catch` / `finally` reports a clear diagnostic.
+    let input: TokenStream = "CSharp { try { Work(); } catch (Exception ex) }"
+        .parse()
+        .unwrap();
+    let err = match super::super::parse_input(input) {
+        Ok(_) => panic!("expected missing brace error after C# catch"),
+        Err(err) => err,
+    };
+    assert!(
+        err.to_string()
+            .contains("expected `{` after `catch`/`finally`"),
+        "{err}"
+    );
+
+    // `switch` body rewriting recurses into `$if` / `$else_if` / `$else` branches.
+    let stmt = parse_stmt_lang(
+        "switch (x) {\n$if(a) {\ncase 1:\n    One();\n    break;\n} $else_if(b) {\ncase 2:\n    Two();\n    break;\n} $else {\ndefault:\n    Other();\n    break;\n}\n}",
+        MacroLang::CSharp,
+    );
+    let Statement::ControlFlow { branches, .. } = stmt else {
+        panic!("expected ControlFlow for C# switch with $if/$else_if/$else");
+    };
+    assert_eq!(branches[0].body.len(), 1);
+    assert_eq!(stmt_kind(&branches[0].body[0]), "MetaIf");
+
+    // Single-line brace classification without `;`: control headers, declaration
+    // headers, lambdas, `switch` expressions, trailing `else`/`catch`, property
+    // patterns, initializers, auto-properties, and `$for` directives.
+    for (src, expect_cf) in [
+        ("if (cond) { $C(body) }", true),
+        ("public class Box { $C(members) }", true),
+        ("enum Color { Red, Blue }", true),
+        ("void Foo(int a, int b) { $C(body) }", true),
+        ("Action f = () => { $C(body) }", true),
+        ("var m = x switch { 1 => 2 }", true),
+        ("try { $C(body) } catch { $C(err) }", true),
+        ("var p = obj is { Length: > 0 }", false),
+        ("var u = new User { Name = \"Ada\" }", false),
+        ("var broken = { get; private }", true),
+        ("var broken2 = { get x }", false),
+        ("var plain = { 1, 2 }", false),
+        ("var x = $for(i in xs) { $L(i) };", false),
+        ("private get { $C(body) }", false),
+        (
+            "public class Factory<T> where T : new() { public T Make() { return new T(); } }",
+            true,
+        ),
+        (
+            "public void Create<T>() where T : new() { if (ok) { Work(); } }",
+            true,
+        ),
+        ("public new void Work() { if (ok) { DoWork(); } }", true),
+        (
+            "public new int Value { get { return _v; } set { _v = value; } }",
+            true,
+        ),
+        ("var t = new() { Name = \"Ada\" }", false),
+        ("var arr = new[] { 1, 2 }", false),
+    ] {
+        let stmt = parse_stmt_lang(src, MacroLang::CSharp);
+        assert_eq!(
+            matches!(stmt, Statement::ControlFlow { .. }),
+            expect_cf,
+            "unexpected brace classification for {src:?}: {}",
+            stmt_kind(&stmt)
+        );
+    }
+}

@@ -112,7 +112,7 @@ fn expected_renderer_events(language: &str, intent: BlockIntent) -> ExpectedRend
         "bash" => ("    ", "", " {", "}", ""),
         "c" => ("    ", ";", " {", "}", "} "),
         "cpp" => ("    ", ";", " {", "}", "} "),
-        "csharp" => ("    ", ";", " {", "}", "} "),
+        "csharp" => ("    ", ";", "\n{", "}", "}\n"),
         "dart" => ("  ", ";", " {", "}", "} "),
         "go" => ("\t", "", " {", "}", "} "),
         "haskell" => ("  ", "", " =", "", ""),

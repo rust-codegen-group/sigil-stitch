@@ -1,10 +1,17 @@
-public class Logic {
-    public int GetSign(int x) {
-        if (x > 0) {
+public class Logic
+{
+    public int GetSign(int x)
+    {
+        if (x > 0)
+        {
             return 1;
-        } else if (x < 0) {
+        }
+        else if (x < 0)
+        {
             return -1;
-        } else {
+        }
+        else
+        {
             return 0;
         }
     }

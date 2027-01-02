@@ -1,9 +1,12 @@
-try {
+try
+{
     DoSomething();
 }
-catch (Exception ex) {
+catch (Exception ex)
+{
     Log(ex.Message);
 }
-finally {
+finally
+{
     Cleanup();
 }

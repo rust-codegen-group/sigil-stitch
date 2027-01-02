@@ -11,7 +11,7 @@ reviewing a PR. For general Rust rules, see the
   space before `GroupOpen` only when span-adjacent to `prev_specifier_end` so
   explicit spaces like `$T(t) (x)` survive. Require span adjacency for
   `MacroBang` (Swift `try!`/`as!`, TypeScript `ref!.`/`foo()!`, Kotlin
-  `name!!`/`foo()!!`),
+  `name!!`/`foo()!!`, C# `user!.Name`/`default!`),
   `PostfixIncDec`, `$N(...)<` generics (excluding `<=`/`<<`), and odd-`$`-parity
   `$T(...)*` / `$T(...)&` (excluding `*=`/`&=`). Keep binary operator spacing
   after group closes (`(a+b)*c`, `arr[0]=1`, Lua `~=`, Ruby `!~`) without
@@ -57,16 +57,31 @@ reviewing a PR. For general Rust rules, see the
   `xs*` varargs, inline-padded vs multiline lambdas, `try`/`catch`/`finally` and
   `for { ... } yield` (both trailing-clause and chained-block), `case ... =>`
   tab-aligned rows with two-tier `=>` RHS, and four-tier `=` / `<-` RHS wrapping,
+  C# coupled `(...)`/`<...>`/`for` headers (zero trailing comma, tight open
+  `<,>`, space before `(` after `foreach`/`using`/`lock`/`fixed`/`when`, tight
+  `typeof`/`sizeof`/`nameof`/`default`), `[...]` attribute/rank/indexer/
+  collection disambiguation (`int[,]` tight vs `+0x` `\n[` collections after
+  `=`/`return`, `+1x` after `=>`, C# 12 `[.. first, .. second]` spreads,
+  parameter attributes, and single-collection `Process([...])` hugging), Allman
+  `{ ... }` initializers (3+-entry assignment/nested-brace forced break and
+  generic `new Dict<K, V> { ... }` cascade), 4-tier `= rhs` / 3-tier `=> rhs`
+  (`??=` excluded from `is_single_equals`), `+1x` `: base(...)`/`: this(...)`
+  delegation, `catch (...) when (...)`, unary `^1` / `..` ranges / `?.` / `?[`
+  / `global::` / `->` / `@ident`, single-line `{ get; set; }` auto-properties,
+  Allman `try`/`catch`/`finally` + `do`/`while` + `switch` statement `+1x`
+  `case:`/`+2x` body indentation vs semicolon-preserving `switch` expressions,
   role-bound trailing-comma caps (`..defaults` and non-`vec!` macros in Rust;
   type arguments and `...rest` in ECMAScript; all C calls, parameters, and
   `$for` loops; `(...)`, `<...>`, and braced-initializer loops in C++; all
   comma lists in Java; calls, parameters, and their `$for` loops in Lua;
   non-collection lists and 1-item collections in Swift; `[...]` subscripts and
-  control headers in Kotlin; all comma lists and `$for` loops in Scala), and
+  control headers in Kotlin; all comma lists and `$for` loops in Scala;
+  `(...)`/`<...>`/indexers/attributes in C#), and
   non-brace control-flow chains such as Ruby `elsif` in
   [lang.rs](../macros/src/parse/lang.rs),
   [c_groups.rs](../macros/src/parse/c_groups.rs),
   [cpp_groups.rs](../macros/src/parse/cpp_groups.rs),
+  [csharp_groups.rs](../macros/src/parse/csharp_groups.rs),
   [go_groups.rs](../macros/src/parse/go_groups.rs),
   [java_groups.rs](../macros/src/parse/java_groups.rs),
   [kotlin_groups.rs](../macros/src/parse/kotlin_groups.rs),

@@ -12,23 +12,37 @@ pub(super) fn rewrite_statements(stmts: Vec<Statement>, lang: MacroLang) -> Vec<
     }
 }
 
-fn rewrite_switch_meta_if(meta_if: MetaIf, is_label: fn(&str) -> bool) -> MetaIf {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SwitchLabelIndentMode {
+    /// C (`clang-format` `IndentCaseLabels: false`) and Swift (`indentSwitchCaseLabels: false`):
+    /// dedent `case`/`default` labels to the `switch` column.
+    DedentLabels,
+    /// C# (`CSharpier 1.4.3`): keep `case`/`default` labels at `+1x` and indent
+    /// case body statements to `+2x`.
+    IndentCaseBodies,
+}
+
+fn rewrite_switch_meta_if(
+    meta_if: MetaIf,
+    is_label: fn(&str) -> bool,
+    mode: SwitchLabelIndentMode,
+) -> MetaIf {
     MetaIf {
         first: ConditionalBranch {
             condition: meta_if.first.condition,
-            body: rewrite_switch_body(meta_if.first.body, is_label),
+            body: rewrite_switch_body(meta_if.first.body, is_label, mode),
         },
         else_if: meta_if
             .else_if
             .into_iter()
             .map(|branch| ConditionalBranch {
                 condition: branch.condition,
-                body: rewrite_switch_body(branch.body, is_label),
+                body: rewrite_switch_body(branch.body, is_label, mode),
             })
             .collect(),
         otherwise: meta_if
             .otherwise
-            .map(|body| rewrite_switch_body(body, is_label)),
+            .map(|body| rewrite_switch_body(body, is_label, mode)),
     }
 }
 
@@ -96,15 +110,23 @@ fn starts_switch_case_run(stmts: &[Statement], start: usize, is_label: fn(&str) 
     k < stmts.len() && is_switch_case_or_meta_case(&stmts[k], is_label)
 }
 
-fn rewrite_switch_body(stmts: Vec<Statement>, is_label: fn(&str) -> bool) -> Vec<Statement> {
-    let is_dedented: Vec<bool> = (0..stmts.len())
-        .map(|i| starts_switch_case_run(&stmts, i, is_label))
+fn rewrite_switch_body(
+    stmts: Vec<Statement>,
+    is_label: fn(&str) -> bool,
+    mode: SwitchLabelIndentMode,
+) -> Vec<Statement> {
+    let is_label_slot: Vec<bool> = (0..stmts.len())
+        .map(|i| {
+            starts_switch_case_run(&stmts, i, is_label)
+                || (mode == SwitchLabelIndentMode::IndentCaseBodies
+                    && is_switch_case_or_meta_case(&stmts[i], is_label))
+        })
         .collect();
     let rewritten: Vec<Statement> = stmts
         .into_iter()
         .map(|stmt| match stmt {
             Statement::MetaIf(meta_if) => {
-                Statement::MetaIf(rewrite_switch_meta_if(meta_if, is_label))
+                Statement::MetaIf(rewrite_switch_meta_if(meta_if, is_label, mode))
             }
             Statement::MetaFor {
                 pat,
@@ -115,26 +137,53 @@ fn rewrite_switch_body(stmts: Vec<Statement>, is_label: fn(&str) -> bool) -> Vec
                 pat,
                 iter_expr,
                 separator,
-                body: rewrite_switch_body(body, is_label),
+                body: rewrite_switch_body(body, is_label, mode),
             },
             other => other,
         })
         .collect();
 
     let mut out = Vec::with_capacity(rewritten.len() + 8);
-    let mut dedented = false;
-    for (stmt, want_dedent) in rewritten.into_iter().zip(is_dedented) {
-        if want_dedent && !dedented {
-            out.push(Statement::Dedent);
-            dedented = true;
-        } else if !want_dedent && dedented {
-            out.push(Statement::Indent);
-            dedented = false;
+    match mode {
+        SwitchLabelIndentMode::DedentLabels => {
+            let mut dedented = false;
+            for (stmt, want_dedent) in rewritten.into_iter().zip(is_label_slot) {
+                if want_dedent && !dedented {
+                    out.push(Statement::Dedent);
+                    dedented = true;
+                } else if !want_dedent && dedented {
+                    out.push(Statement::Indent);
+                    dedented = false;
+                }
+                out.push(stmt);
+            }
+            if dedented {
+                out.push(Statement::Indent);
+            }
         }
-        out.push(stmt);
-    }
-    if dedented {
-        out.push(Statement::Indent);
+        SwitchLabelIndentMode::IndentCaseBodies => {
+            let mut seen_label = false;
+            let mut indented = false;
+            for (stmt, unindented) in rewritten.into_iter().zip(is_label_slot) {
+                if unindented {
+                    if indented {
+                        out.push(Statement::Dedent);
+                        indented = false;
+                    }
+                    seen_label = true;
+                    out.push(stmt);
+                    continue;
+                }
+                if seen_label && !indented {
+                    out.push(Statement::Indent);
+                    indented = true;
+                }
+                out.push(stmt);
+            }
+            if indented {
+                out.push(Statement::Dedent);
+            }
+        }
     }
 
     out
@@ -147,14 +196,33 @@ fn rewrite_switch_body(stmts: Vec<Statement>, is_label: fn(&str) -> bool) -> Vec
 /// blocks) to the `switch` indent level while keeping case body statements
 /// indented one level deeper.
 pub(super) fn rewrite_c_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
-    rewrite_switch_body(stmts, is_c_case_label_format)
+    rewrite_switch_body(
+        stmts,
+        is_c_case_label_format,
+        SwitchLabelIndentMode::DedentLabels,
+    )
 }
 
 /// Swift (`swift format` `indentSwitchCaseLabels: false`): dedent `case ...:`,
 /// `default:`, and `@unknown default:` labels (and immediately attached leading
 /// comments or case-emitting `$for`/`$if` blocks) to the `switch` indent level.
 pub(super) fn rewrite_swift_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
-    rewrite_switch_body(stmts, is_swift_case_label_format)
+    rewrite_switch_body(
+        stmts,
+        is_swift_case_label_format,
+        SwitchLabelIndentMode::DedentLabels,
+    )
+}
+
+/// C# (`CSharpier 1.4.3`): keep `case ...:` / `default:` labels (and leading
+/// comments or braced `case N: { ... }` blocks) at `+1x` inside `switch`, while
+/// indenting non-label case body statements one level deeper (`+2x`).
+pub(super) fn rewrite_csharp_switch_body(stmts: Vec<Statement>) -> Vec<Statement> {
+    rewrite_switch_body(
+        stmts,
+        is_c_case_label_format,
+        SwitchLabelIndentMode::IndentCaseBodies,
+    )
 }
 
 fn is_guard_format(format: &str) -> bool {

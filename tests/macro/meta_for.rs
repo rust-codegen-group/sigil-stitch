@@ -302,7 +302,7 @@ fn test_t_join_csharp_constraints() {
 
     let output = render_cs(&block);
     assert!(
-        output.contains("class Foo<T> where T: IDisposable, IComparable"),
+        output.contains("class Foo<T>\n    where T : IDisposable, IComparable"),
         "got:\n{output}"
     );
     assert!(output.contains("using ./interfaces;"), "got:\n{output}");

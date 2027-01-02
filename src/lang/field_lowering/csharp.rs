@@ -6,6 +6,7 @@ use crate::code_block::CodeBlock;
 use crate::error::{FieldLoweringError, SigilStitchError};
 use crate::lang::capability::{FieldCapability, FieldCapabilityProfile, FieldContext};
 use crate::lang::csharp::{CSharp, identifier_key};
+use crate::lang::csharp_layout::{self, EqualsInlineBreak};
 use crate::lang::{CodeLang, RendererLang};
 use crate::spec::field_spec::{FieldSequenceIntent, ValidatedFields};
 use crate::spec::modifiers::{DeclarationContext, TypeKind, Visibility};
@@ -140,7 +141,13 @@ pub(crate) fn lower(
     fields: ValidatedFields<'_>,
 ) -> Result<CodeBlock, SigilStitchError> {
     let mut block = CodeBlock::builder();
-    for field in fields.fields() {
+    for (index, field) in fields.fields().iter().enumerate() {
+        let has_leading_metadata = !field.doc().is_empty()
+            || !field.annotation_specs().is_empty()
+            || !field.annotations().is_empty();
+        if index > 0 && has_leading_metadata {
+            block.add_line();
+        }
         emit_doc(&mut block, lang, field);
         emit_annotations(&mut block, field, "[", "]")?;
         block.add("%L", visibility(field.modifiers().visibility));
@@ -158,7 +165,13 @@ pub(crate) fn lower(
             ),
         );
         if let Some(initializer) = field.initializer() {
-            block.add(" = %L", initializer.clone());
+            block.push_nodes(
+                csharp_layout::attached_equals_rhs(
+                    initializer.clone(),
+                    EqualsInlineBreak::AllowFirstLine,
+                )
+                .nodes,
+            );
         }
         block.add(";", ());
         block.add_line();

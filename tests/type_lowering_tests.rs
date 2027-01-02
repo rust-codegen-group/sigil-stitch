@@ -313,7 +313,7 @@ fn csharp_merges_direct_context_and_explicit_constraints() {
         .unwrap();
     let output = render_type(sigil_stitch::lang::csharp::CSharp::new(), "Box.cs", type_);
     assert!(
-        output.contains("class Box<T>\n    where T : Direct, Context, Explicit\n{"),
+        output.contains("class Box<T>\n    where T : Direct, Context, Explicit { }"),
         "{output}"
     );
 }

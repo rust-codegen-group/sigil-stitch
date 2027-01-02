@@ -375,6 +375,32 @@ through `src/lang/scala_layout.rs` without rendering types to strings early:
   blank-line-separated imports (`scala.*` / `java.*` / third-party) end with a
   single newline on import-only files (`just scalafmt-scala`).
 
+## C# Declaration and Type Layout
+
+C# declaration and type lowerers build structured `LayoutBlock` capsules
+through `src/lang/csharp_layout.rs` without rendering types to strings early:
+
+- `Array(T)` (`List<T>`), `ReadonlyArray(T)` (`IReadOnlyList<T>`), generic
+  `Application` (`Base<A, B>`), and `Tuple` (`(A, B)`) types lower through
+  coupled delimiter layouts with `TrailingCommaPolicy::Never`; single simple
+  generic arguments (`List<VeryLongType>`, `List<T?>`, `List<int[]>`,
+  `List<(A, B)>`) stay flat while 2+ arguments (`Dictionary<K, V>`) and single
+  nested generic applications (`List<IReadOnlyList<T>>`) wrap structurally;
+- `class`, `struct`, `interface`, and `enum` headers emit Allman `\n{` braces
+  (collapsing empty bodies to ` { }`), coupled `<T, U>` type parameters (keeping
+  single `<T>` flat), 2-tier `: Base, IFoo` base lists (wrapping `: Base,` at
+  `+1x` and subsequent bases at `+2x`), and `+1x` `where` constraint clauses
+  respecting `lang.indent_unit()` with `+2x` `HangingContinuation` bounds;
+- method and constructor signatures emit coupled `<T, U>` type parameters and
+  `(...)` parameters (with attached 4-tier `= default` values), `+1x`/`+2x`
+  `where` clauses, Allman `\n{` bodies, and collapsed ` { }` empty bodies;
+- field initializers attach via 4-tier `= rhs` layout (rewriting bare `[...]`
+  collection initializers onto `\n[` at field indent), enum variants always emit
+  a trailing comma `,` and separate annotated/documented entries with a blank
+  line, and `using` directives sort `System`/`System.*` before case-insensitive
+  alphabetical non-`System` namespaces in one contiguous block ending with a
+  single newline on import-only files (`just csharpier-csharp`).
+
 ## Imports Stay Structural
 
 An adapter expresses a target-derived import by retaining an importable
